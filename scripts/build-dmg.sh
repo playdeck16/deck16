@@ -42,11 +42,20 @@ fi
 # Seals everything, the pictures included.
 codesign --force --sign - --options runtime "$work/image/Deck16.app"
 codesign --verify --deep --strict "$work/image/Deck16.app"
-ln -s /Applications "$work/image/Applications"
+
+# The window in the look of Deck16. dmgbuild writes what the Finder would
+# write, without the Finder; it is kept beside the other build output.
+tools="target/dmg-tools"
+if [ ! -x "$tools/bin/dmgbuild" ]; then
+    python3 -m venv "$tools"
+    "$tools/bin/pip" install --quiet --disable-pip-version-check dmgbuild==2.0.0
+fi
+tiffutil -cathidpicheck packaging/dmg/background.png "packaging/dmg/background@2x.png" \
+    -out "$work/background.tiff" 2>/dev/null
 
 mkdir -p target/dmg
 rm -f "target/dmg/$name.dmg"
-hdiutil create -quiet -volname "Deck16" -srcfolder "$work/image" -fs HFS+ \
-    -format ULMO "target/dmg/$name.dmg"
+"$tools/bin/dmgbuild" -s packaging/dmg/settings.py -D app="$work/image/Deck16.app" \
+    -D background="$work/background.tiff" "Deck16" "target/dmg/$name.dmg" >/dev/null
 hdiutil verify -quiet "target/dmg/$name.dmg"
 echo "target/dmg/$name.dmg"

@@ -9,6 +9,8 @@
 //! | Linux   | `$XDG_DATA_HOME/deck16`, by default `~/.local/share/deck16`  |
 //! | Flatpak | the sandbox data directory, `~/.var/app/<app id>/data/deck16` |
 //!
+//! The app id is [`crate::APP_ID`].
+//!
 //! Inside a Flatpak sandbox `XDG_DATA_HOME` already points into the sandbox,
 //! so the Linux rule gives the right place without special handling; the
 //! sandbox is only detected so that it can be reported.
@@ -59,13 +61,11 @@ pub enum PathError {
     UnsupportedSystem,
 }
 
-impl PathError {
+stable_codes! {
     /// Stable identifier of the failure.
-    pub fn code(&self) -> &'static str {
-        match self {
-            PathError::NoHome(_) => "no-home",
-            PathError::UnsupportedSystem => "unsupported-system",
-        }
+    PathError {
+        PathError::NoHome(_) => "no-home",
+        PathError::UnsupportedSystem => "unsupported-system",
     }
 }
 
@@ -232,7 +232,7 @@ mod tests {
     fn flatpak_stays_inside_the_sandbox() {
         let env = env_of(&[
             ("HOME", "/home/xan"),
-            ("FLATPAK_ID", "io.github.deck16.Deck16"),
+            ("FLATPAK_ID", crate::APP_ID),
             (
                 "XDG_DATA_HOME",
                 "/home/xan/.var/app/io.github.deck16.Deck16/data",
@@ -248,10 +248,7 @@ mod tests {
 
     #[test]
     fn flatpak_without_xdg_data_home_still_stays_inside_the_sandbox() {
-        let env = env_of(&[
-            ("HOME", "/home/xan"),
-            ("FLATPAK_ID", "io.github.deck16.Deck16"),
-        ]);
+        let env = env_of(&[("HOME", "/home/xan"), ("FLATPAK_ID", crate::APP_ID)]);
         let dir = data_dir_for(Os::Linux, &env).unwrap();
         assert_eq!(
             dir.path,

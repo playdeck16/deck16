@@ -28,14 +28,12 @@ pub enum StateError {
     Damaged { path: PathBuf, message: String },
 }
 
-impl StateError {
+stable_codes! {
     /// Stable identifier of the failure.
-    pub fn code(&self) -> &'static str {
-        match self {
-            StateError::Read { .. } => "state-unreadable",
-            StateError::Write { .. } => "state-not-writable",
-            StateError::Damaged { .. } => "state-damaged",
-        }
+    StateError {
+        StateError::Read { .. } => "state-unreadable",
+        StateError::Write { .. } => "state-not-writable",
+        StateError::Damaged { .. } => "state-damaged",
     }
 }
 

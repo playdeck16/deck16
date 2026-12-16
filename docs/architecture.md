@@ -24,6 +24,7 @@ games.
 ┌───────────────┴────────────────────────────▼───────────────┐
 │ Core (crates/core)                                         │
 │   catalog, signatures, data directories, unpacking,        │
+│   which game fits this machine, settings, log, diagnostics │
 │   later: downloads, installation, game settings, launching │
 │   knows:  nothing about windows, pages or looks            │
 └────────────────────────────────────────────────────────────┘
@@ -39,12 +40,23 @@ games.
    struct that can be written as JSON (`serde::Serialize`). An interface may
    show all of it, part of it or none of it, in any arrangement. The types
    live next to the code that produces them; `deck16_core::api` holds the
-   ones that are about the border itself (`ErrorInfo`, `BuildInfo`).
+   ones that are about the border itself (`ErrorInfo`, `BuildInfo`,
+   `CodeLists`).
 
 3. **Errors are codes, not sentences.** Every error has a stable code such as
    `rollback` or `unsafe-path` (`ErrorInfo::code`). The interface chooses the
    words and the language for each code. The English `message` is for logs and
    the command line. Codes are not renamed once released.
+
+   The same holds for everything else the core reports with a key: why a game
+   cannot be used on a machine (`windows-only`), notes about the catalog at
+   start (`older-than-accepted`), why an entry was skipped while unpacking.
+   `deck16_core::api::code_lists()` (`deck16-cli codes`) lists every such
+   code. The lists are generated from the same tables as the codes, so they
+   are complete by construction, and an interface checks its translations
+   against them: a code without a text in every language is a failing test.
+   The command line tool does this for its own wording
+   (`every_code_has_a_wording` in `crates/cli/src/main.rs`).
 
 4. **No presentation in the core, no rules in the interface.**
    * The core never returns text meant to be shown as is, colours, icons,
@@ -59,9 +71,21 @@ games.
      was skipped while unpacking carries `symbolic-link` or `marked-invalid`,
      not a sentence.
    * Steps that only make sense together are one function of the core. The
-     example is `catalog::accept_catalog`: read what was accepted before,
-     check the new catalog against it, remember the result. An interface
-     that did these three steps itself could get the order wrong.
+     example is `CatalogStore::accept`: read what was accepted before, check
+     the new catalog against it, keep a copy, remember the result. An
+     interface that did these steps itself could get the order wrong.
+   * What the app knows when it starts comes from the core in one call each:
+     `CatalogStore::load_at_start` picks the catalog (the one built into the
+     app or a newer kept copy; see `crates/core/src/catalog/store.rs` for the
+     rules and why the app can never lock itself out), `catalog::overview`
+     says for every game whether this machine can use it, with which build,
+     and if not, why.
+   * What the app remembers and writes down belongs to the core as well:
+     `settings` (with a drawer in which an interface keeps its own values,
+     so they survive a change of interface), `log` (one file in the data
+     directory, never sent anywhere, home directory written as `~`) and
+     `diagnostics` (a report of the app's state that changes nothing). An
+     interface never reads or writes a file in the data directory itself.
    * Where a rule protects against a crash or an attack, the types enforce
      it. unshield only accepts a `VerifiedCabinetSet`, and the only way to
      get one is to have every file's SHA-256 checked.

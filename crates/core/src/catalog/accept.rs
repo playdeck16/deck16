@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Accepting a catalog the way the app does: one call that reads what was
-//! accepted before, checks the new catalog against it and remembers the
-//! result.
+//! Accepting a catalog: one call that reads what was accepted before, checks
+//! the new catalog against it and remembers the result.
 //!
-//! Front ends call [`accept_catalog`] and nothing else. The order of the
-//! three steps is what keeps an old catalog out, so it lives here and not in
-//! each front end.
+//! The order of the steps is what keeps an old catalog out, so it lives here
+//! and not in each front end. The app uses [`CatalogStore::accept`]
+//! (`super::store`), which also keeps a copy of the catalog;
+//! [`accept_catalog`] only keeps the record.
+//!
+//! [`CatalogStore::accept`]: super::store::CatalogStore::accept
 
 use std::path::Path;
 
@@ -50,8 +52,20 @@ pub fn accept_catalog(
     envelope_bytes: &[u8],
     state_file: &Path,
 ) -> Result<VerifiedCatalog, AcceptError> {
+    accept_with(envelope_bytes, state_file, |_| Ok(()))
+}
+
+/// The steps of accepting a catalog in their fixed order. `keep` runs after
+/// the catalog has passed every check and before its number is recorded; if
+/// it fails, nothing is recorded.
+pub(super) fn accept_with(
+    envelope_bytes: &[u8],
+    state_file: &Path,
+    keep: impl FnOnce(&VerifiedCatalog) -> Result<(), StateError>,
+) -> Result<VerifiedCatalog, AcceptError> {
     let seen = load_sequence(state_file)?;
     let verified = verify_catalog(envelope_bytes, &VerifyPolicy::for_this_build(seen))?;
+    keep(&verified)?;
     store_sequence(state_file, verified.catalog.sequence)?;
     Ok(verified)
 }

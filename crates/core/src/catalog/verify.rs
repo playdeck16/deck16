@@ -86,24 +86,22 @@ pub enum CatalogError {
     Invalid(Vec<String>),
 }
 
-impl CatalogError {
+stable_codes! {
     /// Stable identifier of the rejection reason.
-    pub fn code(&self) -> &'static str {
-        match self {
-            CatalogError::TooLarge { .. } => "too-large",
-            CatalogError::MalformedEnvelope(_) => "malformed-envelope",
-            CatalogError::UnsupportedEnvelope { .. } => "unsupported-envelope",
-            CatalogError::WrongContentType { .. } => "wrong-content-type",
-            CatalogError::NoTrustedSignature => "untrusted-signature",
-            CatalogError::TestKeyRejected => "test-key-rejected",
-            CatalogError::BadSignature { .. } => "bad-signature",
-            CatalogError::MalformedCatalog(_) => "malformed-catalog",
-            CatalogError::SchemaTooNew { .. } => "schema-too-new",
-            CatalogError::SchemaTooOld { .. } => "schema-too-old",
-            CatalogError::AppTooOld { .. } => "app-too-old",
-            CatalogError::Rollback { .. } => "rollback",
-            CatalogError::Invalid(_) => "invalid-content",
-        }
+    CatalogError {
+        CatalogError::TooLarge { .. } => "catalog-too-large",
+        CatalogError::MalformedEnvelope(_) => "malformed-envelope",
+        CatalogError::UnsupportedEnvelope { .. } => "unsupported-envelope",
+        CatalogError::WrongContentType { .. } => "wrong-content-type",
+        CatalogError::NoTrustedSignature => "untrusted-signature",
+        CatalogError::TestKeyRejected => "test-key-rejected",
+        CatalogError::BadSignature { .. } => "bad-signature",
+        CatalogError::MalformedCatalog(_) => "malformed-catalog",
+        CatalogError::SchemaTooNew { .. } => "schema-too-new",
+        CatalogError::SchemaTooOld { .. } => "schema-too-old",
+        CatalogError::AppTooOld { .. } => "app-too-old",
+        CatalogError::Rollback { .. } => "rollback",
+        CatalogError::Invalid(_) => "invalid-content",
     }
 }
 

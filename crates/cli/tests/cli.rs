@@ -84,6 +84,7 @@ fn version_reports_the_build() {
     assert!(output.status.success());
     let info = json(&output);
     assert_eq!(info["app_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(info["app_id"], "io.github.deck16.Deck16");
     assert_eq!(
         info["profile"],
         if DEBUG_BUILD { "debug" } else { "release" }
@@ -478,6 +479,403 @@ fn licenses_lists_the_bundled_software() {
             "the license list does not mention {name}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// What the app window will need: catalog at start, games, settings, log, report
+// ---------------------------------------------------------------------------
+
+fn multi_fixture() -> PathBuf {
+    repo("testdata/catalog/catalog.multi.test-signed.json")
+}
+
+/// Runs the tool with `--data-dir <data>` in front of `args`.
+fn cli_in(data: &Path, args: &[&str]) -> Output {
+    let mut all = vec!["--data-dir", data.to_str().unwrap()];
+    all.extend_from_slice(args);
+    cli(&all)
+}
+
+fn files_in(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_catalog_at_start_is_the_built_in_one_or_a_newer_kept_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("Deck16");
+    let multi = multi_fixture();
+
+    // A fresh installation: the built-in catalog, signed with a real key.
+    let start = cli_in(&data, &["catalog", "start", "--json"]);
+    assert_eq!(start.status.code(), Some(0), "{}", stderr(&start));
+    let result = json(&start);
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["source"], "bundled");
+    assert_eq!(result["last_accepted_sequence"], 0);
+    assert_eq!(result["older_than_accepted"], false);
+    assert!(result["signed_by"]
+        .as_str()
+        .unwrap()
+        .starts_with("catalog-"));
+    let built_in_sequence = result["catalog"]["sequence"].as_u64().unwrap();
+    assert_eq!(files_in(&data), ["catalog-state.json"]);
+
+    // A newer catalog arrives.
+    let accept = cli_in(&data, &["catalog", "accept", multi.to_str().unwrap()]);
+    if !DEBUG_BUILD {
+        assert_rejected(&accept, "test-key-rejected");
+        assert_eq!(files_in(&data), ["catalog-state.json"]);
+        return;
+    }
+    assert_eq!(accept.status.code(), Some(0), "{}", stderr(&accept));
+    assert!(stdout(&accept).contains("Catalog accepted."));
+    assert_eq!(
+        fs::read(data.join("catalog.signed.json")).unwrap(),
+        fs::read(&multi).unwrap()
+    );
+
+    let result = json(&cli_in(&data, &["catalog", "start", "--json"]));
+    assert_eq!(result["source"], "stored");
+    assert_eq!(result["catalog"]["sequence"], 7);
+    assert_eq!(result["catalog"]["games"].as_array().unwrap().len(), 3);
+    assert_eq!(result["notes"], serde_json::json!([]));
+
+    // An older one from outside is refused.
+    let older = cli_in(
+        &data,
+        &["catalog", "accept", signed_fixture().to_str().unwrap()],
+    );
+    assert_rejected(&older, "rollback");
+
+    // The kept copy disappears. The app is not locked out: it uses its
+    // built-in catalog, says that it is older, and keeps the record.
+    fs::remove_file(data.join("catalog.signed.json")).unwrap();
+    let start = cli_in(&data, &["catalog", "start", "--json"]);
+    assert_eq!(start.status.code(), Some(0), "{}", stderr(&start));
+    let result = json(&start);
+    assert_eq!(result["source"], "bundled");
+    assert_eq!(result["catalog"]["sequence"], built_in_sequence);
+    assert_eq!(result["last_accepted_sequence"], 7);
+    assert_eq!(result["older_than_accepted"], true);
+    assert_eq!(result["notes"][0]["code"], "older-than-accepted");
+    let record: Value =
+        serde_json::from_slice(&fs::read(data.join("catalog-state.json")).unwrap()).unwrap();
+    assert_eq!(record["catalog_sequence"], 7);
+    let text = stdout(&cli_in(&data, &["catalog", "start"]));
+    assert!(text.contains("note [older-than-accepted]"), "{text}");
+}
+
+#[test]
+fn a_start_without_any_usable_catalog_fails_with_a_code() {
+    let temp = tempfile::tempdir().unwrap();
+    let broken = temp.path().join("broken.json");
+    fs::write(&broken, "not a catalog").unwrap();
+    let start = cli_in(
+        &temp.path().join("data"),
+        &[
+            "--built-in-catalog",
+            broken.to_str().unwrap(),
+            "catalog",
+            "start",
+            "--json",
+        ],
+    );
+    assert_eq!(start.status.code(), Some(3));
+    let result = json(&start);
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"]["code"], "no-usable-catalog");
+    assert!(!temp.path().join("data").exists());
+}
+
+#[test]
+fn games_are_judged_for_the_machine_by_the_core() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("Deck16");
+
+    // The built-in catalog, for the machine this runs on.
+    let here = cli_in(&data, &["games", "--json"]);
+    assert_eq!(here.status.code(), Some(0), "{}", stderr(&here));
+    let result = json(&here);
+    assert_eq!(result["catalog_source"], "bundled");
+    assert!(!result["games"].as_array().unwrap().is_empty());
+    for game in result["games"].as_array().unwrap() {
+        // Either a build or a reason, never both and never neither.
+        assert_eq!(
+            game["available"].as_bool().unwrap(),
+            game.get("build").is_some()
+        );
+        assert_eq!(
+            game["available"].as_bool().unwrap(),
+            game.get("reason").is_none()
+        );
+    }
+    // Looking at the games leaves no trace.
+    assert!(!data.exists());
+
+    // The test catalog with three games, for three different machines.
+    let multi = multi_fixture();
+    let judge = |os: &str, arch: &str| {
+        cli_in(
+            &data,
+            &[
+                "--built-in-catalog",
+                multi.to_str().unwrap(),
+                "games",
+                "--os",
+                os,
+                "--arch",
+                arch,
+                "--json",
+            ],
+        )
+    };
+    let mac = judge("macos", "arm64");
+    if !DEBUG_BUILD {
+        assert_eq!(mac.status.code(), Some(3));
+        assert_eq!(json(&mac)["error"]["code"], "no-usable-catalog");
+        return;
+    }
+    let mac = json(&mac);
+    assert_eq!(mac["os"], "macos");
+    assert_eq!(mac["catalog_sequence"], 7);
+    let games = mac["games"].as_array().unwrap();
+    assert_eq!(games.len(), 3);
+    assert_eq!(games[0]["id"], "ut99");
+    assert_eq!(games[0]["available"], true);
+    assert_eq!(games[0]["build"]["emulated"], false);
+    assert_eq!(games[1]["build"]["emulated"], true);
+    assert_eq!(games[2]["id"], "test-windows-only");
+    assert_eq!(games[2]["available"], false);
+    assert_eq!(games[2]["reason"], "windows-only");
+
+    let linux = json(&judge("linux", "arm64"));
+    assert_eq!(linux["games"][1]["reason"], "no-build-for-this-processor");
+    assert_eq!(linux["games"][2]["reason"], "not-offered");
+    assert_eq!(linux["games"][2]["catalog_reason"], "needs-a-newer-deck16");
+
+    let windows = json(&judge("windows", "x86_64"));
+    assert!(windows["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|game| game["available"] == true));
+
+    // As text, with this tool's own wording for the reason.
+    let text = stdout(&cli_in(
+        &data,
+        &[
+            "--built-in-catalog",
+            multi.to_str().unwrap(),
+            "games",
+            "--os",
+            "macos",
+            "--arch",
+            "arm64",
+        ],
+    ));
+    assert!(
+        text.contains("available:       no, exists for Windows only [windows-only]"),
+        "{text}"
+    );
+
+    // A system without a processor is wrong usage.
+    assert_eq!(cli(&["games", "--os", "macos"]).status.code(), Some(2));
+    assert_eq!(
+        cli(&["games", "--os", "amiga", "--arch", "arm64"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn settings_are_kept_by_the_core() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("Deck16");
+
+    let fresh = json(&cli_in(&data, &["settings", "show", "--json"]));
+    assert_eq!(fresh["language"], Value::Null);
+    assert!(!data.exists(), "showing the settings creates nothing");
+
+    assert_eq!(
+        cli_in(&data, &["settings", "set", "language", "de"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let set = json(&cli_in(
+        &data,
+        &[
+            "settings",
+            "set",
+            "interface.last-page",
+            "library",
+            "--json",
+        ],
+    ));
+    assert_eq!(set["ok"], true);
+    assert_eq!(set["language"], "de");
+    assert_eq!(set["interface"]["last-page"], "library");
+    let shown = stdout(&cli_in(&data, &["settings", "show"]));
+    assert!(shown.contains("language:  de"), "{shown}");
+
+    let wrong = cli_in(&data, &["settings", "set", "language", "deutsch", "--json"]);
+    assert_eq!(wrong.status.code(), Some(1));
+    assert_eq!(json(&wrong)["error"]["code"], "invalid-setting-value");
+    let unknown = cli_in(&data, &["settings", "set", "colour", "red"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(stderr(&unknown).contains("error [unknown-setting]"));
+
+    let unset = json(&cli_in(&data, &["settings", "unset", "language", "--json"]));
+    assert_eq!(unset["language"], Value::Null);
+    assert_eq!(unset["interface"]["last-page"], "library");
+
+    // A damaged file is named as such, and the next change repairs it.
+    fs::write(data.join("settings.json"), "{ broken").unwrap();
+    let damaged = cli_in(&data, &["settings", "show", "--json"]);
+    assert_eq!(damaged.status.code(), Some(1));
+    assert_eq!(json(&damaged)["error"]["code"], "settings-damaged");
+    cli_in(&data, &["settings", "set", "language", "en"]);
+    assert_eq!(
+        json(&cli_in(&data, &["settings", "show", "--json"]))["language"],
+        "en"
+    );
+}
+
+#[test]
+fn the_log_is_written_and_read_by_the_core() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("Deck16");
+
+    let empty = json(&cli_in(&data, &["log", "show", "--json"]));
+    assert_eq!(empty["entries"], serde_json::json!([]));
+    assert!(!data.exists());
+
+    for (level, event, message) in [
+        ("info", "first-event", "one"),
+        ("warning", "second-event", "two"),
+        ("error", "third-event", "three"),
+    ] {
+        let added = cli_in(&data, &["log", "add", level, event, message]);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+    }
+    let shown = json(&cli_in(&data, &["log", "show", "--last", "2", "--json"]));
+    let entries = shown["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["event"], "second-event");
+    assert_eq!(entries[0]["level"], "warning");
+    assert_eq!(entries[1]["message"], "three");
+    assert!(entries[1]["time"].as_str().unwrap().ends_with('Z'));
+    assert!(data.join("logs").join("deck16.log").is_file());
+
+    let wrong = cli_in(&data, &["log", "add", "info", "Not A Key", "x", "--json"]);
+    assert_eq!(wrong.status.code(), Some(1));
+    assert_eq!(json(&wrong)["error"]["code"], "invalid-log-event");
+    assert_eq!(
+        cli_in(&data, &["log", "add", "loud", "event", "x"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn diagnostics_report_the_state_and_change_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("Deck16");
+
+    let report = cli_in(&data, &["diagnostics", "--json"]);
+    assert_eq!(report.status.code(), Some(0), "{}", stderr(&report));
+    let result = json(&report);
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["build"]["accepts_test_key"], DEBUG_BUILD);
+    assert_eq!(result["catalog"]["ok"]["source"], "bundled");
+    assert!(!result["games"].as_array().unwrap().is_empty());
+    assert_eq!(result["settings"]["ok"]["language"], Value::Null);
+    assert_eq!(result["log"]["ok"], serde_json::json!([]));
+    assert!(!data.exists());
+
+    cli_in(&data, &["settings", "set", "language", "de"]);
+    cli_in(&data, &["log", "add", "info", "report-test", "hello"]);
+    fs::write(data.join("catalog-state.json"), "broken").unwrap();
+    let before = files_in(&data);
+    let result = json(&cli_in(&data, &["diagnostics", "--json"]));
+    assert_eq!(result["settings"]["ok"]["language"], "de");
+    assert_eq!(result["log"]["ok"][0]["event"], "report-test");
+    assert_eq!(
+        result["catalog"]["ok"]["notes"][0]["code"],
+        "record-unusable"
+    );
+    assert_eq!(
+        result["catalog"]["ok"]["notes"][0]["cause"],
+        "state-damaged"
+    );
+    assert_eq!(files_in(&data), before);
+
+    let text = stdout(&cli_in(&data, &["diagnostics"]));
+    assert!(text.contains("note [record-unusable]"), "{text}");
+    assert!(text.contains("report-test"), "{text}");
+    assert_eq!(text.contains("ACCEPTS THE TEST KEY"), DEBUG_BUILD, "{text}");
+}
+
+#[test]
+fn codes_lists_every_code_the_core_reports() {
+    let output = cli(&["codes", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let lists = json(&output);
+    let has = |list: &str, code: &str| {
+        lists[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry == code)
+    };
+    for code in [
+        "rollback",
+        "bad-signature",
+        "test-key-rejected",
+        "catalog-too-large",
+        "too-large",
+        "unsafe-path",
+        "state-damaged",
+        "no-usable-catalog",
+        "settings-damaged",
+        "invalid-log-event",
+        "no-home",
+    ] {
+        assert!(has("errors", code), "errors lack {code}");
+    }
+    assert!(has("unavailable_reasons", "windows-only"));
+    assert!(has("start_notes", "older-than-accepted"));
+    assert!(has("skip_reasons", "symbolic-link"));
+    // Sorted, and nothing twice.
+    for list in [
+        "errors",
+        "unavailable_reasons",
+        "start_notes",
+        "skip_reasons",
+    ] {
+        let codes: Vec<&str> = lists[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap())
+            .collect();
+        let mut sorted = codes.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(codes, sorted, "{list}");
+    }
+    assert!(stdout(&cli(&["codes"])).contains("Why a game cannot be used (4):"));
 }
 
 #[test]

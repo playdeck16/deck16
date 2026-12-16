@@ -18,11 +18,11 @@ Tournament are trademarks of Epic Games, Inc.
 
 | Path | What it is |
 | --- | --- |
-| `crates/core` | The core library: signed catalog, data directories, unpacking. No user interface. |
+| `crates/core` | The core library: signed catalog, games per machine, settings, log, data directories, unpacking. No user interface. |
 | `crates/cli` | `deck16-cli`, the core on the command line. Used for testing on every system. |
 | `crates/sign` | `deck16-sign`, the maintainer's tool that signs catalogs. Not shipped. |
 | `crates/archive-sys` | Builds libarchive and unshield from source and links them statically. |
-| `catalog/` | The game catalog (`catalog.json`) and its JSON schema. |
+| `catalog/` | The game catalog (`catalog.json`), its JSON schema and every signed release (`signed/`). |
 | `testdata/` | Artificial test archives and the script that makes them. No game data. |
 | `third_party/` | libarchive and unshield as git submodules, pinned to release tags. |
 | `licenses/` | Generated list of all bundled software with license texts. |
@@ -54,6 +54,15 @@ cargo run -p deck16-cli -- catalog verify testdata/catalog/catalog.test-signed.j
 
 # A release build refuses the test key
 cargo run --release -p deck16-cli -- catalog verify testdata/catalog/catalog.test-signed.json
+
+# The games as they stand for this machine, from the catalog built into the tool
+cargo run -p deck16-cli -- games
+
+# The same for a test catalog with three games, judged for another machine
+cargo run -p deck16-cli -- --built-in-catalog testdata/catalog/catalog.multi.test-signed.json games --os linux --arch arm64
+
+# A report of the app's state (changes nothing)
+cargo run -p deck16-cli -- diagnostics
 
 # Unpack the artificial test disc image
 cargo run -p deck16-cli -- extract testdata/archives/deck16-test.iso /tmp/deck16-iso-test

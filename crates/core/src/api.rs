@@ -17,10 +17,15 @@
 use serde::Serialize;
 
 use crate::catalog::state::StateError;
-use crate::catalog::{trusted_catalog_keys, AcceptError, CatalogError, SCHEMA_VERSION};
-use crate::extract::ExtractError;
+use crate::catalog::{
+    trusted_catalog_keys, AcceptError, CatalogError, StartError, StartNoteKind, UnavailableReason,
+    SCHEMA_VERSION,
+};
+use crate::extract::{ExtractError, SkipReason};
+use crate::log::LogError;
 use crate::paths::PathError;
 use crate::platform::{Arch, Os};
+use crate::settings::SettingsError;
 
 /// An error in the form every front end receives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,6 +94,88 @@ impl From<&StateError> for ErrorInfo {
     }
 }
 
+impl From<&StartError> for ErrorInfo {
+    fn from(error: &StartError) -> Self {
+        let StartError::NoUsableCatalog { bundled, notes } = error;
+        let mut details = vec![format!("built-in catalog [{}]: {bundled}", bundled.code())];
+        details.extend(
+            notes
+                .iter()
+                .map(|note| format!("[{}] {}", note.code.code(), note.message)),
+        );
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details,
+        }
+    }
+}
+
+impl From<&SettingsError> for ErrorInfo {
+    fn from(error: &SettingsError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
+impl From<&LogError> for ErrorInfo {
+    fn from(error: &LogError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
+/// Every stable code the core can hand to a front end, by kind.
+///
+/// A front end that translates codes checks its translations against these
+/// lists: a code without a text is then a failing test, not a blank spot on
+/// the screen. The lists are generated from the same tables as the codes
+/// themselves, so they cannot be incomplete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CodeLists {
+    /// Codes of [`ErrorInfo::code`].
+    pub errors: Vec<&'static str>,
+    /// Why a game cannot be used on a machine (`GameOverview::reason`).
+    pub unavailable_reasons: Vec<&'static str>,
+    /// Notes about how the catalog was chosen at start (`StartNote::code`).
+    pub start_notes: Vec<&'static str>,
+    /// Why an entry was skipped while unpacking (`SkippedEntry::reason`).
+    pub skip_reasons: Vec<&'static str>,
+}
+
+/// The codes of this build. Each list is sorted and has no duplicates.
+pub fn code_lists() -> CodeLists {
+    let sorted = |lists: &[&[&'static str]]| {
+        let mut codes: Vec<&'static str> = lists.concat();
+        codes.sort_unstable();
+        codes.dedup();
+        codes
+    };
+    CodeLists {
+        errors: sorted(&ERROR_CODE_LISTS),
+        unavailable_reasons: sorted(&[UnavailableReason::CODES]),
+        start_notes: sorted(&[StartNoteKind::CODES]),
+        skip_reasons: sorted(&[SkipReason::CODES]),
+    }
+}
+
+/// The code lists of every error type that becomes an [`ErrorInfo`].
+const ERROR_CODE_LISTS: [&[&str]; 7] = [
+    CatalogError::CODES,
+    StateError::CODES,
+    StartError::CODES,
+    ExtractError::CODES,
+    PathError::CODES,
+    SettingsError::CODES,
+    LogError::CODES,
+];
+
 /// A key this build accepts catalog signatures from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KeyInfo {
@@ -99,6 +186,8 @@ pub struct KeyInfo {
 /// What this build is and what it trusts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BuildInfo {
+    /// The app's identifier in reverse domain form ([`crate::APP_ID`]).
+    pub app_id: &'static str,
     pub app_version: &'static str,
     pub os: Os,
     pub arch: Arch,
@@ -115,6 +204,7 @@ pub struct BuildInfo {
 /// Describes the running build.
 pub fn build_info() -> BuildInfo {
     BuildInfo {
+        app_id: crate::APP_ID,
         app_version: crate::APP_VERSION,
         os: Os::current(),
         arch: Arch::current(),
@@ -159,8 +249,71 @@ mod tests {
     }
 
     #[test]
+    fn no_code_means_two_things() {
+        // An interface looks a code up in one table per kind. Two errors
+        // with the same code would have to share one text.
+        let total: usize = ERROR_CODE_LISTS.iter().map(|list| list.len()).sum();
+        let lists = code_lists();
+        assert_eq!(lists.errors.len(), total, "two errors share a code");
+        for list in [
+            &lists.errors,
+            &lists.unavailable_reasons,
+            &lists.start_notes,
+            &lists.skip_reasons,
+        ] {
+            assert!(!list.is_empty());
+            for code in list {
+                assert!(
+                    code.starts_with(|c: char| c.is_ascii_lowercase())
+                        && code
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                    "{code} is not a lower-case key"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn codes_are_written_the_same_way_in_json() {
+        // Types that are serialised directly must give the code that
+        // `code()` gives, or the lists would not match what arrives.
+        fn check<T: Serialize>(value: T, code: &str) {
+            assert_eq!(serde_json::to_value(value).unwrap(), code);
+        }
+        for (reason, code) in [
+            (UnavailableReason::WindowsOnly, "windows-only"),
+            (UnavailableReason::NotOffered, "not-offered"),
+            (
+                UnavailableReason::NoBuildForThisProcessor,
+                "no-build-for-this-processor",
+            ),
+            (UnavailableReason::UnsupportedSystem, "unsupported-system"),
+        ] {
+            assert_eq!(reason.code(), code);
+            check(reason, code);
+        }
+        assert_eq!(UnavailableReason::CODES.len(), 4);
+        for (note, code) in [
+            (StartNoteKind::RecordUnusable, "record-unusable"),
+            (StartNoteKind::RecordNotUpdated, "record-not-updated"),
+            (
+                StartNoteKind::StoredCopyUnreadable,
+                "stored-copy-unreadable",
+            ),
+            (StartNoteKind::StoredCopyRejected, "stored-copy-rejected"),
+            (StartNoteKind::OlderThanAccepted, "older-than-accepted"),
+        ] {
+            assert_eq!(note.code(), code);
+            check(note, code);
+        }
+        assert_eq!(StartNoteKind::CODES.len(), 5);
+    }
+
+    #[test]
     fn build_info_matches_the_profile() {
         let info = build_info();
+        assert_eq!(info.app_id, "io.github.deck16.Deck16");
         assert_eq!(info.accepts_test_key, cfg!(debug_assertions));
         assert_eq!(
             info.trusted_keys

@@ -10,18 +10,29 @@
 //!
 //! Exit codes: 0 success, 1 failure (file not found and the like),
 //! 2 wrong usage, 3 catalog rejected, 4 extraction failed.
+//!
+//! Like every front end, the tool has its own wording for the codes the
+//! core hands out ([`wording`]). A test checks it against the core's lists,
+//! so a code without a text cannot slip through.
 
 use clap::{Parser, Subcommand};
-use deck16_core::api::{build_info, ErrorInfo};
-use deck16_core::catalog::{accept_catalog, verify_catalog, Game, VerifiedCatalog, VerifyPolicy};
+use deck16_core::api::{build_info, code_lists, ErrorInfo};
+use deck16_core::catalog::{
+    accept_catalog, bundled_catalog, overview, overview_for_this_machine, verify_catalog,
+    CatalogStore, Game, GameOverview, MachineOverview, StartCatalog, StartNote, VerifiedCatalog,
+    VerifyPolicy,
+};
+use deck16_core::diagnostics::{diagnostics, Diagnostics, Part};
 use deck16_core::extract::{
     extract_archive, extract_installshield_cab, ExpectedFile, ExtractError, ExtractLimits,
-    ExtractReport, SkipReason, VerifiedCabinetSet,
+    ExtractReport, VerifiedCabinetSet,
 };
+use deck16_core::log::{Level, Log, LogEntry};
 use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
+use deck16_core::settings::{self, Settings};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const EXIT_FAILURE: u8 = 1;
@@ -41,6 +52,13 @@ const THIRD_PARTY_LICENSES: &str = include_str!("../../../licenses/THIRD-PARTY.t
                   It comes with ABSOLUTELY NO WARRANTY. Run `deck16-cli licenses` for details."
 )]
 struct Cli {
+    /// Work in this directory instead of the Deck16 data directory of this
+    /// system (see `paths`)
+    #[arg(long, global = true, value_name = "DIRECTORY")]
+    data_dir: Option<PathBuf>,
+    /// Use this signed catalog in place of the one built into the tool
+    #[arg(long, global = true, value_name = "FILE")]
+    built_in_catalog: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -87,8 +105,93 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show every game of the catalog as it stands for a machine: usable or
+    /// not, with which build, and if not, why
+    Games {
+        /// Judge for this system instead of the one this runs on
+        #[arg(long, value_parser = parse_os, requires = "arch")]
+        os: Option<Os>,
+        /// Judge for this processor instead of the one this runs on
+        #[arg(long, value_parser = parse_arch, requires = "os")]
+        arch: Option<Arch>,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show or change what the app remembers
+    Settings {
+        #[command(subcommand)]
+        command: SettingsCommand,
+    },
+    /// Show or extend the app's log
+    Log {
+        #[command(subcommand)]
+        command: LogCommand,
+    },
+    /// Report the state of the app: build, data directory, catalog, games,
+    /// settings and the last log entries. Changes nothing
+    Diagnostics {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List every code the core can report
+    Codes {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the licenses of Deck16 and of all software it contains
     Licenses,
+}
+
+#[derive(Subcommand)]
+enum SettingsCommand {
+    /// Show the settings
+    Show {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change a setting: `language` or `interface.<name>`
+    Set {
+        key: String,
+        value: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Put a setting back to its default
+    Unset {
+        key: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum LogCommand {
+    /// Show the newest entries, oldest first
+    Show {
+        /// How many entries
+        #[arg(long, value_name = "NUMBER", default_value_t = 20)]
+        last: usize,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write an entry
+    Add {
+        #[arg(value_parser = parse_level)]
+        level: Level,
+        /// What happened, as a key such as `download-failed`
+        event: String,
+        message: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -108,10 +211,30 @@ enum CatalogCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Choose the catalog as the app does when it starts: the built-in one
+    /// or a newer kept copy. Brings the record up to date
+    Start {
+        /// Print the result as JSON, including the whole catalog
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accept a catalog that arrived from outside, as the app does: check it
+    /// against the record, keep a copy, record its number
+    Accept {
+        /// The signed catalog file
+        file: PathBuf,
+        /// Print the result as JSON, including the whole catalog
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let app = App {
+        data_dir: cli.data_dir,
+        built_in_catalog: cli.built_in_catalog,
+    };
     let code = match cli.command {
         Command::Version { json } => version(json),
         Command::Catalog {
@@ -123,6 +246,17 @@ fn main() -> ExitCode {
                     json,
                 },
         } => catalog_verify(&file, min_sequence, state.as_deref(), json),
+        Command::Catalog {
+            command: CatalogCommand::Start { json },
+        } => catalog_start(&app, json),
+        Command::Catalog {
+            command: CatalogCommand::Accept { file, json },
+        } => catalog_accept(&app, &file, json),
+        Command::Games { os, arch, json } => games(&app, os.zip(arch), json),
+        Command::Settings { command } => settings_command(&app, command),
+        Command::Log { command } => log_command(&app, command),
+        Command::Diagnostics { json } => diagnostics_command(&app, json),
+        Command::Codes { json } => codes(json),
         Command::Paths { json } => paths(json),
         Command::Extract {
             archive,
@@ -161,6 +295,107 @@ fn parse_expected_file(text: &str) -> Result<ExpectedFile, String> {
     })
 }
 
+fn parse_os(text: &str) -> Result<Os, String> {
+    Os::ALL
+        .into_iter()
+        .find(|os| os.as_str() == text)
+        .ok_or_else(|| "expected macos, windows or linux".to_owned())
+}
+
+fn parse_arch(text: &str) -> Result<Arch, String> {
+    [Arch::Arm64, Arch::X86_64, Arch::X86]
+        .into_iter()
+        .find(|arch| arch.as_str() == text)
+        .ok_or_else(|| "expected arm64, x86_64 or x86".to_owned())
+}
+
+fn parse_level(text: &str) -> Result<Level, String> {
+    Level::parse(text).ok_or_else(|| "expected info, warning or error".to_owned())
+}
+
+/// Where the app's data lives and which catalog it was built with, for the
+/// commands that act like the app.
+struct App {
+    data_dir: Option<PathBuf>,
+    built_in_catalog: Option<PathBuf>,
+}
+
+impl App {
+    fn data_dir(&self) -> Result<PathBuf, ErrorInfo> {
+        match &self.data_dir {
+            Some(path) => Ok(path.clone()),
+            None => data_dir()
+                .map(|dir| dir.path)
+                .map_err(|error| ErrorInfo::from(&error)),
+        }
+    }
+
+    fn built_in_catalog(&self) -> Result<Vec<u8>, ErrorInfo> {
+        match &self.built_in_catalog {
+            Some(path) => std::fs::read(path).map_err(|error| io_error("read", path, error)),
+            None => Ok(bundled_catalog().to_vec()),
+        }
+    }
+
+    /// The catalog store and the built-in catalog.
+    fn catalog(&self) -> Result<(CatalogStore, Vec<u8>), ErrorInfo> {
+        Ok((
+            CatalogStore::new(self.data_dir()?),
+            self.built_in_catalog()?,
+        ))
+    }
+}
+
+/// This front end's wording for the codes the core reports apart from
+/// errors. (For errors it prints the core's English message.) A test checks
+/// the table against the core's lists in both directions.
+const WORDING: &[(&str, &str)] = &[
+    // Why a game cannot be used on a machine.
+    ("windows-only", "exists for Windows only"),
+    ("not-offered", "not offered for this system"),
+    ("no-build-for-this-processor", "no build for this processor"),
+    ("unsupported-system", "Deck16 does not know this system"),
+    // How the catalog was chosen at start.
+    (
+        "record-unusable",
+        "the record of the last accepted catalog cannot be read",
+    ),
+    (
+        "record-not-updated",
+        "the record of the last accepted catalog could not be updated",
+    ),
+    (
+        "stored-copy-unreadable",
+        "the kept copy of the catalog cannot be read",
+    ),
+    (
+        "stored-copy-rejected",
+        "the kept copy of the catalog was not used",
+    ),
+    (
+        "older-than-accepted",
+        "this catalog is older than one accepted earlier",
+    ),
+    // Why an entry was skipped while unpacking.
+    ("symbolic-link", "symbolic link"),
+    ("hard-link", "hard link"),
+    ("not-a-regular-file", "not a regular file"),
+    ("marked-invalid", "marked invalid in the cabinet"),
+];
+
+fn wording(code: &str) -> Option<&'static str> {
+    WORDING
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map(|(_, text)| *text)
+}
+
+/// The wording for a code, or the code itself if this front end is older
+/// than the core and does not know it.
+fn words(code: &'static str) -> &'static str {
+    wording(code).unwrap_or(code)
+}
+
 fn print_json<T: Serialize>(value: &T) {
     println!(
         "{}",
@@ -183,6 +418,17 @@ fn fail(error: ErrorInfo, json: bool, exit_code: u8) -> u8 {
     exit_code
 }
 
+/// Prints a result as JSON with `"ok": true` in front.
+fn print_ok_json<T: Serialize>(value: &T) {
+    #[derive(Serialize)]
+    struct Success<'a, T: Serialize> {
+        ok: bool,
+        #[serde(flatten)]
+        value: &'a T,
+    }
+    print_json(&Success { ok: true, value });
+}
+
 fn io_error(what: &str, path: &std::path::Path, error: std::io::Error) -> ErrorInfo {
     ErrorInfo {
         code: "io-error",
@@ -200,6 +446,7 @@ fn version(json: bool) -> u8 {
         return 0;
     }
     println!("deck16-cli {}", info.app_version);
+    println!("  app id:           {}", info.app_id);
     println!(
         "  system:           {} {}",
         info.os.as_str(),
@@ -294,13 +541,15 @@ fn print_catalog(verified: &VerifiedCatalog) {
     println!("  schema version:  {}", catalog.schema_version);
     println!("  needs Deck16:    {} or newer", catalog.min_app_version);
     println!("  games:           {}", catalog.games.len());
-    for game in &catalog.games {
+    // What each game means for this machine is the core's decision.
+    let here = overview_for_this_machine(catalog);
+    for (game, on_this_machine) in catalog.games.iter().zip(&here.games) {
         println!();
-        print_game(game);
+        print_game(game, on_this_machine);
     }
 }
 
-fn print_game(game: &Game) {
+fn print_game(game: &Game, on_this_machine: &GameOverview) {
     let edition = game
         .edition
         .as_deref()
@@ -343,22 +592,373 @@ fn print_game(game: &Game) {
         );
     }
 
-    // What the app would pick on the machine this runs on.
-    let (os, arch) = (Os::current(), Arch::current());
-    let here = format!("{} {}", os.as_str(), arch.as_str());
-    match game.recommended().and_then(|v| v.build_for(os, arch)) {
-        Some(found) => println!(
-            "  on this machine: {} from {}{}",
-            found.build.executable,
-            found.build.file.name,
-            if found.emulated {
+    match (&on_this_machine.build, on_this_machine.reason) {
+        (Some(build), _) => println!(
+            "  on this machine: version {} from {}{}",
+            build.version,
+            build.file,
+            if build.emulated {
                 " (runs through emulation)"
             } else {
                 ""
             }
         ),
-        None => println!("  on this machine: no build for {here}"),
+        (None, reason) => {
+            let code = reason.map(|r| r.code()).unwrap_or("not-offered");
+            println!("  on this machine: not available, {} [{code}]", words(code));
+        }
     }
+}
+
+// ---------------------------------------------------- the catalog at start
+
+fn catalog_start(app: &App, json: bool) -> u8 {
+    let (store, built_in) = match app.catalog() {
+        Ok(parts) => parts,
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    match store.load_at_start(&built_in) {
+        Ok(start) => {
+            if json {
+                print_ok_json(&start);
+            } else {
+                print_start(&start);
+            }
+            0
+        }
+        Err(error) => fail(ErrorInfo::from(&error), json, EXIT_CATALOG_REJECTED),
+    }
+}
+
+fn print_start(start: &StartCatalog) {
+    let catalog = &start.verified.catalog;
+    println!("Catalog in use.");
+    println!("  source:          {}", start.source.as_str());
+    println!(
+        "  signed by:       {} ({})",
+        start.verified.signed_by, start.verified.key_id
+    );
+    println!("  sequence:        {}", catalog.sequence);
+    println!("  published:       {}", catalog.published);
+    println!("  games:           {}", catalog.games.len());
+    match start.last_accepted_sequence {
+        Some(sequence) => println!("  record before:   sequence {sequence}"),
+        None => println!("  record before:   unreadable"),
+    }
+    print_notes(&start.notes);
+}
+
+fn print_notes(notes: &[StartNote]) {
+    for note in notes {
+        println!("  note [{}]: {}", note.code.code(), words(note.code.code()));
+        println!("      {}", note.message);
+    }
+}
+
+fn catalog_accept(app: &App, file: &Path, json: bool) -> u8 {
+    let store = match app.data_dir() {
+        Ok(directory) => CatalogStore::new(directory),
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) => return fail(io_error("read", file, error), json, EXIT_FAILURE),
+    };
+    match store.accept(&bytes) {
+        Ok(verified) => {
+            if json {
+                print_ok_json(&verified);
+            } else {
+                print_catalog(&verified);
+                println!();
+                println!("Kept as {}", store.stored_file().display());
+            }
+            0
+        }
+        Err(error) => {
+            let exit = if error.is_rejection() {
+                if !json {
+                    eprintln!("Catalog REJECTED.");
+                }
+                EXIT_CATALOG_REJECTED
+            } else {
+                EXIT_FAILURE
+            };
+            fail(ErrorInfo::from(&error), json, exit)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- games
+
+fn games(app: &App, machine: Option<(Os, Arch)>, json: bool) -> u8 {
+    let (store, built_in) = match app.catalog() {
+        Ok(parts) => parts,
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    // Looking only: this command leaves no trace.
+    let start = match store.look(&built_in) {
+        Ok(start) => start,
+        Err(error) => return fail(ErrorInfo::from(&error), json, EXIT_CATALOG_REJECTED),
+    };
+    let (os, arch) = machine.unwrap_or((Os::current(), Arch::current()));
+    let result = overview(&start.verified.catalog, os, arch);
+    if json {
+        #[derive(Serialize)]
+        struct Games<'a> {
+            catalog_source: &'static str,
+            catalog_sequence: u64,
+            #[serde(flatten)]
+            overview: &'a MachineOverview,
+        }
+        print_ok_json(&Games {
+            catalog_source: start.source.as_str(),
+            catalog_sequence: start.verified.catalog.sequence,
+            overview: &result,
+        });
+        return 0;
+    }
+    println!(
+        "Games for {} {} (catalog sequence {}, {}):",
+        result.os.as_str(),
+        result.arch.as_str(),
+        start.verified.catalog.sequence,
+        start.source.as_str()
+    );
+    for game in &result.games {
+        print_game_overview(game);
+    }
+    0
+}
+
+fn print_game_overview(game: &GameOverview) {
+    let edition = game
+        .edition
+        .as_deref()
+        .map(|e| format!(" ({e})"))
+        .unwrap_or_default();
+    println!();
+    println!("{}: {}{}", game.id, game.name, edition);
+    match (&game.build, game.reason) {
+        (Some(build), _) => {
+            println!("  available:       yes");
+            println!(
+                "  build:           {} from {} ({} bytes){}",
+                build.version,
+                build.file,
+                build.size,
+                if build.emulated {
+                    ", runs through emulation"
+                } else {
+                    ""
+                }
+            );
+            println!(
+                "  tested here:     {}",
+                if build.tested { "yes" } else { "not yet" }
+            );
+        }
+        (None, reason) => {
+            let code = reason.map(|r| r.code()).unwrap_or("not-offered");
+            println!("  available:       no, {} [{code}]", words(code));
+            if let Some(key) = &game.catalog_reason {
+                println!("  catalog says:    {key}");
+            }
+        }
+    }
+    let offered: Vec<&str> = game
+        .systems
+        .iter()
+        .filter(|system| system.offered)
+        .map(|system| system.os.as_str())
+        .collect();
+    println!("  offered for:     {}", offered.join(", "));
+}
+
+// ------------------------------------------------------------------- settings
+
+fn settings_command(app: &App, command: SettingsCommand) -> u8 {
+    let (json, change) = match &command {
+        SettingsCommand::Show { json } => (*json, None),
+        SettingsCommand::Set { key, value, json } => (*json, Some((key, Some(value.as_str())))),
+        SettingsCommand::Unset { key, json } => (*json, Some((key, None))),
+    };
+    let directory = match app.data_dir() {
+        Ok(directory) => directory,
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    let result = match change {
+        None => settings::load(&directory),
+        Some((key, value)) => settings::set(&directory, key, value),
+    };
+    match result {
+        Ok(stored) => {
+            if json {
+                print_ok_json(&stored);
+            } else {
+                print_settings(&stored);
+            }
+            0
+        }
+        Err(error) => fail(ErrorInfo::from(&error), json, EXIT_FAILURE),
+    }
+}
+
+fn print_settings(stored: &Settings) {
+    println!(
+        "language:  {}",
+        stored.language.as_deref().unwrap_or("(follows the system)")
+    );
+    for (name, value) in &stored.interface {
+        println!("interface.{name}:  {value}");
+    }
+}
+
+// ------------------------------------------------------------------------ log
+
+fn log_command(app: &App, command: LogCommand) -> u8 {
+    let json = match &command {
+        LogCommand::Show { json, .. } | LogCommand::Add { json, .. } => *json,
+    };
+    let log = match app.data_dir() {
+        Ok(directory) => Log::in_data_dir(&directory),
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    let result = match &command {
+        LogCommand::Show { last, .. } => log.read_last(*last),
+        LogCommand::Add {
+            level,
+            event,
+            message,
+            ..
+        } => log.write(*level, event, message).map(|entry| vec![entry]),
+    };
+    match result {
+        Ok(entries) => {
+            if json {
+                #[derive(Serialize)]
+                struct Entries<'a> {
+                    entries: &'a [LogEntry],
+                }
+                print_ok_json(&Entries { entries: &entries });
+            } else {
+                print_log(&entries);
+            }
+            0
+        }
+        Err(error) => fail(ErrorInfo::from(&error), json, EXIT_FAILURE),
+    }
+}
+
+fn print_log(entries: &[LogEntry]) {
+    for entry in entries {
+        println!(
+            "{}  {:<7}  {}  {}",
+            entry.time,
+            entry.level.as_str(),
+            entry.event,
+            entry.message
+        );
+    }
+}
+
+// ---------------------------------------------------------------- diagnostics
+
+fn diagnostics_command(app: &App, json: bool) -> u8 {
+    let directory = match app.data_dir() {
+        Ok(directory) => directory,
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    let built_in = match app.built_in_catalog() {
+        Ok(bytes) => bytes,
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    let report = diagnostics(&directory, &built_in);
+    if json {
+        print_ok_json(&report);
+    } else {
+        print_diagnostics(&report);
+    }
+    0
+}
+
+fn print_diagnostics(report: &Diagnostics) {
+    println!("Deck16 diagnostics, {}", report.created);
+    println!();
+    println!(
+        "Build:      {} for {} {} ({}{})",
+        report.build.app_version,
+        report.build.os.as_str(),
+        report.build.arch.as_str(),
+        report.build.profile,
+        if report.build.accepts_test_key {
+            ", ACCEPTS THE TEST KEY"
+        } else {
+            ""
+        }
+    );
+    println!("Data:       {}", report.data_dir);
+    match &report.catalog {
+        Part::Ok(catalog) => {
+            println!(
+                "Catalog:    sequence {} of {}, {}, signed by {} ({})",
+                catalog.sequence,
+                catalog.published,
+                catalog.source.as_str(),
+                catalog.signed_by,
+                catalog.key_id
+            );
+            print_notes(&catalog.notes);
+        }
+        Part::Error(error) => println!("Catalog:    error [{}]: {}", error.code, error.message),
+    }
+    println!("Games:      {}", report.games.len());
+    for game in &report.games {
+        match game.reason {
+            None => println!("  {}: available", game.id),
+            Some(reason) => println!("  {}: not available [{}]", game.id, reason.code()),
+        }
+    }
+    match &report.settings {
+        Part::Ok(stored) => {
+            println!("Settings:");
+            print_settings(stored);
+        }
+        Part::Error(error) => println!("Settings:   error [{}]: {}", error.code, error.message),
+    }
+    match &report.log {
+        Part::Ok(entries) => {
+            println!("Log:        last {} entries", entries.len());
+            print_log(entries);
+        }
+        Part::Error(error) => println!("Log:        error [{}]: {}", error.code, error.message),
+    }
+}
+
+// ---------------------------------------------------------------------- codes
+
+fn codes(json: bool) -> u8 {
+    let lists = code_lists();
+    if json {
+        print_ok_json(&lists);
+        return 0;
+    }
+    for (title, list) in [
+        ("Errors", &lists.errors),
+        ("Why a game cannot be used", &lists.unavailable_reasons),
+        ("Notes about the catalog at start", &lists.start_notes),
+        (
+            "Why an entry was skipped while unpacking",
+            &lists.skip_reasons,
+        ),
+    ] {
+        println!("{title} ({}):", list.len());
+        for code in list {
+            println!("  {code}");
+        }
+        println!();
+    }
+    0
 }
 
 // ---------------------------------------------------------------------- paths
@@ -379,16 +979,6 @@ fn paths(json: bool) -> u8 {
 }
 
 // ----------------------------------------------------------------- extraction
-
-/// The wording is the front end's business; the core only gives the reason.
-fn skip_reason_text(reason: SkipReason) -> &'static str {
-    match reason {
-        SkipReason::SymbolicLink => "symbolic link",
-        SkipReason::HardLink => "hard link",
-        SkipReason::NotARegularFile => "not a regular file",
-        SkipReason::MarkedInvalid => "marked invalid in the cabinet",
-    }
-}
 
 fn report_extraction(result: Result<ExtractReport, ExtractError>, json: bool) -> u8 {
     let report = match result {
@@ -423,8 +1013,39 @@ fn report_extraction(result: Result<ExtractReport, ExtractError>, json: bool) ->
         println!(
             "  skipped: {} ({})",
             skipped.path,
-            skip_reason_text(skipped.reason)
+            words(skipped.reason.code())
         );
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The check every translating front end needs: each code the core can
+    /// report has a text here, and no text is left over for a code that no
+    /// longer exists.
+    #[test]
+    fn every_code_has_a_wording() {
+        let lists = code_lists();
+        let all: Vec<&str> = [
+            lists.unavailable_reasons,
+            lists.start_notes,
+            lists.skip_reasons,
+        ]
+        .concat();
+        for code in &all {
+            assert!(wording(code).is_some(), "no wording for \"{code}\"");
+        }
+        for (code, text) in WORDING {
+            assert!(
+                all.contains(code),
+                "wording for \"{code}\", which the core does not report"
+            );
+            assert!(!text.is_empty());
+        }
+        assert_eq!(WORDING.len(), all.len(), "a code is in the table twice");
+        assert_eq!(wording("no-such-code"), None);
+    }
 }

@@ -96,15 +96,13 @@ pub enum SkipReason {
     MarkedInvalid,
 }
 
-impl SkipReason {
+stable_codes! {
     /// Stable identifier. Not renamed once released.
-    pub fn code(self) -> &'static str {
-        match self {
-            SkipReason::SymbolicLink => "symbolic-link",
-            SkipReason::HardLink => "hard-link",
-            SkipReason::NotARegularFile => "not-a-regular-file",
-            SkipReason::MarkedInvalid => "marked-invalid",
-        }
+    SkipReason {
+        SkipReason::SymbolicLink => "symbolic-link",
+        SkipReason::HardLink => "hard-link",
+        SkipReason::NotARegularFile => "not-a-regular-file",
+        SkipReason::MarkedInvalid => "marked-invalid",
     }
 }
 
@@ -155,23 +153,21 @@ pub enum ExtractError {
     InvalidCabinetSet(String),
 }
 
-impl ExtractError {
+stable_codes! {
     /// Stable identifier of the failure, for scripts and translated messages.
-    pub fn code(&self) -> &'static str {
-        match self {
-            ExtractError::Open { .. } => "cannot-open",
-            ExtractError::Read(_) => "damaged-archive",
-            ExtractError::UnsafePath { .. } => "unsafe-path",
-            ExtractError::TooLarge { .. } => "too-large",
-            ExtractError::TooManyEntries { .. } => "too-many-entries",
-            ExtractError::DestinationNotEmpty { .. } => "destination-not-empty",
-            ExtractError::AlreadyExists { .. } => "already-exists",
-            ExtractError::Write { .. } => "write-failed",
-            ExtractError::UnsupportedPath { .. } => "unsupported-path",
-            ExtractError::ChecksumMismatch { .. } => "checksum-mismatch",
-            ExtractError::UnverifiedFile { .. } => "unverified-file",
-            ExtractError::InvalidCabinetSet(_) => "invalid-cabinet-set",
-        }
+    ExtractError {
+        ExtractError::Open { .. } => "cannot-open",
+        ExtractError::Read(_) => "damaged-archive",
+        ExtractError::UnsafePath { .. } => "unsafe-path",
+        ExtractError::TooLarge { .. } => "too-large",
+        ExtractError::TooManyEntries { .. } => "too-many-entries",
+        ExtractError::DestinationNotEmpty { .. } => "destination-not-empty",
+        ExtractError::AlreadyExists { .. } => "already-exists",
+        ExtractError::Write { .. } => "write-failed",
+        ExtractError::UnsupportedPath { .. } => "unsupported-path",
+        ExtractError::ChecksumMismatch { .. } => "checksum-mismatch",
+        ExtractError::UnverifiedFile { .. } => "unverified-file",
+        ExtractError::InvalidCabinetSet(_) => "invalid-cabinet-set",
     }
 }
 

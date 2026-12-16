@@ -420,7 +420,7 @@ fn check_exclude_pattern(p: &mut Vec<String>, what: &str, pattern: &str) {
 }
 
 /// A language tag as the interface understands it: `de`, `pt-BR`.
-fn is_language_tag(value: &str) -> bool {
+pub(crate) fn is_language_tag(value: &str) -> bool {
     let mut parts = value.split('-');
     let language = parts.next().unwrap_or("");
     let language_ok =

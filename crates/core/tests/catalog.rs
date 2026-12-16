@@ -608,7 +608,7 @@ fn too_many_signatures_and_oversized_files_are_rejected() {
     );
 
     let huge = vec![b' '; MAX_ENVELOPE_BYTES + 1];
-    assert_eq!(rejection(&huge, &policy(0)).code(), "too-large");
+    assert_eq!(rejection(&huge, &policy(0)).code(), "catalog-too-large");
 }
 
 #[test]

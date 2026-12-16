@@ -7,8 +7,11 @@ exist, where to download them, how to check them, where they live on each
 system, which languages and defaults they have. It is data, not code, so a new
 patch release needs a new catalog and no new app.
 
-The catalog is published as a signed envelope (see `docs/signing.md`). The
-file here is the unsigned source.
+The catalog is published as a signed envelope (see `docs/signing.md`).
+`catalog.json` is the unsigned source. `signed/` holds every catalog a
+production key has signed, named after its sequence number; the newest one
+is built into the app. A test keeps the two together: changing `catalog.json`
+without raising `sequence` fails once that number is signed.
 
 ## Format
 
@@ -24,7 +27,7 @@ only https, no path tricks, every supported system complete).
 | `sequence` | Counts up with every release. An app never goes back to a lower one. |
 | `published` | Date of the release, for display. |
 | `min_app_version` | The oldest app that may use this catalog ("needs at least version X"). |
-| `games[].platforms` | Per system: available or not, with a reason key if not. |
+| `games[].platforms` | Per system: available or not, with a reason key if not. The app knows `windows-only`; any other key is shown as "not offered for this system". |
 | `games[].recommended_version` | The version installed by default. Chosen by us after testing, never "the latest". |
 | `games[].versions[].tested_on` | The systems on which we started this version ourselves. |
 | `games[].versions[].builds[]` | One download per system and processor, with size and SHA-256. |

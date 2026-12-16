@@ -10,6 +10,8 @@
 //! * [`paths`]: where Deck16 keeps its own data on each system.
 //! * [`extract`]: unpacking archives with libarchive and InstallShield
 //!   cabinets with unshield.
+//! * [`settings`], [`log`], [`diagnostics`]: what the app remembers, what it
+//!   writes down, and a report of its own state.
 //! * [`api`]: the shapes in which results and errors leave the core.
 //!
 //! # The core knows nothing about the interface
@@ -22,11 +24,40 @@
 //! window later) can therefore be replaced completely without touching this
 //! crate. `docs/architecture.md` has the rules.
 
+/// Gives a type its stable codes: the method `code()` and the list `CODES`,
+/// both written from one table. The `match` has no catch-all arm, so a new
+/// variant does not compile until it has a code, and the list cannot miss one.
+macro_rules! stable_codes {
+    ($(#[$attribute:meta])* $type:ty { $($pattern:pat => $code:literal,)+ }) => {
+        impl $type {
+            /// Every code this type can report.
+            pub const CODES: &'static [&'static str] = &[$($code),+];
+
+            $(#[$attribute])*
+            pub fn code(&self) -> &'static str {
+                match self {
+                    $($pattern => $code,)+
+                }
+            }
+        }
+    };
+}
+
 pub mod api;
 pub mod catalog;
+pub mod diagnostics;
 pub mod extract;
+pub mod log;
 pub mod paths;
 pub mod platform;
+pub mod settings;
+
+/// The identifier of the app wherever a system wants one in reverse domain
+/// form: the Flatpak application id, the macOS bundle identifier, the
+/// identifier of the app window. It follows the project's home on GitHub and
+/// is not changed once a release is out, because systems file the app's data
+/// and permissions under it.
+pub const APP_ID: &str = "io.github.deck16.Deck16";
 
 /// Version of this build of Deck16. Catalogs name the minimum version they need.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

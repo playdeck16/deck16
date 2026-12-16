@@ -58,6 +58,7 @@ debug="target/debug/deck16-cli$exe"
 release="target/release/deck16-cli$exe"
 sign="target/debug/deck16-sign$exe"
 signed="testdata/catalog/catalog.test-signed.json"
+multi="testdata/catalog/catalog.multi.test-signed.json"
 key="testdata/keys/TEST-ONLY-catalog-signing.key"
 
 note "This build"
@@ -97,17 +98,13 @@ else
 fi
 
 note "A release build accepts a catalog signed with the real keys"
-# Such a catalog is never committed. The maintainer creates one with
-# deck16-sign (docs/signing.md); the check runs only where it exists.
-if [ -f local/catalog.signed.json ]; then
-    expect 0 "Catalog accepted." "release build accepts the production-signed catalog" \
-        "$release" catalog verify local/catalog.signed.json
-    expect 0 "signed by:       catalog-" "it names the production key that signed it" \
-        "$release" catalog verify local/catalog.signed.json
-else
-    echo "SKIP  no local/catalog.signed.json on this machine (the production keys"
-    echo "      are created with the maintainer present, see docs/signing.md)"
-fi
+# Every catalog the maintainer has signed is kept in catalog/signed/
+# (docs/signing.md). The newest one is what a release build ships with.
+newest_signed="$(ls catalog/signed/catalog-*.signed.json | sort | tail -1)"
+expect 0 "Catalog accepted." "release build accepts the production-signed catalog" \
+    "$release" catalog verify "$newest_signed"
+expect 0 "signed by:       catalog-" "it names the production key that signed it" \
+    "$release" catalog verify "$newest_signed"
 
 note "A tampered catalog is rejected"
 # Swap two characters inside the signed content.
@@ -145,6 +142,96 @@ expect 0 "test result: ok" "catalog that needs a newer app is rejected (test sui
     cargo test --quiet --locked -p deck16-cli --test cli catalog_that_needs_a_newer_app_is_rejected
 expect 0 "test result: ok" "catalog with a newer schema version is rejected (test suite)" \
     cargo test --quiet --locked -p deck16-cli --test cli catalog_with_a_newer_schema_is_rejected
+
+note "The app starts with a catalog and is never locked out by its own record"
+app="$work/app-data"
+expect 0 "source:          bundled" "a fresh installation starts with the built-in catalog (release build)" \
+    "$release" --data-dir "$app" catalog start
+expect 0 "ut99: Unreal Tournament" "the built-in catalog lists UT99 for this machine (release build)" \
+    "$release" --data-dir "$app" games
+expect 3 "error [test-key-rejected]" "a release build does not accept a test-signed catalog from outside" \
+    "$release" --data-dir "$app" catalog accept "$multi"
+expect 0 "Kept as" "a newer catalog from outside is accepted and kept (debug build, test key)" \
+    "$debug" --data-dir "$app" catalog accept "$multi"
+expect 0 "source:          stored" "the next start uses the kept copy" \
+    "$debug" --data-dir "$app" catalog start
+expect 3 "error [rollback]" "an older catalog from outside is refused afterwards" \
+    "$debug" --data-dir "$app" catalog accept "$signed"
+rm "$app/catalog.signed.json"
+expect 0 "note [older-than-accepted]" "with the copy gone the app still starts, on its built-in catalog, and says so" \
+    "$debug" --data-dir "$app" catalog start
+expect 0 "record before:   sequence 7" "the record keeps the higher number" \
+    "$debug" --data-dir "$app" catalog start
+# A release build meets the copy a debug build left behind: not used.
+"$debug" --data-dir "$app" catalog accept "$multi" > /dev/null
+expect 0 "note [stored-copy-rejected]" "a release build does not use a kept copy signed with the test key" \
+    "$release" --data-dir "$app" catalog start
+
+note "Each game is judged for the machine by the core"
+games_for() { "$debug" --data-dir "$work/nowhere" --built-in-catalog "$multi" games --os "$1" --arch "$2"; }
+expect 0 "available:       no, exists for Windows only [windows-only]" \
+    "a Windows-only game is not available on a Mac, with the reason" games_for macos arm64
+expect 0 "runs through emulation" "an Intel-only game runs on an Apple silicon Mac through emulation" \
+    games_for macos arm64
+expect 0 "[no-build-for-this-processor]" "a game without a build for the processor says so" \
+    games_for linux arm64
+expect 0 "[not-offered]" "a reason key this build does not know becomes \"not offered\"" \
+    games_for linux arm64
+if games_for windows x86_64 | grep -q "available:       no"; then
+    echo "FAIL  on 64-bit Windows all three test games are available"
+    failures=$((failures + 1))
+else
+    echo "PASS  on 64-bit Windows all three test games are available"
+fi
+if [ -e "$work/nowhere" ]; then
+    echo "FAIL  looking at the games leaves no trace"
+    failures=$((failures + 1))
+else
+    echo "PASS  looking at the games leaves no trace"
+fi
+
+note "Settings, log and diagnostics live in the core"
+expect 0 "language:  de" "a setting is stored" \
+    "$release" --data-dir "$app" settings set language de
+expect 0 "language:  de" "and read back by a later call" \
+    "$release" --data-dir "$app" settings show
+expect 1 "error [invalid-setting-value]" "a wrong value is refused" \
+    "$release" --data-dir "$app" settings set language deutsch
+# The home directory as the system itself names it (Windows: not the /c/...
+# form that Git Bash shows).
+home_dir="${USERPROFILE:-$HOME}"
+expect 0 "acceptance-check" "a log entry is written" \
+    "$release" --data-dir "$app" log add warning acceptance-check "written by scripts/acceptance.sh in $home_dir"
+expect 0 "written by scripts/acceptance.sh in ~" "the log does not carry the home directory" \
+    "$release" --data-dir "$app" log show
+expect 0 "acceptance-check" "the diagnostics report shows build, catalog, settings and log" \
+    "$release" --data-dir "$app" diagnostics
+expect 0 "Why a game cannot be used (4):" "every code the core reports can be listed" \
+    "$release" codes
+expect 0 "test result: ok" "every such code has a wording in the command line tool (test suite)" \
+    cargo test --quiet --locked -p deck16-cli --bin deck16-cli every_code_has_a_wording
+
+note "The paper copy of a key backup can be turned back into the file"
+# macOS only: the scripts use the system's own QR code generator and reader.
+# The backup is a throwaway key nobody trusts; no passphrase is needed here.
+if [ "$(uname -s)" = "Darwin" ]; then
+    test_backup="testdata/keys/TEST-ONLY-key.backup"
+    expect 0 "Wrote $work/page.html" "the page is written (its QR code is read back against the file first)" \
+        scripts/paper-backup.sh "$test_backup" "$work/page.html" "Test key"
+    sed -n 's/.*src="data:image\/png;base64,\([^"]*\)".*/\1/p' "$work/page.html" \
+        | base64 --decode > "$work/qr.png"
+    expect 0 "SAME" "the QR code on the page gives back the file, byte for byte" \
+        scripts/paper-restore.sh --photo "$work/qr.png" "$work/from-paper.backup" "$test_backup"
+    printf 'no code here' > "$work/empty.txt"
+    expect 1 "" "a picture without a code is refused and nothing is written" \
+        scripts/paper-restore.sh --photo "$work/empty.txt" "$work/from-nothing.backup"
+    if [ -e "$work/from-nothing.backup" ]; then
+        echo "FAIL  a failed restore must not leave a file"
+        failures=$((failures + 1))
+    fi
+else
+    echo "SKIP  the paper scripts need macOS"
+fi
 
 note "libarchive and unshield unpack a test file each"
 # unshield only opens cabinets whose SHA-256 is known. The expected values

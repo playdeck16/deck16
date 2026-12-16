@@ -1,0 +1,131 @@
+[
+  {
+    "id": "xemu",
+    "name": "xemu",
+    "version": "0.8.141",
+    "licence": "GPL-2.0",
+    "console": "xbox",
+    "builds": [
+      {
+        "os": "macos",
+        "arch": [
+          "arm64",
+          "x86_64"
+        ],
+        "url": "https://github.com/xemu-project/xemu/releases/download/v0.8.141/xemu-0.8.141-macos-universal.zip",
+        "size": 21510838,
+        "sha256": "7c0b69484da52f3a11d35064fdcf91b0e4c3c8ed3e97d64542a8ae8b61027807"
+      },
+      {
+        "os": "windows",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/xemu-project/xemu/releases/download/v0.8.141/xemu-0.8.141-windows-x86_64.zip",
+        "size": 11553261,
+        "sha256": "41e17e305b5b3e80d3a6d4336000077b362a2e38689684fd682a87090682a1c5"
+      },
+      {
+        "os": "windows",
+        "arch": [
+          "arm64"
+        ],
+        "url": "https://github.com/xemu-project/xemu/releases/download/v0.8.141/xemu-0.8.141-windows-arm64.zip",
+        "size": 10086214,
+        "sha256": "68aa9332e0fa5e293eccfab45cdf2de3a488751b85b44ca3611b5ed3870317fd"
+      },
+      {
+        "os": "linux",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/xemu-project/xemu/releases/download/v0.8.141/xemu-0.8.141-x86_64.AppImage",
+        "size": 18000376,
+        "sha256": "0e274471558e4a894e7d95e212a92fe33b22ae4bb283798a78b12139b10ba6e3"
+      },
+      {
+        "os": "linux",
+        "arch": [
+          "arm64"
+        ],
+        "url": "https://github.com/xemu-project/xemu/releases/download/v0.8.141/xemu-0.8.141-aarch64.AppImage",
+        "size": 16726536,
+        "sha256": "fce28ca310bc465948a5dae904e85679b50290045c0a4fe0cd33709df2f0c614"
+      }
+    ]
+  },
+  {
+    "id": "pcsx2",
+    "name": "PCSX2",
+    "version": "2.8.2",
+    "licence": "GPL-3.0",
+    "console": "playstation2",
+    "builds": [
+      {
+        "os": "macos",
+        "arch": [
+          "arm64",
+          "x86_64"
+        ],
+        "url": "https://github.com/PCSX2/pcsx2/releases/download/v2.8.2/pcsx2-v2.8.2-macos-Qt.tar.xz",
+        "size": 24377200,
+        "sha256": "3ed9eb40a33eae67134142c24255a079be444f0616ca29575a04a37981f7d426"
+      },
+      {
+        "os": "windows",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/PCSX2/pcsx2/releases/download/v2.8.2/pcsx2-v2.8.2-windows-x64-Qt.7z",
+        "size": 25670075,
+        "sha256": "7dfc829ca1994cc1045ac49f05e39b6cf968b72e6a374c40e05c2a2b4ac200b4"
+      },
+      {
+        "os": "linux",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/PCSX2/pcsx2/releases/download/v2.8.2/pcsx2-v2.8.2-linux-appimage-x64-Qt.AppImage",
+        "size": 60119544,
+        "sha256": "0c46bb6a88aa2782b10853a7b07cf3387ba99cbef2b966372cd2315b8571abea"
+      }
+    ]
+  },
+  {
+    "id": "flycast",
+    "name": "Flycast",
+    "version": "2.7",
+    "licence": "GPL-2.0",
+    "console": "dreamcast",
+    "builds": [
+      {
+        "os": "macos",
+        "arch": [
+          "arm64",
+          "x86_64"
+        ],
+        "url": "https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-macOS-2.7.zip",
+        "size": 19424997,
+        "sha256": "dbd59cb88f52a95ea4de90693bb4ac156530452d5457f2cc4f656fdfd242fc26"
+      },
+      {
+        "os": "windows",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-win64-2.7.zip",
+        "size": 9885102,
+        "sha256": "7edf489ba6b3053703a18ce8233767eb71a2d89e4bda0421b312c2167a739161"
+      },
+      {
+        "os": "linux",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-x86_64-2.7.AppImage",
+        "size": 20396536,
+        "sha256": "5b9f8a636a6acb8446bc78fe96650d8cb8233ac9f8ce69665dab3f39a1cbaae1"
+      }
+    ]
+  }
+]

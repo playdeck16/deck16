@@ -11,6 +11,7 @@
 //! * [`extract`]: unpacking archives with libarchive and InstallShield
 //!   cabinets with unshield.
 //! * [`disc`]: games that the setup on their own disc installs.
+//! * [`emulator`]: console titles, and what the files the user brings are.
 //! * [`settings`], [`log`], [`diagnostics`]: what the app remembers, what it
 //!   writes down, and a report of its own state.
 //! * [`art`]: pictures for an interface, read from a folder by name.
@@ -50,6 +51,7 @@ pub mod art;
 pub mod catalog;
 pub mod diagnostics;
 pub mod disc;
+pub mod emulator;
 pub mod extract;
 pub mod install;
 pub mod log;

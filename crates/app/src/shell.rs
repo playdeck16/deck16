@@ -10,7 +10,8 @@ use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
 use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
-use deck16_core::disc::DiscError;
+use deck16_core::dropped::{self, Find};
+use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::log::{Level, Log};
@@ -26,8 +27,10 @@ use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::process::Child;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use crate::graphics;
 use crate::session::{GameEnd, Session};
@@ -48,6 +51,11 @@ pub const ERROR_CODES: [&str; 4] = [
 /// interface must not flush everything else out of the log.
 const MAX_REPORTED_PROBLEMS: u32 = 50;
 
+/// How long a game may take to end by itself.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// The same for an emulator, which may have to write the saves of a console.
+const PATIENCE_EMULATOR: Duration = Duration::from_secs(20);
+
 /// What the interface needs to draw its first screen, in one answer.
 #[derive(Debug, Serialize)]
 pub struct Start {
@@ -62,8 +70,25 @@ pub struct Start {
     pub art: Vec<String>,
     /// The games whose servers can be listed.
     pub server_games: Vec<&'static str>,
+    /// The titles for consoles that can be played here.
+    pub consoles: Vec<TitleState>,
     /// Whether Deck16 can install games on this system.
     pub installs: bool,
+}
+
+/// What became of the dropped things the user chose.
+#[derive(Debug, Serialize)]
+pub struct BroughtView {
+    /// Games that are now to be installed from them.
+    pub games: Vec<String>,
+    /// Titles for consoles that got something.
+    pub titles: Vec<String>,
+    /// How many maps and the like went into which game.
+    pub added: Vec<(String, u32)>,
+    /// How many of them were there already and stayed as they were.
+    pub kept: u32,
+    /// What turned out to be nothing after all.
+    pub nothing: Vec<String>,
 }
 
 /// Everything about "Original" and "Remastered", in one answer.
@@ -102,6 +127,10 @@ pub struct Shell {
     discs: Mutex<BTreeMap<String, PathBuf>>,
     /// What the user dropped onto the window last.
     dropped: Mutex<Vec<PathBuf>>,
+    /// What was found in it, until the user has chosen.
+    found: Mutex<(dropped::Context, Vec<Find>)>,
+    /// Stops the look at dropped files or the work with them.
+    looking: Mutex<Option<Cancel>>,
     /// What the user has of a game nobody may offer, until it is installed.
     own: Mutex<BTreeMap<String, Vec<PathBuf>>>,
 }
@@ -120,6 +149,8 @@ impl Shell {
             installing: Mutex::default(),
             discs: Mutex::default(),
             dropped: Mutex::default(),
+            found: Mutex::default(),
+            looking: Mutex::default(),
             own: Mutex::default(),
             catalog: OnceLock::new(),
             data_dir,
@@ -149,6 +180,7 @@ impl Shell {
             settings_problem,
             art: self.art.names(),
             server_games: listed_games(),
+            consoles: self.consoles(),
             installs: install::POSSIBLE,
         };
         self.write(Level::Info, graphics::READY, deck16_core::APP_VERSION);
@@ -334,24 +366,6 @@ impl Shell {
         Ok(Some(name))
     }
 
-    /// Keeps what `choose` answers with, the user's own discs or archives of
-    /// a game, for `install`. False if there are none.
-    pub fn choose_own(
-        &self,
-        game: &str,
-        choose: impl FnOnce() -> Result<Vec<PathBuf>, std::io::Error>,
-    ) -> Result<bool, ErrorInfo> {
-        let chosen = choose().map_err(|_| {
-            let error = DiscError::NotPossible(game.to_owned());
-            self.logged("setup-not-started", ErrorInfo::from(&error))
-        })?;
-        let any = !chosen.is_empty();
-        if any {
-            self.keep_own(game, chosen);
-        }
-        Ok(any)
-    }
-
     fn keep_own(&self, game: &str, files: Vec<PathBuf>) {
         self.own
             .lock()
@@ -359,14 +373,81 @@ impl Shell {
             .insert(game.to_owned(), files);
     }
 
-    /// Takes what was last dropped onto the window for a game: the one the
-    /// files are named after, or else the one in view.
-    pub fn take_dropped(&self, in_view: Option<String>) -> Option<String> {
+    /// Looks at what was last dropped onto the window and answers with all
+    /// that was found in it, usable or not. Nothing is changed by that.
+    pub fn look_dropped(&self, in_view: Option<String>) -> Vec<Find> {
         let files = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(|e| e.into_inner()));
-        let named = own::recognize(&files).map(str::to_owned);
-        let game = named.or(in_view).filter(|_| !files.is_empty())?;
-        self.keep_own(&game, files);
-        Some(game)
+        let context = self.drop_context(in_view);
+        let cancel = Cancel::default();
+        *self.looking.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
+        let finds = dropped::look(&files, &context, &mut || !cancel.is_set());
+        *self.found.lock().unwrap_or_else(|e| e.into_inner()) = (context, finds.clone());
+        finds
+    }
+
+    fn drop_context(&self, in_view: Option<String>) -> dropped::Context {
+        let installed = self.installed_games().unwrap_or_default();
+        let hd_textures = installed
+            .iter()
+            .filter(|game| {
+                style::choices(&game.game, Os::current()).is_some_and(|choices| choices.hd_textures)
+            })
+            .map(|game| game.game.clone())
+            .collect();
+        dropped::Context {
+            in_view,
+            installed,
+            hd_textures,
+            data_dir: self.data_dir.clone(),
+        }
+    }
+
+    /// Puts the chosen ones of what `look_dropped` found where they belong.
+    /// Games for Windows are kept for `install`, like chosen files.
+    pub fn bring_dropped(
+        &self,
+        chosen: &[u32],
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<BroughtView, ErrorInfo> {
+        let (context, finds) =
+            std::mem::take(&mut *self.found.lock().unwrap_or_else(|e| e.into_inner()));
+        let cancel = Cancel::default();
+        *self.looking.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
+        let brought =
+            dropped::bring(&finds, chosen, &context, &cancel, tell).map_err(
+                |error| match error {
+                    InstallError::Cancelled => ErrorInfo::from(&error),
+                    error => self.logged("drop-not-taken", ErrorInfo::from(&error)),
+                },
+            )?;
+        let games = brought.games.iter().map(|(game, _)| game.clone()).collect();
+        for (game, files) in brought.games {
+            self.keep_own(&game, files);
+        }
+        self.write(
+            Level::Info,
+            "drop-taken",
+            &format!("{games:?} {:?}", brought.titles),
+        );
+        Ok(BroughtView {
+            games,
+            titles: brought.titles,
+            added: brought.added.into_iter().collect(),
+            kept: brought.kept,
+            nothing: brought.nothing,
+        })
+    }
+
+    /// Ends the look at dropped files, or the work of bringing them.
+    pub fn cancel_dropped(&self) {
+        if let Some(cancel) = &*self.looking.lock().unwrap_or_else(|e| e.into_inner()) {
+            cancel.now();
+        }
+    }
+
+    /// The titles for consoles that can be played here, and what they need.
+    pub fn consoles(&self) -> Vec<TitleState> {
+        Consoles::load(&self.data_dir).titles(&self.data_dir)
     }
 
     pub(crate) fn note_dropped(&self, files: Vec<PathBuf>) {
@@ -409,6 +490,9 @@ impl Shell {
             style::choices(game, Os::current()).is_some_and(|choices| choices.hd_textures)
         });
         let result = match own_files {
+            _ if Emulator::for_title(game).is_some() => {
+                emulator::set_up(game, &self.data_dir, &cancel, tell).map(|()| None)
+            }
             // The game is there already, so this can only be textures for it.
             Some(files) if patched.is_some() => {
                 let folder = patched.as_ref().map(|game| style::hd_folder(&game.place));
@@ -444,7 +528,8 @@ impl Shell {
             .remove(game);
         match result {
             Ok(installed) => {
-                let what = if installed.is_some() {
+                let console = Emulator::for_title(game).is_some();
+                let what = if installed.is_some() || console {
                     "install-done"
                 } else {
                     "setup-started"
@@ -485,6 +570,18 @@ impl Shell {
             extra,
         } = how;
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
+        if let Some(emulator) = Emulator::for_title(game) {
+            let screen = screen
+                .or_else(|| settings::load_at_start(&self.data_dir).settings.screen)
+                .unwrap_or(Screen::Window);
+            let child = Consoles::load(&self.data_dir)
+                .play(game, &self.data_dir, screen)
+                .map_err(refused)?;
+            let message = format!("{game} with {} {}", emulator.name, emulator.version);
+            self.write(Level::Info, "game-started", &message);
+            self.follow(game, child, PATIENCE_EMULATOR);
+            return Ok(());
+        }
         let mut installed = play::find(self.catalog()?, game)
             .ok_or_else(|| refused(PlayError::NotInstalled(game.to_owned())))?;
         let mut first = Vec::new();
@@ -528,7 +625,7 @@ impl Shell {
             })?;
         } else if let Some(screen) = screen.filter(|_| ready) {
             // Better the wrong size than no game.
-            if let Err(error) = screen::prepare(&installed.place, screen) {
+            if let Err(error) = screen::prepare(&installed.place, screen, size) {
                 self.write(
                     Level::Warning,
                     "screen-not-set",
@@ -555,13 +652,17 @@ impl Shell {
             // Only a note for next time; the game is on its way already.
             let _ = self.servers.joined(game, address);
         }
+        self.follow(game, child, PATIENCE);
+        Ok(())
+    }
+
+    fn follow(&self, game: &str, child: Child, patience: Duration) {
         let log = Log::in_data_dir(&self.data_dir);
-        Session::begin(&self.session, game, child, move |end| {
+        Session::begin(&self.session, game, child, patience, move |end| {
             let how = if end.clean { "ended" } else { "failed" };
             let message = format!("{} {how} after {} s", end.game, end.seconds);
             let _ = log.write(Level::Info, "game-ended", &message);
         });
-        Ok(())
     }
 
     /// What tells when the game Deck16 started has ended.
@@ -781,17 +882,29 @@ mod tests {
     fn a_setup_starts_only_for_games_that_need_it() {
         let dir = tempfile::tempdir().unwrap();
         let shell = shell(&dir);
-        assert!(!shell.choose_own("ut2003", || Ok(Vec::new())).unwrap());
-        assert_eq!(shell.take_dropped(Some("ut2003".into())), None);
+        assert!(shell.look_dropped(Some("ut2003".into())).is_empty());
+        // What is not there is nothing, whatever it is called.
         shell.note_dropped(vec!["a.rar".into()]);
-        assert_eq!(shell.take_dropped(None), None);
-        shell.note_dropped(vec!["Unreal 2.rar".into()]);
+        assert!(shell.look_dropped(None).is_empty());
         // The name of the file counts more than the page.
-        let game = shell.take_dropped(Some("ut2003".into()));
-        assert_eq!(game.as_deref(), Some("unreal2"));
-        let error = shell.install("unreal2", &mut |_| ()).unwrap_err();
-        if !cfg!(windows) {
-            assert_eq!(error.code, "disc-not-possible");
+        let disc = dir.path().join("Unreal 2.iso");
+        std::fs::write(&disc, [0; 64]).unwrap();
+        shell.note_dropped(vec![disc]);
+        let finds = shell.look_dropped(Some("ut2003".into()));
+        let what = dropped::What::Game {
+            game: "unreal2".into(),
+            sure: true,
+        };
+        assert_eq!(finds[0].what, what);
+        // Only Windows and macOS can take such a game.
+        assert_eq!(finds[0].usable, cfg!(any(windows, target_os = "macos")));
+        let brought = shell.bring_dropped(&[0], &mut |_| ()).unwrap();
+        if finds[0].usable {
+            assert_eq!(brought.games, ["unreal2"]);
+        } else {
+            assert!(brought.games.is_empty());
+            let error = shell.install("unreal2", &mut |_| ()).unwrap_err();
+            assert_eq!(error.code, "catalog-has-no-game");
         }
     }
 

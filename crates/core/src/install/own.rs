@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use super::common::write_error;
 use super::{free_space, Cancel, InstallError, Progress, Step};
 use crate::disc::{self, DiscError};
-use crate::extract::{extract_archive_watched, ExtractLimits};
+use crate::extract::{extract_archive_watched, is_later_volume, volumes, ExtractLimits};
 use crate::play;
+use crate::wine;
 
 /// What became of what the user brought.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,9 @@ pub enum Brought {
     Setup,
 }
 
-const ARCHIVES: &[&str] = &["rar", "zip", "7z"];
+const ARCHIVES: &[&str] = &[
+    "rar", "zip", "7z", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz", "tbz2", "lzma", "001",
+];
 const IMAGES: &[&str] = &["iso", "img", "bin", "mdf"];
 /// Folders in folders, as deep as an archive may hide the game.
 const DEPTH: usize = 6;
@@ -61,11 +64,28 @@ pub fn bring(
     tell: &mut dyn FnMut(Progress),
 ) -> Result<Brought, InstallError> {
     let not_possible = || InstallError::from(DiscError::NotPossible(game.to_owned()));
-    if !cfg!(windows) || files.is_empty() {
+    if !(cfg!(windows) || wine::runs(game)) || files.is_empty() {
         return Err(not_possible());
     }
     let program = play::own_program(game).ok_or_else(not_possible)?;
     let target = play::own_place(game, &play::environment).ok_or(InstallError::NoPlace)?;
+    // Wine comes first, and is there already the next time.
+    let mut begin = 0;
+    if wine::runs(game) {
+        wine::set_up(game, cancel, &mut |now| {
+            begin = 400;
+            tell(Progress {
+                overall: now.overall * begin / 1000,
+                ..now
+            });
+        })?;
+    }
+    let tell = &mut |now: Progress| {
+        tell(Progress {
+            overall: begin + now.overall * (1000 - begin) / 1000,
+            ..now
+        });
+    };
     if let [setup] = files {
         if has_ending(setup, &["exe"]) {
             disc::start_setup(game, files)?;
@@ -99,7 +119,7 @@ fn discs_in(target: &Path) -> PathBuf {
 
 /// Removes what was unpacked for a setup that has done its work.
 pub fn tidy(game: &str) {
-    if !cfg!(windows) || disc::setup_is_open() {
+    if !(cfg!(windows) || wine::runs(game)) || disc::setup_is_open() {
         return;
     }
     if let Some(target) = play::own_place(game, &play::environment) {
@@ -131,7 +151,7 @@ fn unpack(
 ) -> Result<Unpacked, InstallError> {
     let todo: Vec<PathBuf> = files
         .iter()
-        .filter(|file| has_ending(file, ARCHIVES) || has_ending(file, IMAGES))
+        .filter(|file| is_archive(file) || has_ending(file, IMAGES))
         .cloned()
         .collect();
     if todo.is_empty() {
@@ -168,7 +188,7 @@ fn unpack_into(
     let mut unread = Vec::new();
     for round in 0..ROUNDS {
         let mut next = Vec::new();
-        let size = |path: &PathBuf| fs::metadata(path).map_or(0, |file| file.len());
+        let size = |path: &PathBuf| size_of(path);
         let total: u64 = todo.iter().map(|(file, _)| size(file)).sum();
         enough_space(work, total)?;
         let mut before = 0;
@@ -372,7 +392,7 @@ fn extract_round(
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
-    let size = |path: &PathBuf| fs::metadata(path).map_or(0, |file| file.len());
+    let size = |path: &PathBuf| size_of(path);
     let total: u64 = archives.iter().map(size).sum();
     enough_space(workshop, total)?;
     let mut before = 0;
@@ -409,7 +429,7 @@ pub fn bring_textures(
     let none = || InstallError::NoTextures(files.first().cloned().unwrap_or_default());
     let mut todo: Vec<PathBuf> = files
         .iter()
-        .filter(|file| has_ending(file, ARCHIVES))
+        .filter(|file| is_archive(file))
         .cloned()
         .collect();
     if todo.is_empty() {
@@ -466,6 +486,19 @@ fn clear(folder: &Path) -> Result<(), InstallError> {
     fs::create_dir_all(folder).map_err(write_error(folder))
 }
 
+/// An archive, or the first part of one that comes in several.
+fn is_archive(path: &Path) -> bool {
+    has_ending(path, ARCHIVES) && !is_later_volume(path)
+}
+
+/// The size of a file, with all further parts of an archive.
+fn size_of(path: &Path) -> u64 {
+    volumes(path)
+        .iter()
+        .map(|part| fs::metadata(part).map_or(0, |file| file.len()))
+        .sum()
+}
+
 fn has_ending(path: &Path, endings: &[&str]) -> bool {
     path.extension().is_some_and(|found| {
         endings
@@ -506,7 +539,7 @@ fn look(folder: &Path, program: &str, depth: usize, found: &mut Found) {
             .is_some_and(|name| name.eq_ignore_ascii_case("setup.exe"));
         if is_setup && found.setup.is_none() {
             found.setup = Some(path.clone());
-        } else if has_ending(path, ARCHIVES) {
+        } else if is_archive(path) {
             found.archives.push(path.clone());
         } else if has_ending(path, IMAGES) && disc_size(path) {
             found.images.push(path.clone());

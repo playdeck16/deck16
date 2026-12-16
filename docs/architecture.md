@@ -116,6 +116,8 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `ping_servers`, `visit_server`, `quick_server` | Ask servers from the list how they are, or find a good one |
 | `saved_servers`, `set_favourite` | Favourites and the servers joined last |
 | `installed_games`, `play` | Finds games, starts one, if wanted on a server from the list |
+| `consoles`, `choose_console` | The console titles that can be played here with what is missing, and choosing files for one, which then count as dropped |
+| `look_dropped`, `bring_dropped`, `cancel_dropped` | What is in the files dropped onto the window, whatever they are packed in, and putting the chosen ones where they belong |
 | `wait_for_game` | Answers when the game that was started has ended |
 | `return_to_game`, `end_game` | Back to the running game, or out of it |
 | `follow_window` | Takes a channel for news: fullscreen, the height the camera takes, and "Shift+Escape was pressed" |
@@ -205,6 +207,18 @@ there first.
 
 What cannot be started yet is in `ui/src/data/coming.ts`, with how well each
 title runs today. `docs/emulators.md` has the plan for the console versions.
+
+### Dropped files
+
+Whatever is dropped onto the window goes through `crates/core/src/dropped.rs`.
+It first only looks: archives are listed without being unpacked, discs are
+told by their first bytes, and the answer is a list of finds with what each
+one is, whether Deck16 can use it here and where it would go. The interface
+shows that list and the user chooses. Only then is anything written: games
+and system files for consoles are unpacked or remembered, maps and the like
+are put into the folders of their game without replacing anything, and games
+for Windows are handed to the installation. `docs/windows-games-on-mac.md`
+says how those run on a Mac.
 
 To try it without touching the games of the machine, a debug build takes a
 throwaway home: `HOME=<directory> DECK16_ONLY_HOME=1 deck16-cli install ut99`.

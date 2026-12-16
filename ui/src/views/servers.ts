@@ -172,7 +172,7 @@ function serverPage(app: App, game: string) {
     wish.show,
     (show) => change({ show }),
   );
-  const toggle = (key: "free" | "open" | "near", label: TextKey, tip: TextKey) => {
+  const toggle = (key: "free" | "open" | "near" | "real", label: TextKey, tip: TextKey) => {
     const element = h(
       "button",
       {
@@ -304,7 +304,7 @@ function serverPage(app: App, game: string) {
 
   function emptyNote(): HTMLElement {
     if (loading) return h("p", { class: "empty" }, app.text("servers.loading"));
-    if (askingPeople && wish.search.trim().length >= NAME_LENGTH) {
+    if (askingPeople && (wish.real || wish.search.trim().length >= NAME_LENGTH)) {
       return h("p", { class: "empty" }, app.text("servers.askingPeople"));
     }
     const nothing = entries.size === 0;
@@ -327,7 +327,7 @@ function serverPage(app: App, game: string) {
             search.value = "";
             modes.value = "";
             showFilter.querySelectorAll("button")[1]?.click();
-            change({ ...DEFAULT_WISHES, show: "all", free: wish.free, open: wish.open, near: wish.near });
+            change({ ...DEFAULT_WISHES, show: "all", free: wish.free, open: wish.open, near: wish.near, real: wish.real });
           },
         }),
     );
@@ -449,12 +449,12 @@ function serverPage(app: App, game: string) {
   let askingPeople = false;
 
   /**
-   * Asks the servers with players who is on them. Only if somebody is being
-   * looked for: a name in the search, or a friend.
+   * Asks the servers with players who is on them. Only if that matters: for a
+   * name in the search, for a friend, or to leave out the ones with bots.
    */
   async function askPeople(): Promise<void> {
     const wanted = () =>
-      wish.search.trim().length >= NAME_LENGTH || app.state.friends.length > 0;
+      wish.real || wish.search.trim().length >= NAME_LENGTH || app.state.friends.length > 0;
     if (askingPeople || !wanted()) return;
     askingPeople = true;
     let last = Date.now();
@@ -488,6 +488,7 @@ function serverPage(app: App, game: string) {
     const now = entries.get(address) ?? entry;
     now.answer = { address, ping, facts };
     now.asked = now.peopleAsked = Date.now();
+    now.bots = players.filter(({ bot }) => bot).length;
     now.people = players.filter(({ bot }) => !bot).map(({ name }) => name);
   }
 
@@ -830,6 +831,7 @@ function serverPage(app: App, game: string) {
         h("label", { class: "search" }, icon("search", 16), search),
         showFilter,
         modes,
+        toggle("real", "servers.real", "servers.realTip"),
         toggle("near", "servers.near", "servers.nearTip"),
         toggle("free", "servers.free", "servers.freeTip"),
         toggle("open", "servers.open", "servers.openTip"),

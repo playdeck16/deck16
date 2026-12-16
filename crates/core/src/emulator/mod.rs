@@ -11,6 +11,9 @@
 //! them.
 
 pub mod recognise;
+pub(crate) mod set_up;
+
+pub use set_up::{set_up, Consoles, Taken, TitleState, DIR_NAME, FILE_NAME};
 
 use serde::Deserialize;
 use std::sync::LazyLock;
@@ -27,6 +30,38 @@ pub struct Build {
     pub url: String,
     pub size: u64,
     pub sha256: String,
+    /// The program in it, or the name a file that is the program itself gets.
+    pub program: String,
+    /// Made for Intel Macs. On others the system has to translate it.
+    #[serde(default)]
+    pub rosetta: bool,
+    /// Falls over now and then with a game on its command line, so it gets
+    /// the game once it runs, like from a double click in the Finder.
+    #[serde(default)]
+    pub game_later: bool,
+}
+
+/// Something without an owner that an emulator needs besides itself, from
+/// the same project.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Supplement {
+    /// The file in the archive.
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// The arguments for starting a game. `{data}` is the folder for settings and
+/// saves, `{game}` the game.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    pub before: Vec<String>,
+    pub fullscreen: Vec<String>,
+    pub window: Vec<String>,
+    pub game: Vec<String>,
 }
 
 /// A program that runs the games of a console.
@@ -38,6 +73,12 @@ pub struct Emulator {
     pub version: String,
     pub licence: String,
     pub console: recognise::Console,
+    /// The pages of the titles it runs.
+    pub titles: Vec<String>,
+    /// What the user has to bring besides the game.
+    pub needs: Vec<recognise::SystemFile>,
+    pub start: Start,
+    pub files: Vec<Supplement>,
     pub builds: Vec<Build>,
 }
 
@@ -58,6 +99,13 @@ impl Emulator {
             .find(|emulator| emulator.console == console)
     }
 
+    /// The emulator for a title, by the name of its page.
+    pub fn for_title(title: &str) -> Option<&'static Emulator> {
+        EMULATORS
+            .iter()
+            .find(|emulator| emulator.titles.iter().any(|known| known == title))
+    }
+
     /// The file for a machine.
     pub fn build(&self, os: Os, arch: Arch) -> Option<&Build> {
         self.builds
@@ -74,13 +122,17 @@ mod tests {
     #[test]
     fn every_build_is_pinned_to_a_release_of_its_project() {
         for emulator in emulators() {
+            let files = emulator.files.iter().map(|file| (&file.url, &file.sha256));
+            let builds = emulator.builds.iter().map(|file| (&file.url, &file.sha256));
+            for (url, sha256) in files.chain(builds) {
+                assert!(url.starts_with("https://github.com/"), "{url}");
+                assert_eq!(sha256.len(), 64);
+                assert!(sha256.bytes().all(|c| c.is_ascii_hexdigit()));
+            }
             for build in &emulator.builds {
                 let url = &build.url;
-                assert!(url.starts_with("https://github.com/"), "{url}");
                 assert!(url.contains("/releases/download/"), "{url}");
                 assert!(url.contains(&emulator.version), "{url}");
-                assert_eq!(build.sha256.len(), 64);
-                assert!(build.sha256.bytes().all(|c| c.is_ascii_hexdigit()));
                 assert!(build.size > 1_000_000);
                 assert!(!build.arch.is_empty());
             }

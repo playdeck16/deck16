@@ -39,11 +39,11 @@ test("the titles to come are in the order they came out too", () => {
   assert.deepEqual(years, [...years].sort());
 });
 
-test("Unreal II is Windows only, even before the catalog says so", () => {
-  for (const os of ["macos", "linux"] as const) {
-    const game = listGames({ os, arch: "x64", games: [] }).find(({ id }) => id === "unreal2")!;
-    assert.deepEqual(game.availability, { kind: "unavailable", reason: "windows-only" });
-  }
+test("Unreal II is for Windows, and a Mac runs it with Wine", () => {
+  const of = (os: "macos" | "linux") =>
+    listGames({ os, arch: "x64", games: [] }).find(({ id }) => id === "unreal2")!.availability;
+  assert.deepEqual(of("linux"), { kind: "unavailable", reason: "windows-only" });
+  assert.deepEqual(of("macos"), { kind: "not-in-catalog" });
 });
 
 test("what the catalog says wins", () => {
@@ -53,7 +53,7 @@ test("what the catalog says wins", () => {
   });
   const kinds = Object.fromEntries(games.map(({ id, availability }) => [id, availability.kind]));
   assert.deepEqual(kinds, {
-    unreal: "not-in-catalog", ut99: "available", ut2003: "unavailable",
+    unreal: "not-in-catalog", ut99: "available", ut2003: "not-in-catalog",
     unreal2: "available", ut2004: "not-in-catalog",
     "new-game": "unavailable",
   });

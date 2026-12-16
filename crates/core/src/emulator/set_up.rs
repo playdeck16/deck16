@@ -1,0 +1,763 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Setting up an emulator and starting a game with it.
+//!
+//! Everything of ours is in one folder: the emulators, their settings and the
+//! saves. The user's games and system files stay where they are and are only
+//! read; Deck16 remembers their places.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+
+use super::recognise::{identify, playstation2_region, Found, SystemFile};
+use super::{emulators, Build, Emulator};
+use crate::extract::{extract_archive_watched, ExtractLimits};
+use crate::install::common::{can_translate, fetch, write_error, Scratch};
+use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
+use crate::platform::{Arch, Os};
+use crate::play::{launch, PlayError};
+use crate::screen::{with_value, Screen};
+
+/// Where the places of the user's files are kept.
+pub const FILE_NAME: &str = "consoles.json";
+/// The folder with the emulators and everything that belongs to them.
+pub const DIR_NAME: &str = "emulators";
+/// Files looked at in one folder the user drops.
+const MOST_FILES: usize = 2000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Game {
+    path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    begins: Option<u64>,
+}
+
+/// Where the user's games and system files are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Consoles {
+    #[serde(default)]
+    games: BTreeMap<String, Game>,
+    #[serde(default)]
+    files: BTreeMap<SystemFile, PathBuf>,
+}
+
+/// What came of the files a user brought.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Taken {
+    /// Something for this title.
+    For(String),
+    /// A game for a console, but none Deck16 has a page for.
+    Other(String),
+}
+
+/// How far a title is from being played.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TitleState {
+    pub title: &'static str,
+    /// The emulator that runs it.
+    pub emulator: &'static str,
+    /// The name of the user's file with the game, if there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    /// The system files it needs, and whether they are there.
+    pub files: Vec<(SystemFile, bool)>,
+    /// The emulator is set up.
+    pub ready: bool,
+}
+
+impl TitleState {
+    /// Nothing is left for the user to bring.
+    pub fn complete(&self) -> bool {
+        self.game.is_some() && self.files.iter().all(|(_, there)| *there)
+    }
+}
+
+impl Consoles {
+    /// What is remembered. Damage means that nothing is.
+    pub fn load(data_dir: &Path) -> Self {
+        fs::read(data_dir.join(FILE_NAME))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, data_dir: &Path) -> io::Result<()> {
+        fs::create_dir_all(data_dir)?;
+        let temporary = data_dir.join("consoles.json.tmp");
+        fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
+        fs::rename(&temporary, data_dir.join(FILE_NAME))
+    }
+
+    /// Looks through files, and the files in folders, and remembers what can
+    /// be used. `None`: nothing for a console is among them. `in_view` is the
+    /// title the user is looking at.
+    pub fn take(&mut self, files: &[PathBuf], in_view: Option<&str>) -> Option<Taken> {
+        let mut title = None;
+        let mut other = None;
+        let mut systems: BTreeMap<SystemFile, PathBuf> = BTreeMap::new();
+        for file in with_folders(files) {
+            // What cannot be read is nothing for us.
+            let Ok(Some((found, path))) = identify(&file) else {
+                continue;
+            };
+            match found {
+                Found::Game {
+                    title: found,
+                    begins,
+                    ..
+                } => {
+                    self.games.insert(found.to_owned(), Game { path, begins });
+                    title.get_or_insert(found);
+                }
+                Found::OtherGame { name, .. } => {
+                    other.get_or_insert(name);
+                }
+                Found::System { file } => {
+                    // Of several, one that speaks a language of the West.
+                    let better = systems.get(&file).is_none_or(|before| {
+                        file == SystemFile::PlayStation2Bios
+                            && playstation2_region(before) == Some('J')
+                            && playstation2_region(&path) != Some('J')
+                    });
+                    if better {
+                        systems.insert(file, path);
+                    }
+                }
+            }
+        }
+        let first = systems.keys().next().copied();
+        self.files.extend(systems);
+        if let Some(title) = title {
+            return Some(Taken::For(title.to_owned()));
+        }
+        if let Some(file) = first {
+            return Some(Taken::For(self.title_for(file, in_view)?.to_owned()));
+        }
+        other.map(Taken::Other)
+    }
+
+    /// The title a system file is most likely meant for.
+    fn title_for<'a>(&self, file: SystemFile, in_view: Option<&'a str>) -> Option<&'a str>
+    where
+        'static: 'a,
+    {
+        let emulator = emulators().iter().find(|emulator| {
+            emulator.needs.contains(&file)
+                || (file == SystemFile::DreamcastBios && emulator.id == "flycast")
+        })?;
+        let titles = || emulator.titles.iter().map(String::as_str);
+        in_view
+            .filter(|title| titles().any(|known| known == *title))
+            .or_else(|| titles().find(|title| self.games.contains_key(*title)))
+            .or_else(|| titles().next())
+    }
+
+    /// Every title that can be played on this machine.
+    pub fn titles(&self, data_dir: &Path) -> Vec<TitleState> {
+        emulators()
+            .iter()
+            .filter_map(|emulator| {
+                Some((emulator, emulator.build(Os::current(), Arch::current())?))
+            })
+            .flat_map(|(emulator, build)| {
+                let ready = is_ready(emulator, build, data_dir);
+                emulator.titles.iter().map(move |title| TitleState {
+                    title,
+                    emulator: &emulator.name,
+                    game: self
+                        .games
+                        .get(title)
+                        .filter(|game| game.path.is_file())
+                        .and_then(|game| game.path.file_name())
+                        .map(|name| name.to_string_lossy().into_owned()),
+                    files: emulator
+                        .needs
+                        .iter()
+                        .map(|file| (*file, self.file(*file).is_some()))
+                        .collect(),
+                    ready,
+                })
+            })
+            .collect()
+    }
+
+    fn file(&self, file: SystemFile) -> Option<&Path> {
+        self.files
+            .get(&file)
+            .map(PathBuf::as_path)
+            .filter(|path| path.is_file())
+    }
+
+    /// Starts a title. Its emulator has to be set up.
+    pub fn play(&self, title: &str, data_dir: &Path, screen: Screen) -> Result<Child, PlayError> {
+        let missing = || PlayError::NotInstalled(title.to_owned());
+        let emulator = Emulator::for_title(title).ok_or_else(missing)?;
+        let build = emulator
+            .build(Os::current(), Arch::current())
+            .filter(|build| is_ready(emulator, build, data_dir))
+            .ok_or_else(missing)?;
+        let game = self
+            .games
+            .get(title)
+            .filter(|game| game.path.is_file())
+            .ok_or_else(|| PlayError::NoData(title.to_owned()))?;
+        if emulator.needs.iter().any(|file| self.file(*file).is_none()) {
+            return Err(PlayError::NoData(title.to_owned()));
+        }
+        let program = program_dir(emulator, data_dir).join(&build.program);
+        let data = saves_dir(emulator, data_dir);
+        self.write_settings(emulator, &data, &program)
+            .map_err(|source| PlayError::CannotStart {
+                path: data.clone(),
+                source,
+            })?;
+        let mut command = Command::new(&program);
+        let mut arguments = arguments(emulator, &data, game, screen);
+        let later = cfg!(target_os = "macos") && build.game_later;
+        if later {
+            arguments.truncate(arguments.len() - emulator.start.game.len());
+        }
+        command.args(arguments);
+        if let Some(folder) = program.parent() {
+            command.current_dir(folder);
+        }
+        for (name, value) in environment(Os::current(), &data) {
+            command.env(name, value);
+        }
+        let child = launch(command)?;
+        if later {
+            hand_over(child.id(), program, game.path.clone());
+        }
+        Ok(child)
+    }
+
+    /// The few settings Deck16 decides. All others are left to the user, who
+    /// can change them in the emulator.
+    fn write_settings(&self, emulator: &Emulator, data: &Path, program: &Path) -> io::Result<()> {
+        fs::create_dir_all(data)?;
+        match emulator.id.as_str() {
+            "xemu" => {
+                let path = |file: PathBuf| quoted(&file);
+                let known = |file| self.file(file).map(Path::to_owned).unwrap_or_default();
+                let values = [
+                    ("general", "show_welcome", "false".to_owned()),
+                    ("general.updates", "check", "false".to_owned()),
+                    (
+                        "sys.files",
+                        "bootrom_path",
+                        path(known(SystemFile::XboxBootRom)),
+                    ),
+                    (
+                        "sys.files",
+                        "flashrom_path",
+                        path(known(SystemFile::XboxBios)),
+                    ),
+                    ("sys.files", "hdd_path", path(data.join("xbox_hdd.qcow2"))),
+                    ("sys.files", "eeprom_path", path(data.join("eeprom.bin"))),
+                ];
+                if cfg!(windows) {
+                    // With this beside it, xemu keeps its cache there too and
+                    // not among the files of a copy the user has.
+                    let mark = program.with_file_name("xemu.toml");
+                    if !mark.exists() {
+                        fs::write(mark, "")?;
+                    }
+                }
+                change(&data.join("xemu.toml"), "", &values)
+            }
+            "pcsx2" => {
+                let root = data.join("PCSX2");
+                let own = root.join("bios");
+                fs::create_dir_all(&own)?;
+                let bios = self
+                    .file(SystemFile::PlayStation2Bios)
+                    .unwrap_or(Path::new(""));
+                let name = bios.file_name().unwrap_or_default();
+                // PCSX2 puts files of its own beside the BIOS. They belong
+                // into our folder and not into the user's.
+                let folder = match link(bios, &own.join(name)) {
+                    Ok(()) => own,
+                    Err(_) => bios.parent().unwrap_or(Path::new("")).to_owned(),
+                };
+                let values = [
+                    ("UI", "SettingsVersion", "1".to_owned()),
+                    ("UI", "SetupWizardIncomplete", "false".to_owned()),
+                    ("UI", "ConfirmShutdown", "false".to_owned()),
+                    ("AutoUpdater", "CheckAtStartup", "false".to_owned()),
+                    ("EmuCore", "WarnAboutUnsafeSettings", "false".to_owned()),
+                    ("Folders", "Bios", folder.to_string_lossy().into_owned()),
+                    ("Filenames", "BIOS", name.to_string_lossy().into_owned()),
+                ];
+                let file = root.join("inis").join("PCSX2.ini");
+                change(&file, PCSX2_CONTROLS, &values)
+            }
+            _ => {
+                // Flycast does not make the folders above its own.
+                for folder in ["Library/Application Support/Flycast", "flycast"] {
+                    if cfg!(target_os = "macos") == folder.contains('/') {
+                        fs::create_dir_all(data.join(folder))?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Keyboard and the first controller at the same time. PCSX2 by itself knows
+/// only the keyboard until somebody has gone through its settings.
+const PCSX2_CONTROLS: &str = "\
+[InputSources]
+Keyboard = true
+Mouse = true
+SDL = true
+SDLControllerEnhancedMode = true
+
+[Hotkeys]
+OpenPauseMenu = Keyboard/Escape
+ToggleFullscreen = Keyboard/Alt & Keyboard/Return
+
+[Pad1]
+Type = DualShock2
+Up = Keyboard/Up
+Up = SDL-0/DPadUp
+Right = Keyboard/Right
+Right = SDL-0/DPadRight
+Down = Keyboard/Down
+Down = SDL-0/DPadDown
+Left = Keyboard/Left
+Left = SDL-0/DPadLeft
+Triangle = Keyboard/I
+Triangle = SDL-0/FaceNorth
+Circle = Keyboard/L
+Circle = SDL-0/FaceEast
+Cross = Keyboard/K
+Cross = SDL-0/FaceSouth
+Square = Keyboard/J
+Square = SDL-0/FaceWest
+Select = Keyboard/Backspace
+Select = SDL-0/Back
+Start = Keyboard/Return
+Start = SDL-0/Start
+L1 = Keyboard/Q
+L1 = SDL-0/LeftShoulder
+L2 = Keyboard/1
+L2 = SDL-0/+LeftTrigger
+R1 = Keyboard/E
+R1 = SDL-0/RightShoulder
+R2 = Keyboard/3
+R2 = SDL-0/+RightTrigger
+L3 = Keyboard/2
+L3 = SDL-0/LeftStick
+R3 = Keyboard/4
+R3 = SDL-0/RightStick
+LUp = Keyboard/W
+LUp = SDL-0/-LeftY
+LRight = Keyboard/D
+LRight = SDL-0/+LeftX
+LDown = Keyboard/S
+LDown = SDL-0/+LeftY
+LLeft = Keyboard/A
+LLeft = SDL-0/-LeftX
+RUp = Keyboard/T
+RUp = SDL-0/-RightY
+RRight = Keyboard/H
+RRight = SDL-0/+RightX
+RDown = Keyboard/G
+RDown = SDL-0/+RightY
+RLeft = Keyboard/F
+RLeft = SDL-0/-RightX
+LargeMotor = SDL-0/LargeMotor
+SmallMotor = SDL-0/SmallMotor
+";
+
+/// Sets values in a settings file and leaves the rest of it alone. A new file
+/// begins with `fresh`.
+fn change(file: &Path, fresh: &str, values: &[(&str, &str, String)]) -> io::Result<()> {
+    let before = match fs::read_to_string(file) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut text = before.clone().unwrap_or_else(|| fresh.to_owned());
+    for (section, key, value) in values {
+        let header = format!("[{section}]");
+        if !text.lines().any(|line| line.trim() == header) {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&format!("\n{header}\n"));
+        }
+        text = with_value(&text, section, key, value);
+    }
+    if before.as_ref() == Some(&text) {
+        return Ok(());
+    }
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(file, text)
+}
+
+/// A path as a text in TOML. The rules for JSON fit there as well.
+fn quoted(path: &Path) -> String {
+    serde_json::Value::from(path.to_string_lossy()).to_string()
+}
+
+/// Lets `at` lead to `file` without a second copy of it.
+fn link(file: &Path, at: &Path) -> io::Result<()> {
+    if at.symlink_metadata().is_ok() {
+        fs::remove_file(at)?;
+    }
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(file, at);
+    #[cfg(not(unix))]
+    fs::hard_link(file, at)
+}
+
+fn arguments(emulator: &Emulator, data: &Path, game: &Game, screen: Screen) -> Vec<OsString> {
+    let start = &emulator.start;
+    let shown = match screen {
+        Screen::Fullscreen => &start.fullscreen,
+        Screen::Window => &start.window,
+    };
+    let game: OsString = match game.begins {
+        // xemu hands this on to QEMU, which then reads the disc from there.
+        Some(begins) => serde_json::json!({
+            "driver": "raw",
+            "offset": begins,
+            "file": { "driver": "file", "filename": game.path.to_string_lossy() },
+        })
+        .to_string()
+        .replacen('{', "json:{", 1)
+        .into(),
+        None => game.path.clone().into(),
+    };
+    [&start.before, shown, &start.game]
+        .into_iter()
+        .flatten()
+        .map(|argument| match argument.as_str() {
+            "{game}" => game.clone(),
+            "{data}" => data.into(),
+            text => match text.strip_prefix("{data}/") {
+                Some(name) => data.join(name).into(),
+                None => text.into(),
+            },
+        })
+        .collect()
+}
+
+/// Gives a game to a program that has just been started.
+fn hand_over(process: u32, program: PathBuf, game: PathBuf) {
+    use std::time::Duration;
+    // "X.app" out of "X.app/Contents/MacOS/X".
+    let Some(bundle) = program.ancestors().nth(3).map(Path::to_owned) else {
+        return;
+    };
+    let is_there = move || {
+        Command::new("/usr/bin/lsappinfo")
+            .args(["find", &format!("pid={process}")])
+            .output()
+            .is_ok_and(|answer| !answer.stdout.trim_ascii().is_empty())
+    };
+    std::thread::spawn(move || {
+        for _ in 0..100 {
+            if is_there() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        // Without it, the system would start a second one nobody follows.
+        if is_there() {
+            let _ = Command::new("/usr/bin/open")
+                .arg("-a")
+                .args([&bundle, &game])
+                .status();
+        }
+    });
+}
+
+/// Sends an emulator to our folder where it has no argument for that.
+fn environment(os: Os, data: &Path) -> Vec<(&'static str, OsString)> {
+    let mut all: Vec<(&str, OsString)> = match os {
+        Os::Macos => vec![("HOME", data.into()), ("CFFIXED_USER_HOME", data.into())],
+        Os::Linux => vec![
+            ("XDG_CONFIG_HOME", data.into()),
+            ("XDG_DATA_HOME", data.into()),
+        ],
+        _ => Vec::new(),
+    };
+    if os == Os::Linux && !can_mount() {
+        // An AppImage that cannot mount itself unpacks itself instead.
+        all.push(("APPIMAGE_EXTRACT_AND_RUN", "1".into()));
+    }
+    all
+}
+
+fn can_mount() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    Path::new("/dev/fuse").exists()
+        && std::env::split_paths(&path).any(|folder| {
+            ["fusermount", "fusermount3"]
+                .iter()
+                .any(|name| folder.join(name).is_file())
+        })
+}
+
+// ---------------------------------------------------------------- setting up
+
+fn program_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
+    data_dir
+        .join(DIR_NAME)
+        .join(format!("{}-{}", emulator.id, emulator.version))
+}
+
+/// Settings and saves. They stay when a new version of the emulator comes.
+fn saves_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
+    data_dir
+        .join(DIR_NAME)
+        .join(format!("{}-data", emulator.id))
+}
+
+fn is_ready(emulator: &Emulator, build: &Build, data_dir: &Path) -> bool {
+    let saves = saves_dir(emulator, data_dir);
+    program_dir(emulator, data_dir)
+        .join(&build.program)
+        .is_file()
+        && emulator
+            .files
+            .iter()
+            .all(|file| saves.join(&file.name).is_file())
+}
+
+/// Fetches and unpacks the emulator for a title, unless it is there already.
+pub fn set_up(
+    title: &str,
+    data_dir: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<(), InstallError> {
+    let not_possible = || InstallError::NotPossible(title.to_owned());
+    let emulator = Emulator::for_title(title).ok_or_else(not_possible)?;
+    let build = emulator
+        .build(Os::current(), Arch::current())
+        .ok_or_else(not_possible)?;
+    if build.rosetta && !can_translate() {
+        return Err(InstallError::NoRosetta(emulator.name.clone()));
+    }
+    let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
+    let mut fetch = |size: u64, sha256: &str, url: &str| {
+        let file = (size, sha256, url);
+        fetch(file, &downloads, Step::LoadEmulator, cancel, tell)
+    };
+    let saves = saves_dir(emulator, data_dir);
+    fs::create_dir_all(&saves).map_err(write_error(&saves))?;
+    for file in &emulator.files {
+        let target = saves.join(&file.name);
+        if target.is_file() {
+            // May hold saves by now.
+            continue;
+        }
+        let archive = fetch(file.size, &file.sha256, &file.url)?;
+        let scratch = Scratch::beside(&target, &file.name)?;
+        unpack(&archive, &scratch.0.join("content"), cancel)?;
+        let from = scratch.0.join("content").join(&file.name);
+        fs::rename(&from, &target).map_err(write_error(&target))?;
+        let _ = fs::remove_file(archive);
+    }
+    let target = program_dir(emulator, data_dir);
+    if !target.join(&build.program).is_file() {
+        let file = fetch(build.size, &build.sha256, &build.url)?;
+        tell(Progress {
+            step: Step::Unpack,
+            done: 0,
+            total: 0,
+            overall: 920,
+        });
+        let scratch = Scratch::beside(&target, &emulator.id)?;
+        let content = scratch.0.join("content");
+        let program = content.join(&build.program);
+        if build.url.ends_with(".AppImage") {
+            fs::create_dir_all(&content).map_err(write_error(&content))?;
+            fs::copy(&file, &program).map_err(write_error(&program))?;
+        } else {
+            unpack(&file, &content, cancel)?;
+        }
+        make_executable(&program).map_err(write_error(&program))?;
+        // Left over without the program in it.
+        if target.symlink_metadata().is_ok() {
+            fs::remove_dir_all(&target).map_err(write_error(&target))?;
+        }
+        fs::rename(&content, &target).map_err(write_error(&target))?;
+        let _ = fs::remove_file(file);
+    }
+    tell(Progress {
+        step: Step::Finish,
+        done: 1,
+        total: 1,
+        overall: 1000,
+    });
+    Ok(())
+}
+
+fn unpack(archive: &Path, into: &Path, cancel: &Cancel) -> Result<(), InstallError> {
+    let limits = ExtractLimits {
+        max_total_bytes: 1024 * 1024 * 1024,
+        max_entries: 20_000,
+    };
+    let done = extract_archive_watched(archive, into, &limits, &mut |_| cancel.check().is_ok());
+    cancel.check()?;
+    done?;
+    Ok(())
+}
+
+fn make_executable(program: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(program, fs::Permissions::from_mode(0o755))?;
+    }
+    fs::metadata(program).map(drop)
+}
+
+/// The files, and instead of a folder the ones in it, three levels deep.
+pub(crate) fn with_folders(files: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    let mut open: Vec<(PathBuf, u8)> = files.iter().rev().map(|file| (file.clone(), 0)).collect();
+    while let Some((path, depth)) = open.pop() {
+        if all.len() >= MOST_FILES {
+            break;
+        }
+        if path.is_file() {
+            all.push(path);
+        } else if depth < 3 {
+            let mut below: Vec<PathBuf> = fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .collect();
+            below.sort_unstable_by(|a, b| b.cmp(a));
+            open.extend(below.into_iter().map(|path| (path, depth + 1)));
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn xbox() -> &'static Emulator {
+        Emulator::for_title("uc").unwrap()
+    }
+
+    fn boot_rom() -> Vec<u8> {
+        let mut rom = vec![0; 512];
+        rom[..2].copy_from_slice(&[0x33, 0xc0]);
+        rom[510..].copy_from_slice(&[0x02, 0xee]);
+        rom
+    }
+
+    #[test]
+    fn what_is_dropped_is_remembered_and_never_touched() {
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = dir.path().join("theirs");
+        let ours = dir.path().join("ours");
+        fs::create_dir_all(theirs.join("Xbox")).unwrap();
+        fs::write(theirs.join("Xbox/mcpx.bin"), boot_rom()).unwrap();
+        fs::write(theirs.join("Xbox/Complex_4627.bin"), vec![0; 262_144]).unwrap();
+        let mut consoles = Consoles::default();
+        let taken = consoles.take(std::slice::from_ref(&theirs), Some("uc2"));
+        assert_eq!(taken, Some(Taken::For("uc2".into())));
+        consoles.save(&ours).unwrap();
+        let consoles = Consoles::load(&ours);
+        let titles = consoles.titles(&ours);
+        let uc2 = titles.iter().find(|state| state.title == "uc2").unwrap();
+        assert!(uc2.files.iter().all(|(_, there)| *there));
+        assert!(!uc2.complete() && !uc2.ready);
+        assert_eq!(fs::read_dir(theirs.join("Xbox")).unwrap().count(), 2);
+        // A file that has gone is asked for again.
+        fs::remove_file(theirs.join("Xbox/mcpx.bin")).unwrap();
+        let titles = consoles.titles(&ours);
+        let uc2 = titles.iter().find(|state| state.title == "uc2").unwrap();
+        assert_eq!(uc2.files[0], (SystemFile::XboxBootRom, false));
+    }
+
+    #[test]
+    fn files_that_are_for_no_console_are_left_to_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Unreal2.iso");
+        fs::write(&file, b"a disc for the PC").unwrap();
+        assert_eq!(Consoles::default().take(&[file], None), None);
+    }
+
+    #[test]
+    fn a_complete_xbox_disc_is_read_from_where_the_game_begins() {
+        let game = Game {
+            path: "/games/a \"b\", c.iso".into(),
+            begins: Some(0x1830_0000),
+        };
+        let arguments = arguments(xbox(), Path::new("/d"), &game, Screen::Fullscreen);
+        let last = arguments.last().unwrap().to_str().unwrap();
+        let described: serde_json::Value =
+            serde_json::from_str(last.strip_prefix("json:").unwrap()).unwrap();
+        assert_eq!(described["offset"], 0x1830_0000);
+        assert_eq!(described["file"]["filename"], "/games/a \"b\", c.iso");
+        assert_eq!(arguments[1], Path::new("/d").join("xemu.toml"));
+        assert_eq!(arguments[2], "-full-screen");
+    }
+
+    #[test]
+    fn settings_of_the_user_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a/x.toml");
+        let values = [("general.updates", "check", "false".to_owned())];
+        change(&file, "", &values).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text.trim(), "[general.updates]\ncheck=false");
+        fs::write(
+            &file,
+            "[display]\nscale = 3\n[general.updates]\ncheck = true\n",
+        )
+        .unwrap();
+        change(&file, "", &values).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            text,
+            "[display]\nscale = 3\n[general.updates]\ncheck=false\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_bios_is_linked_and_not_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let bios = dir.path().join("SCPH.bin");
+        fs::write(&bios, b"bios").unwrap();
+        let mut consoles = Consoles::default();
+        consoles
+            .files
+            .insert(SystemFile::PlayStation2Bios, bios.clone());
+        let data = dir.path().join("data");
+        let emulator = Emulator::for_title("ps2").unwrap();
+        for _ in 0..2 {
+            consoles
+                .write_settings(emulator, &data, Path::new(""))
+                .unwrap();
+        }
+        assert_eq!(
+            fs::read_link(data.join("PCSX2/bios/SCPH.bin")).unwrap(),
+            bios
+        );
+        let text = fs::read_to_string(data.join("PCSX2/inis/PCSX2.ini")).unwrap();
+        assert!(text.contains("BIOS=SCPH.bin"));
+        assert_eq!(text.matches("[Pad1]").count(), 1);
+    }
+}

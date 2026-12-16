@@ -71,6 +71,22 @@ extern "C" {
     pub fn archive_read_support_format_rar(a: *mut archive) -> c_int;
     pub fn archive_read_support_format_rar5(a: *mut archive) -> c_int;
     pub fn archive_read_support_format_tar(a: *mut archive) -> c_int;
+    pub fn archive_read_support_format_cab(a: *mut archive) -> c_int;
+    pub fn archive_read_support_filter_lzma(a: *mut archive) -> c_int;
+    /// Several files that are one archive, in their order. The list ends
+    /// with a null pointer.
+    #[cfg(not(windows))]
+    pub fn archive_read_open_filenames(
+        a: *mut archive,
+        filenames: *const *const c_char,
+        block_size: usize,
+    ) -> c_int;
+    #[cfg(windows)]
+    pub fn archive_read_open_filenames_w(
+        a: *mut archive,
+        filenames: *const *const u16,
+        block_size: usize,
+    ) -> c_int;
     pub fn archive_read_open_filename(
         a: *mut archive,
         filename: *const c_char,

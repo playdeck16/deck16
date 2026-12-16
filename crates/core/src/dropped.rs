@@ -1,0 +1,1050 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What the user drops onto the window, whatever it is packed in. First it
+//! is only looked at, so the user sees what was found and what Deck16 can do
+//! with it. Then what was chosen is put where it belongs. The user's own
+//! files are only read; nothing that is there already is replaced.
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use crate::disc;
+use crate::emulator::recognise::{self, Console, Found, SystemFile};
+use crate::emulator::set_up::with_folders;
+use crate::emulator::{Consoles, Taken, DIR_NAME};
+use crate::extract::{extract_some, is_later_volume, list_archive, volumes, ExtractLimits, Listed};
+use crate::install::common::write_error;
+use crate::install::{free_space, own, Cancel, InstallError, Progress, Step};
+use crate::play::{self, Installed};
+use crate::wine;
+
+const ARCHIVES: &[&str] = &[
+    "rar", "zip", "7z", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz", "tbz2", "lzma", "001",
+];
+const IMAGES: &[&str] = &[
+    "iso", "img", "bin", "mdf", "chd", "cdi", "cso", "gdi", "cue", "nrg", "raw", "xiso",
+];
+/// Images that only discs for consoles come in.
+const CONSOLE_IMAGES: &[&str] = &["chd", "cdi", "cso", "gdi", "xiso"];
+/// Archives in archives, as deep as Deck16 looks.
+const ROUNDS: usize = 3;
+/// Where the parts of a game go, by the ending of the file.
+const PARTS: &[(&str, &str)] = &[
+    ("unr", "Maps"),
+    ("ut2", "Maps"),
+    ("un2", "Maps"),
+    ("utx", "Textures"),
+    ("uax", "Sounds"),
+    ("umx", "Music"),
+    ("ogg", "Music"),
+    ("usx", "StaticMeshes"),
+    ("ukx", "Animations"),
+    ("ka", "KarmaData"),
+    ("u", "System"),
+    ("int", "System"),
+    ("ucl", "System"),
+    ("upl", "System"),
+];
+/// Endings only the games from UT2003 on have.
+const SECOND_ENGINE: &[&str] = &["ut2", "usx", "ukx", "ka", "ucl", "upl", "ogg"];
+/// How maps for Unreal Tournament begin, which Unreal has none of.
+const TOURNAMENT_MAPS: &[&str] = &["dm-", "ctf-", "dom-", "as-", "bt-", "mh-", "jb-", "ra-"];
+
+/// What one thing among the dropped ones is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+pub enum What {
+    /// A game for Windows, as discs, as a setup or complete. `sure` is false
+    /// where only the page the user is looking at says which game.
+    Game {
+        game: String,
+        sure: bool,
+    },
+    /// Better textures for a game that is installed.
+    Textures {
+        game: String,
+    },
+    /// Maps, skins, sounds and the like for a game.
+    Additions {
+        game: String,
+        maps: u32,
+        files: u32,
+        /// The game is there to take them.
+        installed: bool,
+    },
+    ConsoleGame {
+        title: String,
+        console: Console,
+    },
+    System {
+        file: SystemFile,
+    },
+    /// A disc that can only be told once it is unpacked.
+    Disc,
+    /// A game for a console Deck16 knows, but none of its titles.
+    OtherGame {
+        console: Console,
+        name: String,
+    },
+    Unknown,
+}
+
+/// One thing among the dropped ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Find {
+    pub id: u32,
+    pub name: String,
+    /// The archive it is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inside: Option<String>,
+    pub size: u64,
+    /// Further files that belong to it.
+    pub more: u32,
+    pub what: What,
+    /// Deck16 can do something with it on this machine.
+    pub usable: bool,
+    /// Where it goes. `None`: it stays where it is and Deck16 remembers the
+    /// place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<PathBuf>,
+    #[serde(skip)]
+    source: Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Source {
+    /// Files as they lie there.
+    Files(Vec<PathBuf>),
+    /// These files in an archive; all of them if none is named.
+    Packed {
+        archive: PathBuf,
+        entries: Vec<String>,
+    },
+}
+
+/// What the look depends on besides the files.
+#[derive(Debug, Clone, Default)]
+pub struct Context {
+    /// The game or title the user is looking at.
+    pub in_view: Option<String>,
+    pub installed: Vec<Installed>,
+    /// Installed games that can take better textures.
+    pub hd_textures: Vec<String>,
+    /// The folder of Deck16.
+    pub data_dir: PathBuf,
+}
+
+impl Context {
+    fn place(&self, game: &str) -> Option<&Installed> {
+        self.installed.iter().find(|found| found.game == game)
+    }
+
+    /// A game for Windows that can be brought here and is not there yet.
+    fn can_bring(&self, game: &str) -> bool {
+        play::own_program(game).is_some() && (cfg!(windows) || wine::runs(game))
+    }
+
+    fn brought_dir(&self) -> PathBuf {
+        self.data_dir.join(DIR_NAME).join("games")
+    }
+}
+
+fn ending(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .map(|ending| ending.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn has(name: &str, endings: &[&str]) -> bool {
+    endings.contains(&ending(name).as_str())
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn is_archive(path: &Path) -> bool {
+    has(&file_name(path), ARCHIVES) && !is_later_volume(path)
+}
+
+fn size_of(paths: &[PathBuf]) -> u64 {
+    paths
+        .iter()
+        .map(|path| fs::metadata(path).map_or(0, |file| file.len()))
+        .sum()
+}
+
+/// The game for Windows that a name of a file or of a disc stands for.
+fn game_named(name: &str) -> Option<&'static str> {
+    own::recognize(&[PathBuf::from(format!("{name}.x"))])
+}
+
+/// The game whose program has this path.
+fn game_with_program(path: &str) -> Option<&'static str> {
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    ["unreal2", "ut2003"].into_iter().find(|game| {
+        play::own_program(game).is_some_and(|program| {
+            let program = format!("system/{}.exe", program.to_ascii_lowercase());
+            path == program || path.ends_with(&format!("/{program}"))
+        })
+    })
+}
+
+/// Looks at what was dropped. Reads little of it and writes nothing.
+/// `go_on` ends the look with false.
+pub fn look(files: &[PathBuf], context: &Context, go_on: &mut dyn FnMut() -> bool) -> Vec<Find> {
+    let mut finds: Vec<Find> = Vec::new();
+    let mut loose_games: Vec<PathBuf> = Vec::new();
+    let mut loose_parts: Vec<PathBuf> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let find = |name: String, size: u64, what: What, source: Source| Find {
+        id: 0,
+        name,
+        inside: None,
+        size,
+        more: 0,
+        usable: false,
+        target: None,
+        what,
+        source,
+    };
+    let all = with_folders(files);
+    // The tracks of a disc for a console are that disc, not things of their own.
+    let mut tracks: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+    for list in all
+        .iter()
+        .filter(|file| has(&file_name(file), &["gdi", "cue"]))
+    {
+        if let Ok(Some((_, start))) = recognise::identify(list) {
+            tracks.push((start, recognise::tracks(list).unwrap_or_default()));
+        }
+    }
+    for file in all {
+        if !go_on() {
+            break;
+        }
+        let track =
+            |(start, tracks): &(PathBuf, Vec<PathBuf>)| *start != file && tracks.contains(&file);
+        if is_later_volume(&file) || seen.contains(&file) || tracks.iter().any(track) {
+            continue;
+        }
+        let name = file_name(&file);
+        if is_archive(&file) {
+            finds.extend(look_archive(&file, context, go_on));
+            continue;
+        }
+        if let Ok(Some((found, start))) = recognise::identify(&file) {
+            // A list of tracks and its tracks are one game.
+            if seen.contains(&start) {
+                continue;
+            }
+            seen.push(start.clone());
+            let parts = tracks.iter().find(|(known, _)| *known == start);
+            let parts = parts.map_or(&[][..], |(_, tracks)| tracks);
+            let size = size_of(std::slice::from_ref(&start))
+                + size_of(parts) * u64::from(!parts.contains(&start));
+            let source = Source::Files(vec![start.clone()]);
+            let mut found = find(file_name(&start), size, what_of(found), source);
+            found.more = parts.iter().filter(|part| **part != start).count() as u32;
+            finds.push(found);
+        } else if has(&name, IMAGES) || has(&name, &["exe"]) {
+            loose_games.push(file);
+        } else if PARTS.iter().any(|(ending, _)| has(&name, &[ending])) {
+            loose_parts.push(file);
+        } else {
+            let size = size_of(std::slice::from_ref(&file));
+            finds.push(find(name, size, What::Unknown, Source::Files(vec![file])));
+        }
+    }
+    // Discs and setups that lie there as they are: one game.
+    if !loose_games.is_empty() {
+        let names = loose_games.iter().map(|file| {
+            let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+            stem.into_owned()
+        });
+        let labels = loose_games.iter().filter_map(|file| {
+            let mut start = Vec::new();
+            let file = fs::File::open(file).ok()?;
+            file.take(1024 * 1024).read_to_end(&mut start).ok()?;
+            recognise::disc_label(&start)
+        });
+        let named: Vec<String> = names.chain(labels).collect();
+        let what = game_of(&named, &loose_games, context);
+        let size = size_of(&loose_games);
+        let mut found = find(
+            file_name(&loose_games[0]),
+            size,
+            what,
+            Source::Files(Vec::new()),
+        );
+        found.more = loose_games.len() as u32 - 1;
+        found.source = Source::Files(loose_games);
+        finds.push(found);
+    }
+    if !loose_parts.is_empty() {
+        let names: Vec<String> = loose_parts.iter().map(|file| file_name(file)).collect();
+        let size = size_of(&loose_parts);
+        let mut found = find(
+            names[0].clone(),
+            size,
+            parts_of(&names, context),
+            Source::Files(Vec::new()),
+        );
+        found.more = names.len() as u32 - 1;
+        found.source = Source::Files(loose_parts);
+        finds.push(found);
+    }
+    finish(finds, context)
+}
+
+/// The game a disc or a setup is for, by the names around it.
+fn game_of(names: &[String], files: &[PathBuf], context: &Context) -> What {
+    if let Some(game) = names.iter().find_map(|name| game_named(name)) {
+        return What::Game {
+            game: game.to_owned(),
+            sure: true,
+        };
+    }
+    // Some kinds of images only consoles have. Those are told when unpacked.
+    if files
+        .iter()
+        .any(|file| has(&file_name(file), CONSOLE_IMAGES))
+    {
+        return What::Unknown;
+    }
+    match context.in_view.as_deref() {
+        Some(game) if context.can_bring(game) && context.place(game).is_none() => What::Game {
+            game: game.to_owned(),
+            sure: false,
+        },
+        _ => What::Unknown,
+    }
+}
+
+fn what_of(found: Found) -> What {
+    match found {
+        Found::Game { title, console, .. } => What::ConsoleGame {
+            title: title.to_owned(),
+            console,
+        },
+        Found::OtherGame { console, name } => What::OtherGame { console, name },
+        Found::System { file } => What::System { file },
+    }
+}
+
+/// Maps and the like: which game they are for and how many there are.
+fn parts_of(names: &[String], context: &Context) -> What {
+    let is = |game: &str| context.place(game).is_some();
+    let in_view = context.in_view.as_deref();
+    let maps = names
+        .iter()
+        .filter(|name| has(name, &["unr", "ut2", "un2"]));
+    let game = if names.iter().any(|name| has(name, &["un2"])) {
+        "unreal2"
+    } else if names.iter().any(|name| has(name, SECOND_ENGINE)) {
+        match in_view {
+            Some(game @ ("ut2003" | "ut2004")) if is(game) => game,
+            _ if is("ut2004") || !is("ut2003") => "ut2004",
+            _ => "ut2003",
+        }
+    } else {
+        let tournament = maps.clone().any(|name| {
+            let name = name.to_ascii_lowercase();
+            TOURNAMENT_MAPS.iter().any(|start| name.starts_with(start))
+        });
+        match in_view {
+            _ if tournament => "ut99",
+            Some(game @ ("unreal" | "ut99")) if is(game) => game,
+            _ if is("ut99") || !is("unreal") => "ut99",
+            _ => "unreal",
+        }
+    };
+    What::Additions {
+        game: game.to_owned(),
+        maps: maps.count() as u32,
+        files: names.len() as u32,
+        installed: is(game),
+    }
+}
+
+/// What is in one archive.
+fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bool) -> Vec<Find> {
+    let name = file_name(archive);
+    let parts = volumes(archive);
+    let whole = |what: What| Find {
+        id: 0,
+        name: name.clone(),
+        inside: None,
+        size: size_of(&parts),
+        more: parts.len() as u32 - 1,
+        usable: false,
+        target: None,
+        what,
+        source: Source::Packed {
+            archive: archive.to_owned(),
+            entries: Vec::new(),
+        },
+    };
+    let limits = ExtractLimits::default();
+    let mut wants = |name: &str, size: u64| recognise::glance_wants(name, size);
+    let Ok(listed) = list_archive(archive, &limits, &mut wants, go_on) else {
+        return vec![whole(What::Unknown)];
+    };
+    // Games and system files for consoles, each one by itself.
+    let mut finds = Vec::new();
+    let mut labels = Vec::new();
+    for Listed { path, size, start } in &listed {
+        if has(path, &["gdi", "cue"]) {
+            continue;
+        }
+        labels.extend(recognise::disc_label(start));
+        let inner = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        if let Some(found) = recognise::glance(inner, *size, start.clone()) {
+            let mut find = whole(what_of(found));
+            find.name = inner.to_owned();
+            find.inside = Some(name.clone());
+            find.size = *size;
+            find.more = 0;
+            find.source = Source::Packed {
+                archive: archive.to_owned(),
+                entries: vec![path.clone()],
+            };
+            finds.push(find);
+        }
+    }
+    if !finds.is_empty() {
+        return finds;
+    }
+    let names: Vec<&str> = listed.iter().map(|entry| entry.path.as_str()).collect();
+    if let Some(game) = names.iter().find_map(|path| game_with_program(path)) {
+        let (game, sure) = (game.to_owned(), true);
+        return vec![whole(What::Game { game, sure })];
+    }
+    let stem = |path: &str| {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        Path::new(name)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let inner = |endings: &[&str]| names.iter().filter(|name| has(name, endings)).count();
+    let discs = inner(IMAGES) + inner(ARCHIVES);
+    let packages: Vec<String> = names
+        .iter()
+        .filter(|name| PARTS.iter().any(|(ending, _)| has(name, &[ending])))
+        .map(|name| name.rsplit(['/', '\\']).next().unwrap_or(name).to_owned())
+        .collect();
+    // The name of the archive and of the discs in it, and what they call
+    // themselves.
+    let mut named = vec![stem(&name)];
+    named.extend(labels);
+    if discs > 0 || inner(&["exe"]) > 0 {
+        let images = names.iter().filter(|name| has(name, IMAGES));
+        named.extend(images.map(|name| stem(name)));
+    }
+    if let Some(game) = named.iter().find_map(|name| game_named(name)) {
+        if discs > 0 || packages.is_empty() {
+            let (game, sure) = (game.to_owned(), true);
+            return vec![whole(What::Game { game, sure })];
+        }
+    }
+    if !packages.is_empty() {
+        let only_textures = packages
+            .iter()
+            .all(|name| !has(name, &["unr", "ut2", "un2"]))
+            && packages.iter().any(|name| has(name, &["utx"]));
+        let hd = context.in_view.as_ref().filter(|game| {
+            only_textures && context.hd_textures.contains(game) && context.place(game).is_some()
+        });
+        return vec![whole(match hd {
+            Some(game) => What::Textures { game: game.clone() },
+            None => parts_of(&packages, context),
+        })];
+    }
+    if inner(CONSOLE_IMAGES) > 0 {
+        return vec![whole(What::Disc)];
+    }
+    if discs > 0 || inner(&["exe"]) > 0 {
+        let files: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+        return vec![whole(match game_of(&named, &files, context) {
+            What::Unknown if discs > 0 => What::Disc,
+            what => what,
+        })];
+    }
+    vec![whole(What::Unknown)]
+}
+
+/// Numbers the finds, puts those for one game together and says where each
+/// one goes.
+fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
+    let mut all: Vec<Find> = Vec::new();
+    for mut find in finds {
+        // Several archives with the discs of one game are one game.
+        if let What::Game { game, sure } = &find.what {
+            let same = all.iter_mut().find(
+                |before| matches!(&before.what, What::Game { game: theirs, .. } if theirs == game),
+            );
+            if let Some(before) = same {
+                before.size += find.size;
+                before.more += find.more + 1;
+                if let What::Game { sure: theirs, .. } = &mut before.what {
+                    *theirs |= *sure;
+                }
+                let mut files = before.source.files();
+                files.extend(find.source.files());
+                before.source = Source::Files(files);
+                continue;
+            }
+        }
+        let packed = matches!(find.source, Source::Packed { .. });
+        (find.usable, find.target) = match &find.what {
+            What::Game { game, .. } => (
+                context.can_bring(game) && context.place(game).is_none(),
+                play::own_place(game, &play::environment),
+            ),
+            What::Textures { game } => (
+                true,
+                context
+                    .place(game)
+                    .map(|game| crate::style::hd_folder(&game.place)),
+            ),
+            What::Additions {
+                game, installed, ..
+            } => (
+                *installed,
+                context.place(game).map(|game| game.place.data_dir.clone()),
+            ),
+            What::ConsoleGame { .. } | What::System { .. } | What::Disc => {
+                (true, packed.then(|| context.brought_dir()))
+            }
+            What::OtherGame { .. } | What::Unknown => (false, None),
+        };
+        all.push(find);
+    }
+    // What can be used comes first.
+    all.sort_by_key(|find| !find.usable);
+    for (id, find) in all.iter_mut().enumerate() {
+        find.id = id as u32;
+    }
+    all
+}
+
+impl Source {
+    /// The files to hand on as they are: the archive itself for packed ones.
+    fn files(&self) -> Vec<PathBuf> {
+        match self {
+            Source::Files(files) => files.clone(),
+            Source::Packed { archive, .. } => vec![archive.clone()],
+        }
+    }
+}
+
+/// What became of the chosen finds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Brought {
+    /// Games to install now, with the files for it.
+    pub games: Vec<(String, Vec<PathBuf>)>,
+    /// Titles for consoles that got something.
+    pub titles: Vec<String>,
+    /// Maps and the like that are in their game now, by game.
+    pub added: BTreeMap<String, u32>,
+    /// Those that were there already and stayed as they were.
+    pub kept: u32,
+    /// Names of finds that turned out to be nothing Deck16 knows.
+    pub nothing: Vec<String>,
+}
+
+/// Puts the chosen finds where they belong. Games for Windows are only
+/// handed back: installing them is a step of its own.
+pub fn bring(
+    finds: &[Find],
+    chosen: &[u32],
+    context: &Context,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<Brought, InstallError> {
+    let chosen: Vec<&Find> = finds
+        .iter()
+        .filter(|find| find.usable && chosen.contains(&find.id))
+        .collect();
+    // Only what has to be unpacked or copied takes time.
+    let slow = |find: &&&Find| {
+        !matches!(find.what, What::Game { .. } | What::Textures { .. })
+            && (find.target.is_some() || matches!(find.source, Source::Packed { .. }))
+    };
+    let total: u64 = chosen.iter().filter(slow).map(|find| find.size).sum();
+    let mut before = 0;
+    let mut brought = Brought::default();
+    let mut consoles = Consoles::load(&context.data_dir);
+    let in_view = context.in_view.as_deref();
+    for find in &chosen {
+        cancel.check()?;
+        let mut watch = |read: u64| {
+            let done = (before + read.min(find.size)).min(total);
+            tell(Progress {
+                step: Step::Unpack,
+                done,
+                total,
+                overall: (done as f64 / total.max(1) as f64 * 1000.0) as u32,
+            });
+            cancel.check().is_ok()
+        };
+        match (&find.what, &find.source) {
+            (What::Game { game, .. } | What::Textures { game }, source) => {
+                let files = source.files();
+                match brought.games.iter_mut().find(|(known, _)| known == game) {
+                    Some((_, known)) => known.extend(files),
+                    None => brought.games.push((game.clone(), files)),
+                }
+                continue;
+            }
+            (What::Additions { game, .. }, source) => {
+                let Some(place) = context.place(game) else {
+                    continue;
+                };
+                let work = context.data_dir.join("dropped");
+                let (added, kept) = add_parts(source, &place.place.data_dir, &work, &mut watch);
+                let _ = fs::remove_dir_all(&work);
+                cancel.check()?;
+                let (added, kept) = (added?, kept);
+                *brought.added.entry(game.clone()).or_default() += added;
+                brought.kept += kept;
+            }
+            (_, Source::Files(files)) => match consoles.take(files, in_view) {
+                Some(Taken::For(title)) => brought.titles.push(title),
+                _ => brought.nothing.push(find.name.clone()),
+            },
+            (_, Source::Packed { archive, entries }) => {
+                let folder = fresh_folder(&context.brought_dir(), archive);
+                let taken = unpack_for_console(
+                    archive,
+                    entries,
+                    &folder,
+                    &mut consoles,
+                    in_view,
+                    &mut watch,
+                );
+                cancel.check()?;
+                match taken {
+                    Ok(Some(title)) => brought.titles.push(title),
+                    Ok(None) => {
+                        let _ = fs::remove_dir_all(&folder);
+                        brought.nothing.push(find.name.clone());
+                    }
+                    Err(error) => {
+                        let _ = fs::remove_dir_all(&folder);
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        before += find.size;
+    }
+    brought.titles.dedup();
+    if !brought.titles.is_empty() {
+        consoles
+            .save(&context.data_dir)
+            .map_err(write_error(&context.data_dir))?;
+    }
+    Ok(brought)
+}
+
+/// A folder that is not there yet, named after an archive.
+fn fresh_folder(parent: &Path, archive: &Path) -> PathBuf {
+    let stem = archive.file_stem().unwrap_or_default().to_string_lossy();
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_()".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(60)
+        .collect();
+    (0..)
+        .map(|n| match n {
+            0 => parent.join(&stem),
+            n => parent.join(format!("{stem} {n}")),
+        })
+        .find(|folder| folder.symlink_metadata().is_err())
+        .unwrap_or_else(|| parent.join(stem))
+}
+
+fn enough_space(folder: &Path, files: &[PathBuf]) -> Result<(), InstallError> {
+    let needed = size_of(files) * 3 / 2;
+    match free_space(folder) {
+        Some(free) if free < needed => Err(InstallError::NoSpace { needed, free }),
+        _ => Ok(()),
+    }
+}
+
+/// Unpacks a game or a system file for a console into a folder of Deck16
+/// and remembers it. `None`: there was nothing in it after all.
+fn unpack_for_console(
+    archive: &Path,
+    entries: &[String],
+    folder: &Path,
+    consoles: &mut Consoles,
+    in_view: Option<&str>,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<Option<String>, InstallError> {
+    // A disc can be several files that lie side by side.
+    let beside: Vec<&str> = entries
+        .iter()
+        .map(|entry| {
+            entry
+                .rsplit_once(['/', '\\'])
+                .map_or("", |(folder, _)| folder)
+        })
+        .collect();
+    let mut wanted = |path: &str| {
+        let folder = path
+            .rsplit_once(['/', '\\'])
+            .map_or("", |(folder, _)| folder);
+        entries.is_empty() || beside.contains(&folder)
+    };
+    let limits = ExtractLimits::default();
+    let mut todo = vec![archive.to_owned()];
+    for round in 0..ROUNDS {
+        let mut next = Vec::new();
+        for (i, archive) in todo.iter().enumerate() {
+            enough_space(folder, &volumes(archive))?;
+            let into = match round {
+                0 => folder.to_owned(),
+                _ => folder.join(format!("{round}-{i}")),
+            };
+            let mut all = |_: &str| true;
+            let wanted: &mut dyn FnMut(&str) -> bool = match round {
+                0 => &mut wanted,
+                _ => &mut all,
+            };
+            extract_some(archive, &into, &limits, wanted, watch)?;
+            if round > 0 {
+                // It was unpacked by us, and is not needed twice.
+                let _ = fs::remove_file(archive);
+            }
+            if let Some(Taken::For(title)) = consoles.take(std::slice::from_ref(&into), in_view) {
+                return Ok(Some(title));
+            }
+            next.extend(
+                with_folders(&[into])
+                    .into_iter()
+                    .filter(|file| is_archive(file)),
+            );
+        }
+        if next.is_empty() {
+            break;
+        }
+        todo = next;
+    }
+    Ok(None)
+}
+
+/// Puts maps and the like into the folders of a game. Answers with how many
+/// went in, and how many were there already and stayed.
+fn add_parts(
+    source: &Source,
+    game: &Path,
+    work: &Path,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> (Result<u32, InstallError>, u32) {
+    let mut kept = 0;
+    let mut add = || {
+        let files = match source {
+            Source::Files(files) => files.clone(),
+            Source::Packed { archive, .. } => {
+                let _ = fs::remove_dir_all(work);
+                enough_space(work, &volumes(archive))?;
+                let mut wanted = |path: &str| PARTS.iter().any(|(ending, _)| has(path, &[ending]));
+                let limits = ExtractLimits::default();
+                extract_some(archive, work, &limits, &mut wanted, watch)?;
+                let mut files = Vec::new();
+                let mut open = vec![work.to_owned()];
+                while let Some(folder) = open.pop() {
+                    for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            open.push(path);
+                        } else {
+                            files.push(path);
+                        }
+                    }
+                }
+                files.sort();
+                files
+            }
+        };
+        let moved = matches!(source, Source::Packed { .. });
+        let mut added = 0;
+        let mut done = 0;
+        for file in files {
+            let name = file_name(&file);
+            let Some((_, part)) = PARTS.iter().find(|(ending, _)| has(&name, &[ending])) else {
+                continue;
+            };
+            // However the folder is written: there is only one.
+            let folder = fs::read_dir(game)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .find(|entry| entry.file_name().eq_ignore_ascii_case(part))
+                .map_or_else(|| game.join(part), |entry| entry.path());
+            fs::create_dir_all(&folder).map_err(write_error(&folder))?;
+            if disc::entry(&folder, &name).is_some() {
+                kept += 1;
+                continue;
+            }
+            let target = folder.join(&name);
+            if !(moved && fs::rename(&file, &target).is_ok()) {
+                fs::copy(&file, &target).map_err(write_error(&target))?;
+                if !moved {
+                    done += fs::metadata(&target).map_or(0, |file| file.len());
+                    if !watch(done) {
+                        let _ = fs::remove_file(&target);
+                        return Err(InstallError::Cancelled);
+                    }
+                }
+            }
+            added += 1;
+        }
+        Ok(added)
+    };
+    let added = add();
+    (added, kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(path: &Path, bytes: &[u8]) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn pack(folder: &Path, archive: &Path, kind: &str) {
+        let done = std::process::Command::new("tar")
+            .args(["--format", kind, "-cf"])
+            .arg(archive)
+            .arg("-C")
+            .arg(folder)
+            .arg(".")
+            .status();
+        assert!(done.is_ok_and(|status| status.success()));
+    }
+
+    fn context(dir: &Path, in_view: Option<&str>, installed: &[&str]) -> Context {
+        Context {
+            in_view: in_view.map(str::to_owned),
+            installed: installed
+                .iter()
+                .map(|game| Installed {
+                    game: (*game).to_owned(),
+                    version: None,
+                    complete: true,
+                    running: false,
+                    extras: Vec::new(),
+                    place: play::Place {
+                        install_dir: dir.join(game),
+                        data_dir: dir.join(game),
+                        executable: dir.join(game).join("program"),
+                        settings: None,
+                    },
+                })
+                .collect(),
+            hd_textures: Vec::new(),
+            data_dir: dir.join("deck16"),
+        }
+    }
+
+    fn boot_rom() -> Vec<u8> {
+        let mut rom = vec![0; 512];
+        rom[..2].copy_from_slice(&[0x33, 0xc0]);
+        rom[510..].copy_from_slice(&[0x02, 0xee]);
+        rom
+    }
+
+    fn dreamcast_disc() -> Vec<u8> {
+        let mut disc = vec![0; 4096];
+        disc[..15].copy_from_slice(b"SEGA SEGAKATANA");
+        disc[128..145].copy_from_slice(b"UNREAL TOURNAMENT");
+        disc
+    }
+
+    #[test]
+    fn what_is_in_an_archive_is_listed_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let packed = dir.path().join("packed");
+        put(
+            &packed.join("Unreal Tournament/disc.bin"),
+            &dreamcast_disc(),
+        );
+        put(&packed.join("Unreal Tournament/readme.txt"), b"hello");
+        put(&packed.join("bios/mcpx_1.0.bin"), &boot_rom());
+        for kind in ["zip", "7zip", "ustar"] {
+            let archive = dir.path().join(format!("things.{kind}"));
+            pack(&packed, &archive, kind);
+            let archive = match kind {
+                "7zip" => dir.path().join("things.7z"),
+                "ustar" => dir.path().join("things.tar"),
+                _ => archive,
+            };
+            let _ = fs::rename(dir.path().join(format!("things.{kind}")), &archive);
+            let context = context(dir.path(), None, &[]);
+            let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
+            let mut whats: Vec<&What> = finds.iter().map(|find| &find.what).collect();
+            whats.sort_by_key(|what| matches!(what, What::System { .. }));
+            assert_eq!(
+                whats,
+                [
+                    &What::ConsoleGame {
+                        title: "dc".to_owned(),
+                        console: Console::Dreamcast
+                    },
+                    &What::System {
+                        file: SystemFile::XboxBootRom
+                    },
+                ],
+                "{kind}"
+            );
+            assert!(finds
+                .iter()
+                .all(|find| find.usable && find.inside.is_some()));
+            assert!(
+                !context.data_dir.exists(),
+                "{kind}: nothing is written by looking"
+            );
+
+            // Bringing unpacks them into the folder of Deck16 and remembers them.
+            let ids: Vec<u32> = finds.iter().map(|find| find.id).collect();
+            let cancel = Cancel::default();
+            let brought = bring(&finds, &ids, &context, &cancel, &mut |_| {}).unwrap();
+            assert!(brought.titles.contains(&"dc".to_owned()), "{kind}");
+            let consoles = Consoles::load(&context.data_dir);
+            let titles = consoles.titles(&context.data_dir);
+            if let Some(title) = titles.iter().find(|title| title.title == "dc") {
+                assert_eq!(title.game.as_deref(), Some("disc.bin"), "{kind}");
+            }
+            assert!(archive.is_file(), "{kind}: the user's file stays");
+            fs::remove_dir_all(&context.data_dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_game_for_windows_is_told_by_its_program_or_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let packed = dir.path().join("packed");
+        put(&packed.join("Some Folder/System/UT2003.exe"), b"MZ");
+        put(&packed.join("Some Folder/Maps/DM-Antalus.ut2"), b"map");
+        let archive = dir.path().join("backup.zip");
+        pack(&packed, &archive, "zip");
+        let disc = dir.path().join("Unreal II CD1.iso");
+        put(&disc, &[0; 4096]);
+        let unknown = dir.path().join("holiday.jpg");
+        put(&unknown, b"picture");
+        let context = context(dir.path(), None, &[]);
+        let finds = look(&[archive, disc, unknown], &context, &mut || true);
+        let games: Vec<&str> = finds
+            .iter()
+            .filter_map(|find| match &find.what {
+                What::Game { game, sure: true } => Some(game.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(games, ["ut2003", "unreal2"]);
+        let last = finds.last().unwrap();
+        assert_eq!((&last.what, last.usable), (&What::Unknown, false));
+        assert_eq!(last.name, "holiday.jpg");
+        // Where the game cannot be brought, the find says so.
+        let possible = cfg!(windows) || cfg!(target_os = "macos");
+        assert_eq!(finds[0].usable, possible);
+    }
+
+    #[test]
+    fn maps_go_into_their_game_and_replace_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let packed = dir.path().join("packed");
+        put(&packed.join("DM-New.ut2"), b"new map");
+        put(&packed.join("Textures/NewTex.utx"), b"textures");
+        put(&packed.join("DM-Old.ut2"), b"from the archive");
+        put(&packed.join("readme.txt"), b"hello");
+        let archive = dir.path().join("mappack.zip");
+        pack(&packed, &archive, "zip");
+        let context = context(dir.path(), None, &["ut2004"]);
+        let game = dir.path().join("ut2004");
+        put(&game.join("maps/DM-Old.ut2"), b"the user's own");
+
+        let finds = look(&[archive], &context, &mut || true);
+        assert_eq!(
+            finds[0].what,
+            What::Additions {
+                game: "ut2004".to_owned(),
+                maps: 2,
+                files: 3,
+                installed: true
+            }
+        );
+        let cancel = Cancel::default();
+        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.added.get("ut2004"), Some(&2));
+        assert_eq!(brought.kept, 1);
+        assert_eq!(fs::read(game.join("maps/DM-New.ut2")).unwrap(), b"new map");
+        assert_eq!(
+            fs::read(game.join("maps/DM-Old.ut2")).unwrap(),
+            b"the user's own"
+        );
+        assert!(game.join("Textures/NewTex.utx").is_file());
+        assert!(!game.join("Maps").exists() || cfg!(any(windows, target_os = "macos")));
+        assert!(!context.data_dir.join("dropped").exists());
+
+        // Without the game there is nowhere to put them.
+        let nowhere = context_without(dir.path());
+        let finds = look(&[dir.path().join("mappack.zip")], &nowhere, &mut || true);
+        assert!(!finds[0].usable);
+    }
+
+    fn context_without(dir: &Path) -> Context {
+        context(dir, None, &[])
+    }
+
+    #[test]
+    fn archives_in_several_parts_are_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "game.part1.rar",
+            "game.part2.rar",
+            "game.part3.rar",
+            "other.rar",
+        ] {
+            put(&dir.path().join(name), b"not really");
+        }
+        let all = volumes(&dir.path().join("game.part1.rar"));
+        assert_eq!(all.len(), 3);
+        assert!(is_later_volume(&dir.path().join("game.part2.rar")));
+        assert!(!is_later_volume(&dir.path().join("game.part1.rar")));
+        assert!(is_later_volume(Path::new("game.r00")));
+        assert!(is_later_volume(Path::new("game.7z.002")));
+        assert!(!is_later_volume(Path::new("game.7z.001")));
+        assert!(!is_later_volume(Path::new("game.rar")));
+        // All parts dropped at once are still one thing, and a damaged
+        // archive is nothing Deck16 can use.
+        let context = context(dir.path(), None, &[]);
+        let files: Vec<PathBuf> = ["game.part1.rar", "game.part2.rar", "game.part3.rar"]
+            .iter()
+            .map(|name| dir.path().join(name))
+            .collect();
+        let finds = look(&files, &context, &mut || true);
+        assert_eq!(finds.len(), 1);
+        assert_eq!((finds[0].more, &finds[0].what), (2, &What::Unknown));
+    }
+}

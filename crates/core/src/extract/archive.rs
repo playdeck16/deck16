@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Unpacking with libarchive (ISO, zip, 7z, rar, tar).
+//! Unpacking with libarchive (ISO, zip, 7z, rar, tar, cab), also where an
+//! archive comes in several parts.
 
 use deck16_archive_sys as sys;
 use sha2::{Digest, Sha256};
@@ -8,7 +9,7 @@ use std::ffi::CStr;
 use std::fs;
 use std::io::{self, Write};
 use std::os::raw::{c_char, c_int, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use super::safe_path::{safe_relative_path, UnsafePath};
@@ -52,10 +53,12 @@ impl Reader {
         // Each call must return ARCHIVE_OK. ARCHIVE_WARN would mean the filter
         // is not compiled in and libarchive would run an external program.
         type Enable = unsafe extern "C" fn(*mut sys::archive) -> c_int;
-        let enable: [(&str, Enable); 9] = [
+        let enable: [(&str, Enable); 11] = [
             ("gzip", sys::archive_read_support_filter_gzip),
             ("bzip2", sys::archive_read_support_filter_bzip2),
             ("xz", sys::archive_read_support_filter_xz),
+            ("lzma", sys::archive_read_support_filter_lzma),
+            ("cab", sys::archive_read_support_format_cab),
             ("iso9660", sys::archive_read_support_format_iso9660),
             ("zip", sys::archive_read_support_format_zip),
             ("7zip", sys::archive_read_support_format_7zip),
@@ -72,7 +75,7 @@ impl Reader {
             }
         }
 
-        let result = open_file(raw, path)?;
+        let result = open_files(raw, &volumes(path))?;
         if result != sys::ARCHIVE_OK {
             return Err(ExtractError::Open {
                 path: path.to_owned(),
@@ -96,31 +99,209 @@ impl Reader {
 }
 
 #[cfg(unix)]
-fn open_file(raw: *mut sys::archive, path: &Path) -> Result<c_int, ExtractError> {
+fn open_files(raw: *mut sys::archive, paths: &[PathBuf]) -> Result<c_int, ExtractError> {
     use std::os::unix::ffi::OsStrExt;
-    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| {
-        ExtractError::UnsupportedPath {
-            path: path.to_owned(),
-            reason: "it contains a NUL byte",
+    let names = paths
+        .iter()
+        .map(|path| {
+            std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+                ExtractError::UnsupportedPath {
+                    path: path.to_owned(),
+                    reason: "it contains a NUL byte",
+                }
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut pointers: Vec<*const c_char> = names.iter().map(|name| name.as_ptr()).collect();
+    pointers.push(ptr::null());
+    // SAFETY: `raw` is valid; the names and the list of them, which ends with
+    // a null pointer, outlive the call, and libarchive copies them.
+    Ok(unsafe {
+        match names.as_slice() {
+            [one] => sys::archive_read_open_filename(raw, one.as_ptr(), READ_BLOCK),
+            _ => sys::archive_read_open_filenames(raw, pointers.as_ptr(), READ_BLOCK),
         }
-    })?;
-    // SAFETY: `raw` is valid and `c_path` outlives the call.
-    Ok(unsafe { sys::archive_read_open_filename(raw, c_path.as_ptr(), READ_BLOCK) })
+    })
 }
 
 #[cfg(windows)]
-fn open_file(raw: *mut sys::archive, path: &Path) -> Result<c_int, ExtractError> {
+fn open_files(raw: *mut sys::archive, paths: &[PathBuf]) -> Result<c_int, ExtractError> {
     use std::os::windows::ffi::OsStrExt;
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    if wide.contains(&0) {
-        return Err(ExtractError::UnsupportedPath {
-            path: path.to_owned(),
-            reason: "it contains a NUL character",
-        });
+    let names = paths
+        .iter()
+        .map(|path| {
+            let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+            if wide.contains(&0) {
+                return Err(ExtractError::UnsupportedPath {
+                    path: path.to_owned(),
+                    reason: "it contains a NUL character",
+                });
+            }
+            wide.push(0);
+            Ok(wide)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut pointers: Vec<*const u16> = names.iter().map(|name| name.as_ptr()).collect();
+    pointers.push(ptr::null());
+    // SAFETY: as above, with NUL-terminated wide names.
+    Ok(unsafe {
+        match names.as_slice() {
+            [one] => sys::archive_read_open_filename_w(raw, one.as_ptr(), READ_BLOCK),
+            _ => sys::archive_read_open_filenames_w(raw, pointers.as_ptr(), READ_BLOCK),
+        }
+    })
+}
+
+/// The number at the end of the name of one part of an archive, and the name
+/// without it: "game.part02.rar", "game.r01", "game.7z.003".
+fn part_of(path: &Path) -> Option<(String, u32)> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let (stem, ending) = name.rsplit_once('.')?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if ending == "rar" {
+        let (stem, part) = stem.rsplit_once(".part")?;
+        return digits(part).then(|| Some((format!("{stem}.part*.rar"), part.parse().ok()?)))?;
     }
-    wide.push(0);
-    // SAFETY: `raw` is valid and `wide` is NUL-terminated and outlives the call.
-    Ok(unsafe { sys::archive_read_open_filename_w(raw, wide.as_ptr(), READ_BLOCK) })
+    if ending.len() == 3 && digits(ending) {
+        return Some((format!("{stem}.*"), ending.parse().ok()?));
+    }
+    // The old way of RAR: ".rar" comes first, then ".r00", ".r01", ".s00".
+    let (letter, number) = ending.split_at_checked(1)?;
+    (ending.len() == 3 && matches!(letter, "r" | "s" | "t") && digits(number)).then(|| {
+        let after = u32::from(letter.as_bytes()[0] - b'r') * 100;
+        Some((
+            format!("{stem}.r*"),
+            after + number.parse::<u32>().ok()? + 1,
+        ))
+    })?
+}
+
+/// All files an archive is made of, beginning with `first`. One file for an
+/// archive in one piece.
+pub fn volumes(first: &Path) -> Vec<PathBuf> {
+    let alone = || vec![first.to_owned()];
+    let old_rar = first
+        .extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case("rar"))
+        && part_of(first).is_none();
+    let family = match part_of(first) {
+        Some((family, _)) => family,
+        None if old_rar => {
+            let name = first.file_stem().unwrap_or_default().to_string_lossy();
+            format!("{}.r*", name.to_ascii_lowercase())
+        }
+        None => return alone(),
+    };
+    let Some(Ok(beside)) = first.parent().map(|folder| folder.read_dir()) else {
+        return alone();
+    };
+    let mut parts: Vec<(u32, PathBuf)> = beside
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path != first && path.is_file())
+        .filter_map(|path| {
+            let (theirs, number) = part_of(&path)?;
+            (theirs == family).then_some((number, path))
+        })
+        .collect();
+    parts.push((
+        part_of(first).map_or(0, |(_, number)| number),
+        first.to_owned(),
+    ));
+    parts.sort();
+    // Only from the asked one on, and only as far as they follow each other.
+    let from = parts
+        .iter()
+        .position(|(_, path)| path == first)
+        .unwrap_or(0);
+    let mut together: Vec<(u32, PathBuf)> = Vec::new();
+    for part in parts.split_off(from) {
+        if together.last().is_none_or(|last| part.0 == last.0 + 1) {
+            together.push(part);
+        }
+    }
+    together.into_iter().map(|(_, path)| path).collect()
+}
+
+/// A part of an archive that is not its first one. Those are read together
+/// with the first and mean nothing alone.
+pub fn is_later_volume(path: &Path) -> bool {
+    let Some((family, number)) = part_of(path) else {
+        return false;
+    };
+    let first = if family.ends_with(".r*") { 0 } else { 1 };
+    number > first
+}
+
+/// One file in an archive, as far as it was looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub path: String,
+    /// Zero where the archive does not say it in front of the file.
+    pub size: u64,
+    /// As many of its first bytes as were asked for.
+    pub start: Vec<u8>,
+}
+
+/// What is in an archive, without writing anything. `peek` says how many of
+/// the first bytes of a file are wanted, by its name and size; `go_on` is
+/// asked before every file and ends the work with false.
+pub fn list_archive(
+    archive: &Path,
+    limits: &ExtractLimits,
+    peek: &mut dyn FnMut(&str, u64) -> usize,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Vec<Listed>, ExtractError> {
+    let reader = Reader::open(archive)?;
+    let mut listed = Vec::new();
+    loop {
+        let mut entry: *mut sys::archive_entry = ptr::null_mut();
+        // SAFETY: the reader is open; `entry` receives a pointer owned by the reader.
+        match unsafe { sys::archive_read_next_header(reader.0, &mut entry) } {
+            sys::ARCHIVE_EOF => break,
+            sys::ARCHIVE_OK | sys::ARCHIVE_WARN => {}
+            _ => return Err(ExtractError::Read(reader.error())),
+        }
+        if !go_on() {
+            return Err(ExtractError::Read("stopped".to_owned()));
+        }
+        if listed.len() as u64 >= limits.max_entries {
+            return Err(ExtractError::TooManyEntries {
+                limit: limits.max_entries,
+            });
+        }
+        // SAFETY: `entry` is valid until the next header is read.
+        let file_type = unsafe { sys::archive_entry_filetype(entry) } & sys::AE_IFMT;
+        if file_type != sys::AE_IFREG {
+            continue;
+        }
+        let path = entry_name(entry)?;
+        // SAFETY: as above.
+        let size = if unsafe { sys::archive_entry_size_is_set(entry) } != 0 {
+            unsafe { sys::archive_entry_size(entry) }.max(0) as u64
+        } else {
+            0
+        };
+        let mut start = vec![0u8; peek(&path, size)];
+        let mut filled = 0;
+        while filled < start.len() {
+            let rest = &mut start[filled..];
+            // SAFETY: `rest` is valid for its length.
+            let read = unsafe {
+                sys::archive_read_data(reader.0, rest.as_mut_ptr() as *mut c_void, rest.len())
+            };
+            if read < 0 {
+                return Err(ExtractError::Read(reader.error()));
+            }
+            if read == 0 {
+                break;
+            }
+            filled += read as usize;
+        }
+        start.truncate(filled);
+        listed.push(Listed { path, size, start });
+    }
+    Ok(listed)
 }
 
 fn cstr_lossy(pointer: *const c_char) -> Option<String> {
@@ -154,6 +335,18 @@ pub fn extract_archive_watched(
     archive: &Path,
     dest: &Path,
     limits: &ExtractLimits,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<ExtractReport, ExtractError> {
+    extract_some(archive, dest, limits, &mut |_| true, watch)
+}
+
+/// The same for the files `wanted` says yes to, by their names in the
+/// archive. The others are passed over.
+pub fn extract_some(
+    archive: &Path,
+    dest: &Path,
+    limits: &ExtractLimits,
+    wanted: &mut dyn FnMut(&str) -> bool,
     watch: &mut dyn FnMut(u64) -> bool,
 ) -> Result<ExtractReport, ExtractError> {
     let reader = Reader::open(archive)?;
@@ -218,6 +411,10 @@ pub fn extract_archive_watched(
                     SkipReason::NotARegularFile
                 },
             });
+            continue;
+        }
+
+        if !wanted(&name) {
             continue;
         }
 

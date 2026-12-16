@@ -53,7 +53,8 @@
 .cover-frame {
   --cut: 10px;
   position: relative;
-  padding: 3px;
+  margin: 1.5px;
+  padding: 1.5px;
 }
 
 .cover-frame::before {
@@ -102,9 +103,9 @@
 
 .cover-label {
   position: absolute;
-  left: 3px;
-  right: 3px;
-  bottom: 3px;
+  left: 1.5px;
+  right: 1.5px;
+  bottom: 1.5px;
   padding: 3px 1px;
   font: 600 8.5px/1.05 var(--text);
   letter-spacing: 0.05em;

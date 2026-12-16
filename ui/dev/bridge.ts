@@ -3,10 +3,11 @@
 // Takes the place of src/core/bridge.ts in `npm run preview-browser`: shows
 // the interface in a normal browser, with answers recorded from the core.
 // Never part of the app. Extra words in the address change the answers:
-// ?os=linux, ?test, ?no-art, ?own-disc, ?fail, ?damaged, ?lang=pl, ?installed=ut99,ut2004
+// ?os=linux, ?test, ?no-art, ?own-disc, ?fail, ?damaged, ?lang=pl, ?installed=ut99,ut2004,
+// ?brought=ps2,uc, ?drop (as if files had been dropped)
 // and #servers or another page at the end.
 
-import type { GameEnd, Offer, Settings, Start, Style, Styles, Tuning } from "../src/core/types.ts";
+import type { ConsoleTitle, GameEnd, Offer, Settings, Start, Style, Styles, Tuning } from "../src/core/types.ts";
 import * as servers from "./servers.ts";
 import recorded from "./start.json" with { type: "json" };
 
@@ -25,6 +26,22 @@ const wait = (time: number) => new Promise((done) => setTimeout(done, time));
 const stopped = new Set<string>();
 const added: string[] = [];
 let running: Promise<GameEnd> | null = null;
+
+/** ?brought=uc,ps2 for titles whose files are all there. */
+const brought = new Set(wishes.get("brought")?.split(",") ?? []);
+const consoles = (): ConsoleTitle[] => {
+  const title = (title: string, emulator: string, files: ConsoleTitle["files"][number][0][]): ConsoleTitle => ({
+    title, emulator, ready: added.includes(title) || wishes.has("ready"),
+    ...(brought.has(title) && { game: `${title}.iso` }),
+    files: files.map((file, i) => [file, brought.has(title) || i > 0]),
+  });
+  const xbox = ["xbox-boot-rom", "xbox-bios"] as const;
+  return [
+    ...["uc", "u2x", "uc2"].map((id) => title(id, "xemu", [...xbox])),
+    title("ps2", "PCSX2", ["playstation2-bios"]),
+    title("dc", "Flycast", []),
+  ];
+};
 
 const offer = (change: Partial<Offer>): Offer => ({
   renderers: ["direct3d11", "direct3d9", "opengl"],
@@ -62,6 +79,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         settings,
         art: wishes.has("no-art") ? [] : pictures,
         server_games: ["unreal", "ut99", "ut2004"],
+        consoles: consoles(),
         installs: os === "macos",
         ...(wishes.has("damaged") && {
           settings_problem: { code: "settings-damaged", message: "recorded problem" },
@@ -121,8 +139,30 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return "UT2004.ISO" as T;
     case "choose_own":
       return true as T;
-    case "take_dropped":
-      return null as T;
+    case "consoles":
+      return consoles() as T;
+    case "choose_console":
+      return true as T;
+    case "look_dropped":
+      await wait(900);
+      return [
+        { id: 0, name: "Unreal II CD1.iso", size: 2_041_000_000, more: 2, usable: true,
+          what: { kind: "game", game: "unreal2", sure: true },
+          target: "/Users/you/Library/Application Support/Deck16/windows/unreal2/drive_c/Games/Unreal2" },
+        { id: 1, name: "Unreal Tournament (USA).bin", inside: "PS2 Sammlung.7z", size: 687_000_000, more: 0, usable: true,
+          what: { kind: "console-game", title: "ps2", console: "playstation2" },
+          target: "/Users/you/Library/Application Support/Deck16/emulators/games" },
+        { id: 2, name: "scph39001.bin", size: 4_194_304, more: 0, usable: true,
+          what: { kind: "system", file: "playstation2-bios" } },
+        { id: 3, name: "CTF-BT-Pack.zip", size: 48_200_000, more: 0, usable: true,
+          what: { kind: "additions", game: "ut99", maps: 12, files: 31, installed: true },
+          target: "/Users/you/Library/Application Support/Unreal Tournament" },
+        { id: 4, name: "Halo.iso", size: 3_900_000_000, more: 0, usable: false,
+          what: { kind: "other-game", console: "xbox", name: "Halo" } },
+        { id: 5, name: "Urlaub 2019.jpg", size: 3_400_000, more: 0, usable: false, what: { kind: "unknown" } },
+      ] as T;
+    case "cancel_dropped":
+      return undefined as T;
     case "styles":
       return styles as T;
     case "set_style":
@@ -154,7 +194,16 @@ export async function callAndFollow<T, P>(
     const [notch, title] = [Number(wishes.get("notch") ?? 0), Number(wishes.get("title") ?? 0)];
     onProgress({ kind: "window", fullscreen: wishes.has("full"), notch, title } as P);
     if (wishes.has("leave")) setTimeout(() => onProgress({ kind: "ask-to-leave" } as P), 2500);
+    if (wishes.has("drop")) setTimeout(() => onProgress({ kind: "files-dropped" } as P), 1500);
     return undefined as T;
+  }
+  if (command === "bring_dropped") {
+    for (let part = 1; part <= 20; part += 1) {
+      await wait(120);
+      onProgress({ step: "unpack", total: 0, done: 0, overall: part * 50 } as P);
+    }
+    brought.add("ps2");
+    return { games: [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [] } as T;
   }
   const game = args["game"] as string;
   stopped.delete(game);

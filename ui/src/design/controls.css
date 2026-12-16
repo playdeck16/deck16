@@ -477,3 +477,144 @@
     opacity: 0;
   }
 }
+
+/* ------------------------------------------- what was dropped: the finds */
+
+.find-list {
+  display: grid;
+  gap: 6px;
+  max-height: min(46vh, 420px);
+  margin: 0 -8px 18px;
+  padding: 0 8px;
+  overflow: auto;
+}
+
+.find {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 14px;
+  align-items: start;
+  padding: 12px 14px;
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.find:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.find.off {
+  cursor: default;
+  opacity: 0.62;
+}
+
+.find input,
+.find-no {
+  margin-top: 2px;
+}
+
+.find-no {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--mute);
+}
+
+.find-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.find-text b {
+  font-weight: 600;
+}
+
+.find-name,
+.find-where {
+  font-size: 13px;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+
+.find-where {
+  color: #c3cdd3;
+}
+
+.find-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.finds .install-bar {
+  margin-bottom: 4px;
+}
+
+.note.problem {
+  color: #ffb4a8;
+}
+
+/* --------------------------------------- the curtain while a game starts */
+
+.curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  background: #05080a;
+  animation: appear 0.22s ease-out;
+  transition: opacity 0.26s ease;
+}
+
+.curtain.going {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.curtain > div {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.curtain b {
+  font: 600 clamp(30px, 4.4vw, 54px) / 1.05 var(--display);
+}
+
+.curtain span {
+  color: var(--mute);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 13px;
+}
+
+.curtain i {
+  width: 160px;
+  height: 2px;
+  margin-top: 14px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 50% 100% no-repeat
+    var(--line);
+  animation: curtain-line 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes curtain-line {
+  from {
+    background-position: -80px 0;
+  }
+  to {
+    background-position: 160px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curtain i {
+    animation: none;
+  }
+}

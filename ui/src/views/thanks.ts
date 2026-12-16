@@ -12,6 +12,8 @@ const PROJECTS = [
   { link: "oldunreal", mark: "OU", name: "OldUnreal", gives: true },
   { link: "333networks", mark: "33", name: "333networks", gives: true },
   { link: "internet-archive", mark: "IA", name: "Internet Archive", gives: true },
+  { link: "wine", mark: "WI", name: "Wine", gives: true },
+  { link: "codeweavers", mark: "CW", name: "CodeWeavers · CrossOver", gives: true },
   { link: "unreal-archive", mark: "UA", name: "Unreal Archive", gives: false },
   { link: "launchbox", mark: "LB", name: "LaunchBox Games Database", gives: false },
   { link: "epic", mark: "EP", name: "Epic Games", gives: false },

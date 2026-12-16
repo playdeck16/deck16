@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -18,11 +18,12 @@ pub enum Console {
 }
 
 /// The files of a console that its games do not start without.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SystemFile {
     XboxBootRom,
     XboxBios,
+    #[serde(rename = "playstation2-bios")]
     PlayStation2Bios,
     /// Only for those who want it: Flycast has its own replacement.
     DreamcastBios,
@@ -60,44 +61,156 @@ const MEGABYTE: u64 = 1024 * 1024;
 /// Nothing Deck16 reads from a disc is larger.
 const MOST: u64 = 8 * MEGABYTE;
 
-/// What a file is. `None`: nothing Deck16 knows.
-pub fn recognise(path: &Path) -> io::Result<Option<Found>> {
-    let ending = path
-        .extension()
-        .map(|ending| ending.to_string_lossy().to_ascii_lowercase());
+/// What a file is, and the file the emulator has to be given, which can be
+/// another one of the same game.
+pub fn identify(path: &Path) -> io::Result<Option<(Found, PathBuf)>> {
+    let ending = ending(path);
     if matches!(ending.as_deref(), Some("gdi" | "cue")) {
-        // A small text that names the files with the content.
         for track in tracks(path)? {
             if let Some(found) = look(&track)? {
-                return Ok(Some(found));
+                // Flycast reads the list, PCSX2 only the track.
+                let list = console(&found) == Some(Console::Dreamcast);
+                return Ok(Some((found, if list { path.to_owned() } else { track })));
             }
         }
         return Ok(None);
     }
-    look(path)
+    let Some(found) = look(path)? else {
+        return Ok(None);
+    };
+    if console(&found) == Some(Console::Dreamcast) {
+        // A single track. The whole game needs the list beside it.
+        let beside = path.parent().and_then(|folder| folder.read_dir().ok());
+        for list in beside.into_iter().flatten().flatten() {
+            let list = list.path();
+            let kind = self::ending(&list);
+            if matches!(kind.as_deref(), Some("gdi" | "cue"))
+                && tracks(&list).is_ok_and(|tracks| tracks.iter().any(|track| track == path))
+            {
+                return Ok(Some((found, list)));
+            }
+        }
+    }
+    Ok(Some((found, path.to_owned())))
 }
+
+fn ending(path: &Path) -> Option<String> {
+    path.extension()
+        .map(|ending| ending.to_string_lossy().to_ascii_lowercase())
+}
+
+/// The console of a game. `None` for a system file.
+pub fn console(found: &Found) -> Option<Console> {
+    match found {
+        Found::Game { console, .. } | Found::OtherGame { console, .. } => Some(*console),
+        Found::System { .. } => None,
+    }
+}
+
+/// What a file is. `None`: nothing Deck16 knows.
+pub fn recognise(path: &Path) -> io::Result<Option<Found>> {
+    Ok(identify(path)?.map(|(found, _)| found))
+}
+
+/// Anything that can be read from any place in it: a file, or the beginning
+/// of one that is still packed.
+trait Source: Read + Seek {}
+impl<T: Read + Seek> Source for T {}
 
 fn look(path: &Path) -> io::Result<Option<Found>> {
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
-    if let Some(system) = system_file(&mut file, size, path)? {
+    look_in(&mut file, size, path)
+}
+
+/// How much of a file in an archive [`glance`] wants to see.
+pub fn glance_wants(name: &str, size: u64) -> usize {
+    let ending = ending(Path::new(name));
+    let small = matches!(size, 512 | 262_144 | MEGABYTE | 2_097_152 | 4_194_304);
+    let image = matches!(
+        ending.as_deref(),
+        Some("iso" | "bin" | "img" | "mdf" | "chd" | "cdi" | "raw" | "xiso")
+    );
+    if small {
+        size as usize
+    } else if image {
+        MEGABYTE as usize
+    } else {
+        0
+    }
+}
+
+/// What a file is that is still in an archive, from its name, its size and
+/// its first bytes. Less sure than [`recognise`]: what lies further back in
+/// a disc cannot be seen, so a game may be told by its name alone.
+pub fn glance(name: &str, size: u64, start: Vec<u8>) -> Option<Found> {
+    let path = Path::new(name);
+    let found = look_in(&mut Cursor::new(start), size, path).ok()??;
+    let Found::OtherGame { console, .. } = &found else {
+        return Some(found);
+    };
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    Some(match title_by_name(*console, &stem) {
+        Some(title) => Found::Game {
+            title,
+            console: *console,
+            begins: None,
+        },
+        None => found,
+    })
+}
+
+/// The title a name stands for, on a console that is known already.
+fn title_by_name(console: Console, name: &str) -> Option<&'static str> {
+    let plain: String = name
+        .to_ascii_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    match console {
+        Console::Xbox => xbox_title(&plain),
+        Console::Dreamcast => plain.contains("unrealtournament").then_some("dc"),
+        Console::PlayStation2 => plain.contains("unrealtournament").then_some("ps2"),
+    }
+}
+
+/// The name of a disc for computers and the PlayStation, from its beginning.
+pub fn disc_label(start: &[u8]) -> Option<String> {
+    [(2048, 0), (2352, 24), (2352, 16)]
+        .into_iter()
+        .find_map(|(whole, offset)| {
+            let volume = start.get(16 * whole + offset..)?.get(..SECTOR as usize)?;
+            volume
+                .starts_with(b"\x01CD001")
+                .then(|| text(&volume[40..72]))
+        })
+}
+
+fn look_in(file: &mut dyn Source, size: u64, path: &Path) -> io::Result<Option<Found>> {
+    if let Some(system) = system_file(file, size, path)? {
         return Ok(Some(Found::System { file: system }));
     }
+    if let Some(found) = packed(file, path)? {
+        return Ok(Some(found));
+    }
     for begins in [0, XBOX_GAME_PART] {
-        if read_at(&mut file, begins + XBOX_HEADER, 20)? == XBOX_MARK {
-            return xbox(&mut file, begins).map(Some);
+        if read_at(file, begins + XBOX_HEADER, 20)? == XBOX_MARK {
+            return xbox(file, begins).map(Some);
         }
     }
-    if let Some(name) = dreamcast_name(&mut file)? {
+    if let Some(name) = dreamcast_name(file)? {
         let title = name.to_ascii_uppercase().contains("UNREAL TOURNAMENT");
         return Ok(Some(named(Console::Dreamcast, title.then_some("dc"), name)));
     }
-    if let Some((program, volume)) = playstation2_names(&mut file)? {
+    if let Some((program, volume)) = playstation2_names(file)? {
         let title = matches!(
             program.replace(['_', '.', '-'], "").as_str(),
             "SLUS20034" | "SLES50074"
         ) || volume.to_ascii_uppercase().contains("UNREAL");
         let name = if volume.is_empty() { program } else { volume };
+        if name.is_empty() {
+            return Ok(None);
+        }
         return Ok(Some(named(
             Console::PlayStation2,
             title.then_some("ps2"),
@@ -119,10 +232,10 @@ fn named(console: Console, title: Option<&'static str>, name: String) -> Found {
 }
 
 /// Up to `length` bytes; fewer where the file ends.
-fn read_at(file: &mut File, from: u64, length: u64) -> io::Result<Vec<u8>> {
+fn read_at(file: &mut dyn Source, from: u64, length: u64) -> io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();
-    file.take(length.min(MOST)).read_to_end(&mut bytes)?;
+    Read::take(&mut *file, length.min(MOST)).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -150,7 +263,7 @@ fn contains(bytes: &[u8], wanted: &[u8]) -> bool {
     bytes.windows(wanted.len()).any(|part| part == wanted)
 }
 
-fn system_file(file: &mut File, size: u64, path: &Path) -> io::Result<Option<SystemFile>> {
+fn system_file(file: &mut dyn Source, size: u64, path: &Path) -> io::Result<Option<SystemFile>> {
     Ok(match size {
         512 => {
             let rom = read_at(file, 0, 512)?;
@@ -180,25 +293,48 @@ fn system_file(file: &mut File, size: u64, path: &Path) -> io::Result<Option<Sys
     })
 }
 
+/// Images packed in a way that only the emulators read. What kind of disc it
+/// is can be told, but not which game, so that is up to the name.
+fn packed(file: &mut dyn Source, path: &Path) -> io::Result<Option<Found>> {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let console = if read_at(file, 0, 8)? == b"MComprHD" {
+        let start = read_at(file, 0, 64)?;
+        let Some(at) = start.get(48..56).and_then(|at| at.try_into().ok()) else {
+            return Ok(None);
+        };
+        match read_at(file, u64::from_be_bytes(at), 4)?.as_slice() {
+            b"CHGD" | b"CHGT" => Console::Dreamcast,
+            b"CHT2" | b"CHTR" | b"CHCD" | b"DVD " => Console::PlayStation2,
+            _ => return Ok(None),
+        }
+    } else if ending(path).as_deref() == Some("cdi") {
+        Console::Dreamcast
+    } else {
+        return Ok(None);
+    };
+    let title = name.to_ascii_lowercase().replace(['_', '.', '-'], " ");
+    let ours = title
+        .contains("unreal tournament")
+        .then_some(match console {
+            Console::Dreamcast => "dc",
+            _ => "ps2",
+        });
+    Ok(Some(named(console, ours, name.into_owned())))
+}
+
 // -------------------------------------------------------------------- Xbox
 
 /// Entries looked at in the first folder of a disc. It has a few dozen.
 const MOST_ENTRIES: usize = 4096;
 
-fn xbox(file: &mut File, begins: u64) -> io::Result<Found> {
+fn xbox(file: &mut dyn Source, begins: u64) -> io::Result<Found> {
     let name = xbox_name(file, begins)?.unwrap_or_default();
     let plain: String = name
         .to_ascii_lowercase()
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .collect();
-    let title = if plain.contains("championship2") || plain.contains("liandriconflict") {
-        "uc2"
-    } else if plain.contains("unrealchampionship") {
-        "uc"
-    } else if plain.contains("unrealii") || plain.contains("unreal2") {
-        "u2x"
-    } else {
+    let Some(title) = xbox_title(&plain) else {
         let console = Console::Xbox;
         return Ok(Found::OtherGame { console, name });
     };
@@ -209,8 +345,21 @@ fn xbox(file: &mut File, begins: u64) -> io::Result<Found> {
     })
 }
 
+/// The title for the Xbox that a name without spaces stands for.
+fn xbox_title(plain: &str) -> Option<&'static str> {
+    if plain.contains("championship2") || plain.contains("liandriconflict") {
+        Some("uc2")
+    } else if plain.contains("unrealchampionship") {
+        Some("uc")
+    } else if plain.contains("unrealii") || plain.contains("unreal2") {
+        Some("u2x")
+    } else {
+        None
+    }
+}
+
 /// The name the game's program gives itself.
-fn xbox_name(file: &mut File, begins: u64) -> io::Result<Option<String>> {
+fn xbox_name(file: &mut dyn Source, begins: u64) -> io::Result<Option<String>> {
     let header = read_at(file, begins + XBOX_HEADER, 28)?;
     let (Some(sector), Some(size)) = (number(&header, 20), number(&header, 24)) else {
         return Ok(None);
@@ -266,7 +415,7 @@ fn program_name(program: &[u8]) -> Option<String> {
 
 /// The name in front of the first sector, with or without the bytes around
 /// it that an image of whole sectors has.
-fn dreamcast_name(file: &mut File) -> io::Result<Option<String>> {
+fn dreamcast_name(file: &mut dyn Source) -> io::Result<Option<String>> {
     let start = read_at(file, 0, 512)?;
     for at in [0, 16] {
         if let Some(header) = start.get(at..at + 256) {
@@ -279,7 +428,7 @@ fn dreamcast_name(file: &mut File) -> io::Result<Option<String>> {
 }
 
 /// The files that a list of tracks names, beside it.
-fn tracks(list: &Path) -> io::Result<Vec<PathBuf>> {
+pub fn tracks(list: &Path) -> io::Result<Vec<PathBuf>> {
     let mut words = String::new();
     File::open(list)?
         .take(64 * 1024)
@@ -302,10 +451,10 @@ fn tracks(list: &Path) -> io::Result<Vec<PathBuf>> {
 // ------------------------------------------------------------ PlayStation 2
 
 /// The name of the program the disc starts, and the name of the disc.
-fn playstation2_names(file: &mut File) -> io::Result<Option<(String, String)>> {
+fn playstation2_names(file: &mut dyn Source) -> io::Result<Option<(String, String)>> {
     // ISO 9660, with plain sectors or whole ones as on a CD.
     for (whole, offset) in [(SECTOR, 0), (2352, 24), (2352, 16)] {
-        let sector = |file: &mut File, at: u64| read_at(file, at * whole + offset, SECTOR);
+        let sector = |file: &mut dyn Source, at: u64| read_at(file, at * whole + offset, SECTOR);
         let volume = sector(file, 16)?;
         if !volume.starts_with(b"\x01CD001") || volume.len() < 190 {
             continue;
@@ -334,11 +483,29 @@ fn playstation2_names(file: &mut File) -> io::Result<Option<(String, String)>> {
                         name.split(';').next().unwrap_or(name).trim().to_owned()
                     })
                 });
-                return Ok(program.map(|program| (program, text(&volume[40..72]))));
+                // Of a file that is still packed only the beginning is there,
+                // and the program may lie behind it. The disc is known then.
+                let volume = text(&volume[40..72]);
+                return Ok(Some((program.unwrap_or_default(), volume)));
             }
         }
     }
     Ok(None)
+}
+
+/// The letter for the region in the version of a BIOS, such as 'J' in
+/// "0170JC20030206".
+pub fn playstation2_region(bios: &Path) -> Option<char> {
+    let mut file = File::open(bios).ok()?;
+    let rom = read_at(&mut file, 0, 4 * MEGABYTE).ok()?;
+    rom.windows(14)
+        .find(|part| {
+            part[..4].iter().all(u8::is_ascii_digit)
+                && part[4].is_ascii_uppercase()
+                && matches!(part[5], b'C' | b'D')
+                && part[6..].iter().all(u8::is_ascii_digit)
+        })
+        .map(|part| char::from(part[4]))
 }
 
 #[cfg(test)]
@@ -488,6 +655,42 @@ mod tests {
         put(&mut bios, 9000, b"RESET\0\0\0\0\0");
         put(&mut bios, 9016, b"ROMDIR\0\0\0\0");
         assert_eq!(system("ps2.bin", &bios), Some(SystemFile::PlayStation2Bios));
+    }
+
+    #[test]
+    fn packed_images_are_told_apart_by_kind_and_name() {
+        let mut image = b"MComprHD".to_vec();
+        put(&mut image, 48, &124u64.to_be_bytes());
+        put(&mut image, 124, b"CHGD");
+        let title = |name: &str, image: &[u8]| match look_at(name, image) {
+            Some(Found::Game { title, .. }) => Some(title),
+            _ => None,
+        };
+        assert_eq!(title("Unreal Tournament (USA).chd", &image), Some("dc"));
+        put(&mut image, 124, b"DVD ");
+        assert_eq!(title("Unreal Tournament (USA).chd", &image), Some("ps2"));
+        assert_eq!(title("Crazy Taxi.chd", &image), None);
+    }
+
+    #[test]
+    fn the_emulator_gets_the_file_it_can_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let mut track = Vec::new();
+        put(&mut track, 0, b"SEGA SEGAKATANA ");
+        put(&mut track, 128, b"UNREAL TOURNAMENT      ");
+        track.resize(4096, 0);
+        fs::write(at("track03.bin"), &track).unwrap();
+        assert_eq!(
+            identify(&at("track03.bin")).unwrap().unwrap().1,
+            at("track03.bin")
+        );
+        fs::write(at("UT.gdi"), "1\n3 45000 4 2048 track03.bin 0\n").unwrap();
+        assert_eq!(
+            identify(&at("track03.bin")).unwrap().unwrap().1,
+            at("UT.gdi")
+        );
+        assert_eq!(identify(&at("UT.gdi")).unwrap().unwrap().1, at("UT.gdi"));
     }
 
     #[test]

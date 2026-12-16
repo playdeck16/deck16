@@ -44,9 +44,10 @@ These have proved themselves in practice.
 7. **Apart from the user's own emulators.** Settings, saves and memory cards
    of Deck16 are in its own folder.
 
-Known: Flycast 2.7 sometimes falls over when it gets the game
-on its command line. If Deck16 sees that too, it starts the program first and
-hands over the game once the window is there. The rules of ES-DE for Windows and Linux are the model
+Seen here: on macOS, Flycast 2.7 sometimes falls
+over when it gets the game on its command line (`Verify Failed` in its log).
+So there it is started first and gets the game with `open -a` a moment later.
+The rules of ES-DE for Windows and Linux are the model
 for the rest. They are read, not copied, until their licence is noted here.
 
 ## What it takes
@@ -55,19 +56,22 @@ for the rest. They are read, not copied, until their licence is noted here.
    size and SHA-256 of each emulator for each system, from the project's own
    releases. It is built into Deck16, so it needs no signature of its own.
    *Done for xemu, PCSX2 and Flycast.*
-2. **Core, `emulator` module.** Fetches and unpacks an emulator into Deck16's
-   own folder, apart from a copy the user may have. Writes a settings file for
-   the game. Knows the command line of each emulator.
+2. **Core, `emulator/set_up.rs`.** Fetches and unpacks an emulator into
+   `emulators/` in Deck16's own folder, apart from a copy the user may have.
+   Writes the few settings Deck16 decides and leaves the others alone. The
+   places of the user's files are in `consoles.json`. *Done.*
 3. **The user's files.** Chosen or dropped like the discs of UT2003. Deck16
    remembers where they are and does not copy, move or change them. It tells
    which game an image is and says plainly which system file is missing. It
    never offers games or system files itself. *Recognising is done
    (`emulator/recognise.rs`): Xbox, PlayStation 2 and Dreamcast discs, and the
    system files of these consoles, by what is in them.*
-4. **Starting.** `play.rs` starts the emulator with the game. Waiting for its
-   end, Shift+Escape and the question before leaving stay as they are.
-5. **Interface.** A title moves from "More is coming soon" to the start
-   screen as soon as it starts on the system in use.
+4. **Starting.** `Shell::play` starts the emulator with the game. Waiting for
+   its end, Shift+Escape and the question before leaving stay as they are, only
+   that an emulator gets 20 seconds to write its saves. *Done.*
+5. **Interface.** The page "More is coming soon" lists what a title still
+   needs. As soon as everything is there, the title is on the start screen and
+   its emulator is fetched. *Done for the first three emulators.*
 
 ## What each emulator needs
 
@@ -76,10 +80,26 @@ for the rest. They are read, not copied, until their licence is noted here.
 | xemu | `-config_path <file>` | `-full-screen -dvd_path <game>` | boot ROM and BIOS from the user; the empty hard disk comes from the xemu project |
 | PCSX2 | `-datapath <folder>` | `-batch -nogui -fullscreen -- <game>` | BIOS from the user |
 | RPCS3 (later) | to be tried | `--no-gui <game>` | `--installfw PS3UPDAT.PUP`, from Sony |
-| Flycast | to be tried | `-config window:fullscreen=yes <game>` | none, it has a replacement |
+| Flycast | `HOME` on macOS, `XDG_*` on Linux, its own folder on Windows | `-config window:fullscreen=yes <game>` | none, it has a replacement |
 
-An image of a complete Xbox disc has a film part in front that xemu cannot
-read; `recognise.rs` says where the game begins. PCSX2 for macOS is an Intel
+An image of a complete Xbox disc has a film part in front that xemu does not
+know about. It need not be converted: xemu hands the name of the disc on to
+QEMU, which accepts `json:{"driver":"raw","offset":…}` and then reads the
+original from where the game begins, without writing to it. PCSX2 writes files
+beside the BIOS, so it gets a link to it in Deck16's folder. xemu and PCSX2
+also get a home folder of their own on macOS and Linux, because caches would
+land among the files of the user's own copy otherwise.
+
+Packed images (CHD, CDI) cannot be looked into, so there the name of the file
+has to say which game it is.
+
+Games and system files in archives (RAR, ZIP, 7Z, TAR, also in several parts
+and archives in archives) are found by looking at the beginning of every file
+in them, see `crates/core/src/dropped.rs`. No emulator reads from an archive,
+so what the user chooses is unpacked into `emulators/games` in the folder of
+Deck16. The user's archive stays as it is.
+
+PCSX2 for macOS is an Intel
 program and needs Rosetta.
 
 ## Order

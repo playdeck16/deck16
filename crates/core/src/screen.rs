@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::play::Place;
+use crate::wine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,8 +43,10 @@ const WINDOW: [(&str, &str); 2] = [("WindowedViewportX", "1600"), ("WindowedView
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Makes the game open the way the user wants it. Not to be called while
-/// the game is running, because it writes its settings when it ends.
-pub fn prepare(place: &Place, screen: Screen) -> io::Result<()> {
+/// the game is running, because it writes its settings when it ends. `size`
+/// is that of the screen in its own pixels. The games that run with Wine need
+/// it, the others know best themselves.
+pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::Result<()> {
     let Some(file) = &place.settings else {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -63,13 +66,16 @@ pub fn prepare(place: &Place, screen: Screen) -> io::Result<()> {
     };
     let (text, encoding) = read(&source)?;
     let mut after = text.clone();
+    let size = size.filter(|_| wine::needed(&place.executable));
     for section in SECTIONS {
         let full = match screen {
             Screen::Fullscreen => "True",
             Screen::Window => "False",
         };
         after = with_value(&after, section, "StartupFullscreen", full);
-        if fresh {
+        if let Some(size) = size {
+            after = with_size(&after, section, size);
+        } else if fresh {
             for (key, value) in WINDOW {
                 after = with_value(&after, section, key, value);
             }
@@ -80,6 +86,28 @@ pub fn prepare(place: &Place, screen: Screen) -> io::Result<()> {
     }
     let target = if fresh { file } else { &source };
     write(target, &after, encoding)
+}
+
+/// Below this a size can only be the game's own choice of long ago.
+const OLD_WIDTH: u32 = 1280;
+
+/// The sizes of a game that counts in pixels, unless somebody has chosen them.
+pub(crate) fn with_size(text: &str, section: &str, (width, height): (u32, u32)) -> String {
+    let window = width / 4 * 3;
+    let sizes = [
+        ("FullscreenViewport", width, height),
+        ("WindowedViewport", window, window / 16 * 9),
+    ];
+    let mut text = text.to_owned();
+    for (name, x, y) in sizes {
+        let key = format!("{name}X");
+        let old = value_of(&text, section, &key).and_then(|value| value.parse().ok());
+        if old.is_none_or(|old: u32| old < OLD_WIDTH) {
+            text = with_value(&text, section, &key, &x.to_string());
+            text = with_value(&text, section, &format!("{name}Y"), &y.to_string());
+        }
+    }
+    text
 }
 
 /// Reads a settings file of a game.
@@ -246,12 +274,12 @@ mod tests {
             &file,
             b"[Other]\r\nStartupFullscreen=True\r\n[SDLDrv.SDLClient]\r\nName=J\xf6rg\r\nstartupfullscreen=True\r\nWindowedViewportX=640\r\n\r\n[Last]\r\nA=1",
         );
-        prepare(&place, Screen::Window).unwrap();
+        prepare(&place, Screen::Window, None).unwrap();
         assert_eq!(
             fs::read(&file).unwrap(),
             b"[Other]\r\nStartupFullscreen=True\r\n[SDLDrv.SDLClient]\r\nName=J\xf6rg\r\nStartupFullscreen=False\r\nWindowedViewportX=640\r\n\r\n[Last]\r\nA=1"
         );
-        prepare(&place, Screen::Fullscreen).unwrap();
+        prepare(&place, Screen::Fullscreen, None).unwrap();
         assert!(String::from_utf8_lossy(&fs::read(&file).unwrap())
             .contains("\r\nStartupFullscreen=True\r\nWindowedViewportX=640"));
         assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
@@ -264,7 +292,7 @@ mod tests {
         let file = place.settings.clone().unwrap();
         put(&file, b"[SDLDrv.SDLClient]\nStartupFullscreen=true\n");
         let before = fs::metadata(&file).unwrap().modified().unwrap();
-        prepare(&place, Screen::Fullscreen).unwrap();
+        prepare(&place, Screen::Fullscreen, None).unwrap();
         assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), before);
     }
 
@@ -279,13 +307,24 @@ mod tests {
     }
 
     #[test]
+    fn a_size_somebody_chose_stays() {
+        let text = "[A]\nFullscreenViewportX=800\nFullscreenViewportY=600\nWindowedViewportX=1920\nWindowedViewportY=1080\n";
+        assert_eq!(
+            with_size(text, "A", (3456, 2234)),
+            "[A]\nFullscreenViewportX=3456\nFullscreenViewportY=2234\nWindowedViewportX=1920\nWindowedViewportY=1080\n"
+        );
+        assert!(with_size("[A]\n", "A", (3456, 2234)).contains("WindowedViewportX=2592\n"));
+        assert_eq!(with_size("[B]\n", "A", (3456, 2234)), "[B]\n");
+    }
+
+    #[test]
     fn utf_16_stays_utf_16() {
         let dir = tempfile::tempdir().unwrap();
         let place = place(dir.path());
         let file = place.settings.clone().unwrap();
         let text = "[SDLDrv.SDLClient]\r\nName=Żółw\r\nStartupFullscreen=True\r\n";
         put(&file, &encode(text, Encoding::Utf16Le));
-        prepare(&place, Screen::Window).unwrap();
+        prepare(&place, Screen::Window, None).unwrap();
         assert_eq!(
             fs::read(&file).unwrap(),
             encode(&text.replace("True", "False"), Encoding::Utf16Le)
@@ -296,14 +335,14 @@ mod tests {
     fn before_the_first_start_the_defaults_are_used() {
         let dir = tempfile::tempdir().unwrap();
         let place = place(dir.path());
-        assert!(prepare(&place, Screen::Window).is_err());
+        assert!(prepare(&place, Screen::Window, None).is_err());
         let defaults = dir
             .path()
             .join("Unreal.app/Contents/Resources/System/DefaultOSX.ini");
         let text = b"[SDLDrv.SDLClient]\nWindowedViewportX=640\nWindowedViewportY=480\nStartupFullscreen=False\n";
         put(&defaults, text);
         put(&place.executable, b"");
-        prepare(&place, Screen::Fullscreen).unwrap();
+        prepare(&place, Screen::Fullscreen, None).unwrap();
         assert_eq!(
             fs::read_to_string(place.settings.unwrap()).unwrap(),
             "[SDLDrv.SDLClient]\nWindowedViewportX=1600\nWindowedViewportY=900\nStartupFullscreen=True\n"

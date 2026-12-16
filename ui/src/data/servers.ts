@@ -14,6 +14,8 @@ export interface Entry {
   asked?: number;
   /** The people on it, without bots, as far as they were asked for. */
   people?: readonly string[];
+  /** How many bots were on it then. */
+  bots?: number;
   /** When they were asked for, in milliseconds. */
   peopleAsked?: number;
 }
@@ -32,11 +34,13 @@ export interface Wishes {
   open: boolean;
   /** Only servers a short way off. Known once a server answered. */
   near: boolean;
+  /** Only servers without bots. Known once they were asked who is there. */
+  real: boolean;
   order: Order;
 }
 
 export const DEFAULT_WISHES: Wishes = {
-  show: "active", search: "", mode: "", free: false, open: false, near: false, order: "players",
+  show: "active", search: "", mode: "", free: false, open: false, near: false, real: false, order: "players",
 };
 
 // The names the games themselves use. The first pattern that fits counts.
@@ -112,6 +116,7 @@ export function choose(
     if (wishes.mode && modeOf(server.mode) !== wishes.mode) return false;
     if (wishes.free && playersOf(entry) >= placesOf(entry)) return false;
     if (wishes.near && (pingOf(entry) ?? Infinity) > NEAR) return false;
+    if (wishes.real && playersOf(entry) > 0 && entry.bots !== 0) return false;
     if (wishes.open && answer?.facts?.password === true) return false;
     const text = [
       nameOf(entry), mapOf(entry), server.map_title, server.mode, modeOf(server.mode), server.address,

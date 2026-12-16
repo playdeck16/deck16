@@ -236,7 +236,7 @@ export function railLayout(app: App): Layout {
     content,
     shown: () => markSection(false),
     update: (_, changed) => {
-      if (changed.has("game") || changed.has("boxes")) drawCovers();
+      if (changed.has("game") || changed.has("boxes") || changed.has("consoles")) drawCovers();
       if (changed.has("page")) markSection(true);
       if (changed.has("fullscreen")) drawFullscreen();
     },

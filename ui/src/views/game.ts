@@ -15,6 +15,7 @@ import { storedServers } from "../core/commands.ts";
 import type { Style } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
+import { COMING } from "../data/coming.ts";
 import { EXTRAS } from "../data/games.ts";
 import { icon, systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
@@ -138,12 +139,16 @@ export function gameView(app: App): View {
     const installed = app.state.installed[game.id];
     const running = app.state.playing === game.id;
     const installing = app.state.installing[game.id];
+    const title = app.state.consoles[game.id];
+    const program = { name: title?.emulator ?? "" };
+    /** A Windows game on a Mac: Wine runs it. */
+    const wine = app.start.build.os === "macos" && look.windowsOnly === true;
     if (installing) {
       actions.push(progress.element);
       progress.update();
       notes.push(
         installing.waiting ? waitingNote(app) : app.text("install.note"),
-        app.text("install.thanks"),
+        title ? app.text("console.thanks", program) : app.text(wine ? "wine.thanks" : "install.thanks"),
       );
     } else if (installed) {
       if (installed.version) facts.push([app.text("game.yourVersion"), installed.version]);
@@ -180,8 +185,11 @@ export function gameView(app: App): View {
         ...(app.state.styles.games[game.id] ? styleChoice() : []),
       );
       notes.push(
-        app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
+        title && !running
+          ? app.text("console.playText", program)
+          : app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
+      if (wine && !running) notes.push(app.text("wine.text"));
       if (look.extraLink && !installed.extras?.length) {
         const { text, link } = look.extraLink;
         notes.push(
@@ -197,6 +205,16 @@ export function gameView(app: App): View {
           ),
         );
       }
+    } else if (title) {
+      actions.push(
+        button({
+          label: app.text("console.setUp"),
+          icon: "download",
+          kind: "primary",
+          onClick: () => app.install(game.id),
+        }),
+      );
+      notes.push(app.text("console.setUpText", program));
     } else if (availability.kind === "available") {
       const { build } = availability;
       facts.push(
@@ -240,7 +258,8 @@ export function gameView(app: App): View {
       );
       notes.push(
         app.text("disc.text"),
-        h(
+        ...(wine ? [app.text("wine.text")] : []),
+        ...(wine ? [] : [h(
           "span",
           {},
           `${app.text("disc.patch")} `,
@@ -249,7 +268,7 @@ export function gameView(app: App): View {
             { type: "button", class: "link", on: { click: () => void app.openLink(link) } },
             app.text("disc.patchLink"),
           ),
-        ),
+        )]),
         archiveHint(app),
       );
     } else {
@@ -263,7 +282,7 @@ export function gameView(app: App): View {
     }
 
     info.replaceChildren(
-      h("div", { class: "kicker" }, look.year || app.text("nav.games")),
+      h("div", { class: "kicker" }, [COMING[game.id]?.platform, look.year || app.text("nav.games")].filter(Boolean).join(" · ")),
       logo ? h("img", { class: "logo", src: logo, alt: "", draggable: "false" }) : h("h1", {}, game.name),
       h("p", { class: "tagline" }, look.tagline ? app.text(look.tagline) : ""),
       h(

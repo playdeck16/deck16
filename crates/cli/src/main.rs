@@ -23,6 +23,7 @@ use deck16_core::catalog::{
     VerifyPolicy,
 };
 use deck16_core::diagnostics::{diagnostics, Diagnostics, Part};
+use deck16_core::dropped;
 use deck16_core::extract::{
     extract_archive, extract_installshield_cab, extract_installshield_groups, ExpectedFile,
     ExtractError, ExtractLimits, ExtractReport, VerifiedCabinetSet,
@@ -143,6 +144,22 @@ enum Command {
         /// Only show what would be fetched
         #[arg(long)]
         plan: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Look at files as if they had been dropped onto the window: what they
+    /// are, whatever they are packed in, and what Deck16 can do with them
+    Drop {
+        /// Files or folders
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// The game or title the files are meant for if they do not say it
+        #[arg(long, value_name = "GAME")]
+        for_game: Option<String>,
+        /// Put everything usable where it belongs, and install games
+        #[arg(long)]
+        take: bool,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -390,6 +407,12 @@ fn main() -> ExitCode {
             };
             play_command(&app, &game, server.as_deref(), watch, opening, json)
         }
+        Command::Drop {
+            files,
+            for_game,
+            take,
+            json,
+        } => drop_command(&app, &files, for_game, take, json),
         Command::Servers { command } => servers_command(&app, command),
         Command::Settings { command } => settings_command(&app, command),
         Command::Log { command } => log_command(&app, command),
@@ -1250,6 +1273,106 @@ fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json:
     })
 }
 
+fn drop_command(
+    app: &App,
+    files: &[PathBuf],
+    in_view: Option<String>,
+    take: bool,
+    json: bool,
+) -> u8 {
+    #[derive(Serialize)]
+    struct Dropped {
+        finds: Vec<dropped::Find>,
+        /// Games that were installed or whose setup was started.
+        games: Vec<String>,
+        titles: Vec<String>,
+        added: Vec<(String, u32)>,
+        kept: u32,
+        nothing: Vec<String>,
+    }
+    let work = || -> Result<Dropped, ErrorInfo> {
+        let installed = find_installed(app)?;
+        let hd_textures = installed
+            .iter()
+            .filter(|game| style::choices(&game.game, Os::current()).is_some_and(|c| c.hd_textures))
+            .map(|game| game.game.clone())
+            .collect();
+        let context = dropped::Context {
+            in_view,
+            installed,
+            hd_textures,
+            data_dir: app.data_dir()?,
+        };
+        let files: Vec<PathBuf> = files
+            .iter()
+            .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
+            .collect();
+        let finds = dropped::look(&files, &context, &mut || true);
+        let mut done = Dropped {
+            finds: finds.clone(),
+            games: Vec::new(),
+            titles: Vec::new(),
+            added: Vec::new(),
+            kept: 0,
+            nothing: Vec::new(),
+        };
+        if !take {
+            return Ok(done);
+        }
+        let all: Vec<u32> = finds.iter().map(|find| find.id).collect();
+        let cancel = Cancel::default();
+        let mut last = 0;
+        let mut tell = |progress: install::Progress| {
+            if progress.overall / 100 != last {
+                last = progress.overall / 100;
+                eprintln!("{:>3} %  {:?}", progress.overall / 10, progress.step);
+            }
+        };
+        let brought = dropped::bring(&finds, &all, &context, &cancel, &mut tell)
+            .map_err(|error| ErrorInfo::from(&error))?;
+        for (game, files) in brought.games {
+            install::own::bring(&game, &files, &cancel, &mut tell)
+                .map_err(|error| ErrorInfo::from(&error))?;
+            done.games.push(game);
+        }
+        done.titles = brought.titles;
+        done.added = brought.added.into_iter().collect();
+        done.kept = brought.kept;
+        done.nothing = brought.nothing;
+        Ok(done)
+    };
+    report(work(), json, |done| {
+        for find in &done.finds {
+            println!(
+                "{} {:<34} {:>13} bytes  {}{}",
+                if find.usable { "+" } else { "-" },
+                serde_json::to_string(&find.what).unwrap_or_default(),
+                find.size,
+                find.name,
+                find.target
+                    .as_ref()
+                    .map(|target| format!("  -> {}", target.display()))
+                    .unwrap_or_default(),
+            );
+        }
+        for game in &done.games {
+            println!("brought: {game}");
+        }
+        for title in &done.titles {
+            println!("for the console title: {title}");
+        }
+        for (game, count) in &done.added {
+            println!(
+                "added to {game}: {count} files, {} were there already",
+                done.kept
+            );
+        }
+        for name in &done.nothing {
+            println!("nothing in it after all: {name}");
+        }
+    })
+}
+
 fn installed(app: &App, json: bool) -> u8 {
     #[derive(Serialize)]
     struct Found {
@@ -1354,7 +1477,7 @@ fn play_command(
                 details: Vec::new(),
             })?;
         } else if let Some(screen) = screen.filter(|_| ready) {
-            if let Err(error) = screen::prepare(&installed.place, screen) {
+            if let Err(error) = screen::prepare(&installed.place, screen, None) {
                 eprintln!("The screen mode could not be set: {error}");
             }
         }

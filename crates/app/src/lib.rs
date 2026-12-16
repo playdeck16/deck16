@@ -21,12 +21,14 @@ mod window_mode;
 mod window_place;
 
 pub use session::GameEnd;
-pub use shell::{links, How, Shell, Start, StylesView, ERROR_CODES};
+pub use shell::{links, BroughtView, How, Shell, Start, StylesView, ERROR_CODES};
 
 use deck16_core::api::ErrorInfo;
 use deck16_core::art::ART_DIR_NAME;
 use deck16_core::catalog::{bundled_catalog, test_key_trusted};
 use deck16_core::diagnostics::Diagnostics;
+use deck16_core::dropped::Find;
+use deck16_core::emulator::TitleState;
 use deck16_core::install::{Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::paths::data_dir;
@@ -159,23 +161,88 @@ fn choose_disc(
 }
 
 /// Lets the user choose the images of their own discs, or the setup on one,
-/// or an archive with the game. `install` then uses them. Answers with false
-/// if nothing was chosen.
+/// or an archive with the game. They count as dropped then. Answers with
+/// false if nothing was chosen.
 #[tauri::command(async)]
 fn choose_own(
     window: WebviewWindow,
     shell: State<'_, Shell>,
-    game: String,
     prompt: String,
 ) -> Result<bool, ErrorInfo> {
-    shell.choose_own(&game, || pick::own(&window, &prompt))
+    let files = pick::own(&window, &prompt).map_err(|error| ErrorInfo {
+        code: "io-error",
+        message: format!("the choice of files failed: {error}"),
+        details: Vec::new(),
+    })?;
+    let any = !files.is_empty();
+    if any {
+        shell.note_dropped(files);
+    }
+    Ok(any)
 }
 
-/// The same with what was last dropped onto the window. Answers with the game
-/// it is for, if that is known.
+/// Looks at what was last dropped onto the window: everything found in it
+/// and what Deck16 can do with it. Changes nothing.
+#[tauri::command(async)]
+fn look_dropped(shell: State<'_, Shell>, in_view: Option<String>) -> Vec<Find> {
+    shell.look_dropped(in_view)
+}
+
+/// Puts the chosen finds where they belong; `progress` hears how far that is.
 #[tauri::command]
-fn take_dropped(shell: State<'_, Shell>, in_view: Option<String>) -> Option<String> {
-    shell.take_dropped(in_view)
+async fn bring_dropped(
+    app: tauri::AppHandle,
+    chosen: Vec<u32>,
+    progress: Channel<Progress>,
+) -> Result<BroughtView, ErrorInfo> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let mut last = None::<Instant>;
+        app.state::<Shell>().bring_dropped(&chosen, &mut |now| {
+            if last.is_none_or(|told| told.elapsed() >= Duration::from_millis(100)) {
+                let _ = progress.send(now);
+                last = Some(Instant::now());
+            }
+        })
+    });
+    work.await.unwrap_or_else(|error| {
+        Err(ErrorInfo {
+            code: "io-error",
+            message: format!("the work ended unexpectedly: {error}"),
+            details: Vec::new(),
+        })
+    })
+}
+
+/// Ends the look at dropped files, or the work with them.
+#[tauri::command]
+fn cancel_dropped(shell: State<'_, Shell>) {
+    shell.cancel_dropped();
+}
+
+/// The titles for consoles that can be played here, and what they need.
+#[tauri::command(async)]
+fn consoles(shell: State<'_, Shell>) -> Vec<TitleState> {
+    shell.consoles()
+}
+
+/// Lets the user choose a game or system files for a console. They count as
+/// dropped then; false if nothing was chosen.
+#[tauri::command(async)]
+fn choose_console(
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    prompt: String,
+) -> Result<bool, ErrorInfo> {
+    let files = pick::any(&window, &prompt).map_err(|error| ErrorInfo {
+        code: "io-error",
+        message: format!("the choice of files failed: {error}"),
+        details: Vec::new(),
+    })?;
+    let any = !files.is_empty();
+    if any {
+        shell.note_dropped(files);
+    }
+    Ok(any)
 }
 
 /// Answers when the game is installed; `progress` hears about the way there.
@@ -491,7 +558,11 @@ pub fn run() {
             install_plan,
             choose_disc,
             choose_own,
-            take_dropped,
+            look_dropped,
+            bring_dropped,
+            cancel_dropped,
+            consoles,
+            choose_console,
             install,
             cancel_install,
             styles,

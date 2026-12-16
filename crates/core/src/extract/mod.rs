@@ -34,7 +34,10 @@ mod archive;
 mod iscab;
 mod safe_path;
 
-pub use archive::{extract_archive, extract_archive_watched, libarchive_version};
+pub use archive::{
+    extract_archive, extract_archive_watched, extract_some, is_later_volume, libarchive_version,
+    list_archive, volumes, Listed,
+};
 pub use iscab::{
     extract_installshield_cab, extract_installshield_groups, unshield_version, ExpectedFile,
     VerifiedCabinetSet, MAX_CABINET_PATH_BYTES,

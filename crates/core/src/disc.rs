@@ -11,6 +11,8 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::wine;
+
 #[derive(Debug, thiserror::Error)]
 pub enum DiscError {
     #[error("{0} is not installed from a disc on this system")]
@@ -39,7 +41,7 @@ const GAMES: [&str; 2] = ["unreal2", "ut2003"];
 /// Starts the setup of a game from what the user chose: the images of its
 /// discs, all of them at once or only the first, or a setup program.
 pub fn start_setup(game: &str, chosen: &[PathBuf]) -> Result<(), DiscError> {
-    if !cfg!(windows) || !GAMES.contains(&game) || chosen.is_empty() {
+    if !(cfg!(windows) || wine::runs(game)) || !GAMES.contains(&game) || chosen.is_empty() {
         return Err(DiscError::NotPossible(game.to_owned()));
     }
     // A program is there beside images if a disc came as loose files.
@@ -69,7 +71,7 @@ pub fn start_setup(game: &str, chosen: &[PathBuf]) -> Result<(), DiscError> {
                 .ok_or_else(|| DiscError::WithoutSetup(images[0].clone()))?
         }
     };
-    if run(&setup) {
+    if run(game, &setup) {
         Ok(())
     } else {
         Err(DiscError::NotStarted(setup))
@@ -116,14 +118,19 @@ pub(crate) fn entry(directory: &Path, name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-use crate::windows::{insert_disc as insert, open_program as run};
+use crate::windows::insert_disc as insert;
+
+#[cfg(windows)]
+fn run(_: &str, setup: &Path) -> bool {
+    crate::windows::open_program(setup)
+}
 
 /// Whether a setup is at work, perhaps waiting for another disc.
 pub(crate) fn setup_is_open() -> bool {
     #[cfg(windows)]
     return crate::windows::is_running("setup.exe".as_ref());
     #[cfg(not(windows))]
-    false
+    return crate::play::is_running("setup.exe".as_ref());
 }
 
 #[cfg(not(windows))]
@@ -132,8 +139,9 @@ fn insert(_: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn run(_: &Path) -> bool {
-    false
+fn run(game: &str, setup: &Path) -> bool {
+    wine::setup_command(game, setup, &crate::play::environment)
+        .is_some_and(|command| crate::play::launch(command).is_ok())
 }
 
 #[cfg(test)]

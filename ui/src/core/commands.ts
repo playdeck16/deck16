@@ -4,8 +4,8 @@
 
 import { call, callAndFollow } from "./bridge.ts";
 import type {
-  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
-  Extra, Settings, Start, Style, Styles, Tuning, Visit,
+  Answer, Brought, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
+  Extra, Find, Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
@@ -67,13 +67,24 @@ export const installPlan = (game: string) => call<InstallPlan>("install_plan", {
 export const chooseDisc = (game: string, prompt: string) =>
   call<string | null>("choose_disc", { game, prompt });
 
-/** Lets the user choose their own discs or archive of a game, for `install`. */
-export const chooseOwn = (game: string, prompt: string) =>
-  call<boolean>("choose_own", { game, prompt });
+/** Lets the user choose their own discs or archives; they count as dropped then. */
+export const chooseOwn = (prompt: string) => call<boolean>("choose_own", { prompt });
 
-/** Takes what was dropped onto the window and answers with its game. */
-export const takeDropped = (inView: string | null) =>
-  call<string | null>("take_dropped", { inView });
+/** Everything in what was dropped onto the window. Changes nothing. */
+export const lookDropped = (inView: string | null) => call<Find[]>("look_dropped", { inView });
+
+/** Puts the chosen finds where they belong. */
+export const bringDropped = (chosen: number[], onProgress: (progress: InstallProgress) => void) =>
+  callAndFollow<Brought, InstallProgress>("bring_dropped", { chosen }, onProgress);
+
+/** Ends the look at dropped files, or the work with them. */
+export const cancelDropped = () => call<void>("cancel_dropped");
+
+/** The titles for consoles that can be played here. */
+export const consoles = () => call<ConsoleTitle[]>("consoles");
+
+/** Lets the user choose files for a console. They count as dropped then. */
+export const chooseConsole = (prompt: string) => call<boolean>("choose_console", { prompt });
 
 /** Answers when the game is installed, or with null when its own setup is open. */
 export const install = (game: string, onProgress: (progress: InstallProgress) => void) =>

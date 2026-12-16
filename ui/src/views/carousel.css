@@ -422,6 +422,51 @@
   color: var(--mute);
 }
 
+.coming-needs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.coming-needs ul {
+  flex: 1;
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.coming-needs li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.coming-needs li i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--mute);
+  border-radius: 50%;
+}
+
+.coming-needs li.there i {
+  color: #07090c;
+  background: #6fdc8c;
+  border-color: #6fdc8c;
+}
+
+.coming-needs li small {
+  margin-left: auto;
+  color: var(--mute);
+}
+
 .coming-systems small {
   grid-column: 1 / -1;
   text-align: left;

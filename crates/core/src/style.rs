@@ -173,7 +173,7 @@ pub fn choices(game: &str, os: Os) -> Option<Choices> {
         ("unreal", Os::Windows) => &[Direct3d9, Opengl],
         ("ut2004", Os::Windows) => &[Direct3d11, Direct3d9, Opengl],
         ("ut99" | "unreal" | "ut2004", Os::Linux) => &[Opengl],
-        ("unreal2" | "ut2003", Os::Windows) => &[],
+        ("unreal2" | "ut2003", Os::Windows | Os::Macos) => &[],
         _ => return None,
     };
     let patched = matches!(game, "ut99" | "unreal" | "ut2004");
@@ -374,10 +374,17 @@ fn game_values(wish: &Wish) -> Values {
                 yes(screen == Screen::Fullscreen),
             ));
         }
-        // macOS counts in other pixels; there the games know best.
-        if let Some((width, height)) = wish.size.filter(|_| wish.os != Os::Macos) {
+        // macOS counts in other pixels; there the games know best, except for
+        // those that run with Wine.
+        let own = wish.os != Os::Macos || matches!(game, "unreal2" | "ut2003");
+        if let Some((width, height)) = wish.size.filter(|_| own) {
             values.push((client, "FullscreenViewportX", width.to_string()));
             values.push((client, "FullscreenViewportY", height.to_string()));
+            if wish.os == Os::Macos {
+                let window = width / 4 * 3;
+                values.push((client, "WindowedViewportX", window.to_string()));
+                values.push((client, "WindowedViewportY", (window / 16 * 9).to_string()));
+            }
         }
         if game == "ut2004" {
             let limit = tuning.frame_limit.unwrap_or(1000).to_string();

@@ -9,11 +9,13 @@ import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
 import { type Install, type Installs, nextInLine, without } from "./core/queue.ts";
 import { Store } from "./core/store.ts";
-import type { Extra, Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
+import type { ConsoleTitle, Extra, Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
 import { COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
+import { lowerCurtain } from "./components/curtain.ts";
+import { showFinds } from "./components/finds.ts";
 import { askScreen } from "./components/screen.ts";
 import { toast } from "./components/toast.ts";
 
@@ -29,6 +31,8 @@ export interface State extends Preferences {
   i18n: Translator;
   /** The games found on this computer, by id. */
   installed: Readonly<Record<string, Installed>>;
+  /** The titles for consoles that can be played here, by id. */
+  consoles: Readonly<Record<string, ConsoleTitle>>;
   /** The id of a game that is open right now. Deck16 keeps still then. */
   playing: string | null;
   /** The installations that are running or waiting, and how far they are. */
@@ -41,6 +45,12 @@ export interface State extends Preferences {
   fullscreen: boolean;
 }
 
+/** Nothing is left for the user to bring. */
+export const isComplete = (title: ConsoleTitle | undefined): boolean =>
+  title?.game !== undefined && title.files.every(([, there]) => there);
+
+const byTitle = (titles: ConsoleTitle[]) => Object.fromEntries(titles.map((title) => [title.title, title]));
+
 /** A game that ends sooner than this did not really start. */
 const TOO_SHORT = 15;
 
@@ -50,7 +60,8 @@ const PAGES: readonly string[] = ["carousel", "more", "play", "servers", "mods",
 
 export class App {
   readonly start: Start;
-  readonly games: Game[];
+  readonly #catalog: Game[];
+  #games: Game[] = [];
   readonly store: Store<State>;
   readonly #art: ReadonlySet<string>;
   /** Waiting for the end of a game started from here. */
@@ -58,7 +69,8 @@ export class App {
 
   constructor(start: Start, i18n: Translator) {
     this.start = start;
-    this.games = listGames(start.machine);
+    this.#catalog = listGames(start.machine);
+    this.#putGames(start.consoles);
     this.#art = new Set(start.art);
     const preferences = readPreferences(start.settings, start.build.os);
     const last = this.games.find((game) => game.id === preferences.lastGame);
@@ -73,6 +85,7 @@ export class App {
       coming: COMING_GAMES[0]!.id,
       i18n,
       installed: {},
+      consoles: byTitle(start.consoles),
       playing: null,
       installing: {},
       styles: { profile: { name: null, team: null }, last: {}, games: {} },
@@ -98,6 +111,17 @@ export class App {
     return name !== undefined && this.#art.has(name) ? artAddress(name) : null;
   }
 
+  /** All games of the start screen: the catalog, and the titles for consoles
+   *  whose files are all here. */
+  get games(): readonly Game[] {
+    return this.#games;
+  }
+
+  #putGames(consoles: ConsoleTitle[]): void {
+    const complete = new Set(consoles.filter(isComplete).map(({ title }) => title));
+    this.#games = [...this.#catalog, ...COMING_GAMES.filter(({ id }) => complete.has(id))];
+  }
+
   get game(): Game {
     return this.games.find((game) => game.id === this.state.game) ?? this.games[0]!;
   }
@@ -107,7 +131,7 @@ export class App {
   }
 
   nameOf(id: string): string {
-    return this.games.find((game) => game.id === id)?.name ?? id;
+    return [...this.games, ...COMING_GAMES].find((game) => game.id === id)?.name ?? id;
   }
 
   edition(game: Game): Edition {
@@ -176,9 +200,15 @@ export class App {
 
   /** Looks again which games are there and whether one is open. */
   async refreshInstalled(): Promise<void> {
-    const found = await commands.installedGames();
+    const [found, consoles] = await Promise.all([commands.installedGames(), commands.consoles()]);
+    const playable = consoles.filter((title) => title.ready && isComplete(title));
+    this.#putGames(consoles);
     this.store.set({
-      installed: Object.fromEntries(found.map((game) => [game.game, game])),
+      installed: Object.fromEntries([
+        ...found.map((game) => [game.game, game] as const),
+        ...playable.map(({ title }) => [title, { game: title, complete: true, running: false }] as const),
+      ]),
+      consoles: byTitle(consoles),
       ...(!this.#waiting && { playing: found.find((game) => game.running)?.game ?? null }),
     });
   }
@@ -204,6 +234,7 @@ export class App {
     if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
     this.store.set({ playing: game });
+    const lift = lowerCurtain(this, name);
     try {
       await commands.play(game, server, watch, screen, this.styleOf(game), extra);
       toast(this.text("game.starting", { game: name }));
@@ -214,6 +245,7 @@ export class App {
     } catch (thrown) {
       toast(this.errorText(thrown));
     }
+    lift();
     this.#waiting = false;
     this.store.set({ playing: null });
     await this.refreshInstalled();
@@ -261,7 +293,7 @@ export class App {
     if (this.state.installing[game]) return;
     try {
       const prompt = this.text("disc.prompt", { game: this.nameOf(game) });
-      if (await commands.chooseOwn(game, prompt)) this.install(game);
+      if (await commands.chooseOwn(prompt)) await this.dropped();
     } catch (thrown) {
       toast(this.errorText(thrown));
     }
@@ -269,16 +301,46 @@ export class App {
 
   /** Something was dropped onto the window, wherever the user is in it. */
   async dropped(): Promise<void> {
-    const { game, state } = this;
-    const textures = Boolean(state.installed[game.id] && state.styles.games[game.id]?.hd_textures);
-    const inView = state.page === "play" && (game.look.ownDisc || textures) ? game.id : null;
-    const found = await commands.takeDropped(inView);
-    if (!found) return toast(this.text("disc.unknown"));
-    this.choose(found, "play");
-    if (textures && found === game.id) return this.install(found);
-    if (this.start.build.os !== "windows") return toast(this.text("error.disc-not-possible"));
-    if (state.installed[found]) return toast(this.text("error.already-installed"));
-    this.install(found);
+    const { state } = this;
+    const brought = await showFinds(this, state.page === "more" ? this.coming.id : this.game.id);
+    if (!brought) return;
+    const list = new Intl.ListFormat(state.i18n.language, { type: "conjunction" });
+    for (const [game, count] of brought.added) {
+      toast(this.text("finds.added", { count, game: this.nameOf(game) }));
+    }
+    if (brought.kept > 0) toast(this.text("finds.kept", { count: brought.kept }));
+    if (brought.nothing.length > 0) {
+      toast(this.text("finds.nothing", { names: list.format(brought.nothing) }));
+    }
+    const [title] = brought.titles;
+    if (title) await this.#brought(title);
+    brought.games.forEach((game, i) => {
+      if (i === 0 && !title) this.choose(game, "play");
+      this.install(game);
+    });
+  }
+
+  /** Lets the user choose a game or system files for a console. */
+  async chooseConsole(title: string): Promise<void> {
+    try {
+      const any = await commands.chooseConsole(this.text("console.prompt", { game: this.nameOf(title) }));
+      if (any) await this.dropped();
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+  }
+
+  /** There is something new for a console. If that was all, it goes on. */
+  async #brought(title: string): Promise<void> {
+    await this.refreshInstalled();
+    const state = this.state.consoles[title];
+    if (!state) return toast(this.text("error.install-not-possible"));
+    if (!isComplete(state)) {
+      this.store.set({ coming: title, page: "more" });
+      return toast(this.text("console.taken", { game: this.nameOf(title) }));
+    }
+    this.choose(title, "play");
+    if (!state.ready) this.install(title);
   }
 
   /** Puts a game in line for installing. It begins as soon as there is room. */
@@ -301,7 +363,8 @@ export class App {
     const textures = Boolean(this.state.installed[game]);
     try {
       const done = await commands.install(game, (progress) => this.#installing(game, progress));
-      const text = textures ? "style.hdDone" : done ? "install.done" : "disc.started";
+      const ready = done || this.state.consoles[game];
+      const text = textures ? "style.hdDone" : ready ? "install.done" : "disc.started";
       toast(this.text(text, { game: this.nameOf(game) }));
       if (textures) await this.refreshStyles();
     } catch (thrown) {

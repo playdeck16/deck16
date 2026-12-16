@@ -269,8 +269,8 @@ function availability(
     if (entry.available && entry.build) return { kind: "available", build: entry.build };
     return { kind: "unavailable", reason: entry.reason ?? "not-offered" };
   }
-  // Known for certain even without the catalog.
-  if (look?.windowsOnly && os !== "windows") return { kind: "unavailable", reason: "windows-only" };
+  // Known for certain even without the catalog. A Mac runs them with Wine.
+  if (look?.windowsOnly && os !== "windows" && os !== "macos") return { kind: "unavailable", reason: "windows-only" };
   return { kind: "not-in-catalog" };
 }
 

@@ -9,8 +9,6 @@ use std::time::Duration;
 use std::time::Instant;
 
 const LOOK_EVERY: Duration = Duration::from_millis(100);
-/// How long a game may take to end by itself.
-const PATIENCE: Duration = Duration::from_secs(5);
 
 /// How a game ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +26,8 @@ struct Inner {
     child: Option<Child>,
     /// The user wanted it to end, so any end is a good one.
     told_to_end: bool,
+    /// How long it may take to end by itself.
+    patience: Duration,
     last: Option<GameEnd>,
 }
 
@@ -50,12 +50,14 @@ impl Session {
         session: &Arc<Session>,
         game: &str,
         child: Child,
+        patience: Duration,
         at_end: impl FnOnce(&GameEnd) + Send + 'static,
     ) {
         {
             let mut inner = session.lock();
             inner.running = true;
             inner.told_to_end = false;
+            inner.patience = patience;
             inner.child = Some(child);
         }
         let session = session.clone();
@@ -98,9 +100,13 @@ impl Session {
         let Some(process) = self.process() else {
             return;
         };
-        self.lock().told_to_end = true;
+        let patience = {
+            let mut inner = self.lock();
+            inner.told_to_end = true;
+            inner.patience
+        };
         let asked = ask(process);
-        let until = Instant::now() + if asked { PATIENCE } else { Duration::ZERO };
+        let until = Instant::now() + if asked { patience } else { Duration::ZERO };
         loop {
             let mut inner = self.lock();
             // Another game may have been started meanwhile.
@@ -135,6 +141,8 @@ impl Session {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    const PATIENCE: Duration = Duration::from_secs(5);
     use std::process::Command;
 
     #[test]
@@ -146,7 +154,7 @@ mod tests {
                 .args(["-c", program])
                 .spawn()
                 .unwrap();
-            Session::begin(&session, "ut99", child, |_| {});
+            Session::begin(&session, "ut99", child, PATIENCE, |_| {});
             let end = session.wait().unwrap();
             assert_eq!((end.game.as_str(), end.clean), ("ut99", clean));
         }
@@ -158,7 +166,7 @@ mod tests {
         let session = Arc::new(Session::default());
         session.end(|_| panic!("there is nothing to end"));
         let child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
-        Session::begin(&session, "ut99", child, |_| {});
+        Session::begin(&session, "ut99", child, PATIENCE, |_| {});
         // Cannot be asked, so it is not given any time.
         session.end(|_| false);
         let end = session.wait().unwrap();

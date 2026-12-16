@@ -115,6 +115,7 @@ export interface Start {
   art: string[];
   /** The games whose servers can be listed. */
   server_games: string[];
+  consoles: ConsoleTitle[];
   /** Whether Deck16 can install games on this system. */
   installs: boolean;
 }
@@ -206,6 +207,61 @@ export interface Installed {
   extras?: Extra[];
 }
 
+// Defined in crates/core/src/emulator.
+
+export type SystemFile = "xbox-boot-rom" | "xbox-bios" | "playstation2-bios" | "dreamcast-bios";
+export type Console = "xbox" | "playstation2" | "dreamcast";
+
+/** What one thing among the dropped ones is. Defined in crates/core/src/dropped.rs. */
+export type What =
+  | { kind: "game"; game: string; sure: boolean }
+  | { kind: "textures"; game: string }
+  | { kind: "additions"; game: string; maps: number; files: number; installed: boolean }
+  | { kind: "console-game"; title: string; console: Console }
+  | { kind: "system"; file: SystemFile }
+  | { kind: "disc" }
+  | { kind: "other-game"; console: Console; name: string }
+  | { kind: "unknown" };
+
+/** One thing among the dropped ones. */
+export interface Find {
+  id: number;
+  name: string;
+  /** The archive it is in. */
+  inside?: string;
+  size: number;
+  /** Further files that belong to it. */
+  more: number;
+  what: What;
+  /** Deck16 can do something with it here. */
+  usable: boolean;
+  /** Where it goes. Without one it stays where it is. */
+  target?: string;
+}
+
+/** What became of the dropped things the user chose. */
+export interface Brought {
+  /** Games that are now to be installed from them. */
+  games: string[];
+  titles: string[];
+  /** How many maps and the like went into which game. */
+  added: [string, number][];
+  kept: number;
+  nothing: string[];
+}
+
+/** A title for a console and what it needs before it can be played. */
+export interface ConsoleTitle {
+  title: string;
+  /** The program that runs it. */
+  emulator: string;
+  /** The name of the user's file with the game. */
+  game?: string;
+  files: [SystemFile, boolean][];
+  /** The emulator is set up. */
+  ready: boolean;
+}
+
 export type Extra = "napali" | "xmp";
 
 export interface WindowState {
@@ -228,7 +284,7 @@ export interface GameEnd {
 // ------------------------------------------------------------- installing
 // Defined in crates/core/src/install.
 
-export type InstallStep = "load-patch" | "load-data" | "check" | "unpack" | "maps" | "finish";
+export type InstallStep = "load-patch" | "load-data" | "load-emulator" | "load-wine" | "set-up-wine" | "check" | "unpack" | "maps" | "finish";
 
 export interface InstallProgress {
   step: InstallStep;

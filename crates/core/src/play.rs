@@ -16,6 +16,7 @@ use std::process::{Child, Command, Stdio};
 
 use crate::catalog::{Catalog, Game, InstallLayout};
 use crate::platform::{Arch, Os};
+use crate::wine;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlayError {
@@ -155,7 +156,9 @@ fn places_beyond_the_catalog(game: &str, os: Os, env: Env) -> Vec<Place> {
                 })
             })
             .collect(),
-        (_, Os::Windows) => own_program(game).map_or_else(Vec::new, |name| own_copies(name, env)),
+        (_, Os::Windows | Os::Macos) => {
+            own_program(game).map_or_else(Vec::new, |name| own_copies(name, os, env))
+        }
         _ => Vec::new(),
     }
 }
@@ -171,22 +174,32 @@ pub(crate) fn own_program(game: &str) -> Option<&'static str> {
 
 /// Where Deck16 itself puts such a game, beside all others.
 pub(crate) fn own_place(game: &str, env: Env) -> Option<PathBuf> {
-    let games = fill("{local_app_data}/Deck16/Games", None, None, env)?;
+    let games = if wine::runs(game) {
+        wine::drive(game, env)?.join("Games")
+    } else {
+        fill("{local_app_data}/Deck16/Games", None, None, env)?
+    };
     Some(games.join(own_program(game)?))
 }
 
-/// Where a game is on a Windows machine that nobody may offer for download.
+/// Where a game is that nobody may offer for download: on Windows, or on one
+/// of the drives Deck16 keeps for such games on a Mac, see [`wine`].
 /// Every copy is the user's own, from a disc, GOG or Steam, and each of them
 /// names its folder differently. The program tells them apart.
-fn own_copies(program: &str, env: Env) -> Vec<Place> {
+fn own_copies(program: &str, os: Os, env: Env) -> Vec<Place> {
     let executable = |folder: &Path| folder.join("System").join(format!("{program}.exe"));
     #[cfg(windows)]
     let noted = crate::windows::noted_folder(program);
     #[cfg(not(windows))]
     let noted = None;
+    let folders = if os == Os::Macos {
+        wine::folders(env)
+    } else {
+        folders_in_usual_places(env).collect()
+    };
     noted
         .into_iter()
-        .chain(folders_in_usual_places(env))
+        .chain(folders)
         .filter(|folder| executable(folder).is_file())
         .map(|install_dir| Place {
             executable: executable(&install_dir),
@@ -243,7 +256,7 @@ const XMP_PROGRAM: &str = "U2XMP";
 const NA_PALI: &str = "Intro1";
 
 /// Unreal II XMP: in a folder of its own, or in the one of the main game.
-fn xmp(unreal2: &Place, env: Env) -> Option<Place> {
+fn xmp(unreal2: &Place, os: Os, env: Env) -> Option<Place> {
     let within = |folder: &Path| {
         let executable = folder.join("System").join(format!("{XMP_PROGRAM}.exe"));
         executable.is_file().then(|| Place {
@@ -258,7 +271,7 @@ fn xmp(unreal2: &Place, env: Env) -> Option<Place> {
     std::iter::once(main.clone())
         .chain(below.map(|entry| entry.path()))
         .find_map(|folder| within(&folder))
-        .or_else(|| own_copies(XMP_PROGRAM, env).into_iter().next())
+        .or_else(|| own_copies(XMP_PROGRAM, os, env).into_iter().next())
 }
 
 fn has_na_pali(place: &Place) -> bool {
@@ -279,7 +292,7 @@ impl Installed {
         match extra {
             Extra::NaPali => Ok((self, vec![format!("{NA_PALI}?Difficulty=1")])),
             Extra::Xmp => {
-                let Some(place) = xmp(&self.place, &environment) else {
+                let Some(place) = xmp(&self.place, Os::current(), &environment) else {
                     return Err(PlayError::NotInstalled(self.game));
                 };
                 self.version = None;
@@ -346,7 +359,7 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
         extras.push(Extra::NaPali);
     }
     if game == "unreal2" {
-        if let Some(xmp) = xmp(&place, env) {
+        if let Some(xmp) = xmp(&place, os, env) {
             extras.push(Extra::Xmp);
             running |= is_running(&xmp.executable);
         }
@@ -420,12 +433,13 @@ fn address(game: &str, visitor: Visitor) -> String {
 /// Whether a program with this name is running. Where that cannot be found
 /// out, the answer is no.
 #[cfg(not(windows))]
-fn is_running(executable: &Path) -> bool {
+pub(crate) fn is_running(executable: &Path) -> bool {
     let Some(name) = executable.file_name() else {
         return false;
     };
     Command::new("/usr/bin/pgrep")
-        .arg("-x")
+        // Windows does not care how a name is written, and so does Wine.
+        .args(["-i", "-x"])
         .arg(name)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -456,15 +470,23 @@ pub fn start(
     if is_running(&place.executable) {
         return Err(PlayError::AlreadyRunning(game.clone()));
     }
-    let mut command = Command::new(&place.executable);
+    let mut command = wine::needed(&place.executable)
+        .then(|| wine::command(&place.executable))
+        .flatten()
+        .unwrap_or_else(|| Command::new(&place.executable));
     if let Some(directory) = place.executable.parent() {
         command.current_dir(directory);
     }
     if let Some(visitor) = visitor {
         command.arg(address(game, visitor));
     }
+    command.args(more);
+    launch(command)
+}
+
+/// Starts a program that goes on when Deck16 is closed.
+pub(crate) fn launch(mut command: Command) -> Result<Child, PlayError> {
     command
-        .args(more)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -475,7 +497,7 @@ pub fn start(
         command.process_group(0);
     }
     command.spawn().map_err(|source| PlayError::CannotStart {
-        path: place.executable.clone(),
+        path: command.get_program().into(),
         source,
     })
 }
@@ -587,7 +609,7 @@ mod tests {
         assert!(found.with_extra(Extra::Xmp).is_err());
         put(&folder.join("XMP/System/U2XMP.exe"), "program");
         assert_eq!(find().unwrap().extras, [Extra::Xmp]);
-        let place = xmp(&find().unwrap().place, &env).unwrap();
+        let place = xmp(&find().unwrap().place, Os::Windows, &env).unwrap();
         assert_eq!(place.install_dir, folder.join("XMP"));
 
         // The one is not taken for the other.

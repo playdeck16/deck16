@@ -6,15 +6,52 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{take, uz, Cancel, InstallError, Reporter, Step};
+use super::download::{download, Stage, Wanted};
+use super::{take, uz, Cancel, InstallError, Progress, Reporter, Step};
 use crate::catalog::{DataPackage, DiscInstaller};
 use crate::extract::{extract_archive, extract_installshield_groups, ExtractLimits};
+use crate::platform::Arch;
 
 pub fn write_error(path: &Path) -> impl Fn(std::io::Error) -> InstallError + '_ {
     move |source| InstallError::Write {
         path: path.to_owned(),
         source,
     }
+}
+
+/// Fetches a file (size, checksum, address) and reports on it as `step`. All
+/// of it counts as 900 of 1000.
+pub fn fetch(
+    (size, sha256, url): (u64, &str, &str),
+    downloads: &Path,
+    step: Step,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<PathBuf, InstallError> {
+    let wanted = Wanted {
+        size,
+        sha256,
+        urls: vec![url],
+    };
+    let mut tell = |stage, done| {
+        let (step, part) = match stage {
+            Stage::Loading => (step, done),
+            Stage::Checking => (Step::Check, size),
+        };
+        tell(Progress {
+            step,
+            done,
+            total: size,
+            overall: (part * 900 / size.max(1)) as u32,
+        });
+    };
+    download(&wanted, downloads, cancel, &crate::web::open, &mut tell)
+}
+
+/// Whether this Mac runs programs made for Intel.
+pub fn can_translate() -> bool {
+    Arch::current() != Arch::Arm64
+        || Path::new("/Library/Apple/usr/libexec/oah/libRosettaRuntime").exists()
 }
 
 /// A directory of ours that is gone in the end, whatever happens.
@@ -44,7 +81,7 @@ impl Drop for Scratch {
 
 /// Unpacks the original disc, and the archives on it if it has an installer.
 /// The answer is the directory with its content, somewhere in `scratch`.
-pub fn unpack_disc(
+pub(super) fn unpack_disc(
     disc: &Path,
     package: &DataPackage,
     scratch: &Path,
@@ -96,7 +133,7 @@ fn files_in(folder: &Path) -> Result<Vec<PathBuf>, InstallError> {
 const PACKAGE: [u8; 4] = [0xc1, 0x83, 0x2a, 0x9e];
 
 /// Unpacks the compressed maps in these folders.
-pub fn unpack_maps(
+pub(super) fn unpack_maps(
     folders: &[PathBuf],
     cancel: &Cancel,
     reporter: &mut Reporter,

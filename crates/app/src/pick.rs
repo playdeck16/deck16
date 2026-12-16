@@ -31,6 +31,50 @@ pub fn discs(_: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
     Ok(chosen.then(|| path.into()).into_iter().collect())
 }
 
+/// Any files, several at once.
+#[cfg(target_os = "macos")]
+pub fn any(_: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
+    let script = [
+        "on run argv",
+        "activate",
+        "set chosen to choose file with prompt (item 1 of argv) with multiple selections allowed",
+        "set answer to \"\"",
+        "repeat with one in chosen",
+        "set answer to answer & POSIX path of one & linefeed",
+        "end repeat",
+        "return answer",
+        "end run",
+    ];
+    let mut command = std::process::Command::new("/usr/bin/osascript");
+    for line in script {
+        command.args(["-e", line]);
+    }
+    let output = command
+        .arg("--")
+        .arg(prompt)
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        // That is how it says that nothing was chosen.
+        return Ok(Vec::new());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .collect())
+}
+
+#[cfg(target_os = "linux")]
+pub fn any(_: &WebviewWindow, _: &str) -> io::Result<Vec<PathBuf>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(windows)]
+pub fn any(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
+    choose(window, prompt, "*.*")
+}
+
 #[cfg(target_os = "linux")]
 pub fn discs(_: &WebviewWindow, _: &str) -> io::Result<Vec<PathBuf>> {
     Err(io::ErrorKind::Unsupported.into())
@@ -39,7 +83,7 @@ pub fn discs(_: &WebviewWindow, _: &str) -> io::Result<Vec<PathBuf>> {
 /// The same for a game nobody may offer: discs, a setup or an archive.
 #[cfg(not(windows))]
 pub fn own(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
-    discs(window, prompt)
+    any(window, prompt)
 }
 
 #[cfg(windows)]
@@ -47,7 +91,7 @@ pub fn own(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
     choose(
         window,
         prompt,
-        "*.iso;*.img;*.bin;*.mdf;*.rar;*.zip;*.7z;*.exe",
+        "*.iso;*.img;*.bin;*.mdf;*.cue;*.rar;*.zip;*.7z;*.tar;*.gz;*.tgz;*.xz;*.bz2;*.r00;*.001;*.exe",
     )
 }
 

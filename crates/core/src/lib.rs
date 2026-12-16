@@ -12,6 +12,7 @@
 //!   cabinets with unshield.
 //! * [`disc`]: games that the setup on their own disc installs.
 //! * [`emulator`]: console titles, and what the files the user brings are.
+//! * [`wine`]: games for Windows on a Mac.
 //! * [`settings`], [`log`], [`diagnostics`]: what the app remembers, what it
 //!   writes down, and a report of its own state.
 //! * [`art`]: pictures for an interface, read from a folder by name.
@@ -51,6 +52,7 @@ pub mod art;
 pub mod catalog;
 pub mod diagnostics;
 pub mod disc;
+pub mod dropped;
 pub mod emulator;
 pub mod extract;
 pub mod install;
@@ -65,6 +67,7 @@ pub mod style;
 pub mod web;
 #[cfg(windows)]
 mod windows;
+pub mod wine;
 
 /// The identifier of the app wherever a system wants one in reverse domain
 /// form: the Flatpak application id, the macOS bundle identifier, the

@@ -10,6 +10,7 @@ export function statusText(app: App, game: Game): string {
   const installing = app.state.installing[game.id];
   if (installing) return app.text(installing.waiting ? "install.waiting" : "install.running");
   if (app.state.installed[game.id]) return app.text("game.installed");
+  if (app.state.consoles[game.id]) return app.text("game.ready");
   switch (availability.kind) {
     case "available":
       return app.text("game.ready");

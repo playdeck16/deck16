@@ -13,7 +13,7 @@
 //! So far this works on macOS and Windows. Linux gets its own last steps.
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]
-mod common;
+pub(crate) mod common;
 pub mod download;
 // Compiled on every system, so that its tests run everywhere.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -82,6 +82,8 @@ pub enum InstallError {
     Disc(#[from] DiscError),
     #[error("there are no textures in {0}")]
     NoTextures(PathBuf),
+    #[error("{0} is made for Intel Macs, and Rosetta is not installed")]
+    NoRosetta(String),
 }
 
 impl InstallError {
@@ -102,6 +104,7 @@ impl InstallError {
         "map-damaged",
         "install-not-written",
         "archive-without-textures",
+        "rosetta-missing",
     ];
 
     /// Stable identifier of the failure.
@@ -124,6 +127,7 @@ impl InstallError {
             InstallError::Web(error) => error.code(),
             InstallError::Disc(error) => error.code(),
             InstallError::NoTextures(_) => "archive-without-textures",
+            InstallError::NoRosetta(_) => "rosetta-missing",
         }
     }
 }
@@ -135,6 +139,10 @@ pub struct Cancel(Arc<AtomicBool>);
 impl Cancel {
     pub fn now(&self) {
         self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
     }
 
     pub(crate) fn check(&self) -> Result<(), InstallError> {
@@ -153,6 +161,12 @@ pub enum Step {
     LoadPatch,
     /// The original disc with maps, music, sounds and textures.
     LoadData,
+    /// The program that runs the games of a console.
+    LoadEmulator,
+    /// The program that runs Windows games on a Mac.
+    LoadWine,
+    /// Its first start, which takes a while.
+    SetUpWine,
     Check,
     Unpack,
     /// The maps are compressed on the disc.
@@ -507,7 +521,7 @@ fn put_in_place(
 /// Free bytes on the disk of a path, which need not exist yet. `None` if
 /// that cannot be found out; a full disk is then noticed while writing.
 #[cfg(not(windows))]
-fn free_space(path: &Path) -> Option<u64> {
+pub(crate) fn free_space(path: &Path) -> Option<u64> {
     let there = path.ancestors().find(|path| path.exists())?;
     let output = std::process::Command::new("/bin/df")
         .args(["-Pk"])
@@ -527,7 +541,7 @@ fn free_space(path: &Path) -> Option<u64> {
 }
 
 #[cfg(windows)]
-fn free_space(path: &Path) -> Option<u64> {
+pub(crate) fn free_space(path: &Path) -> Option<u64> {
     let there = path.ancestors().find(|path| path.exists())?;
     crate::windows::free_space(there)
 }

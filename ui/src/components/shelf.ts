@@ -37,7 +37,12 @@ export interface ShelfOptions {
   onOpen: (game: Game, turn: () => void) => void;
 }
 
-export function shelf(app: App, options: ShelfOptions): View {
+export interface Shelf extends View {
+  /** Brings a game to the front. */
+  bring: (game: Game) => void;
+}
+
+export function shelf(app: App, options: ShelfOptions): Shelf {
   const { games } = options;
   const last = games.length - 1;
   let index = Math.max(0, games.indexOf(options.first));
@@ -338,6 +343,10 @@ export function shelf(app: App, options: ShelfOptions): View {
 
   return {
     element,
+    bring: (game) => {
+      const at = games.indexOf(game);
+      if (at >= 0) move(at);
+    },
     shown: () => {
       builtFor = `${stage.clientWidth}x${stage.clientHeight}`;
       build();

@@ -16,6 +16,9 @@ import type { TextKey } from "../i18n/index.ts";
 const STEPS: Record<InstallStep, TextKey> = {
   "load-patch": "install.loadPatch",
   "load-data": "install.loadData",
+  "load-emulator": "install.loadEmulator",
+  "load-wine": "install.loadWine",
+  "set-up-wine": "install.setUpWine",
   check: "install.check",
   unpack: "install.unpack",
   maps: "install.maps",
@@ -155,7 +158,7 @@ export function installProgress(app: App): { element: HTMLElement; update: () =>
     }
     const { step: now, done = 0, total = 0, overall = 0, stopping } = installing;
     const percent = Math.floor(overall / 10);
-    const loading = now === "load-patch" || now === "load-data";
+    const loading = now?.startsWith("load-") === true;
     step.textContent = app.text(
       stopping ? "install.stopping" : now ? STEPS[now] : "install.running",
     );

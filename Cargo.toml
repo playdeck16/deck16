@@ -36,6 +36,9 @@ strip = "symbols"
 
 # The key backup uses scrypt with real-world parameters. Unoptimized it takes
 # most of a minute per run, which only slows the tests down.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.dev.package.scrypt]
 opt-level = 3
 

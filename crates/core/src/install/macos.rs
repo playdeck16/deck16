@@ -10,15 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use super::{uz, Cancel, InstallError, Job, Reporter, Step};
-use crate::catalog::CodeSignature;
-use crate::extract::{extract_archive, ExtractLimits};
-
-/// What the game needs from the disc. Everything else, the old programs
-/// above all, must not get into the user's library.
-const FROM_THE_DISC: [&str; 4] = ["Maps", "Music", "Sounds", "Textures"];
-/// The program brings newer ones.
-const REPLACED_BY_THE_PATCH: [&str; 2] = ["ladderfonts.utx", "uwindowfonts.utx"];
+use super::{take, uz, Cancel, Data, InstallError, Job, Reporter, Step};
+use crate::catalog::{CodeSignature, DiscInstaller};
+use crate::extract::{extract_archive, extract_installshield_groups, ExtractLimits};
 
 fn write_error(path: &Path) -> impl Fn(std::io::Error) -> InstallError + '_ {
     move |source| InstallError::Write {
@@ -138,7 +132,7 @@ pub(super) fn put_in_place(
     let id = &job.game.id;
 
     // ---------------------------------------------------------- the program
-    reporter.next(0.04);
+    reporter.next_placing(0.2);
     reporter.at(Step::Unpack, 0, 0);
     // "X.app" out of "X.app/Contents/MacOS/X".
     let bundle = place
@@ -178,35 +172,46 @@ pub(super) fn put_in_place(
     // ------------------------------------------------------------- the data
     let mut folders: Vec<(PathBuf, PathBuf)> = Vec::new();
     let library;
-    if let Some(data) = data {
-        reporter.next(0.06);
+    if let (Some(disc), Some(Data { package, .. })) = (data, &job.data) {
+        let installer = package.installer.is_some();
+        reporter.next_placing(if installer { 0.15 } else { 0.3 });
         reporter.at(Step::Unpack, 0, 0);
         library = Scratch::beside(&place.data_dir, &format!("{id}-data"))?;
-        extract_archive(data, &library.0, &ExtractLimits::default())?;
+        let limits = ExtractLimits::default();
+        let mut content = library.0.join("disc");
+        let unpacked = extract_archive(disc, &content, &limits)?;
         cancel.check()?;
-        for entry in fs::read_dir(&library.0).map_err(write_error(&library.0))? {
-            let entry = entry.map_err(write_error(&library.0))?;
-            let name = entry.file_name();
-            let known = FROM_THE_DISC
-                .iter()
-                .find(|known| name.eq_ignore_ascii_case(known));
-            if let Some(known) = known {
-                folders.push((entry.path(), place.data_dir.join(known)));
-            }
+        if package.installer == Some(DiscInstaller::Installshield) {
+            let together = library.0.join("cabinets");
+            let cabinets = take::gather_cabinets(&content, &unpacked, &together)?;
+            content = library.0.join("content");
+            let groups = take::groups(package);
+            reporter.next_placing(0.55);
+            let unpacked = extract_installshield_groups(
+                &cabinets,
+                &groups,
+                &content,
+                &limits,
+                &mut |done, total| {
+                    reporter.at(Step::Unpack, done, total);
+                    cancel.check().is_ok()
+                },
+            );
+            cancel.check()?;
+            unpacked?;
         }
-        if folders.len() != FROM_THE_DISC.len() {
-            let message = "the disc does not have the expected folders";
-            return Err(InstallError::BadImage(message.to_owned()));
+        let ready = library.0.join("ready");
+        take::take_folders(package, &content, &ready)?;
+        for entry in fs::read_dir(&ready).map_err(write_error(&ready))? {
+            let entry = entry.map_err(write_error(&ready))?;
+            folders.push((entry.path(), place.data_dir.join(entry.file_name())));
         }
-        for (folder, _) in &folders {
-            tidy(folder)?;
-        }
-        reporter.next(0.09);
+        reporter.next_placing(if installer { 0.05 } else { 0.45 });
         unpack_maps(&folders, cancel, reporter)?;
     }
 
     // ------------------------------------------------------------- the move
-    reporter.next(0.01);
+    reporter.next_placing(0.05);
     reporter.at(Step::Finish, 0, 1);
     cancel.check()?;
     for path in folders.iter().map(|(_, to)| to).chain([&target]) {
@@ -245,21 +250,6 @@ fn files_in(folder: &Path) -> Result<Vec<PathBuf>, InstallError> {
     }
     files.sort();
     Ok(files)
-}
-
-/// Takes out what the patch brings itself.
-fn tidy(folder: &Path) -> Result<(), InstallError> {
-    for file in files_in(folder)? {
-        let replaced = file.file_name().is_some_and(|name| {
-            REPLACED_BY_THE_PATCH
-                .iter()
-                .any(|old| name.eq_ignore_ascii_case(old))
-        });
-        if replaced {
-            fs::remove_file(&file).map_err(write_error(&file))?;
-        }
-    }
-    Ok(())
 }
 
 /// The first bytes of every Unreal package.

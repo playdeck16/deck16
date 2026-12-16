@@ -118,8 +118,8 @@ expect 3 "error [bad-signature]" "tampered catalog is rejected" \
 
 note "An older catalog is rejected"
 expect 3 "error [rollback]" "catalog below the remembered sequence number is rejected" \
-    "$debug" catalog verify "$signed" --min-sequence 2
-sed 's/"sequence": 1,/"sequence": 5,/' catalog/catalog.json > "$work/newer.json"
+    "$debug" catalog verify "$signed" --min-sequence 1000
+sed 's/"sequence": [0-9]*,/"sequence": 500,/' catalog/catalog.json > "$work/newer.json"
 "$sign" sign --test-key "$key" --previous "$signed" \
     --in "$work/newer.json" --out "$work/newer.signed.json" > /dev/null
 expect 2 "required" "the signing tool insists on the previous catalog" \
@@ -129,9 +129,9 @@ expect 1 "--first is only for the very first catalog" "the signing tool accepts 
 expect 1 "is not higher than the previous catalog" "the signing tool refuses to go back in sequence" \
     "$sign" sign --test-key "$key" --previous "$work/newer.signed.json" \
     --in catalog/catalog.json --out "$work/back.json"
-expect 0 "Catalog accepted." "newer catalog (sequence 5) is accepted and remembered" \
+expect 0 "Catalog accepted." "newer catalog (sequence 500) is accepted and remembered" \
     "$debug" catalog verify "$work/newer.signed.json" --state "$work/state.json"
-expect 3 "error [rollback]" "the older catalog (sequence 1) is rejected afterwards" \
+expect 3 "error [rollback]" "the older catalog is rejected afterwards" \
     "$debug" catalog verify "$signed" --state "$work/state.json"
 
 note "A too-new catalog is rejected"

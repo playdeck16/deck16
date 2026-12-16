@@ -18,6 +18,7 @@
     "allow-set-favourite",
     "allow-installed-games",
     "allow-install-plan",
+    "allow-choose-disc",
     "allow-install",
     "allow-cancel-install",
     "allow-play",

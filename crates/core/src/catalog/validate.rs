@@ -208,6 +208,13 @@ fn validate_game(p: &mut Vec<String>, game: &Game) {
             }
         }
         // A package without sources is allowed: the user supplies the file.
+        if package.installer == Some(DiscInstaller::Unknown) {
+            p.push(format!("{d}: installer has an unknown value"));
+        }
+        for folder in &package.folders {
+            check_relative_path(p, &format!("{d}: folder from"), &folder.from);
+            check_file_name(p, &format!("{d}: folder to"), &folder.to);
+        }
         for pattern in &package.exclude {
             check_exclude_pattern(p, &format!("{d}: exclude pattern"), pattern);
         }

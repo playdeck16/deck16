@@ -6,7 +6,7 @@ import type { App } from "../app.ts";
 import { button } from "../components/controls.ts";
 import { openDialog } from "../components/dialog.ts";
 import { toast } from "../components/toast.ts";
-import { installPlan } from "../core/commands.ts";
+import { chooseDisc, installPlan } from "../core/commands.ts";
 import type { InstallPlan, InstallStep } from "../core/types.ts";
 import type { Game } from "../data/games.ts";
 import { h } from "../design/dom.ts";
@@ -33,6 +33,18 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
   }
   const line = (name: string, value: string) =>
     h("div", {}, h("dt", {}, name), h("dd", {}, value));
+  const own = plan.own_disc;
+  const go = () => {
+    close();
+    void app.install(game.id);
+  };
+  const choose = async () => {
+    try {
+      if (await chooseDisc(game.id, app.text("install.ownPrompt", { game: game.name }))) go();
+    } catch (thrown) {
+      toast(app.errorText(thrown));
+    }
+  };
   const close = openDialog(
     app,
     app.text("install.title", { game: game.name }),
@@ -43,9 +55,22 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
       ...plan.files.map(({ name, from, size }) =>
         line(name, app.text("install.from", { size: i18n.size(size), host: from })),
       ),
+      own ? line(own.name, app.text("install.own", { size: i18n.size(own.size) })) : null,
       line(app.text("install.left"), i18n.size(plan.download)),
       line(app.text("install.space"), i18n.size(plan.space)),
     ),
+    own
+      ? h(
+          "p",
+          { class: "note" },
+          `${app.text("install.ownText")} `,
+          h(
+            "button",
+            { type: "button", class: "link", on: { click: () => void app.openLink("oldunreal-ut2004") } },
+            app.text("install.ownLink"),
+          ),
+        )
+      : null,
     h(
       "p",
       { class: "note" },
@@ -57,16 +82,23 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
       ),
     ),
     h(
+      "p",
+      { class: "note" },
+      `${app.text("install.thanks")} `,
+      h(
+        "button",
+        { type: "button", class: "link", on: { click: () => void app.openLink("oldunreal") } },
+        app.text("thanks.love"),
+      ),
+    ),
+    h(
       "div",
       { class: "actions" },
       button({
-        label: app.text("install.start"),
+        label: app.text(own ? "install.choose" : "install.start"),
         icon: "download",
         kind: "primary",
-        onClick: () => {
-          close();
-          void app.install(game.id);
-        },
+        onClick: () => (own ? void choose() : go()),
       }),
       button({ label: app.text("install.cancel"), onClick: () => close() }),
     ),

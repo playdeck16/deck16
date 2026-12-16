@@ -284,9 +284,39 @@ pub struct DataPackage {
     /// Places Deck16 may download the file from. Empty means there is no
     /// source we are allowed to use; the user can still supply the file.
     pub sources: Vec<DataSource>,
+    /// The disc carries an installer of this kind, and the game is inside
+    /// its archives. Missing if the files lie openly on the disc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installer: Option<DiscInstaller>,
+    /// Which folders of the package are installed, and under which name.
+    /// Everything else stays out. Several may go into the same folder; of
+    /// two files with the same name, the one listed first wins.
+    /// Empty means `Maps`, `Music`, `Sounds` and `Textures`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<DataFolder>,
     /// Paths inside the package that are not installed (glob patterns).
+    /// Upper and lower case count as the same.
     #[serde(default)]
     pub exclude: Vec<String>,
+}
+
+/// The kind of installer on a disc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscInstaller {
+    /// Cabinets (`data1.cab`, `data1.hdr`), possibly over several folders.
+    Installshield,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A folder of a data package and where it goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataFolder {
+    /// Path inside the package. Upper and lower case count as the same.
+    pub from: String,
+    /// Name of the folder in the game's data directory.
+    pub to: String,
 }
 
 /// What a file must be, wherever it comes from.

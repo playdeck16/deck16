@@ -47,6 +47,8 @@ export interface GameOverview {
   available: boolean;
   reason?: string;
   build?: GameBuild;
+  /** The user has to bring the original game along. */
+  own_disc: boolean;
   systems: { os: Os; offered: boolean }[];
 }
 
@@ -182,4 +184,6 @@ export interface InstallPlan {
   /** Bytes that have to be free on the disk. */
   space: number;
   terms: string;
+  /** The original disc the user has to bring along. */
+  own_disc?: { name: string; size: number };
 }

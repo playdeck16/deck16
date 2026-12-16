@@ -7,9 +7,9 @@
 //! SHA-256 with the manifest the fixture generator wrote.
 
 use deck16_core::extract::{
-    extract_archive, extract_installshield_cab, ExpectedFile, ExtractError, ExtractLimits,
-    ExtractReport, ExtractedFile, SkipReason, UnsafePath, VerifiedCabinetSet,
-    MAX_CABINET_PATH_BYTES,
+    extract_archive, extract_installshield_cab, extract_installshield_groups, ExpectedFile,
+    ExtractError, ExtractLimits, ExtractReport, ExtractedFile, SkipReason, UnsafePath,
+    VerifiedCabinetSet, MAX_CABINET_PATH_BYTES,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -543,4 +543,40 @@ fn installshield_byte_limit_is_checked_before_writing() {
         Err(ExtractError::TooLarge { limit: 1000 })
     ));
     assert!(!dest.join("Maps/DM-Deck16Test.unr").exists());
+}
+
+#[test]
+fn a_file_group_is_unpacked_into_a_folder_of_its_name() {
+    let set = VerifiedCabinetSet::verify(&testdata("iscab"), &cabinet_checksums("iscab")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let limits = ExtractLimits::default();
+    let all = extract_installshield_cab(&set, &dir.path().join("all"), &limits).unwrap();
+    let group = dir.path().join("group");
+    let report = extract_installshield_groups(
+        &set,
+        &["Deck16Test"],
+        &group,
+        &limits,
+        &mut |done, total| {
+            assert!(done <= total);
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!(report.files.len(), all.files.len());
+    for (file, same) in report.files.iter().zip(&all.files) {
+        assert_eq!(file.path, format!("Deck16Test/{}", same.path));
+        assert_eq!(file.sha256, same.sha256);
+        assert!(group.join(&file.path).is_file());
+    }
+    let stopped = dir.path().join("stopped");
+    let groups = ["Deck16Test"];
+    assert!(
+        extract_installshield_groups(&set, &groups, &stopped, &limits, &mut |_, _| false).is_err()
+    );
+    assert!(std::fs::read_dir(&stopped).unwrap().next().is_none());
+    let other = dir.path().join("other");
+    let error = extract_installshield_groups(&set, &["Missing"], &other, &limits, &mut |_, _| true)
+        .unwrap_err();
+    assert_eq!(error.code(), "damaged-archive");
 }

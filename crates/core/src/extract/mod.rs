@@ -36,8 +36,8 @@ mod safe_path;
 
 pub use archive::{extract_archive, libarchive_version};
 pub use iscab::{
-    extract_installshield_cab, unshield_version, ExpectedFile, VerifiedCabinetSet,
-    MAX_CABINET_PATH_BYTES,
+    extract_installshield_cab, extract_installshield_groups, unshield_version, ExpectedFile,
+    VerifiedCabinetSet, MAX_CABINET_PATH_BYTES,
 };
 pub use safe_path::{safe_relative_path, UnsafePath};
 

@@ -10,7 +10,7 @@
 
 pub mod md5_shim;
 
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_char, c_int, c_uint, c_void};
 
 // Force the linker to keep the compression libraries that libarchive and
 // unshield call into.
@@ -106,6 +106,14 @@ pub struct Unshield {
     _private: [u8; 0],
 }
 
+/// Files that belong together; the numbers of the first and the last one.
+#[repr(C)]
+pub struct UnshieldFileGroup {
+    pub name: *const c_char,
+    pub first_file: c_uint,
+    pub last_file: c_uint,
+}
+
 pub const UNSHIELD_LOG_LEVEL_LOWEST: c_int = 0;
 pub const UNSHIELD_LOG_LEVEL_ERROR: c_int = 1;
 
@@ -113,6 +121,12 @@ extern "C" {
     pub fn unshield_set_log_level(level: c_int);
     pub fn unshield_open(filename: *const c_char) -> *mut Unshield;
     pub fn unshield_close(unshield: *mut Unshield);
+
+    /// Null if there is no such group. Belongs to the handle.
+    pub fn unshield_file_group_find(
+        unshield: *mut Unshield,
+        name: *const c_char,
+    ) -> *mut UnshieldFileGroup;
 
     pub fn unshield_directory_count(unshield: *mut Unshield) -> c_int;
     pub fn unshield_directory_name(unshield: *mut Unshield, index: c_int) -> *const c_char;

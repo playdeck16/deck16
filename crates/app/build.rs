@@ -21,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "set_favourite",
     "installed_games",
     "install_plan",
+    "choose_disc",
     "install",
     "cancel_install",
     "play",

@@ -26,7 +26,7 @@
   },
   "catalog": {
     "source": "bundled",
-    "sequence": 1,
+    "sequence": 2,
     "published": "2026-12-16",
     "signed_by": "catalog-2026-a",
     "key_id": "4d51001c050b0491",
@@ -52,9 +52,76 @@
           "file": "OldUnreal-UTPatch469e-macOS.dmg",
           "size": 98947266,
           "emulated": false,
-          "tested": false,
+          "tested": true,
           "min_os_version": "10.9"
         },
+        "own_disc": false,
+        "systems": [
+          {
+            "os": "macos",
+            "offered": true
+          },
+          {
+            "os": "windows",
+            "offered": true
+          },
+          {
+            "os": "linux",
+            "offered": true
+          }
+        ]
+      },
+      {
+        "id": "unreal",
+        "name": "Unreal",
+        "edition": "Unreal Gold",
+        "maintainer": "OldUnreal",
+        "stability": "testing",
+        "available": true,
+        "build": {
+          "version": "227k-15",
+          "version_name": "v227k_15",
+          "released": "2026-08-16",
+          "file": "OldUnreal-UnrealPatch227k-macOS.dmg",
+          "size": 160874525,
+          "emulated": false,
+          "tested": true,
+          "min_os_version": "15.7"
+        },
+        "own_disc": false,
+        "systems": [
+          {
+            "os": "macos",
+            "offered": true
+          },
+          {
+            "os": "windows",
+            "offered": true
+          },
+          {
+            "os": "linux",
+            "offered": true
+          }
+        ]
+      },
+      {
+        "id": "ut2004",
+        "name": "Unreal Tournament 2004",
+        "edition": "Editor's Choice Edition",
+        "maintainer": "OldUnreal",
+        "stability": "testing",
+        "available": true,
+        "build": {
+          "version": "3374-rc3",
+          "version_name": "3374 Release Candidate 3",
+          "released": "2026-11-03",
+          "file": "OldUnreal-UT2004Patch3374-macOS.dmg",
+          "size": 61235839,
+          "emulated": false,
+          "tested": true,
+          "min_os_version": "11.0"
+        },
+        "own_disc": false,
         "systems": [
           {
             "os": "macos",

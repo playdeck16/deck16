@@ -35,6 +35,9 @@ only https, no path tricks, every supported system complete).
 | `games[].install` | Per system: where the game and its settings live. |
 | `games[].defaults` | Per system: renderer, language and screen mode on first start. |
 | `games[].versions[].builds[].launch_args` | Arguments the game is started with. Passed one by one, never through a shell; no control characters, at most 32 of at most 256 characters. |
+| `games[].data[].sources` | Where the file may be fetched from. Empty if there is no place we are allowed to use: the user then brings an own copy, which Deck16 recognizes by its checksum. |
+| `games[].data[].installer` | `installshield` if the game is inside cabinets on the disc. Missing if the files lie openly on it. |
+| `games[].data[].folders` | Which folders of the package are installed, and under which name in the data directory. Missing: `Maps`, `Music`, `Sounds`, `Textures`. |
 | `games[].data[].exclude` | Files of a data package that are not installed. Relative patterns with forward slashes and no `..`; `*` and `?` stand for parts of one name. |
 | `games[].languages` | The game's own code for each language (`det`) and the standard tag (`de`). `verified` means we checked it in the game. |
 | `games[].graphics_presets` | Settings bundles by id, with the systems they were tested on. |
@@ -77,14 +80,33 @@ Checked against the real files in December 2026:
 * **Defaults** (renderer, language, fullscreen): read from the `Default.ini`
   of each system's patch.
 
+* **Unreal Gold and UT2004, patches (227k_15 and 3374-rc3, all systems):**
+  downloaded and hashed; names, sizes and SHA-256 are the ones GitHub
+  publishes. The macOS apps' paths, bundle identifiers, signatures and oldest
+  system versions were read from the real apps, the executable paths of the
+  other systems from the real archives. Neither patch has a final release, so
+  both games are marked `testing`.
+* **Unreal Gold, disc image:** from archive.org, which Epic Games allowed in
+  2024. Size and SHA-256 are the ones OldUnreal's own installers check, and
+  so are the files left out because the patch brings newer ones.
+* **UT2004, disc image:** from OldUnreal's own servers, the same two that
+  OldUnreal's installers use. Never from archive.org: the permission of Epic
+  Games went to OldUnreal alone. **Before a catalog with these addresses is
+  published, OldUnreal has to agree** that Deck16 loads from there. Without
+  sources, the app asks for the user's own copy instead. Size and SHA-256 are
+  the ones of OldUnreal's installers; the image was unpacked and its folders
+  read from it.
+
 Not verified yet, to be confirmed when the installer is built and tested on
 real machines:
 
 * Windows: where the game is installed and where it keeps its settings.
-* Linux: the settings directory (`~/.utpg`) and the install location.
+* Linux: the settings directory (`~/.utpg`) and the install location. For
+  Unreal it is not even known whether the game uses a directory of its own.
 * Languages other than `int` (present as files in the macOS patch, not yet
   started in the game).
 * Graphics presets: ids only, no settings and no tested systems yet.
 * Bonus Pack 4 has a checksum but no download source yet.
-* `tested_on` is empty everywhere on purpose: within Deck16 nothing has been
-  installed and started yet.
+* `tested_on` names macOS only: there Deck16 installed UT99 469e, Unreal
+  227k_15 and UT2004 3374-rc3 into an empty home directory and each game
+  started. Windows and Linux are still to come.

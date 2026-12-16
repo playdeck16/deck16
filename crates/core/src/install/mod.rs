@@ -15,6 +15,8 @@
 pub mod download;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod take;
 pub mod uz;
 
 use serde::Serialize;
@@ -24,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::catalog::{Catalog, DataRole, Game};
+use crate::catalog::{Catalog, DataPackage, DataRole, DiscInstaller, Game};
 use crate::extract::ExtractError;
 use crate::play::{self, Installed, Place};
 use crate::web::{self, WebError};
@@ -54,6 +56,8 @@ pub enum InstallError {
     NoSource,
     #[error("{0} sent something else than the expected file")]
     WrongFile(String),
+    #[error("{0} is not the expected original disc")]
+    WrongDisc(PathBuf),
     #[error("the disk image cannot be used: {0}")]
     BadImage(String),
     #[error("the signature of the program is not the expected one: {0}")]
@@ -80,6 +84,7 @@ impl InstallError {
         "install-cancelled",
         "no-download-source",
         "download-damaged",
+        "wrong-disc",
         "disk-image-unusable",
         "wrong-program-signature",
         "map-damaged",
@@ -97,6 +102,7 @@ impl InstallError {
             InstallError::Cancelled => "install-cancelled",
             InstallError::NoSource => "no-download-source",
             InstallError::WrongFile(_) => "download-damaged",
+            InstallError::WrongDisc(_) => "wrong-disc",
             InstallError::BadImage(_) => "disk-image-unusable",
             InstallError::WrongSignature(_) => "wrong-program-signature",
             InstallError::BadMap(..) => "map-damaged",
@@ -160,6 +166,18 @@ pub struct Plan {
     /// Bytes that have to be free on the disk.
     pub space: u64,
     pub terms: String,
+    /// The original disc the user has to bring along, because there is no
+    /// place Deck16 may fetch it from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_disc: Option<OwnDisc>,
+}
+
+/// A disc image only the user can supply. Recognized by its content, not by
+/// its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OwnDisc {
+    pub name: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -179,12 +197,22 @@ struct Job<'a> {
     patch: Wanted<'a>,
     patch_name: &'a str,
     /// Missing if the maps are there already.
-    data: Option<(&'a str, Wanted<'a>)>,
+    data: Option<Data<'a>>,
+}
+
+/// The original disc.
+struct Data<'a> {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    package: &'a DataPackage,
+    /// Without addresses if the user has to bring it along.
+    wanted: Wanted<'a>,
 }
 
 /// Unpacked, the files of the disc and the program take about this much
 /// more than they do packed.
 const GROWTH: f64 = 1.6;
+/// The same for a disc whose archives are unpacked in a second step.
+const GROWTH_INSTALLER: f64 = 3.0;
 
 fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
     let not_possible = || InstallError::NotPossible(id.to_owned());
@@ -220,9 +248,6 @@ fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
         .iter()
         .find(|data| data.role == DataRole::Base)
         .ok_or_else(not_possible)?;
-    if data.sources.is_empty() {
-        return Err(InstallError::NoSource);
-    }
     Ok(Job {
         game,
         signature,
@@ -232,15 +257,13 @@ fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
             urls: vec![&build.file.url],
         },
         patch_name: &build.file.name,
-        data: (!play::has_maps(&place)).then(|| {
-            (
-                data.name.as_str(),
-                Wanted {
-                    size: data.file.size,
-                    sha256: &data.file.sha256,
-                    urls: data.sources.iter().map(|s| s.url.as_str()).collect(),
-                },
-            )
+        data: (!play::has_maps(&place)).then(|| Data {
+            package: data,
+            wanted: Wanted {
+                size: data.file.size,
+                sha256: &data.file.sha256,
+                urls: data.sources.iter().map(|s| s.url.as_str()).collect(),
+            },
         }),
         place,
     })
@@ -270,18 +293,33 @@ fn plan_for(job: &Job, downloads: &Path) -> Plan {
         download: 0,
         space: 0,
         terms: job.game.terms.name.clone(),
+        own_disc: None,
     };
-    for (name, wanted) in
-        std::iter::once((job.patch_name, &job.patch)).chain(job.data.iter().map(|(n, w)| (*n, w)))
-    {
+    let mut add = |name: &str, wanted: &Wanted, growth: f64| {
+        plan.space += (wanted.size as f64 * growth) as u64;
+        let Some(url) = wanted.urls.first() else {
+            plan.own_disc = Some(OwnDisc {
+                name: name.to_owned(),
+                size: wanted.size,
+            });
+            return;
+        };
         let left = wanted.size - already_there(downloads, wanted);
         plan.download += left;
-        plan.space += left + (wanted.size as f64 * GROWTH) as u64;
+        plan.space += left;
         plan.files.push(PlannedFile {
             name: name.to_owned(),
-            from: web::host(wanted.urls[0]),
+            from: web::host(url),
             size: wanted.size,
         });
+    };
+    add(job.patch_name, &job.patch, GROWTH);
+    if let Some(Data { package, wanted }) = &job.data {
+        let growth = match package.installer {
+            Some(DiscInstaller::Installshield) => GROWTH_INSTALLER,
+            _ => GROWTH,
+        };
+        add(&package.name, wanted, growth);
     }
     plan
 }
@@ -299,6 +337,9 @@ struct Reporter<'a> {
     start: f64,
     share: f64,
     last: u32,
+    /// How much of the whole putting everything in place is. Most of it, if
+    /// the disc is there already.
+    placing: f64,
 }
 
 impl Reporter<'_> {
@@ -306,6 +347,12 @@ impl Reporter<'_> {
     fn next(&mut self, share: f64) {
         self.start += self.share;
         self.share = share;
+    }
+
+    /// The same for a part of putting everything in place.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn next_placing(&mut self, share: f64) {
+        self.next(share * self.placing);
     }
 
     fn at(&mut self, step: Step, done: u64, total: u64) {
@@ -327,9 +374,14 @@ impl Reporter<'_> {
 }
 
 /// Installs a game. Runs until it is done, fails or is cancelled.
+///
+/// `own_disc` is an image of the original disc the user has. It is used
+/// instead of a download, must be exactly the disc the catalog describes,
+/// and is only read.
 pub fn install(
     catalog: &Catalog,
     game: &str,
+    own_disc: Option<&Path>,
     data_directory: &Path,
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
@@ -337,6 +389,9 @@ pub fn install(
     let downloads = data_directory.join(DOWNLOADS_DIR_NAME);
     let job = job(catalog, game)?;
     let plan = plan_for(&job, &downloads);
+    if plan.own_disc.is_some() && own_disc.is_none() {
+        return Err(InstallError::NoSource);
+    }
     if let Some(free) = free_space(&job.place.data_dir) {
         if free < plan.space {
             return Err(InstallError::NoSpace {
@@ -350,10 +405,12 @@ pub fn install(
         start: 0.0,
         share: 0.0,
         last: 0,
+        placing: if own_disc.is_some() { 0.7 } else { 0.2 },
     };
-    let all: u64 = plan.files.iter().map(|file| file.size).sum();
+    let loading = 1.0 - reporter.placing;
+    let all = job.patch.size + job.data.as_ref().map_or(0, |data| data.wanted.size);
     let fetch = |step: Step, wanted: &Wanted, reporter: &mut Reporter| {
-        reporter.next(0.8 * wanted.size as f64 / all as f64);
+        reporter.next(loading * wanted.size as f64 / all as f64);
         download::download(
             wanted,
             &downloads,
@@ -368,17 +425,35 @@ pub fn install(
             },
         )
     };
+    // The user's own disc first: if it is the wrong one, that should be said
+    // before anything is fetched.
+    let own_disc = match (own_disc, &job.data) {
+        (Some(disc), Some(Data { wanted, .. })) => {
+            reporter.next(loading * wanted.size as f64 / all as f64);
+            let right = fs::metadata(disc).is_ok_and(|file| file.len() == wanted.size)
+                && download::is_right(disc, wanted, cancel, &mut |_, done| {
+                    reporter.at(Step::Check, done, wanted.size);
+                })?;
+            if !right {
+                return Err(InstallError::WrongDisc(disc.to_owned()));
+            }
+            Some(disc)
+        }
+        _ => None,
+    };
     let patch = fetch(Step::LoadPatch, &job.patch, &mut reporter)?;
-    let data = job
-        .data
-        .as_ref()
-        .map(|(_, wanted)| fetch(Step::LoadData, wanted, &mut reporter))
-        .transpose()?;
+    let loaded = match &job.data {
+        Some(Data { wanted, .. }) if own_disc.is_none() => {
+            Some(fetch(Step::LoadData, wanted, &mut reporter)?)
+        }
+        _ => None,
+    };
+    let data = own_disc.or(loaded.as_deref());
 
-    put_in_place(&job, &patch, data.as_deref(), cancel, &mut reporter)?;
+    put_in_place(&job, &patch, data, cancel, &mut reporter)?;
 
     // Only now: until here, trying again must not cost another download.
-    for file in std::iter::once(patch).chain(data) {
+    for file in std::iter::once(patch).chain(loaded) {
         let _ = fs::remove_file(file);
     }
     let _ = fs::remove_dir(&downloads);
@@ -436,6 +511,7 @@ mod tests {
             start: 0.0,
             share: 0.0,
             last: 0,
+            placing: 0.2,
         };
         reporter.next(0.5);
         reporter.at(Step::LoadPatch, 50, 100);

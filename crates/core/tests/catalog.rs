@@ -14,7 +14,8 @@ use deck16_core::catalog::envelope::{signing_key_from_hex, EnvelopeSignature};
 use deck16_core::catalog::state::load_sequence;
 use deck16_core::catalog::{
     accept_catalog, key_id, sign_payload, validate, verify_catalog, Catalog, CatalogError,
-    DataRole, SignedEnvelope, TrustedKey, VerifyPolicy, CONTENT_TYPE_CATALOG, MAX_ENVELOPE_BYTES,
+    DataRole, DiscInstaller, SignedEnvelope, Stability, TrustedKey, VerifyPolicy,
+    CONTENT_TYPE_CATALOG, MAX_ENVELOPE_BYTES,
 };
 use deck16_core::platform::{Arch, Os};
 use ed25519_dalek::SigningKey;
@@ -344,12 +345,50 @@ fn example_catalog_has_ut99_complete_for_all_three_systems() {
         ut99.terms.url,
         "https://legal.epicgames.com/en-US/epicgames/tos"
     );
-    // Nothing has been tested by us yet, so no preset is offered anywhere.
+    // No preset has been tested by us yet, so none is offered anywhere; the
+    // game itself was installed and started on macOS only.
     assert_eq!(ut99.graphics_presets.len(), 3);
     for os in Os::ALL {
         assert!(ut99.graphics_presets.iter().all(|p| !p.is_offered_on(os)));
-        assert!(!recommended.is_tested_on(os));
+        assert_eq!(recommended.is_tested_on(os), os == Os::Macos);
     }
+}
+
+/// What the installer relies on for the two games added after UT99.
+#[test]
+fn unreal_and_ut2004_are_described_completely() {
+    let catalog: Catalog = serde_json::from_slice(EXAMPLE_CATALOG).unwrap();
+    for (id, bundle_id, sources, folders) in [
+        ("unreal", "com.oldunreal.unreal", 1, 5),
+        ("ut2004", "com.oldunreal.UT2004", 2, 13),
+    ] {
+        let game = catalog.game(id).unwrap();
+        // OldUnreal has no final release of either patch.
+        assert_eq!(game.stability, Stability::Testing, "{id}");
+        let version = game.recommended().unwrap();
+        for os in Os::ALL {
+            for arch in [Arch::X86_64, Arch::Arm64] {
+                let build = version.build_for(os, arch).unwrap().build;
+                assert!(build.file.url.starts_with("https://github.com/OldUnreal/"));
+                if os == Os::Macos {
+                    let signature = build.code_signature.as_ref().unwrap();
+                    assert_eq!(signature.team_id, "PXDZ44MGX8");
+                    assert_eq!(signature.bundle_id, bundle_id);
+                }
+            }
+        }
+        let disc = game.data.iter().find(|d| d.role == DataRole::Base).unwrap();
+        assert_eq!(disc.sources.len(), sources, "{id}");
+        assert_eq!(disc.folders.len(), folders, "{id}");
+        // The disc's old programs must never reach the data directory.
+        assert!(disc.folders.iter().all(|f| f.to != "System"), "{id}");
+    }
+    // Epic allowed OldUnreal alone to hand out UT2004: only from their servers.
+    let ut2004 = catalog.game("ut2004").unwrap();
+    for source in &ut2004.data[0].sources {
+        assert!(source.url.contains(".oldunreal.net/"), "{}", source.url);
+    }
+    assert_eq!(ut2004.data[0].installer, Some(DiscInstaller::Installshield));
 }
 
 #[test]
@@ -360,6 +399,7 @@ fn committed_signed_example_matches_the_catalog_source() {
         EXAMPLE_CATALOG,
         "testdata/catalog/catalog.test-signed.json is out of date; run \
          `cargo run -p deck16-sign -- sign --test-key testdata/keys/TEST-ONLY-catalog-signing.key \
+         --previous <the test-signed catalog before this one> \
          --in catalog/catalog.json --out testdata/catalog/catalog.test-signed.json`"
     );
     let verified = verify_catalog(SIGNED_EXAMPLE, &policy(0)).unwrap();
@@ -379,7 +419,8 @@ fn a_correctly_signed_catalog_is_accepted() {
     let verified = verify_catalog(&sign(EXAMPLE_CATALOG, &[&key]), &policy(0)).unwrap();
     assert_eq!(verified.signed_by, "test");
     assert_eq!(verified.key_id, key_id(&key.verifying_key().to_bytes()));
-    assert_eq!(verified.catalog.sequence, 1);
+    let source: Value = serde_json::from_slice(EXAMPLE_CATALOG).unwrap();
+    assert_eq!(verified.catalog.sequence, source["sequence"]);
 }
 
 #[test]

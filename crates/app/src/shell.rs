@@ -68,6 +68,9 @@ pub struct Shell {
     session: Arc<Session>,
     /// Stops the installation that is running, if one is.
     installing: Mutex<Option<Cancel>>,
+    /// The images of original discs the user chose, by game. Only their
+    /// names go to the interface.
+    discs: Mutex<BTreeMap<String, PathBuf>>,
 }
 
 impl Shell {
@@ -82,6 +85,7 @@ impl Shell {
             servers: ServerBook::new(&data_dir),
             session: Arc::default(),
             installing: Mutex::default(),
+            discs: Mutex::default(),
             catalog: OnceLock::new(),
             data_dir,
             built_in_catalog,
@@ -197,6 +201,43 @@ impl Shell {
             .map_err(|error| self.logged("install-not-planned", ErrorInfo::from(&error)))
     }
 
+    /// Lets the user choose the image of an original disc with `choose` and
+    /// keeps it for the installation. Returns its name, or nothing if the
+    /// user chose none. Whether it is the right one is checked for certain
+    /// when it is installed; its size tells most wrong ones right away.
+    pub fn choose_disc(
+        &self,
+        game: &str,
+        choose: impl FnOnce() -> Result<Option<PathBuf>, std::io::Error>,
+    ) -> Result<Option<String>, ErrorInfo> {
+        let refused =
+            |error: InstallError| self.logged("disc-not-accepted", ErrorInfo::from(&error));
+        let wanted = self
+            .install_plan(game)?
+            .own_disc
+            .ok_or_else(|| refused(InstallError::NotPossible(game.to_owned())))?;
+        let chosen = choose().map_err(|source| {
+            let path = PathBuf::new();
+            refused(InstallError::Write { path, source })
+        })?;
+        let Some(disc) = chosen else {
+            return Ok(None);
+        };
+        if !std::fs::metadata(&disc).is_ok_and(|f| f.is_file() && f.len() == wanted.size) {
+            return Err(refused(InstallError::WrongDisc(disc)));
+        }
+        let name = disc
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.discs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(game.to_owned(), disc);
+        Ok(Some(name))
+    }
+
     /// Installs a game and reports on the way. One at a time.
     pub fn install(
         &self,
@@ -217,7 +258,20 @@ impl Shell {
             *running = Some(cancel.clone());
         }
         self.write(Level::Info, "install-started", game);
-        let result = install::install(catalog, game, &self.data_dir, &cancel, tell);
+        let disc = self
+            .discs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(game)
+            .cloned();
+        let result = install::install(
+            catalog,
+            game,
+            disc.as_deref(),
+            &self.data_dir,
+            &cancel,
+            tell,
+        );
         *self.installing.lock().unwrap_or_else(|e| e.into_inner()) = None;
         match result {
             Ok(installed) => {

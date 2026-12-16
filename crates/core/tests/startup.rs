@@ -319,12 +319,13 @@ mod with_the_test_key {
         let temp = tempfile::tempdir().unwrap();
         let store = CatalogStore::new(temp.path());
         store.accept(SIGNED_EXAMPLE).unwrap();
-        assert_eq!(load_sequence(&store.state_file()).unwrap(), 1);
+        let older = load_sequence(&store.state_file()).unwrap();
+        assert!(older < 7);
 
         let start = store.load_at_start(SIGNED_MULTI).unwrap();
         assert_eq!(start.source, CatalogSource::Bundled);
         assert_eq!(start.verified.catalog.sequence, 7);
-        assert_eq!(start.last_accepted_sequence, Some(1));
+        assert_eq!(start.last_accepted_sequence, Some(older));
         assert_eq!(load_sequence(&store.state_file()).unwrap(), 7);
     }
 

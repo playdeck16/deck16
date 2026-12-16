@@ -140,6 +140,42 @@ fn install_plan(shell: State<'_, Shell>, game: String) -> Result<Plan, ErrorInfo
     shell.install_plan(&game)
 }
 
+/// Asks for the image of an original disc. `prompt` is shown above the choice.
+#[tauri::command(async)]
+fn choose_disc(
+    shell: State<'_, Shell>,
+    game: String,
+    prompt: String,
+) -> Result<Option<String>, ErrorInfo> {
+    shell.choose_disc(&game, || pick_disc_image(&prompt))
+}
+
+/// The system's own window for choosing a file. `None` if it was cancelled.
+fn pick_disc_image(prompt: &str) -> std::io::Result<Option<std::path::PathBuf>> {
+    if !cfg!(target_os = "macos") {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    // The text goes in as an argument and never becomes part of the script.
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "activate",
+            "-e",
+            "POSIX path of (choose file with prompt (item 1 of argv) of type {\"iso\", \"public.iso-image\"})",
+            "-e",
+            "end run",
+            "--",
+        ])
+        .arg(prompt)
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    let path = String::from_utf8_lossy(&output.stdout);
+    let path = path.strip_suffix('\n').unwrap_or(&path);
+    Ok((output.status.success() && !path.is_empty()).then(|| path.into()))
+}
+
 /// Answers when the game is installed; `progress` hears about the way there.
 #[tauri::command]
 async fn install(
@@ -326,6 +362,7 @@ pub fn run() {
             set_favourite,
             installed_games,
             install_plan,
+            choose_disc,
             install,
             cancel_install,
             play,

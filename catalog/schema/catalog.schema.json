@@ -336,6 +336,23 @@
             }
           }
         },
+        "installer": {
+          "description": "The disc carries an installer of this kind, and the game is inside its archives. Missing if the files lie openly on the disc.",
+          "enum": ["installshield"]
+        },
+        "folders": {
+          "description": "The folders that are installed, and their names in the game's data directory. Missing: Maps, Music, Sounds and Textures. Of two files with the same name the one listed first wins.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "$ref": "#/$defs/relativePath" },
+              "to": { "$ref": "#/$defs/fileName" }
+            }
+          }
+        },
         "exclude": {
           "description": "Paths inside the package that are not installed. Relative, forward slashes, no '..'; * and ? stand for parts of one name.",
           "type": "array",

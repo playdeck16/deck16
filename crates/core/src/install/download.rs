@@ -17,6 +17,10 @@ use crate::web;
 const PATIENCE: Duration = Duration::from_secs(40);
 /// Attempts without any progress before giving up on an address.
 const ATTEMPTS: u32 = 4;
+/// Less than this within [`PATIENCE`] counts as a connection that hardly
+/// moves. archive.org at times hands out a server like that, and asking again
+/// leads to another one. What is already there is kept.
+const ENOUGH: u64 = 512 * 1024;
 const CHUNK: usize = 128 * 1024;
 
 /// A file to fetch and what it must be.
@@ -179,8 +183,15 @@ fn receive(
     progress: &mut dyn FnMut(Stage, u64),
 ) -> Result<Option<String>, InstallError> {
     let mut last = Instant::now();
+    let mut pace = Pace {
+        since: last,
+        from: *have,
+    };
     loop {
         cancel.check()?;
+        if pace.too_slow(Instant::now(), *have) {
+            return Ok(Some("hardly anything arrives any more".to_owned()));
+        }
         match chunks.recv_timeout(Duration::from_millis(250)) {
             Ok(Ok(chunk)) => {
                 last = Instant::now();
@@ -204,7 +215,30 @@ fn receive(
     }
 }
 
-fn is_right(
+/// How much has arrived since when.
+struct Pace {
+    since: Instant,
+    from: u64,
+}
+
+impl Pace {
+    /// Judges each stretch of [`PATIENCE`] on its own, so that a good start
+    /// does not excuse a connection that dries up.
+    fn too_slow(&mut self, now: Instant, have: u64) -> bool {
+        if now.duration_since(self.since) < PATIENCE {
+            return false;
+        }
+        let slow = have - self.from < ENOUGH;
+        *self = Self {
+            since: now,
+            from: have,
+        };
+        slow
+    }
+}
+
+/// Whether a file is exactly the wanted one.
+pub(super) fn is_right(
     path: &Path,
     wanted: &Wanted,
     cancel: &Cancel,
@@ -245,6 +279,19 @@ mod tests {
 
     fn sum() -> String {
         crate::extract::hex(&Sha256::digest(TEXT))
+    }
+
+    #[test]
+    fn a_connection_that_dries_up_is_noticed() {
+        let start = Instant::now();
+        let mut pace = Pace {
+            since: start,
+            from: 100,
+        };
+        assert!(!pace.too_slow(start + PATIENCE / 2, 100));
+        assert!(!pace.too_slow(start + PATIENCE, 100 + ENOUGH));
+        assert!(!pace.too_slow(start + PATIENCE * 3 / 2, 100 + ENOUGH));
+        assert!(pace.too_slow(start + PATIENCE * 2, 99 + 2 * ENOUGH));
     }
 
     #[test]

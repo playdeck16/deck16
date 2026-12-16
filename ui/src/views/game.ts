@@ -131,7 +131,7 @@ export function gameView(app: App): View {
     if (installing) {
       actions.push(progress.element);
       progress.update();
-      notes.push(app.text("install.note"));
+      notes.push(app.text("install.note"), app.text("install.thanks"));
     } else if (installed) {
       if (installed.version) facts.push([app.text("game.yourVersion"), installed.version]);
       if (availability.kind === "available") {
@@ -168,9 +168,14 @@ export function gameView(app: App): View {
         ...(app.start.installs ? [] : [h("span", { class: "badge" }, app.text("common.later"))]),
       );
       notes.push(
-        app.text(app.start.installs ? "game.installText" : "game.installSoon", {
-          version: build.version_name,
-        }),
+        app.text(
+          !app.start.installs
+            ? "game.installSoon"
+            : entry!.own_disc
+              ? "game.installOwn"
+              : "game.installText",
+          { version: build.version_name },
+        ),
       );
       if (build.emulated) notes.push(app.text("game.emulated"));
       if (!build.tested) notes.push(app.text("game.notTested"));

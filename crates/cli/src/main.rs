@@ -24,8 +24,8 @@ use deck16_core::catalog::{
 };
 use deck16_core::diagnostics::{diagnostics, Diagnostics, Part};
 use deck16_core::extract::{
-    extract_archive, extract_installshield_cab, ExpectedFile, ExtractError, ExtractLimits,
-    ExtractReport, VerifiedCabinetSet,
+    extract_archive, extract_installshield_cab, extract_installshield_groups, ExpectedFile,
+    ExtractError, ExtractLimits, ExtractReport, VerifiedCabinetSet,
 };
 use deck16_core::install::{self, Cancel};
 use deck16_core::log::{Level, Log, LogEntry};
@@ -104,6 +104,10 @@ enum Command {
         /// once for every file; nothing is unpacked unless all of them match
         #[arg(long = "expect", value_name = "NAME=SHA256", required = true, value_parser = parse_expected_file)]
         expected: Vec<ExpectedFile>,
+        /// Unpack only this file group, into a folder of that name. Give it
+        /// once for every group
+        #[arg(long = "group", value_name = "NAME")]
+        groups: Vec<String>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -131,6 +135,9 @@ enum Command {
     Install {
         /// Its id, for example `ut99`
         game: String,
+        /// An image of the original disc you have, instead of a download
+        #[arg(long, value_name = "FILE")]
+        disc: Option<PathBuf>,
         /// Only show what would be fetched
         #[arg(long)]
         plan: bool,
@@ -350,7 +357,12 @@ fn main() -> ExitCode {
         } => catalog_accept(&app, &file, json),
         Command::Games { os, arch, json } => games(&app, os.zip(arch), json),
         Command::Installed { json } => installed(&app, json),
-        Command::Install { game, plan, json } => install_command(&app, &game, plan, json),
+        Command::Install {
+            game,
+            disc,
+            plan,
+            json,
+        } => install_command(&app, &game, disc.as_deref(), plan, json),
         Command::Play {
             game,
             server,
@@ -375,10 +387,23 @@ fn main() -> ExitCode {
             directory,
             destination,
             expected,
+            groups,
             json,
         } => report_extraction(
             VerifiedCabinetSet::verify(&directory, &expected).and_then(|set| {
-                extract_installshield_cab(&set, &destination, &ExtractLimits::default())
+                let limits = ExtractLimits::default();
+                let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+                if groups.is_empty() {
+                    extract_installshield_cab(&set, &destination, &limits)
+                } else {
+                    extract_installshield_groups(
+                        &set,
+                        &groups,
+                        &destination,
+                        &limits,
+                        &mut |_, _| true,
+                    )
+                }
             }),
             json,
         ),
@@ -1153,7 +1178,7 @@ fn find_installed(app: &App) -> Result<Vec<Installed>, ErrorInfo> {
     Ok(play::find_all(&catalog_in_use(app)?))
 }
 
-fn install_command(app: &App, game: &str, plan: bool, json: bool) -> u8 {
+fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json: bool) -> u8 {
     let prepared = catalog_in_use(app).and_then(|catalog| Ok((catalog, app.data_dir()?)));
     let (catalog, data_dir) = match prepared {
         Ok(prepared) => prepared,
@@ -1165,6 +1190,12 @@ fn install_command(app: &App, game: &str, plan: bool, json: bool) -> u8 {
             for file in &plan.files {
                 println!("{:>12} bytes  {} from {}", file.size, file.name, file.from);
             }
+            if let Some(disc) = &plan.own_disc {
+                println!(
+                    "{:>12} bytes  {}, your own copy (--disc)",
+                    disc.size, disc.name
+                );
+            }
             println!("{:>12} bytes still to be fetched", plan.download);
             println!("{:>12} bytes of disk space needed", plan.space);
             println!("terms: {}", plan.terms);
@@ -1174,6 +1205,7 @@ fn install_command(app: &App, game: &str, plan: bool, json: bool) -> u8 {
     let result = install::install(
         &catalog,
         game,
+        disc,
         &data_dir,
         &Cancel::default(),
         &mut |progress| {

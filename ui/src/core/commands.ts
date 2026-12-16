@@ -47,6 +47,10 @@ export const installedGames = () => call<Installed[]>("installed_games");
 
 export const installPlan = (game: string) => call<InstallPlan>("install_plan", { game });
 
+/** Lets the user choose an image of the original disc. Answers with its name. */
+export const chooseDisc = (game: string, prompt: string) =>
+  call<string | null>("choose_disc", { game, prompt });
+
 /** Answers when the game is installed. */
 export const install = (game: string, onProgress: (progress: InstallProgress) => void) =>
   callAndFollow<Installed, InstallProgress>("install", { game }, onProgress);

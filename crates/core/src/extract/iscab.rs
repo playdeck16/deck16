@@ -226,6 +226,34 @@ pub fn extract_installshield_cab(
     dest: &Path,
     limits: &ExtractLimits,
 ) -> Result<ExtractReport, ExtractError> {
+    extract(set, None, dest, limits, &mut |_, _| true)
+}
+
+/// Unpacks only some of the file groups of a verified cabinet set, each into
+/// a folder of its own named after the group. The same file name can occur
+/// in several groups (one per language, for example), so this is the only
+/// way to unpack such a set completely. A group that does not exist is an
+/// error.
+///
+/// `go_on` hears before every file how many bytes of how many are done, and
+/// stops the unpacking, which is then an error, by answering `false`.
+pub fn extract_installshield_groups(
+    set: &VerifiedCabinetSet,
+    groups: &[&str],
+    dest: &Path,
+    limits: &ExtractLimits,
+    go_on: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<ExtractReport, ExtractError> {
+    extract(set, Some(groups), dest, limits, go_on)
+}
+
+fn extract(
+    set: &VerifiedCabinetSet,
+    groups: Option<&[&str]>,
+    dest: &Path,
+    limits: &ExtractLimits,
+    go_on: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<ExtractReport, ExtractError> {
     let cabinet = set.name_for_unshield();
     let cabinet = cabinet.as_path();
     let c_cabinet = path_for_c(cabinet)?;
@@ -264,8 +292,32 @@ pub fn extract_installshield_cab(
     };
     let mut total_bytes: u64 = 0;
 
-    for index in 0..count {
-        let name = file_path_in_cabinet(&cab, index)?;
+    let files: Vec<(Option<&str>, c_int)> = match groups {
+        None => (0..count).map(|index| (None, index)).collect(),
+        Some(groups) => {
+            let mut files = Vec::new();
+            for group in groups {
+                let range = files_of_group(&cab, group, count)?;
+                files.extend(range.map(|index| (Some(*group), index)));
+            }
+            files
+        }
+    };
+
+    // SAFETY: valid handle and indices in range, here and below.
+    let size = |index: c_int| unsafe { sys::unshield_file_size(cab.0, index) } as u64;
+    let all = files
+        .iter()
+        .fold(0u64, |sum, (_, index)| sum.saturating_add(size(*index)));
+
+    for (group, index) in files {
+        if !go_on(total_bytes, all) {
+            return Err(ExtractError::Read("the unpacking was stopped".to_owned()));
+        }
+        let mut name = file_path_in_cabinet(&cab, index)?;
+        if let Some(group) = group {
+            name = format!("{group}/{name}");
+        }
         if !unsafe { sys::unshield_file_is_valid(cab.0, index) } {
             report.skipped.push(SkippedEntry {
                 path: name,
@@ -281,7 +333,7 @@ pub fn extract_installshield_cab(
 
         // The declared size is checked before anything is written. unshield
         // itself fails if the unpacked data does not have exactly this size.
-        let declared = unsafe { sys::unshield_file_size(cab.0, index) } as u64;
+        let declared = size(index);
         total_bytes = total_bytes.saturating_add(declared);
         if total_bytes > limits.max_total_bytes {
             return Err(ExtractError::TooLarge {
@@ -326,6 +378,46 @@ pub fn extract_installshield_cab(
     Ok(report)
 }
 
+/// The numbers of the files in a group.
+fn files_of_group(
+    cab: &Cabinet,
+    group: &str,
+    count: c_int,
+) -> Result<std::ops::Range<c_int>, ExtractError> {
+    let missing = || ExtractError::Read(format!("there is no file group \"{group}\""));
+    let name = CString::new(group).map_err(|_| missing())?;
+    // SAFETY: valid handle and NUL-terminated name.
+    let found = unsafe { sys::unshield_file_group_find(cab.0, name.as_ptr()) };
+    // SAFETY: either null or a group that lives as long as the handle.
+    let found = unsafe { found.as_ref() }.ok_or_else(missing)?;
+    let (first, last) = (found.first_file, found.last_file);
+    // An empty group has no valid numbers.
+    if first == u32::MAX || last == u32::MAX {
+        return Ok(0..0);
+    }
+    match (c_int::try_from(first), c_int::try_from(last)) {
+        (Ok(first), Ok(last)) if first <= last && last < count => Ok(first..last + 1),
+        _ => Err(ExtractError::Read(format!(
+            "the file group \"{group}\" refers to files that do not exist"
+        ))),
+    }
+}
+
+/// Names are UTF-8 or, on the old discs, in the code page of Western
+/// Windows. The few characters in which that differs from Latin-1 do not
+/// occur in names and are refused.
+fn decode_name(bytes: &[u8]) -> Result<String, ExtractError> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Ok(text.to_owned());
+    }
+    if bytes.iter().any(|byte| (0x80..0xa0).contains(byte)) {
+        return Err(ExtractError::Read(
+            "a file name has an unknown encoding".to_owned(),
+        ));
+    }
+    Ok(bytes.iter().map(|byte| char::from(*byte)).collect())
+}
+
 /// `directory/file` as stored in the cabinet.
 fn file_path_in_cabinet(cab: &Cabinet, index: c_int) -> Result<String, ExtractError> {
     let text = |pointer: *const std::os::raw::c_char| -> Result<Option<String>, ExtractError> {
@@ -333,10 +425,7 @@ fn file_path_in_cabinet(cab: &Cabinet, index: c_int) -> Result<String, ExtractEr
             return Ok(None);
         }
         // SAFETY: unshield returns NUL-terminated strings owned by the handle.
-        unsafe { CStr::from_ptr(pointer) }
-            .to_str()
-            .map(|s| Some(s.to_owned()))
-            .map_err(|_| ExtractError::Read("a file name is not valid UTF-8".to_owned()))
+        decode_name(unsafe { CStr::from_ptr(pointer) }.to_bytes()).map(Some)
     };
     // SAFETY: valid handle and index in range.
     let name = text(unsafe { sys::unshield_file_name(cab.0, index) })?
@@ -399,4 +488,17 @@ fn path_for_c(path: &Path) -> Result<CString, ExtractError> {
         path: path.to_owned(),
         reason: "it contains a NUL character",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_names_are_read_as_western_windows_wrote_them() {
+        assert_eq!(decode_name(b"a.int").unwrap(), "a.int");
+        assert_eq!(decode_name("Spaß".as_bytes()).unwrap(), "Spaß");
+        assert_eq!(decode_name(b"Espa\xf1ol.txt").unwrap(), "Español.txt");
+        assert!(decode_name(b"\x93x\x94").is_err());
+    }
 }

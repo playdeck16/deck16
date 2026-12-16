@@ -168,13 +168,13 @@ fn tampered_catalog_is_rejected() {
 #[test]
 fn older_catalog_is_rejected() {
     let file = signed_fixture();
-    // The example catalog has sequence 1.
+    // Higher than the example catalog will get in a long time.
     let output = cli(&[
         "catalog",
         "verify",
         file.to_str().unwrap(),
         "--min-sequence",
-        "2",
+        "1000",
     ]);
     assert_rejected(&output, "rollback");
 }
@@ -210,7 +210,7 @@ fn state_file_remembers_the_newest_catalog() {
     let stored: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
     assert_eq!(stored["catalog_sequence"], 7);
 
-    // The catalog with sequence 1 is now too old, and stays too old.
+    // The example catalog is now too old, and stays too old.
     let reject_older = cli(&[
         "catalog",
         "verify",

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "sequence": 1,
+  "sequence": 2,
   "published": "2026-12-16",
   "min_app_version": "0.1.0",
   "games": [
@@ -27,7 +27,7 @@
           "kind": "final",
           "released": "2025-11-11",
           "release_page": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/tag/v469e",
-          "tested_on": [],
+          "tested_on": ["macos"],
           "builds": [
             {
               "os": "macos",
@@ -296,6 +296,452 @@
         { "id": "classic", "tested_on": [] },
         { "id": "enhanced", "tested_on": [] },
         { "id": "maximum", "tested_on": [] }
+      ],
+      "images": {}
+    },
+    {
+      "id": "unreal",
+      "name": "Unreal",
+      "edition": "Unreal Gold",
+      "maintainer": "OldUnreal",
+      "stability": "testing",
+      "platforms": {
+        "macos": { "supported": true },
+        "windows": { "supported": true },
+        "linux": { "supported": true }
+      },
+      "terms": {
+        "name": "Epic Games Terms of Service",
+        "url": "https://legal.epicgames.com/en-US/epicgames/tos"
+      },
+      "recommended_version": "227k-15",
+      "versions": [
+        {
+          "id": "227k-15",
+          "name": "v227k_15",
+          "kind": "preview",
+          "released": "2026-08-16",
+          "release_page": "https://github.com/OldUnreal/Unreal-testing/releases/tag/v227k_15",
+          "tested_on": ["macos"],
+          "builds": [
+            {
+              "os": "macos",
+              "arch": ["arm64"],
+              "min_os_version": "15.7",
+              "file": {
+                "name": "OldUnreal-UnrealPatch227k-macOS.dmg",
+                "url": "https://github.com/OldUnreal/Unreal-testing/releases/download/v227k_15/OldUnreal-UnrealPatch227k-macOS.dmg",
+                "size": 160874525,
+                "sha256": "58b98cf1b71901e706592d475ad3c92ac087ade2767f12da598c44aa219b9ab4",
+                "format": "dmg"
+              },
+              "executable": "Unreal.app/Contents/MacOS/Unreal",
+              "ucc": "Unreal.app/Contents/MacOS/UCC",
+              "launch_args": [],
+              "code_signature": { "team_id": "PXDZ44MGX8", "bundle_id": "com.oldunreal.unreal" }
+            },
+            {
+              "os": "macos",
+              "arch": ["x86_64"],
+              "min_os_version": "10.9",
+              "file": {
+                "name": "OldUnreal-UnrealPatch227k-macOS.dmg",
+                "url": "https://github.com/OldUnreal/Unreal-testing/releases/download/v227k_15/OldUnreal-UnrealPatch227k-macOS.dmg",
+                "size": 160874525,
+                "sha256": "58b98cf1b71901e706592d475ad3c92ac087ade2767f12da598c44aa219b9ab4",
+                "format": "dmg"
+              },
+              "executable": "Unreal.app/Contents/MacOS/Unreal",
+              "ucc": "Unreal.app/Contents/MacOS/UCC",
+              "launch_args": [],
+              "code_signature": { "team_id": "PXDZ44MGX8", "bundle_id": "com.oldunreal.unreal" }
+            },
+            {
+              "os": "windows",
+              "arch": ["x86_64"],
+              "also_runs_on": ["arm64"],
+              "file": {
+                "name": "OldUnreal-UnrealPatch227k-Windows.zip",
+                "url": "https://github.com/OldUnreal/Unreal-testing/releases/download/v227k_15/OldUnreal-UnrealPatch227k-Windows.zip",
+                "size": 123650267,
+                "sha256": "88c49adef88e5a88c74f9fc80d89f0a2fe473d040578979aeb4425de32da12fc",
+                "format": "zip"
+              },
+              "executable": "System64/Unreal.exe",
+              "ucc": "System64/UCC.exe",
+              "launch_args": []
+            },
+            {
+              "os": "windows",
+              "arch": ["x86"],
+              "file": {
+                "name": "OldUnreal-UnrealPatch227k-Windows.zip",
+                "url": "https://github.com/OldUnreal/Unreal-testing/releases/download/v227k_15/OldUnreal-UnrealPatch227k-Windows.zip",
+                "size": 123650267,
+                "sha256": "88c49adef88e5a88c74f9fc80d89f0a2fe473d040578979aeb4425de32da12fc",
+                "format": "zip"
+              },
+              "executable": "System/Unreal.exe",
+              "ucc": "System/UCC.exe",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["x86_64"],
+              "file": {
+                "name": "OldUnreal-UnrealPatch227k-Linux.tar.bz2",
+                "url": "https://github.com/OldUnreal/Unreal-testing/releases/download/v227k_15/OldUnreal-UnrealPatch227k-Linux.tar.bz2",
+                "size": 131414620,
+                "sha256": "b04eba6d5c885c98bd9da8279840b15cd8fa06ed2b750235e7ad7aa26ef3f7a1",
+                "format": "tar.bz2"
+              },
+              "executable": "System64/unreal-bin-amd64",
+              "ucc": "System64/ucc-bin-amd64",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["arm64"],
+              "file": {
+                "name": "OldUnreal-UnrealPatch227k-Linux.tar.bz2",
+                "url": "https://github.com/OldUnreal/Unreal-testing/releases/download/v227k_15/OldUnreal-UnrealPatch227k-Linux.tar.bz2",
+                "size": 131414620,
+                "sha256": "b04eba6d5c885c98bd9da8279840b15cd8fa06ed2b750235e7ad7aa26ef3f7a1",
+                "format": "tar.bz2"
+              },
+              "executable": "SystemARM64/unreal-bin-arm64",
+              "ucc": "SystemARM64/ucc-bin-arm64",
+              "launch_args": []
+            }
+          ]
+        }
+      ],
+      "data": [
+        {
+          "id": "unreal-gold-cd",
+          "name": "Unreal Gold, disc",
+          "role": "base",
+          "file": {
+            "name": "UNREAL_GOLD.ISO",
+            "size": 676734976,
+            "sha256": "7e360d0cc9e5533f38859819fd3cbfea7c475ecd428f9f433b5f8e1d5742cbca",
+            "format": "iso"
+          },
+          "sources": [
+            {
+              "provider": "archive.org",
+              "url": "https://archive.org/download/totallyunreal/UNREAL_GOLD.ISO",
+              "page": "https://archive.org/details/totallyunreal"
+            }
+          ],
+          "folders": [
+            { "from": "HELP", "to": "Help" },
+            { "from": "MAPS", "to": "Maps" },
+            { "from": "MUSIC", "to": "Music" },
+            { "from": "SOUNDS", "to": "Sounds" },
+            { "from": "TEXTURES", "to": "Textures" }
+          ],
+          "exclude": [
+            "MAPS/DmExar.unr",
+            "MAPS/DMRetrospective.unr",
+            "MAPS/DmRiot.unr",
+            "MAPS/ExtremeDarkGen.unr",
+            "MUSIC/BeyondTheSun.umx",
+            "MUSIC/ChemRec.umx",
+            "SOUNDS/Footsteps.uax",
+            "TEXTURES/Belt_Fx.utx",
+            "TEXTURES/DefPreview.utx",
+            "TEXTURES/Japanese.utx",
+            "TEXTURES/LadderFonts.utx",
+            "TEXTURES/SkyBox.utx",
+            "TEXTURES/UBlueWindowFonts.utx",
+            "TEXTURES/UGreenWindowFonts.utx",
+            "TEXTURES/UPakFonts.utx",
+            "TEXTURES/URedWindowFonts.utx",
+            "TEXTURES/UWindowFonts.utx"
+          ]
+        }
+      ],
+      "install": {
+        "macos": {
+          "install_dirs": ["/Applications", "{home}/Applications"],
+          "data_dir": "{home}/Library/Application Support/Unreal",
+          "ini_dir": "{data_dir}/System",
+          "cache_dir": "{data_dir}/Cache",
+          "ini_files": { "game": "UnrealOSX.ini", "user": "User.ini" }
+        },
+        "windows": {
+          "install_dirs": ["{local_app_data}/Deck16/Games/UnrealGold"],
+          "data_dir": "{install_dir}",
+          "ini_dir": "{install_dir}/System64",
+          "cache_dir": "{install_dir}/Cache",
+          "ini_files": { "game": "Unreal.ini", "user": "User.ini" }
+        },
+        "linux": {
+          "install_dirs": ["{xdg_data_home}/OldUnreal/UnrealGold"],
+          "data_dir": "{install_dir}",
+          "ini_dir": "{install_dir}/System64",
+          "cache_dir": "{install_dir}/Cache",
+          "ini_files": { "game": "UnrealLinux.ini", "user": "User.ini" }
+        }
+      },
+      "defaults": {
+        "macos": {
+          "renderer": "FruCoRe.FruCoReRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        },
+        "windows": {
+          "renderer": "XOpenGLDrv.XOpenGLRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        },
+        "linux": {
+          "renderer": "XOpenGLDrv.XOpenGLRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        }
+      },
+      "languages": [
+        { "code": "int", "locale": "en", "verified": true },
+        { "code": "det", "locale": "de", "verified": false },
+        { "code": "frt", "locale": "fr", "verified": false },
+        { "code": "est", "locale": "es", "verified": false },
+        { "code": "itt", "locale": "it", "verified": false },
+        { "code": "plt", "locale": "pl", "verified": false },
+        { "code": "rut", "locale": "ru", "verified": false },
+        { "code": "nlt", "locale": "nl", "verified": false },
+        { "code": "ptt", "locale": "pt", "verified": false },
+        { "code": "ctt", "locale": "ca", "verified": false }
+      ],
+      "graphics_presets": [
+        {
+          "id": "classic",
+          "tested_on": []
+        },
+        {
+          "id": "enhanced",
+          "tested_on": []
+        },
+        {
+          "id": "maximum",
+          "tested_on": []
+        }
+      ],
+      "images": {}
+    },
+    {
+      "id": "ut2004",
+      "name": "Unreal Tournament 2004",
+      "edition": "Editor's Choice Edition",
+      "maintainer": "OldUnreal",
+      "stability": "testing",
+      "platforms": {
+        "macos": { "supported": true },
+        "windows": { "supported": true },
+        "linux": { "supported": true }
+      },
+      "terms": {
+        "name": "Epic Games Terms of Service",
+        "url": "https://legal.epicgames.com/en-US/epicgames/tos"
+      },
+      "recommended_version": "3374-rc3",
+      "versions": [
+        {
+          "id": "3374-rc3",
+          "name": "3374 Release Candidate 3",
+          "kind": "release-candidate",
+          "released": "2026-11-03",
+          "release_page": "https://github.com/OldUnreal/UT2004Patches/releases/tag/3374-rc3",
+          "tested_on": ["macos"],
+          "builds": [
+            {
+              "os": "macos",
+              "arch": ["arm64"],
+              "min_os_version": "11.0",
+              "file": {
+                "name": "OldUnreal-UT2004Patch3374-macOS.dmg",
+                "url": "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-macOS.dmg",
+                "size": 61235839,
+                "sha256": "8c9bd030127c2fd37c2565aad59cb5f4dbb696909e01c1cb975aecf7e38b8e7c",
+                "format": "dmg"
+              },
+              "executable": "UT2004.app/Contents/MacOS/UT2004",
+              "ucc": "UT2004.app/Contents/MacOS/UCC",
+              "launch_args": [],
+              "code_signature": { "team_id": "PXDZ44MGX8", "bundle_id": "com.oldunreal.UT2004" }
+            },
+            {
+              "os": "macos",
+              "arch": ["x86_64"],
+              "min_os_version": "10.15",
+              "file": {
+                "name": "OldUnreal-UT2004Patch3374-macOS.dmg",
+                "url": "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-macOS.dmg",
+                "size": 61235839,
+                "sha256": "8c9bd030127c2fd37c2565aad59cb5f4dbb696909e01c1cb975aecf7e38b8e7c",
+                "format": "dmg"
+              },
+              "executable": "UT2004.app/Contents/MacOS/UT2004",
+              "ucc": "UT2004.app/Contents/MacOS/UCC",
+              "launch_args": [],
+              "code_signature": { "team_id": "PXDZ44MGX8", "bundle_id": "com.oldunreal.UT2004" }
+            },
+            {
+              "os": "windows",
+              "arch": ["x86_64"],
+              "also_runs_on": ["arm64"],
+              "file": {
+                "name": "OldUnreal-UT2004Patch3374-Windows-d906d39a.zip",
+                "url": "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Windows-d906d39a.zip",
+                "size": 47460147,
+                "sha256": "16bd65fcf736163e1f00fbb9404a492489bea6869d87496dcd15c2fed4d96dd2",
+                "format": "zip"
+              },
+              "executable": "System/UT2004.exe",
+              "ucc": "System/UCC.exe",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["x86_64"],
+              "file": {
+                "name": "OldUnreal-UT2004Patch3374-Linux-fc0484d6.tar.bz2",
+                "url": "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Linux-fc0484d6.tar.bz2",
+                "size": 59191321,
+                "sha256": "d79eb45fda3ace2b7a68e6a0b9730b7d6602004b111e0b16f3f7cc28f3111572",
+                "format": "tar.bz2"
+              },
+              "executable": "System/UT2004",
+              "ucc": "System/UCC",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["arm64"],
+              "file": {
+                "name": "OldUnreal-UT2004Patch3374-Linux-fc0484d6.tar.bz2",
+                "url": "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Linux-fc0484d6.tar.bz2",
+                "size": 59191321,
+                "sha256": "d79eb45fda3ace2b7a68e6a0b9730b7d6602004b111e0b16f3f7cc28f3111572",
+                "format": "tar.bz2"
+              },
+              "executable": "SystemARM64/UT2004",
+              "ucc": "SystemARM64/UCC",
+              "launch_args": []
+            }
+          ]
+        }
+      ],
+      "data": [
+        {
+          "id": "ut2004-ece-dvd",
+          "name": "Unreal Tournament 2004 ECE, DVD",
+          "role": "base",
+          "file": {
+            "name": "UT2004.ISO",
+            "size": 2995322880,
+            "sha256": "43e9182ae20bcbc0f6f4588fee6c1b336c261f1465403118a1973b09b1a22541",
+            "format": "iso"
+          },
+          "sources": [
+            {
+              "provider": "oldunreal.net",
+              "url": "https://files.oldunreal.net/UT2004.ISO",
+              "page": "https://github.com/OldUnreal/FullGameInstallers/releases/tag/macos-installers-1"
+            },
+            {
+              "provider": "oldunreal.net",
+              "url": "https://files2.oldunreal.net/UT2004.ISO",
+              "page": "https://github.com/OldUnreal/FullGameInstallers/releases/tag/macos-installers-1"
+            }
+          ],
+          "installer": "installshield",
+          "folders": [
+            { "from": "All_Animations", "to": "Animations" },
+            { "from": "All_Benchmark", "to": "Benchmark" },
+            { "from": "All_ForceFeedback", "to": "ForceFeedback" },
+            { "from": "All_Help", "to": "Help" },
+            { "from": "All_KarmaData", "to": "KarmaData" },
+            { "from": "All_Maps", "to": "Maps" },
+            { "from": "All_Music", "to": "Music" },
+            { "from": "All_StaticMeshes", "to": "StaticMeshes" },
+            { "from": "All_Textures", "to": "Textures" },
+            { "from": "All_Web", "to": "Web" },
+            { "from": "English_Sounds_Speech_System_Help/Help", "to": "Help" },
+            { "from": "English_Sounds_Speech_System_Help/Sounds", "to": "Sounds" },
+            { "from": "English_Sounds_Speech_System_Help/Speech", "to": "Speech" }
+          ],
+          "exclude": []
+        }
+      ],
+      "install": {
+        "macos": {
+          "install_dirs": ["/Applications", "{home}/Applications"],
+          "data_dir": "{home}/Library/Application Support/UT2004",
+          "ini_dir": "{data_dir}/System",
+          "cache_dir": "{data_dir}/Cache",
+          "ini_files": { "game": "UT2004.ini", "user": "User.ini" }
+        },
+        "windows": {
+          "install_dirs": ["{local_app_data}/Deck16/Games/UT2004"],
+          "data_dir": "{install_dir}",
+          "ini_dir": "{install_dir}/System",
+          "cache_dir": "{install_dir}/Cache",
+          "ini_files": { "game": "UT2004.ini", "user": "User.ini" }
+        },
+        "linux": {
+          "install_dirs": ["{xdg_data_home}/OldUnreal/UT2004"],
+          "data_dir": "{home}/.ut2004",
+          "ini_dir": "{data_dir}/System",
+          "cache_dir": "{data_dir}/Cache",
+          "ini_files": { "game": "UT2004.ini", "user": "User.ini" }
+        }
+      },
+      "defaults": {
+        "macos": {
+          "renderer": "OpenGLDrv.OpenGLRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        },
+        "windows": {
+          "renderer": "D3D9Drv.D3D9RenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        },
+        "linux": {
+          "renderer": "OpenGLDrv.OpenGLRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        }
+      },
+      "languages": [
+        { "code": "int", "locale": "en", "verified": true },
+        { "code": "det", "locale": "de", "verified": false },
+        { "code": "est", "locale": "es", "verified": false },
+        { "code": "plt", "locale": "pl", "verified": false },
+        { "code": "rut", "locale": "ru", "verified": false },
+        { "code": "het", "locale": "he", "verified": false }
+      ],
+      "graphics_presets": [
+        {
+          "id": "classic",
+          "tested_on": []
+        },
+        {
+          "id": "enhanced",
+          "tested_on": []
+        },
+        {
+          "id": "maximum",
+          "tested_on": []
+        }
       ],
       "images": {}
     }

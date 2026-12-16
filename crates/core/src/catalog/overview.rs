@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 
-use super::model::{Catalog, Game, Stability};
+use super::model::{Catalog, DataRole, Game, Stability};
 use crate::platform::{Arch, Os};
 
 /// Why a game cannot be used on a machine.
@@ -97,6 +97,9 @@ pub struct GameOverview {
     /// Set exactly when `available` is true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildOverview>,
+    /// There is no place Deck16 may fetch the original game from; the user
+    /// brings an own copy.
+    pub own_disc: bool,
     pub systems: Vec<SystemOverview>,
 }
 
@@ -174,6 +177,10 @@ fn game_overview(game: &Game, os: Os, arch: Arch) -> GameOverview {
         reason,
         catalog_reason,
         build,
+        own_disc: game
+            .data
+            .iter()
+            .any(|data| data.role == DataRole::Base && data.sources.is_empty()),
         systems: Os::ALL
             .into_iter()
             .map(|system| SystemOverview {

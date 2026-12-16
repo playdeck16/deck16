@@ -60,6 +60,7 @@ pub mod log;
 pub mod paths;
 pub mod platform;
 pub mod play;
+pub mod remove;
 pub mod screen;
 pub mod servers;
 pub mod settings;

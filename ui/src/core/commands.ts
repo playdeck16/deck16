@@ -4,6 +4,7 @@
 
 import { call, callAndFollow } from "./bridge.ts";
 import type {
+  RemovalPlan,
   Answer, Brought, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
   Extra, Find, Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
@@ -68,6 +69,13 @@ export const chooseDisc = (game: string, prompt: string) =>
   call<string | null>("choose_disc", { game, prompt });
 
 /** Lets the user choose their own discs or archives; they count as dropped then. */
+/** What removing a game would take away; fails if Deck16 did not install it. */
+export const removalPlan = (game: string) => call<RemovalPlan>("removal_plan", { game });
+
+/** Takes a game off the machine; answers with the bytes that became free. */
+export const removeGame = (game: string, keepSettings: boolean) =>
+  call<number>("remove_game", { game, keepSettings });
+
 export const chooseOwn = (prompt: string) => call<boolean>("choose_own", { prompt });
 
 /** Everything in what was dropped onto the window. Changes nothing. */

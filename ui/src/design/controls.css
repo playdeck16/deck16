@@ -555,6 +555,46 @@
   margin-bottom: 4px;
 }
 
+/* ----------------------------------------------- taking a game off again */
+
+.btn.danger {
+  background: linear-gradient(180deg, #ff8f7d, #c8402f);
+  color: #1c0704;
+}
+
+.remove-ways {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remove-ways li {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 0.04);
+}
+
+.remove-ways span {
+  color: var(--mute);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.remove-places {
+  display: grid;
+  gap: 3px;
+}
+
+.remove-places code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
 .note.problem {
   color: #ffb4a8;
 }

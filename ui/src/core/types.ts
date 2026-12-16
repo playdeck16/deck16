@@ -224,6 +224,14 @@ export type What =
   | { kind: "unknown" };
 
 /** One thing among the dropped ones. */
+/** What removing a game would take away. */
+export interface RemovalPlan {
+  game: string;
+  places: string[];
+  frees_keeping: number;
+  frees_all: number;
+}
+
 export interface Find {
   id: number;
   name: string;

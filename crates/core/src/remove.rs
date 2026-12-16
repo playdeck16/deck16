@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Taking a game off this machine again.
+//!
+//! Deck16 removes only what it has installed itself: a game in one of its
+//! own folders, or one it has a record of. A game that Steam, GOG or the
+//! user put there is never touched.
+//!
+//! There are two ways. Keeping the settings takes away the program and what
+//! the installation brought, and leaves the settings, the saved games, the
+//! key and everything that came later, such as the user's own maps. The
+//! other way takes away all of it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::install::common::KEPT;
+use crate::play::{self, Env, Installed};
+use crate::wine;
+
+/// In Deck16's data directory, one file per game.
+const DIR_NAME: &str = "installed";
+/// The first folders may be a moment older than the note of the start.
+const SLACK: u64 = 3;
+/// Files that came later than this after the one before are not part of the
+/// installation any more. Only used where nobody wrote down when it ended.
+const PAUSE: u64 = 15 * 60;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RemoveError {
+    #[error("{0} was not installed by Deck16, so Deck16 leaves it alone")]
+    NotOurs(String),
+    #[error("{0} is running")]
+    Running(String),
+    #[error("{path} cannot be removed: {source}")]
+    Failed {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+stable_codes! {
+    /// Stable identifier of the failure.
+    RemoveError {
+        RemoveError::NotOurs(_) => "not-installed-by-deck16",
+        RemoveError::Running(_) => "remove-while-running",
+        RemoveError::Failed { .. } => "remove-failed",
+    }
+}
+
+/// What Deck16 wrote down when it had installed a game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub game: String,
+    /// The program, or the folder with it.
+    pub program: PathBuf,
+    /// When the installation began and ended, in seconds since 1970.
+    pub started: u64,
+    pub done: u64,
+}
+
+fn seconds(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+fn record_file(data_directory: &Path, game: &str) -> PathBuf {
+    data_directory.join(DIR_NAME).join(format!("{game}.json"))
+}
+
+/// Writes down that Deck16 has installed a game, from `started` until now.
+/// Without the record the game stays, which is the safe side.
+pub fn note(data_directory: &Path, installed: &Installed, started: SystemTime) {
+    keep(
+        data_directory,
+        &Record {
+            game: installed.game.clone(),
+            program: program_of(&installed.place),
+            started: seconds(started),
+            done: seconds(SystemTime::now()),
+        },
+    );
+}
+
+/// The same for an installation of which the times are known from elsewhere.
+pub fn keep(data_directory: &Path, record: &Record) {
+    let file = record_file(data_directory, &record.game);
+    if let (Some(folder), Ok(text)) = (file.parent(), serde_json::to_string_pretty(record)) {
+        let _ = fs::create_dir_all(folder);
+        let _ = fs::write(file, text);
+    }
+}
+
+pub fn record(data_directory: &Path, game: &str) -> Option<Record> {
+    let text = fs::read_to_string(record_file(data_directory, game)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// The program as one thing: the application on a Mac, the game's folder
+/// everywhere else.
+pub fn program_of(place: &play::Place) -> PathBuf {
+    place
+        .executable
+        .ancestors()
+        .find(|folder| folder.extension().is_some_and(|ending| ending == "app"))
+        .map_or_else(|| place.install_dir.clone(), Path::to_path_buf)
+}
+
+/// What removing a game would take away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Plan {
+    pub game: String,
+    /// What goes if nothing is kept.
+    pub places: Vec<PathBuf>,
+    /// Bytes that become free if the settings are kept, and if not.
+    pub frees_keeping: u64,
+    pub frees_all: u64,
+}
+
+/// Everything about one removal.
+struct Job {
+    /// Goes whole in both ways, unless it is also where the data is.
+    program: PathBuf,
+    /// Holds the data and the settings.
+    data: PathBuf,
+    /// The Windows folder of the game, which is Deck16's own.
+    prefix: Option<PathBuf>,
+    /// What was created between these times came with the installation.
+    window: (u64, u64),
+}
+
+impl Job {
+    fn new(installed: &Installed, data_directory: &Path, env: Env) -> Result<Self, RemoveError> {
+        let not_ours = || RemoveError::NotOurs(installed.game.clone());
+        let place = &installed.place;
+        let program = program_of(place);
+        let prefix = wine::prefix(&place.executable);
+        let own_folder = play::own_games_folder(env)
+            .is_some_and(|games| program.starts_with(&games) && program != games);
+        let record = record(data_directory, &installed.game)
+            .filter(|record| record.program == program && record.done >= record.started);
+        if !(prefix.is_some() || own_folder || record.is_some()) {
+            return Err(not_ours());
+        }
+        for path in [&program, &place.data_dir] {
+            if !safe(path, data_directory, env) {
+                return Err(not_ours());
+            }
+        }
+        let window = record
+            .map(|record| (record.started, record.done))
+            .unwrap_or_else(|| first_burst(&place.data_dir));
+        Ok(Job {
+            program,
+            data: place.data_dir.clone(),
+            prefix,
+            // Whatever came after the end is the user's, to the second.
+            window: (window.0.saturating_sub(SLACK), window.1),
+        })
+    }
+
+    fn came_with_it(&self, file: &Path) -> bool {
+        created(file).is_some_and(|at| at >= self.window.0 && at <= self.window.1)
+    }
+
+    /// The files that go if the settings are kept.
+    fn without_settings(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        if self.program != self.data && !self.data.starts_with(&self.program) {
+            files.extend(files_in(&self.program));
+        }
+        for file in files_in(&self.data) {
+            let inside = file.strip_prefix(&self.data).unwrap_or(&file);
+            if !is_setting(inside) && self.came_with_it(&file) {
+                files.push(file);
+            }
+        }
+        files
+    }
+
+    /// The folders that go if nothing is kept.
+    fn everything(&self) -> Vec<PathBuf> {
+        if let Some(prefix) = &self.prefix {
+            return vec![prefix.clone()];
+        }
+        let mut places = vec![self.program.clone()];
+        if !self.data.starts_with(&self.program) {
+            places.push(self.data.clone());
+        }
+        places
+    }
+}
+
+/// Never the home directory, a drive, Deck16's own data or anything above
+/// them, whatever a file may say.
+fn safe(path: &Path, data_directory: &Path, env: Env) -> bool {
+    let home = ["HOME", "USERPROFILE"]
+        .iter()
+        .filter_map(|name| env(name))
+        .map(PathBuf::from);
+    let above = |inner: &Path| inner.starts_with(path);
+    path.is_absolute()
+        && path.components().count() >= 3
+        && !above(data_directory)
+        && !home.into_iter().any(|home| above(&home))
+}
+
+/// Settings, saved games, the key, and what the game fetched or recorded.
+fn is_setting(inside: &Path) -> bool {
+    const FOLDERS: [&str; 6] = [
+        "save",
+        "saves",
+        "savegames",
+        "cache",
+        "screenshots",
+        "demos",
+    ];
+    let lower = |part: &std::ffi::OsStr| part.to_string_lossy().to_ascii_lowercase();
+    let name = inside.file_name().map(lower).unwrap_or_default();
+    let ending = inside.extension().map(lower).unwrap_or_default();
+    let folder = inside
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .any(|part| FOLDERS.contains(&lower(part.as_os_str()).as_str()));
+    folder || name == "cdkey" || ["ini", "usa", "sav"].contains(&ending.as_str())
+}
+
+fn created(file: &Path) -> Option<u64> {
+    let created = fs::symlink_metadata(file).ok()?.created().ok()?;
+    Some(seconds(created))
+}
+
+/// Every file in a folder, links as themselves. A folder that is a link is
+/// not entered.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut open = vec![folder.to_path_buf()];
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => open.push(entry.path()),
+                Ok(_) => files.push(entry.path()),
+                Err(_) => {}
+            }
+        }
+    }
+    files
+}
+
+/// When the first files of a folder were created: from the very first one
+/// until nothing came for a while.
+fn first_burst(folder: &Path) -> (u64, u64) {
+    let mut times: Vec<u64> = files_in(folder)
+        .iter()
+        .filter_map(|file| created(file))
+        .collect();
+    times.sort_unstable();
+    let Some(&start) = times.first() else {
+        return (0, 0);
+    };
+    let mut end = start;
+    for time in times {
+        if time > end + PAUSE {
+            break;
+        }
+        end = time;
+    }
+    (start, end)
+}
+
+fn size_of(files: &[PathBuf]) -> u64 {
+    files
+        .iter()
+        .filter_map(|file| fs::symlink_metadata(file).ok())
+        .map(|file| file.len())
+        .sum()
+}
+
+/// What removing a game would take away. Changes nothing.
+pub fn plan(installed: &Installed, data_directory: &Path) -> Result<Plan, RemoveError> {
+    let job = Job::new(installed, data_directory, &play::environment)?;
+    let places = job.everything();
+    let all: Vec<PathBuf> = places.iter().flat_map(|place| files_in(place)).collect();
+    Ok(Plan {
+        game: installed.game.clone(),
+        frees_keeping: size_of(&job.without_settings()),
+        frees_all: size_of(&all),
+        places,
+    })
+}
+
+/// Takes a game off this machine. With `keep_settings` the settings, saved
+/// games and everything that came after the installation stay. Answers with
+/// the bytes that became free.
+pub fn remove(
+    installed: &Installed,
+    data_directory: &Path,
+    keep_settings: bool,
+) -> Result<u64, RemoveError> {
+    remove_with(installed, data_directory, keep_settings, &play::environment)
+}
+
+fn remove_with(
+    installed: &Installed,
+    data_directory: &Path,
+    keep_settings: bool,
+    env: Env,
+) -> Result<u64, RemoveError> {
+    let job = Job::new(installed, data_directory, env)?;
+    if installed.running || play::is_running(&installed.place.executable) {
+        return Err(RemoveError::Running(installed.game.clone()));
+    }
+    let failed = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| RemoveError::Failed { path, source }
+    };
+    let mut freed = 0;
+    if keep_settings {
+        for file in job.without_settings() {
+            let size = fs::symlink_metadata(&file).map_or(0, |file| file.len());
+            fs::remove_file(&file).map_err(failed(&file))?;
+            freed += size;
+        }
+        for folder in [&job.program, &job.data] {
+            remove_empty_folders(folder);
+            // A new installation may go beside what is left here.
+            if folder.is_dir() {
+                let _ = fs::write(folder.join(KEPT), "");
+            }
+        }
+    } else {
+        for place in job.everything() {
+            let files = files_in(&place);
+            freed += size_of(&files);
+            match fs::symlink_metadata(&place) {
+                Ok(kind) if kind.is_dir() => fs::remove_dir_all(&place),
+                Ok(_) => fs::remove_file(&place),
+                Err(_) => Ok(()),
+            }
+            .map_err(failed(&place))?;
+        }
+    }
+    if !(keep_settings && job.prefix.is_some()) {
+        let _ = fs::remove_file(record_file(data_directory, &installed.game));
+    }
+    if job.prefix.is_some() && !keep_settings {
+        wine::tidy(env);
+    }
+    Ok(freed)
+}
+
+/// Removes the folders in which nothing is left, and the folder itself then.
+fn remove_empty_folders(folder: &Path) {
+    let inner = fs::read_dir(folder).into_iter().flatten().flatten();
+    for entry in inner.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())) {
+        remove_empty_folders(&entry.path());
+    }
+    // Fails while something is in it, which is the point.
+    let _ = fs::remove_dir(folder);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::Place;
+    use std::ffi::OsString;
+
+    fn game(folder: &Path) -> Installed {
+        let data_dir = folder.join("home/Library/Application Support/Game");
+        let app = folder.join("home/Applications/Game.app");
+        let executable = app.join("Contents/MacOS/Game");
+        for (file, text) in [
+            (executable.clone(), "program"),
+            (data_dir.join("Maps/DM-One.unr"), "a map of the game"),
+            (data_dir.join("System/Game.ini"), "settings"),
+            (data_dir.join("Save/Slot1.usa"), "saved"),
+        ] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        Installed {
+            game: "game".into(),
+            version: None,
+            complete: true,
+            running: false,
+            extras: Vec::new(),
+            place: Place {
+                install_dir: folder.join("home/Applications"),
+                settings: Some(data_dir.join("System/Game.ini")),
+                data_dir,
+                executable,
+            },
+        }
+    }
+
+    fn env(folder: &Path) -> impl Fn(&str) -> Option<OsString> {
+        let home = folder.join("home");
+        move |name| (name == "HOME").then(|| home.clone().into_os_string())
+    }
+
+    #[test]
+    fn a_game_somebody_else_installed_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = fs::canonicalize(dir.path()).unwrap();
+        let data = folder.join("deck16");
+        let game = game(&folder);
+        let error = remove_with(&game, &data, false, &env(&folder)).unwrap_err();
+        assert_eq!(error.code(), "not-installed-by-deck16");
+        assert!(game.place.executable.is_file());
+        // Nor with a record that names another program.
+        let mut other = Record {
+            game: "game".into(),
+            program: folder.join("home/Applications/Other.app"),
+            started: 0,
+            done: u64::MAX / 2,
+        };
+        keep(&data, &other);
+        assert!(remove_with(&game, &data, false, &env(&folder)).is_err());
+        // And never the home directory, whatever the record says.
+        other.program = folder.join("home");
+        keep(&data, &other);
+        let mut wrong = game.clone();
+        wrong.place.install_dir = folder.join("home");
+        wrong.place.executable = folder.join("home/Game");
+        wrong.place.data_dir = folder.join("home");
+        assert!(remove_with(&wrong, &data, false, &env(&folder)).is_err());
+        assert!(game.place.executable.is_file());
+    }
+
+    #[test]
+    fn the_settings_and_what_came_later_can_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = fs::canonicalize(dir.path()).unwrap();
+        let data = folder.join("deck16");
+        let started = SystemTime::now();
+        let game = game(&folder);
+        let maps = game.place.data_dir.join("Maps");
+        let old = maps.join("DM-One.unr");
+        assert!(
+            created(&old).is_some(),
+            "this file system keeps no time of creation"
+        );
+        // An installation of long ago: the map came later, so it is the user's.
+        note(&data, &game, started);
+        let mut record = record(&data, "game").unwrap();
+        record.started -= 1000;
+        record.done = record.started + 100;
+        keep(&data, &record);
+        let freed = remove_with(&game, &data, true, &env(&folder)).unwrap();
+        assert_eq!(freed, "program".len() as u64);
+        assert!(old.is_file());
+        assert!(!folder.join("home/Applications/Game.app").exists());
+        // Installed just now: the map of the game goes, the rest stays.
+        let game = super::tests::game(&folder);
+        note(&data, &game, started);
+        let freed = remove_with(&game, &data, true, &env(&folder)).unwrap();
+        assert_eq!(
+            freed,
+            "program".len() as u64 + "a map of the game".len() as u64
+        );
+        assert!(!old.exists() && !maps.exists());
+        assert!(!folder.join("home/Applications/Game.app").exists());
+        assert!(game.place.data_dir.join("System/Game.ini").is_file());
+        assert!(game.place.data_dir.join("Save/Slot1.usa").is_file());
+    }
+
+    #[test]
+    fn everything_can_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = fs::canonicalize(dir.path()).unwrap();
+        let data = folder.join("deck16");
+        let game = game(&folder);
+        note(&data, &game, SystemTime::now());
+        remove_with(&game, &data, false, &env(&folder)).unwrap();
+        assert!(!game.place.data_dir.exists());
+        assert!(!folder.join("home/Applications/Game.app").exists());
+        assert!(folder.join("home/Applications").is_dir());
+        assert!(record(&data, "game").is_none());
+    }
+
+    #[test]
+    fn what_is_a_setting() {
+        for (file, setting) in [
+            ("System/UT2004.ini", true),
+            ("System/CDkey", true),
+            ("Save/Slot0.usa", true),
+            ("Cache/abc.uxx", true),
+            ("Maps/DM-Deck17.ut2", false),
+            ("System/Core.u", false),
+        ] {
+            assert_eq!(is_setting(Path::new(file)), setting, "{file}");
+        }
+    }
+}

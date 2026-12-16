@@ -14,7 +14,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use super::common::write_error;
+use super::common::{in_the_way, move_into, write_error};
 use super::{free_space, Cancel, InstallError, Progress, Step};
 use crate::disc::{self, DiscError};
 use crate::extract::{extract_archive_watched, is_later_volume, volumes, ExtractLimits};
@@ -240,10 +240,10 @@ fn unpack_into(
             if let Some(game) = found.game {
                 // Goes only if it is empty.
                 let _ = fs::remove_dir(target);
-                if target.symlink_metadata().is_ok() {
+                if in_the_way(target, target) {
                     return Err(InstallError::InTheWay(target.to_owned()));
                 }
-                fs::rename(&game, target).map_err(write_error(target))?;
+                move_into(&game, target).map_err(write_error(target))?;
                 return Ok(Unpacked::Game);
             }
             let inner = found.images.len() + found.archives.len();

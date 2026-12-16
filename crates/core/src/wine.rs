@@ -88,6 +88,27 @@ fn prefix_of(program: &Path) -> Option<&Path> {
     (prefix.parent()?.file_name()? == DIR_NAME).then_some(prefix)
 }
 
+/// The Windows folder of a game that runs with Wine here.
+pub(crate) fn prefix(program: &Path) -> Option<PathBuf> {
+    needed(program)
+        .then(|| prefix_of(program).map(Path::to_path_buf))
+        .flatten()
+}
+
+/// Wine itself goes with the last game that needed it.
+pub(crate) fn tidy(env: Env) {
+    let Some(root) = root(env) else {
+        return;
+    };
+    let games = fs::read_dir(&root).into_iter().flatten().flatten();
+    if !games
+        .into_iter()
+        .any(|game| game.path().join(DRIVE).is_dir())
+    {
+        let _ = fs::remove_dir_all(root.join(format!("wine-{VERSION}")));
+    }
+}
+
 /// Whether a program needs Wine: it is in one of our Windows folders.
 pub(crate) fn needed(program: &Path) -> bool {
     cfg!(target_os = "macos") && prefix_of(program).is_some()

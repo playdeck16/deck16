@@ -33,6 +33,7 @@ use deck16_core::log::{Level, Log, LogEntry};
 use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
 use deck16_core::play::{self, Installed, PlayError, Visitor};
+use deck16_core::remove;
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{Answer, SavedServers, ServerBook, ServerError, Visit};
 use deck16_core::settings::{self, Settings};
@@ -142,6 +143,20 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         disc: Option<PathBuf>,
         /// Only show what would be fetched
+        #[arg(long)]
+        plan: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take a game off this machine again. Only what Deck16 installed itself
+    Remove {
+        /// Its id, for example `ut99`
+        game: String,
+        /// Leave the settings, saved games and what came after the installation
+        #[arg(long)]
+        keep_settings: bool,
+        /// Only show what would go
         #[arg(long)]
         plan: bool,
         /// Print the result as JSON
@@ -407,6 +422,12 @@ fn main() -> ExitCode {
             };
             play_command(&app, &game, server.as_deref(), watch, opening, json)
         }
+        Command::Remove {
+            game,
+            keep_settings,
+            plan,
+            json,
+        } => remove_command(&app, &game, keep_settings, plan, json),
         Command::Drop {
             files,
             for_game,
@@ -1273,6 +1294,43 @@ fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json:
     })
 }
 
+fn remove_command(app: &App, game: &str, keep_settings: bool, plan: bool, json: bool) -> u8 {
+    #[derive(Serialize)]
+    struct Removed {
+        plan: remove::Plan,
+        /// Bytes that became free; nothing if only the plan was asked for.
+        freed: Option<u64>,
+    }
+    let work = || -> Result<Removed, ErrorInfo> {
+        let data_dir = app.data_dir()?;
+        let installed = find_installed(app)?
+            .into_iter()
+            .find(|installed| installed.game == game)
+            .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))?;
+        let about = remove::plan(&installed, &data_dir).map_err(|error| ErrorInfo::from(&error))?;
+        let freed = if plan {
+            None
+        } else {
+            let freed = remove::remove(&installed, &data_dir, keep_settings);
+            Some(freed.map_err(|error| ErrorInfo::from(&error))?)
+        };
+        Ok(Removed { plan: about, freed })
+    };
+    report(work(), json, |removed| {
+        for place in &removed.plan.places {
+            println!("{}", place.display());
+        }
+        println!(
+            "{:>14} bytes with the settings kept",
+            removed.plan.frees_keeping
+        );
+        println!("{:>14} bytes with everything", removed.plan.frees_all);
+        if let Some(freed) = removed.freed {
+            println!("removed, {freed} bytes are free again");
+        }
+    })
+}
+
 fn drop_command(
     app: &App,
     files: &[PathBuf],
@@ -1331,8 +1389,13 @@ fn drop_command(
         let brought = dropped::bring(&finds, &all, &context, &cancel, &mut tell)
             .map_err(|error| ErrorInfo::from(&error))?;
         for (game, files) in brought.games {
+            let started = std::time::SystemTime::now();
             install::own::bring(&game, &files, &cancel, &mut tell)
                 .map_err(|error| ErrorInfo::from(&error))?;
+            let found = find_installed(app)?;
+            if let Some(installed) = found.iter().find(|found| found.game == game) {
+                remove::note(&context.data_dir, installed, started);
+            }
             done.games.push(game);
         }
         done.titles = brought.titles;

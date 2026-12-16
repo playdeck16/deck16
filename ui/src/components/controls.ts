@@ -7,7 +7,7 @@ interface ButtonOptions {
   label: string;
   onClick?: () => void;
   icon?: IconName;
-  kind?: "primary" | "secondary";
+  kind?: "primary" | "secondary" | "danger";
   small?: boolean;
   tip?: string | undefined;
   disabled?: boolean;

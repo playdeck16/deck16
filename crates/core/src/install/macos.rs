@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use super::common::{unpack_disc, unpack_maps, write_error, Scratch};
+use super::common::{in_the_way, move_into, unpack_disc, unpack_maps, write_error, Scratch};
 use super::{take, Cancel, Data, InstallError, Job, Reporter, Step};
 use crate::catalog::CodeSignature;
 
@@ -166,7 +166,12 @@ pub(super) fn put_in_place(
     reporter.at(Step::Finish, 0, 1);
     cancel.check()?;
     for path in folders.iter().map(|(_, to)| to).chain([&target]) {
-        if path.symlink_metadata().is_ok() {
+        let kept = if *path == target {
+            path
+        } else {
+            &place.data_dir
+        };
+        if in_the_way(path, kept) {
             return Err(InstallError::InTheWay(path.clone()));
         }
     }
@@ -176,7 +181,9 @@ pub(super) fn put_in_place(
     let mut moved: Vec<&(PathBuf, PathBuf)> = Vec::new();
     for pair in &folders {
         let (from, to) = pair;
-        if let Err(source) = fs::rename(from, to) {
+        // Beside what an earlier removal kept there is no way back.
+        let fresh = to.symlink_metadata().is_err();
+        if let Err(source) = move_into(from, to) {
             for (from, to) in moved {
                 let _ = fs::rename(to, from);
             }
@@ -185,7 +192,9 @@ pub(super) fn put_in_place(
                 source,
             });
         }
-        moved.push(pair);
+        if fresh {
+            moved.push(pair);
+        }
     }
     reporter.at(Step::Finish, 1, 1);
     Ok(())

@@ -427,6 +427,7 @@ pub fn install(
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
 ) -> Result<Installed, InstallError> {
+    let started = std::time::SystemTime::now();
     let downloads = data_directory.join(DOWNLOADS_DIR_NAME);
     let job = job(catalog, game)?;
     let plan = plan_for(&job, &downloads);
@@ -498,7 +499,11 @@ pub fn install(
         let _ = fs::remove_file(file);
     }
     let _ = fs::remove_dir(&downloads);
-    play::find(catalog, game).ok_or_else(|| InstallError::InTheWay(job.place.executable.clone()))
+    let installed = play::find(catalog, game)
+        .ok_or_else(|| InstallError::InTheWay(job.place.executable.clone()))?;
+    // So that Deck16 may take it away again, and nothing that is not its own.
+    crate::remove::note(data_directory, &installed, started);
+    Ok(installed)
 }
 
 #[cfg(target_os = "macos")]

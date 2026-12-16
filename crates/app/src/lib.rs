@@ -188,6 +188,28 @@ fn look_dropped(shell: State<'_, Shell>, in_view: Option<String>) -> Vec<Find> {
     shell.look_dropped(in_view)
 }
 
+/// What removing a game would take away. An error with a code if Deck16 did
+/// not install it: such a game is never touched.
+#[tauri::command(async)]
+fn removal_plan(
+    shell: State<'_, Shell>,
+    game: String,
+) -> Result<deck16_core::remove::Plan, ErrorInfo> {
+    shell.removal_plan(&game)
+}
+
+/// Takes a game off this machine. With `keep_settings` its settings, saved
+/// games and whatever came after the installation stay. Answers with the
+/// bytes that became free.
+#[tauri::command(async)]
+fn remove_game(
+    shell: State<'_, Shell>,
+    game: String,
+    keep_settings: bool,
+) -> Result<u64, ErrorInfo> {
+    shell.remove_game(&game, keep_settings)
+}
+
 /// Puts the chosen finds where they belong; `progress` hears how far that is.
 #[tauri::command]
 async fn bring_dropped(
@@ -558,6 +580,8 @@ pub fn run() {
             install_plan,
             choose_disc,
             choose_own,
+            removal_plan,
+            remove_game,
             look_dropped,
             bring_dropped,
             cancel_dropped,

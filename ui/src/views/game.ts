@@ -7,6 +7,7 @@ import { archiveHint } from "../components/archive-hint.ts";
 import { createBox, isCase } from "../components/box.ts";
 import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
+import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
 import { openRemastered } from "../components/remastered.ts";
 import { createPad } from "../components/pad.ts";
@@ -190,6 +191,15 @@ export function gameView(app: App): View {
           : app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
       if (wine && !running) notes.push(app.text("wine.text"));
+      if (!running && !title) {
+        notes.push(
+          h(
+            "button",
+            { type: "button", class: "link", on: { click: () => askToRemove(app, game.id) } },
+            app.text("remove.button"),
+          ),
+        );
+      }
       if (look.extraLink && !installed.extras?.length) {
         const { text, link } = look.extraLink;
         notes.push(

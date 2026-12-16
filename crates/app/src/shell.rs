@@ -17,6 +17,7 @@ use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
+use deck16_core::remove;
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{
     listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
@@ -323,6 +324,73 @@ impl Shell {
         Ok(play::find_all(self.catalog()?))
     }
 
+    /// What removing a game would take away, if Deck16 installed it.
+    pub fn removal_plan(&self, game: &str) -> Result<remove::Plan, ErrorInfo> {
+        let installed = self.removable(game)?;
+        remove::plan(&installed, &self.data_dir).map_err(|error| ErrorInfo::from(&error))
+    }
+
+    /// Takes a game off this machine, with or without its settings. Answers
+    /// with the bytes that became free.
+    pub fn remove_game(&self, game: &str, keep_settings: bool) -> Result<u64, ErrorInfo> {
+        let installed = self.removable(game)?;
+        let installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        let busy = installing.contains_key(game);
+        drop(installing);
+        if busy {
+            return Err(ErrorInfo {
+                code: "install-running",
+                message: format!("{game} is being installed"),
+                details: Vec::new(),
+            });
+        }
+        let freed = remove::remove(&installed, &self.data_dir, keep_settings)
+            .map_err(|error| self.logged("game-not-removed", ErrorInfo::from(&error)))?;
+        let how = if keep_settings {
+            "settings kept"
+        } else {
+            "all of it"
+        };
+        self.write(
+            Level::Info,
+            "game-removed",
+            &format!("{game}, {how}, {freed} bytes"),
+        );
+        Ok(freed)
+    }
+
+    /// The game as it is found, with what the log of an older Deck16 knows
+    /// about its installation written down for [`remove`].
+    fn removable(&self, game: &str) -> Result<Installed, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game)
+            .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))?;
+        if remove::record(&self.data_dir, game).is_none() {
+            let entries = self.log.read_last(20_000).unwrap_or_default();
+            let at = |event: &str| {
+                entries
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.event == event && entry.message == game)
+                    .and_then(|entry| deck16_core::log::seconds_of(&entry.time))
+            };
+            if let (Some(started), Some(done)) = (at("install-started"), at("install-done")) {
+                if started <= done {
+                    let program = remove::program_of(&installed.place);
+                    remove::keep(
+                        &self.data_dir,
+                        &remove::Record {
+                            game: game.to_owned(),
+                            program,
+                            started,
+                            done,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(installed)
+    }
+
     /// What installing a game would fetch and need.
     pub fn install_plan(&self, game: &str) -> Result<Plan, ErrorInfo> {
         install::plan(self.catalog()?, game, &self.data_dir)
@@ -489,6 +557,7 @@ impl Shell {
         let patched = play::find(catalog, game).filter(|_| {
             style::choices(game, Os::current()).is_some_and(|choices| choices.hd_textures)
         });
+        let started = std::time::SystemTime::now();
         let result = match own_files {
             _ if Emulator::for_title(game).is_some() => {
                 emulator::set_up(game, &self.data_dir, &cancel, tell).map(|()| None)
@@ -508,9 +577,13 @@ impl Shell {
             }
             Some(files) => own::bring(game, &files, &cancel, tell).map(|brought| {
                 // The setup goes on by itself; the game is found later.
-                (brought == Brought::Game)
+                let installed = (brought == Brought::Game)
                     .then(|| play::find(catalog, game))
-                    .flatten()
+                    .flatten();
+                if let Some(installed) = &installed {
+                    remove::note(&self.data_dir, installed, started);
+                }
+                installed
             }),
             None => install::install(
                 catalog,

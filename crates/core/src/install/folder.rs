@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::common::{unpack_disc, unpack_maps, write_error, Scratch};
+use super::common::{in_the_way, move_into, unpack_disc, unpack_maps, write_error, Scratch};
 use super::{take, Cancel, Data, InstallError, Job, Reporter, Step};
 use crate::extract::{extract_archive, ExtractLimits};
 
@@ -55,10 +55,10 @@ pub(super) fn put_in_place(
     cancel.check()?;
     // Goes only if it is empty.
     let _ = fs::remove_dir(target);
-    if target.symlink_metadata().is_ok() {
+    if in_the_way(target, target) {
         return Err(InstallError::InTheWay(target.clone()));
     }
-    fs::rename(&ready, target).map_err(write_error(target))?;
+    move_into(&ready, target).map_err(write_error(target))?;
     reporter.at(Step::Finish, 1, 1);
     Ok(())
 }

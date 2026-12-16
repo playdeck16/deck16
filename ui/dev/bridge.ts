@@ -137,6 +137,16 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       } as T;
     case "choose_disc":
       return "UT2004.ISO" as T;
+    case "removal_plan":
+      await wait(300);
+      if (args?.["game"] === "ut99") throw { code: "not-installed-by-deck16", message: "", details: [] };
+      return {
+        game: args?.["game"], frees_keeping: 5_912_000_000, frees_all: 5_934_000_000,
+        places: ["/Applications/UT2004.app", "/Users/you/Library/Application Support/UT2004"],
+      } as T;
+    case "remove_game":
+      await wait(1200);
+      return (args?.["keepSettings"] ? 5_912_000_000 : 5_934_000_000) as T;
     case "choose_own":
       return true as T;
     case "consoles":

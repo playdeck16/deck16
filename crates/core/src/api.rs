@@ -28,6 +28,7 @@ use crate::log::LogError;
 use crate::paths::PathError;
 use crate::platform::{Arch, Os};
 use crate::play::PlayError;
+use crate::remove::RemoveError;
 use crate::servers::ServerError;
 use crate::settings::SettingsError;
 use crate::web::WebError;
@@ -166,6 +167,16 @@ impl From<&PlayError> for ErrorInfo {
     }
 }
 
+impl From<&RemoveError> for ErrorInfo {
+    fn from(error: &RemoveError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
 impl From<&ServerError> for ErrorInfo {
     fn from(error: &ServerError) -> Self {
         ErrorInfo {
@@ -211,7 +222,8 @@ pub fn code_lists() -> CodeLists {
 }
 
 /// The code lists of every error type that becomes an [`ErrorInfo`].
-const ERROR_CODE_LISTS: [&[&str]; 12] = [
+const ERROR_CODE_LISTS: [&[&str]; 13] = [
+    RemoveError::CODES,
     CatalogError::CODES,
     StateError::CODES,
     StartError::CODES,

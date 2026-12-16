@@ -118,6 +118,7 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `installed_games`, `play` | Finds games, starts one, if wanted on a server from the list |
 | `consoles`, `choose_console` | The console titles that can be played here with what is missing, and choosing files for one, which then count as dropped |
 | `look_dropped`, `bring_dropped`, `cancel_dropped` | What is in the files dropped onto the window, whatever they are packed in, and putting the chosen ones where they belong |
+| `removal_plan`, `remove_game` | What taking a game off the machine would remove, and doing it, with or without its settings. Only for games Deck16 installed itself, see `crates/core/src/remove.rs` |
 | `wait_for_game` | Answers when the game that was started has ended |
 | `return_to_game`, `end_game` | Back to the running game, or out of it |
 | `follow_window` | Takes a channel for news: fullscreen, the height the camera takes, and "Shift+Escape was pressed" |
@@ -219,6 +220,26 @@ and system files for consoles are unpacked or remembered, maps and the like
 are put into the folders of their game without replacing anything, and games
 for Windows are handed to the installation. `docs/windows-games-on-mac.md`
 says how those run on a Mac.
+
+### Taking a game off again
+
+`crates/core/src/remove.rs` removes a game, and only one that Deck16
+installed itself: a game in one of Deck16's own folders (its games folder on
+Windows, a Windows folder for Wine on a Mac), or one it has a record of in
+`installed/<game>.json` of its data directory. The record is written at the
+end of an installation and holds when it began and ended. A game from Steam,
+GOG or the user's own hands is refused with `not-installed-by-deck16`.
+
+There are two ways. Keeping the settings removes the program and every file
+that was created during the installation; settings, saved games, the key,
+the cache and everything that came later, such as the user's own maps, stay,
+and the folder is marked with `.deck16-kept` so that a new installation may
+go in beside them without replacing one of them. Removing everything takes
+the program, the game's data folder and, for a Windows game on a Mac, its
+whole Windows folder; Wine goes with the last such game.
+
+The interface asks which way, shows the folders and how much becomes free,
+and can be left without anything happening.
 
 To try it without touching the games of the machine, a debug build takes a
 throwaway home: `HOME=<directory> DECK16_ONLY_HOME=1 deck16-cli install ut99`.

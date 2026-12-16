@@ -20,6 +20,8 @@
     "allow-install-plan",
     "allow-choose-disc",
     "allow-choose-own",
+    "allow-removal-plan",
+    "allow-remove-game",
     "allow-look-dropped",
     "allow-bring-dropped",
     "allow-cancel-dropped",

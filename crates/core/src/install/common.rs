@@ -12,6 +12,36 @@ use crate::catalog::{DataPackage, DiscInstaller};
 use crate::extract::{extract_archive, extract_installshield_groups, ExtractLimits};
 use crate::platform::Arch;
 
+/// Lies in a folder from which Deck16 removed a game and kept the settings.
+/// A new installation may go into such a folder, beside what was kept.
+pub const KEPT: &str = ".deck16-kept";
+
+/// Whether something is in the way at `path` that a new installation must
+/// not touch. What an earlier removal kept in `folder` is not.
+pub fn in_the_way(path: &Path, folder: &Path) -> bool {
+    path.symlink_metadata().is_ok() && !folder.join(KEPT).is_file()
+}
+
+/// Moves a folder to its place. Where the place is there already, with what
+/// was kept of an earlier installation, the new files go in beside the old
+/// ones, and every old one stays as it is.
+pub fn move_into(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_err() {
+        return fs::rename(from, to);
+    }
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() && !target.is_symlink() {
+            move_into(&entry.path(), &target)?;
+        } else if target.symlink_metadata().is_err() {
+            fs::rename(entry.path(), target)?;
+        }
+    }
+    let _ = fs::remove_file(to.join(KEPT));
+    fs::remove_dir_all(from)
+}
+
 pub fn write_error(path: &Path) -> impl Fn(std::io::Error) -> InstallError + '_ {
     move |source| InstallError::Write {
         path: path.to_owned(),

@@ -173,6 +173,11 @@ pub(crate) fn own_program(game: &str) -> Option<&'static str> {
 }
 
 /// Where Deck16 itself puts such a game, beside all others.
+/// Deck16's own folder for games on Windows.
+pub(crate) fn own_games_folder(env: Env) -> Option<PathBuf> {
+    fill("{local_app_data}/Deck16/Games", None, None, env)
+}
+
 pub(crate) fn own_place(game: &str, env: Env) -> Option<PathBuf> {
     let games = if wine::runs(game) {
         wine::drive(game, env)?.join("Games")
@@ -449,7 +454,7 @@ pub(crate) fn is_running(executable: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn is_running(executable: &Path) -> bool {
+pub(crate) fn is_running(executable: &Path) -> bool {
     executable
         .file_name()
         .is_some_and(crate::windows::is_running)

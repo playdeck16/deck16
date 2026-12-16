@@ -7,7 +7,7 @@
 
 import type { App, Page } from "../app.ts";
 import { setFullscreen } from "../core/commands.ts";
-import type { Game } from "../data/games.ts";
+import type { Title } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
 import { icon, symbol } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
@@ -20,7 +20,7 @@ export interface Layout extends View {
   readonly content: HTMLElement;
 }
 
-const SECTIONS: [Exclude<Page, "carousel" | "more">, TextKey, TextKey][] = [
+const SECTIONS: [Exclude<Page, "carousel">, TextKey, TextKey][] = [
   ["play", "nav.play", "nav.playTip"],
   ["servers", "nav.servers", "nav.serversTip"],
   ["mods", "nav.mods", "nav.modsTip"],
@@ -37,13 +37,17 @@ export function railLayout(app: App): Layout {
   const covers = h("nav", { class: "covers", "aria-label": app.text("nav.games") });
   // A box leads to its game. Only the servers stay, to look at those of the
   // other games too; a second click on the same box leaves them as well.
-  const pick = (game: Game) => {
-    const stay = app.state.page === "servers" && game !== app.game;
-    app.choose(game.id, stay ? undefined : "play");
+  const pick = (title: Title) => {
+    const stay = app.state.page === "servers" && title !== app.title;
+    const listed = title.versions.find(({ id }) => app.start.server_games.includes(id));
+    app.choose(((stay && listed) || app.entrance(title)).id, stay ? undefined : "play");
   };
   const drawCovers = () => {
+    covers.style.setProperty("--count", String(app.titles.length));
     covers.replaceChildren(
-      ...app.games.map((game) => {
+      ...app.titles.map((title) => {
+        // One box per game: that of the version that runs best.
+        const [game] = title.versions;
         const picture = app.picture(app.edition(game).front);
         const { availability } = game;
         const off = availability.kind === "unavailable";
@@ -53,9 +57,9 @@ export function railLayout(app: App): Layout {
             type: "button",
             class: `cover${off ? " off" : ""}`,
             "aria-label": game.name,
-            "aria-current": game === app.game ? "true" : undefined,
+            "aria-current": title === app.title ? "true" : undefined,
             tip: game.name,
-            on: { click: () => pick(game) },
+            on: { click: () => pick(title) },
           },
           picture ? null : h("span", { class: "cover-name", "aria-hidden": "true" }, game.name),
         );
@@ -63,7 +67,7 @@ export function railLayout(app: App): Layout {
         else cover.style.backgroundColor = app.edition(game).colour;
         return h(
           "div",
-          { class: `cover-frame${game === app.game ? " on" : ""}` },
+          { class: `cover-frame${title === app.title ? " on" : ""}` },
           cover,
           off &&
             h(
@@ -230,13 +234,20 @@ export function railLayout(app: App): Layout {
     ),
   );
   drawCovers();
+  const showChosen = () => covers.querySelector(".cover-frame.on")?.scrollIntoView({ block: "nearest" });
 
   return {
     element,
     content,
-    shown: () => markSection(false),
+    shown: () => {
+      markSection(false);
+      showChosen();
+    },
     update: (_, changed) => {
-      if (changed.has("game") || changed.has("boxes") || changed.has("consoles")) drawCovers();
+      if (changed.has("game") || changed.has("boxes") || changed.has("consoles")) {
+        drawCovers();
+        showChosen();
+      }
       if (changed.has("page")) markSection(true);
       if (changed.has("fullscreen")) drawFullscreen();
     },

@@ -295,179 +295,30 @@
   animation-play-state: paused;
 }
 
-/* ------------------------------------------------ the titles to come */
+/* ------------------------------------------ the systems of a game */
 
-.more-button {
-  position: absolute;
-  right: 28px;
-  bottom: max(26px, 4.2vh);
-  z-index: 31;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 0 10px 12px;
-  font: 600 13px/1 var(--display);
-  letter-spacing: 0.04em;
-  color: var(--soft);
-  transition: color 0.2s;
-}
-
-.more-button .i {
-  color: var(--accent);
-  transition: transform 0.25s ease;
-}
-
-.more-button:hover {
-  color: #fff;
-}
-
-.more-button:hover .i {
-  transform: translateX(4px);
-}
-
-.more-back {
-  position: absolute;
-  right: 28px;
-  top: calc(30px + var(--title, 0px) * 0.6);
-  z-index: 31;
-}
-
-.more .carousel-title {
-  height: clamp(56px, 12vh, 120px);
-}
-
-.more-info {
-  width: min(820px, 100% - 56px);
-  gap: 10px;
-  padding-bottom: max(14px, 2.2vh);
-}
-
-.more-info small {
-  text-align: center;
-}
-
-.coming {
-  /* Blurring what moves behind it would cost most of every frame. */
-  background: var(--glass-solid);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  display: grid;
-  gap: 10px;
-  width: 100%;
-  padding: 14px 20px 15px;
-}
-
-.coming p {
-  margin: 0;
-}
-
-.coming-kind {
+.system-marks {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font: 600 13px/1.2 var(--display);
-  letter-spacing: 0.06em;
-  color: var(--accent);
-}
-
-.coming-text {
-  font-size: 14px;
-  line-height: 1.45;
-}
-
-.coming-systems {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  justify-content: center;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.coming-systems li {
-  --state: var(--dim);
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 2px 8px;
-  padding: 8px 11px 9px;
-  background: rgb(255 255 255 / 0.05);
-  border-left: 2px solid var(--state);
+.system-marks li {
+  padding: 4px 9px 5px;
+  font: 600 11px/1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+  border: 1px solid rgb(255 255 255 / 0.1);
+  transition: color 0.3s, border-color 0.3s, background-color 0.3s;
 }
 
-.coming-systems .good {
-  --state: #6fdc8c;
-}
-
-.coming-systems .partly {
-  --state: #f2c14e;
-}
-
-.coming-systems b {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-}
-
-.coming-systems span {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--state);
-}
-
-.coming-systems .open span,
-.coming-systems .none span {
-  color: var(--mute);
-}
-
-.coming-needs {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-
-.coming-needs ul {
-  flex: 1;
-  display: grid;
-  gap: 5px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 13.5px;
-}
-
-.coming-needs li {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.coming-needs li i {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1.5px solid var(--mute);
-  border-radius: 50%;
-}
-
-.coming-needs li.there i {
-  color: #07090c;
-  background: #6fdc8c;
-  border-color: #6fdc8c;
-}
-
-.coming-needs li small {
-  margin-left: auto;
-  color: var(--mute);
-}
-
-.coming-systems small {
-  grid-column: 1 / -1;
-  text-align: left;
+.system-marks .there {
+  color: #eaf7fa;
+  background: rgb(70 211 234 / 0.14);
+  border-color: rgb(70 211 234 / 0.55);
 }

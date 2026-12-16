@@ -28,17 +28,13 @@ import { wordmark } from "./design/icons.ts";
 import { loadLanguage, pickLanguage, type Translator } from "./i18n/index.ts";
 import { type Layout, railLayout } from "./layouts/rail.ts";
 import { carousel } from "./views/carousel.ts";
-import { more } from "./views/more.ts";
 import { gameView } from "./views/game.ts";
 import { settingsView } from "./views/settings.ts";
 import { serversView } from "./views/servers.ts";
 import { mods, vault } from "./views/soon.ts";
 import type { MakeView, View } from "./views/view.ts";
 
-/** These cover the whole window. */
-const SHELVES: Record<"carousel" | "more", MakeView> = { carousel, more };
-
-const PAGES: Record<Exclude<Page, "carousel" | "more">, MakeView> = {
+const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
   play: gameView,
   servers: serversView,
   mods,
@@ -90,10 +86,10 @@ class Window {
 
   #show(): void {
     const { page } = this.#app.state;
-    if (page === "carousel" || page === "more") {
+    if (page === "carousel") {
       if (this.#shelf?.name === page) return;
       this.#drop(true);
-      const view = SHELVES[page](this.#app);
+      const view = carousel(this.#app);
       this.#shelf = { name: page, view };
       this.#root.append(view.element);
       view.shown?.();

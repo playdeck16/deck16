@@ -5,7 +5,6 @@
 // copy of a canvas is there at once.
 
 import type { App } from "../app.ts";
-import { COMING_GAMES } from "../data/coming.ts";
 import { h } from "../design/dom.ts";
 
 /** Longer than this nobody waits for the window. */
@@ -34,7 +33,7 @@ async function load(address: string, readable: boolean): Promise<HTMLImageElemen
 
 /** Answers when every platform is ready. The boxes follow in the background. */
 export async function preparePictures(app: App): Promise<void> {
-  const games = [...app.games, ...COMING_GAMES];
+  const { games } = app;
   const names = new Set(games.flatMap(({ look }) => look.pad.picture ?? []));
   const loading = [...names].map(async (name) => {
     const address = app.picture(name);
@@ -48,7 +47,7 @@ export async function preparePictures(app: App): Promise<void> {
 }
 
 async function holdBoxes(app: App): Promise<void> {
-  for (const game of [...app.games, ...COMING_GAMES]) {
+  for (const game of app.games) {
     const { front, back, spine } = app.edition(game);
     for (const name of [front, back, spine, game.look.logo]) {
       const address = app.picture(name);

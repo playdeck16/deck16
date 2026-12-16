@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The titles Deck16 cannot start yet, and how well they run without it.
-// Sources, all looked up on 16 December 2026: the compatibility lists of
-// xemu, RPCS3, Xenia and PCSX2, ProtonDB, and the pages of the communities
-// that keep XMP and the Pre-Alpha going.
+// The versions for consoles, which an emulator runs, and how well each of
+// them runs on each system. Sources, all looked up on 16 December 2026: the
+// compatibility lists of xemu, RPCS3, Xenia and PCSX2, and our own tries on
+// a Mac. On the start they stand behind the game they are a version of, see
+// titles.ts.
 
 import type { TextKey } from "../i18n/index.ts";
 import { type Game, type Look, LOOKS, type Pad } from "./games.ts";
@@ -26,9 +27,6 @@ export interface Coming {
   ownDisc: boolean;
   look: Look;
 }
-
-/** When the list above was last checked. */
-export const CHECKED = "2026-12-16";
 
 const emulated = (program: string, windows: Level, macos: Level, linux: Level): Coming["ways"] => {
   const way = (level: Level): Way =>
@@ -124,7 +122,8 @@ export const COMING: Record<string, Coming> = {
   },
   ut3x360: {
     platform: "Xbox 360", text: "coming.ut3x360", ownDisc: true,
-    ways: emulated("Xenia", "partly", "none", "open"),
+    // On a Mac with XeniOS: a match at 30 pictures a second, tried here.
+    ways: emulated("Xenia", "partly", "partly", "open"),
     look: {
       name: "Unreal Tournament 3", year: "2008", logo: "logo/ut3.webp", backdrop: "ut3x360",
       editions: [{

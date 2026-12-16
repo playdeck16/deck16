@@ -1,29 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The start: all games that can be played, and the way to those to come.
+// The start: one box per game, in the version that runs best, and below it
+// the systems the game came out for.
 
 import type { App } from "../app.ts";
 import { button } from "../components/controls.ts";
 import { shelf } from "../components/shelf.ts";
 import { statusText } from "../components/status.ts";
+import { systems } from "../components/systems.ts";
 import { h } from "../design/dom.ts";
-import { icon } from "../design/icons.ts";
 import type { View } from "./view.ts";
 
 export function carousel(app: App): View {
   const meta = h("p", { class: "carousel-meta" });
+  const marks = h("div", { class: "carousel-systems" });
   const putMeta = () => {
-    const { game } = app;
-    meta.textContent = [game.look.year, statusText(app, game)].filter(Boolean).join(" · ");
+    const { title } = app;
+    const [first] = title.versions;
+    meta.textContent = [first.look.year, statusText(app, app.entrance(title))].filter(Boolean).join(" · ");
+    marks.replaceChildren(systems(app, title));
   };
-  const enter = () => app.choose(app.game.id, "play");
+  const enter = () => app.choose(app.entrance(app.title).id, "play");
+  // The box of a game is that of its best version, whichever was looked at.
+  const fronts = app.titles.map(({ versions }) => versions[0]);
   const row = shelf(app, {
     label: app.text("common.allGames"),
-    games: app.games,
-    first: app.game,
+    games: fronts,
+    first: app.title.versions[0],
     info: h(
       "div",
       { class: "carousel-info" },
+      marks,
       h(
         "div",
         { class: "carousel-row" },
@@ -38,19 +45,6 @@ export function carousel(app: App): View {
       ),
       h("small", {}, app.text("carousel.browse")),
     ),
-    extras: [
-      h(
-        "button",
-        {
-          type: "button",
-          class: "more-button",
-          tip: app.text("more.buttonTip"),
-          on: { click: () => app.go("more") },
-        },
-        h("span", {}, app.text("more.button")),
-        icon("right", 14),
-      ),
-    ],
     onFront: ({ id }) => app.store.set({ game: id }),
     onOpen: enter,
   });
@@ -58,9 +52,8 @@ export function carousel(app: App): View {
   return {
     ...row,
     update: (_, changed) => {
-      if (["game", "installed", "playing", "installing"].some((part) => changed.has(part as "game"))) {
-        putMeta();
-      }
+      const parts = ["game", "installed", "consoles", "playing", "installing"] as const;
+      if (parts.some((part) => changed.has(part))) putMeta();
     },
   };
 }

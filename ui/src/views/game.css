@@ -202,6 +202,160 @@
   text-decoration: none;
 }
 
+/* What a version for a console needs, and how it runs. */
+
+.card .about {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.needs {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.needs li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.needs li i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--mute);
+  border-radius: 50%;
+}
+
+.needs li.there i {
+  color: #07090c;
+  background: #6fdc8c;
+  border-color: #6fdc8c;
+}
+
+.needs li small {
+  margin-left: auto;
+  color: var(--mute);
+}
+
+.ways-here {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ways-here li {
+  --state: var(--dim);
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 8px 11px 9px;
+  background: rgb(255 255 255 / 0.05);
+  border-left: 2px solid var(--state);
+}
+
+.ways-here .good {
+  --state: #6fdc8c;
+}
+
+.ways-here .partly {
+  --state: #f2c14e;
+}
+
+.ways-here b {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.ways-here span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--state);
+}
+
+.ways-here .open span,
+.ways-here .none span {
+  color: var(--mute);
+}
+
+.ways-here small {
+  font-size: 11.5px;
+  color: var(--mute);
+}
+
+/* The same game for other systems: there, but never louder than the card. */
+
+.ways {
+  display: grid;
+  gap: 6px;
+}
+
+.ways p {
+  margin: 0 0 2px;
+  font: 600 12px/1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.way {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 12px 10px;
+  text-align: left;
+  color: var(--soft);
+  background: rgb(255 255 255 / 0.04);
+  border-left: 2px solid rgb(255 255 255 / 0.14);
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.way.there {
+  border-left-color: var(--accent);
+}
+
+.way b {
+  font: 600 14px/1.2 var(--display);
+  letter-spacing: 0.03em;
+  color: #eef3f5;
+}
+
+.way span {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+.way .i {
+  align-self: center;
+  color: var(--dim);
+  transition: transform 0.25s ease, color 0.2s;
+}
+
+.way:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+
+.way:hover .i {
+  color: var(--accent);
+  transform: translateX(3px);
+}
+
 .edition {
   display: flex;
   flex-wrap: wrap;

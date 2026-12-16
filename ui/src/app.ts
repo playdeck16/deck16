@@ -12,6 +12,7 @@ import { Store } from "./core/store.ts";
 import type { ConsoleTitle, Extra, Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
 import { COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
+import { listTitles, type Title } from "./data/titles.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
@@ -20,15 +21,13 @@ import { askScreen } from "./components/screen.ts";
 import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
 
-/** The pages of the window. The carousels cover everything else. */
-export type Page = "carousel" | "more" | "play" | "servers" | "mods" | "vault" | "settings";
+/** The pages of the window. The carousel covers everything else. */
+export type Page = "carousel" | "play" | "servers" | "mods" | "vault" | "settings";
 
 export interface State extends Preferences {
   page: Page;
-  /** The id of the chosen game. */
+  /** The id of the chosen game, in the version for one system. */
   game: string;
-  /** The id of the title in front among those that are still to come. */
-  coming: string;
   i18n: Translator;
   /** The games found on this computer, by id. */
   installed: Readonly<Record<string, Installed>>;
@@ -57,12 +56,14 @@ const TOO_SHORT = 15;
 
 const MAX_FRIENDS = 100;
 
-const PAGES: readonly string[] = ["carousel", "more", "play", "servers", "mods", "vault", "settings"];
+const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "vault", "settings"];
 
 export class App {
   readonly start: Start;
-  readonly #catalog: Game[];
-  #games: Game[] = [];
+  /** Every game in every version: the catalog, and the titles for consoles. */
+  readonly games: readonly Game[];
+  /** The same, one entry per game. */
+  readonly titles: readonly Title[];
   readonly store: Store<State>;
   readonly #art: ReadonlySet<string>;
   /** Waiting for the end of a game started from here. */
@@ -70,8 +71,9 @@ export class App {
 
   constructor(start: Start, i18n: Translator) {
     this.start = start;
-    this.#catalog = listGames(start.machine);
-    this.#putGames(start.consoles);
+    const catalog = listGames(start.machine);
+    this.games = [...catalog, ...COMING_GAMES];
+    this.titles = listTitles(catalog);
     this.#art = new Set(start.art);
     const preferences = readPreferences(start.settings, start.build.os);
     const last = this.games.find((game) => game.id === preferences.lastGame);
@@ -83,7 +85,6 @@ export class App {
       ...preferences,
       page: PAGES.includes(asked) ? (asked as Page) : direct ? "play" : "carousel",
       game: (direct ? last : first).id,
-      coming: COMING_GAMES[0]!.id,
       i18n,
       installed: {},
       consoles: byTitle(start.consoles),
@@ -112,27 +113,30 @@ export class App {
     return name !== undefined && this.#art.has(name) ? artAddress(name) : null;
   }
 
-  /** All games of the start screen: the catalog, and the titles for consoles
-   *  whose files are all here. */
-  get games(): readonly Game[] {
-    return this.#games;
-  }
-
-  #putGames(consoles: ConsoleTitle[]): void {
-    const complete = new Set(consoles.filter(isComplete).map(({ title }) => title));
-    this.#games = [...this.#catalog, ...COMING_GAMES.filter(({ id }) => complete.has(id))];
-  }
-
   get game(): Game {
     return this.games.find((game) => game.id === this.state.game) ?? this.games[0]!;
   }
 
-  get coming(): Game {
-    return COMING_GAMES.find((game) => game.id === this.state.coming) ?? COMING_GAMES[0]!;
+  /** The game the chosen version belongs to. */
+  get title(): Title {
+    return this.titles.find(({ versions }) => versions.includes(this.game)) ?? this.titles[0]!;
+  }
+
+  /** This version is on this computer, or everything it needs is. */
+  has(game: string): boolean {
+    return Boolean(this.state.installed[game]) || isComplete(this.state.consoles[game]);
+  }
+
+  /** The version a game opens with: the one that is here, of several the one
+   *  looked at last, and without any the one that runs best. */
+  entrance(title: Title): Game {
+    const { game } = this;
+    if (title.versions.includes(game) && this.has(game.id)) return game;
+    return title.versions.find(({ id }) => this.has(id)) ?? title.versions[0];
   }
 
   nameOf(id: string): string {
-    return [...this.games, ...COMING_GAMES].find((game) => game.id === id)?.name ?? id;
+    return this.games.find((game) => game.id === id)?.name ?? id;
   }
 
   edition(game: Game): Edition {
@@ -203,7 +207,6 @@ export class App {
   async refreshInstalled(): Promise<void> {
     const [found, consoles] = await Promise.all([commands.installedGames(), commands.consoles()]);
     const playable = consoles.filter((title) => title.ready && isComplete(title));
-    this.#putGames(consoles);
     this.store.set({
       installed: Object.fromEntries([
         ...found.map((game) => [game.game, game] as const),
@@ -305,7 +308,7 @@ export class App {
   /** Something was dropped onto the window, wherever the user is in it. */
   async dropped(): Promise<void> {
     const { state } = this;
-    const brought = await showFinds(this, state.page === "more" ? this.coming.id : this.game.id);
+    const brought = await showFinds(this, this.game.id);
     if (!brought) return;
     const list = new Intl.ListFormat(state.i18n.language, { type: "conjunction" });
     for (const [game, count] of brought.added) {
@@ -339,11 +342,8 @@ export class App {
     await this.refreshInstalled();
     const state = this.state.consoles[title];
     if (!state) return toast(this.text("error.install-not-possible"));
-    if (!isComplete(state)) {
-      this.store.set({ coming: title, page: "more" });
-      return toast(this.text("console.taken", { game: this.nameOf(title) }));
-    }
     this.choose(title, "play");
+    if (!isComplete(state)) return toast(this.text("console.taken", { game: this.nameOf(title) }));
     if (!state.ready) this.install(title);
   }
 

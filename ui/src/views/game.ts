@@ -2,7 +2,7 @@
 
 // One game: its box to play with, and what there is to know and do.
 
-import type { App } from "../app.ts";
+import { type App, isComplete } from "../app.ts";
 import { archiveHint } from "../components/archive-hint.ts";
 import { createBox, isCase } from "../components/box.ts";
 import { askToLeave } from "../components/leave.ts";
@@ -13,11 +13,13 @@ import { openRemastered } from "../components/remastered.ts";
 import { createPad } from "../components/pad.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
-import type { Style } from "../core/types.ts";
+import type { ConsoleTitle, Style, SystemFile } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
-import { COMING } from "../data/coming.ts";
-import { EXTRAS, type Look } from "../data/games.ts";
+import { COMING, type Coming, type Level } from "../data/coming.ts";
+import { EXTRAS, type Game, type Look } from "../data/games.ts";
+import { systemOf } from "../data/titles.ts";
+import type { TextKey } from "../i18n/index.ts";
 import { icon, systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import { preparePads, turnPad } from "../motion/pad-turn.ts";
@@ -28,6 +30,51 @@ import { installProgress, openInstallDialog, waitingNote } from "./install.ts";
 import type { View } from "./view.ts";
 
 const SYSTEMS = { macos: "macOS", windows: "Windows", linux: "Linux" } as const;
+
+const LEVELS: Record<Level, TextKey> = {
+  good: "coming.good",
+  partly: "coming.partly",
+  open: "coming.open",
+  none: "coming.none",
+};
+
+const FILES: Record<SystemFile, TextKey> = {
+  "xbox-boot-rom": "console.bootRom",
+  "xbox-bios": "console.xboxBios",
+  "playstation2-bios": "console.ps2Bios",
+  "dreamcast-bios": "console.dcBios",
+};
+
+/** What the user still has to bring for a console title. */
+function needs(app: App, title: ConsoleTitle): HTMLElement {
+  const line = (text: string, there: boolean) =>
+    h("li", { class: there ? "there" : "" }, h("i", { "aria-hidden": "true" }, there && icon("ok", 12)), text,
+      h("small", {}, app.text(there ? "console.there" : "console.missing")));
+  return h(
+    "ul",
+    { class: "needs" },
+    line(title.game ?? app.text("console.game"), title.game !== undefined),
+    ...title.files.map(([file, there]) => line(app.text(FILES[file]), there)),
+  );
+}
+
+/** How a console title runs on each system today. */
+function ways(app: App, coming: Coming): HTMLElement {
+  return h(
+    "ul",
+    { class: "ways-here" },
+    ...(Object.keys(SYSTEMS) as (keyof typeof SYSTEMS)[]).map((os) => {
+      const way = coming.ways[os];
+      return h(
+        "li",
+        { class: way.level },
+        h("b", {}, systemMark(os, 15), SYSTEMS[os]),
+        h("span", {}, app.text(LEVELS[way.level])),
+        h("small", {}, app.text(way.how, { name: way.with ?? "" })),
+      );
+    }),
+  );
+}
 
 export function gameView(app: App): View {
   const scene = h("div", { class: "scene" });
@@ -149,7 +196,10 @@ export function gameView(app: App): View {
     const running = app.state.playing === game.id;
     const installing = app.state.installing[game.id];
     const title = app.state.consoles[game.id];
+    const coming = COMING[game.id];
     const program = { name: title?.emulator ?? "" };
+    /** What goes into the card between the status and the buttons. */
+    const parts: HTMLElement[] = [];
     /** A Windows game on a Mac: Wine runs it. */
     const wine = app.start.build.os === "macos" && look.windowsOnly === true;
     if (installing) {
@@ -227,6 +277,34 @@ export function gameView(app: App): View {
           ),
         );
       }
+    } else if (coming && !isComplete(title)) {
+      // A version for a console that is not here yet: what it is, what is
+      // missing, and how well it runs once it is there.
+      parts.push(h("p", { class: "about" }, app.text(coming.text)));
+      if (title) {
+        parts.push(needs(app, title));
+        actions.push(
+          button({
+            label: app.text("console.choose"),
+            icon: "download",
+            kind: "primary",
+            onClick: () => void app.chooseConsole(game.id),
+          }),
+        );
+      }
+      parts.push(ways(app, coming));
+      const emulator = coming.ways.windows.with;
+      notes.push(
+        h(
+          "span",
+          {},
+          title
+            ? app.text("console.text", { name: title.emulator })
+            : emulator ? app.text("coming.planEmulator", { name: emulator }) : app.text("coming.plan"),
+          " ",
+          coming.ownDisc && archiveHint(app),
+        ),
+      );
     } else if (title) {
       actions.push(
         button({
@@ -322,7 +400,12 @@ export function gameView(app: App): View {
     }
 
     info.replaceChildren(
-      h("div", { class: "kicker" }, [COMING[game.id]?.platform, look.year || app.text("nav.games")].filter(Boolean).join(" · ")),
+      h(
+        "div",
+        { class: "kicker" },
+        [systemOf(game), look.year].filter(Boolean).join(" · "),
+        coming && h("span", { class: "badge" }, app.text("game.testing")),
+      ),
       logo ? h("img", { class: "logo", src: logo, alt: "", draggable: "false" }) : h("h1", {}, game.name),
       h("p", { class: "tagline" }, look.tagline ? app.text(look.tagline) : ""),
       h(
@@ -336,6 +419,7 @@ export function gameView(app: App): View {
         facts.length > 0 &&
           h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
         online,
+        ...parts,
         actions.length > 0 && h("div", { class: "actions" }, ...actions),
         ...notes.map((note) => h("p", { class: "note" }, note)),
         entry &&
@@ -363,9 +447,44 @@ export function gameView(app: App): View {
             ),
           )
         : "",
+      otherVersions(game) ?? "",
       h("p", { class: "disclaimer" }, app.text("about.text")),
     );
     if (logo) info.querySelector(".logo")?.setAttribute("alt", game.name);
+  };
+
+  /** The same game for other systems, quietly: the one that runs best is
+   *  where a game opens, the others are there to be tried. */
+  const otherVersions = (game: Game): HTMLElement | null => {
+    const { versions } = app.title;
+    const [best] = versions;
+    const others = versions.filter((version) => version !== game);
+    if (others.length === 0) return null;
+    const os = app.start.build.os;
+    const how = (version: Game): string => {
+      if (version === best) return app.text("ways.best");
+      const way = os === "unknown" ? undefined : COMING[version.id]?.ways[os];
+      return way ? app.text(LEVELS[way.level]) : "";
+    };
+    return h(
+      "div",
+      { class: "ways" },
+      h("p", {}, app.text(game === best ? "ways.also" : "ways.others")),
+      ...others.map((version) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: `way${app.has(version.id) ? " there" : ""}`,
+            tip: app.text("ways.tip", { system: systemOf(version) }),
+            on: { click: () => app.choose(version.id) },
+          },
+          h("b", {}, systemOf(version)),
+          h("span", {}, [how(version), statusText(app, version)].filter(Boolean).join(" · ")),
+          icon("right", 14),
+        ),
+      ),
+    );
   };
 
   /** Wherever there is a list of servers, right beside the way to play. */
@@ -449,7 +568,7 @@ export function gameView(app: App): View {
         swapBox();
         putInfo();
         void putOnline();
-      } else if (changed.has("installed") || changed.has("playing") || changed.has("styles")) putInfo();
+      } else if (["installed", "consoles", "playing", "styles"].some((part) => changed.has(part as "styles"))) putInfo();
       else if (changed.has("installing")) {
         // Built anew only when it begins or ends, not with every step.
         if (installState() !== shownInstall) putInfo();

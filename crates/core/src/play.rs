@@ -3,8 +3,9 @@
 //! Finding games that are already on this machine, and starting them.
 //!
 //! A copy the user installed some other way is as good as one from Deck16.
-//! It is found where the game's own installer puts it, started as it is,
-//! and never changed.
+//! It is found where the game's own installer puts it and started as it is.
+//! The one thing that is ever changed is in [`crate::screen`], and only if
+//! the user has made that choice.
 
 use serde::Serialize;
 use std::ffi::OsString;
@@ -57,6 +58,8 @@ pub struct Place {
     /// Holds maps, music, sounds and the user's own files.
     pub data_dir: PathBuf,
     pub executable: PathBuf,
+    /// The file with the game's own settings, if it is known.
+    pub settings: Option<PathBuf>,
 }
 
 /// Fills in the placeholders of a path from the catalog. `None` if this
@@ -123,9 +126,12 @@ fn places_in(layout: &InstallLayout, executable: &str, env: Env) -> Vec<Place> {
         .iter()
         .filter_map(|directory| {
             let install_dir = fill(directory, None, None, env)?;
+            let data_dir = fill(&layout.data_dir, Some(&install_dir), None, env)?;
+            let ini_dir = fill(&layout.ini_dir, Some(&install_dir), Some(&data_dir), env);
             Some(Place {
-                data_dir: fill(&layout.data_dir, Some(&install_dir), None, env)?,
                 executable: install_dir.join(executable),
+                settings: ini_dir.map(|directory| directory.join(&layout.ini_files.game)),
+                data_dir,
                 install_dir,
             })
         })
@@ -140,9 +146,11 @@ fn places_beyond_the_catalog(game: &str, os: Os, env: Env) -> Vec<Place> {
             .iter()
             .filter_map(|directory| {
                 let install_dir = fill(directory, None, None, env)?;
+                let data_dir = fill("{home}/Library/Application Support/UT2004", None, None, env)?;
                 Some(Place {
                     executable: install_dir.join("UT2004.app/Contents/MacOS/UT2004"),
-                    data_dir: fill("{home}/Library/Application Support/UT2004", None, None, env)?,
+                    settings: Some(data_dir.join("System/UT2004.ini")),
+                    data_dir,
                     install_dir,
                 })
             })
@@ -432,6 +440,7 @@ mod tests {
                 install_dir: dir.path().into(),
                 data_dir: dir.path().into(),
                 executable,
+                settings: None,
             },
         };
         assert_eq!(

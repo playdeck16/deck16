@@ -4,7 +4,7 @@
 
 import { call, callAndFollow } from "./bridge.ts";
 import type {
-  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, SavedServers, ServerList, Settings, Start, Visit,
+  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, SavedServers, Screen, ServerList, Settings, Start, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
@@ -57,8 +57,8 @@ export const install = (game: string, onProgress: (progress: InstallProgress) =>
 
 export const cancelInstall = () => call<void>("cancel_install");
 
-export const play = (game: string, server: string | null, watch: boolean) =>
-  call<void>("play", { game, server, watch });
+export const play = (game: string, server: string | null, watch: boolean, screen: Screen | null) =>
+  call<void>("play", { game, server, watch, screen });
 
 /** Answers when the game Deck16 started has ended. */
 export const waitForGame = () => call<GameEnd | null>("wait_for_game");

@@ -34,13 +34,13 @@ const CONNECTIONS: Connection[] = [
 const INSTALL_CONNECTIONS: Connection[] = [
   ["GitHub", "connections.github"],
   ["Internet Archive", "connections.archive"],
+  ["OldUnreal", "connections.oldunreal"],
 ];
 
 /** Who comes on top with the features that need them. */
 const LATER_CONNECTIONS: Connection[] = [
   ["Deck16", "connections.catalog"],
   ["Unreal Archive", "connections.unrealArchive"],
-  ["OldUnreal", "connections.oldunreal"],
 ];
 
 const block = (title: string, ...content: (HTMLElement | null)[]) =>
@@ -108,7 +108,21 @@ function editionButton(app: App, game: Game, edition: Edition): HTMLElement {
 }
 
 function look(app: App): HTMLElement {
-  const { effects, startScreen, language } = app.state;
+  const { effects, screen, startScreen, language } = app.state;
+  const screenRow = row(
+    app.text("settings.screen"),
+    app.text("settings.screenText"),
+    segment<"fullscreen" | "window" | "ask">(
+      app.text("settings.screen"),
+      [
+        { value: "fullscreen", label: app.text("screen.fullscreen") },
+        { value: "window", label: app.text("screen.window") },
+        { value: "ask", label: app.text("settings.screenAsk") },
+      ],
+      screen ?? "ask",
+      (value) => app.setScreen(value === "ask" ? null : value),
+    ),
+  );
   return h(
     "div",
     { class: "glass rows" },
@@ -125,6 +139,7 @@ function look(app: App): HTMLElement {
         (value) => app.setEffects(value),
       ),
     ),
+    screenRow,
     row(
       app.text("settings.start"),
       app.text("settings.startText"),

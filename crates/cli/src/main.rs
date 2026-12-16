@@ -32,6 +32,7 @@ use deck16_core::log::{Level, Log, LogEntry};
 use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
 use deck16_core::play::{self, Installed, PlayError, Visitor};
+use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{Answer, SavedServers, ServerBook, ServerError, Visit};
 use deck16_core::settings::{self, Settings};
 use serde::Serialize;
@@ -155,6 +156,9 @@ enum Command {
         /// Only watch on the server
         #[arg(long, requires = "server")]
         watch: bool,
+        /// How to open it: fullscreen or window (default: the setting "screen")
+        #[arg(long, value_name = "HOW", value_parser = parse_screen)]
+        screen: Option<Screen>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -367,8 +371,9 @@ fn main() -> ExitCode {
             game,
             server,
             watch,
+            screen,
             json,
-        } => play_command(&app, &game, server.as_deref(), watch, json),
+        } => play_command(&app, &game, server.as_deref(), watch, screen, json),
         Command::Servers { command } => servers_command(&app, command),
         Command::Settings { command } => settings_command(&app, command),
         Command::Log { command } => log_command(&app, command),
@@ -939,6 +944,14 @@ fn print_settings(stored: &Settings) {
         "language:  {}",
         stored.language.as_deref().unwrap_or("(follows the system)")
     );
+    println!(
+        "screen:    {}",
+        match stored.screen {
+            Some(Screen::Fullscreen) => "fullscreen",
+            Some(Screen::Window) => "window",
+            None => "(not decided)",
+        }
+    );
     for (name, value) in &stored.interface {
         println!("interface.{name}:  {value}");
     }
@@ -1247,7 +1260,19 @@ fn installed(app: &App, json: bool) -> u8 {
     })
 }
 
-fn play_command(app: &App, game: &str, server: Option<&str>, watch: bool, json: bool) -> u8 {
+fn parse_screen(text: &str) -> Result<Screen, String> {
+    text.parse()
+        .map_err(|()| "use fullscreen or window".to_owned())
+}
+
+fn play_command(
+    app: &App,
+    game: &str,
+    server: Option<&str>,
+    watch: bool,
+    screen: Option<Screen>,
+    json: bool,
+) -> u8 {
     #[derive(Serialize)]
     struct Started {
         game: String,
@@ -1268,6 +1293,15 @@ fn play_command(app: &App, game: &str, server: Option<&str>, watch: bool, json: 
                 Some(Visitor { server, watch })
             }
         };
+        let screen = screen.or_else(|| {
+            let directory = app.data_dir().ok()?;
+            settings::load_at_start(&directory).settings.screen
+        });
+        if let Some(screen) = screen.filter(|_| installed.complete && !installed.running) {
+            if let Err(error) = screen::prepare(&installed.place, screen) {
+                eprintln!("The screen mode could not be set: {error}");
+            }
+        }
         let child = play::start(&installed, visitor).map_err(|error| ErrorInfo::from(&error))?;
         Ok(Started {
             game: game.to_owned(),

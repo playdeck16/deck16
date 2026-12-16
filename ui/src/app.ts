@@ -11,6 +11,7 @@ import { Store } from "./core/store.ts";
 import type { InstallProgress, Installed, Start } from "./core/types.ts";
 import { type Edition, type Game, listGames } from "./data/games.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
+import { askScreen } from "./components/screen.ts";
 import { toast } from "./components/toast.ts";
 
 /** The pages of the window. The carousel covers everything else. */
@@ -119,6 +120,12 @@ export class App {
     void this.#save(SETTING.startScreen, startScreen);
   }
 
+  /** How games open from now on; null asks before each start. */
+  setScreen(screen: State["screen"]): void {
+    this.store.set({ screen });
+    void this.#save(SETTING.screen, screen);
+  }
+
   setBox(game: string, edition: string): void {
     this.store.set({ boxes: { ...this.state.boxes, [game]: edition } });
     void this.#save(SETTING.box(game), edition);
@@ -146,11 +153,14 @@ export class App {
   /** Starts a game, if wanted on a server, and waits for its end. */
   async play(game: string, server: string | null = null, watch = false): Promise<void> {
     if (!this.canPlay(game)) return;
+    const name = this.games.find(({ id }) => id === game)?.name ?? game;
+    const screen = this.state.screen ?? (await askScreen(this, name));
+    // Meanwhile the question may have been closed or another game started.
+    if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
     this.store.set({ playing: game });
-    const name = this.games.find(({ id }) => id === game)?.name ?? game;
     try {
-      await commands.play(game, server, watch);
+      await commands.play(game, server, watch, screen);
       toast(this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
       if (end && !end.clean && end.seconds < TOO_SHORT) {

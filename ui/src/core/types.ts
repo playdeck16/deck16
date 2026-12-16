@@ -52,9 +52,14 @@ export interface GameOverview {
   systems: { os: Os; offered: boolean }[];
 }
 
+/** How a game opens. */
+export type Screen = "fullscreen" | "window";
+
 export interface Settings {
   version: number;
   language: string | null;
+  /** Missing as long as the user has not decided. */
+  screen?: Screen;
   interface: Record<string, unknown>;
 }
 

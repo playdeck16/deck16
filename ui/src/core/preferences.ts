@@ -3,7 +3,7 @@
 // The settings as the interface uses them, read from what the core stored.
 // Anything unexpected in the file falls back to the default.
 
-import type { Settings, Start } from "./types.ts";
+import type { Screen, Settings, Start } from "./types.ts";
 
 export type Effects = "full" | "light";
 export type StartScreen = "carousel" | "last";
@@ -12,6 +12,8 @@ export interface Preferences {
   /** A language tag, or null to follow the system. */
   language: string | null;
   effects: Effects;
+  /** How games open, or null to ask each time. */
+  screen: Screen | null;
   startScreen: StartScreen;
   lastGame: string | null;
   /** The chosen box edition per game. */
@@ -32,6 +34,7 @@ export function readPreferences(settings: Settings, os: Start["build"]["os"]): P
   return {
     language: settings.language,
     effects: stored["effects"] === "full" || stored["effects"] === "light" ? stored["effects"] : effects,
+    screen: settings.screen ?? null,
     startScreen: stored["start-screen"] === "last" ? "last" : "carousel",
     lastGame: typeof stored["last-game"] === "string" ? stored["last-game"] : null,
     boxes,
@@ -40,6 +43,7 @@ export function readPreferences(settings: Settings, os: Start["build"]["os"]): P
 
 export const SETTING = {
   language: "language",
+  screen: "screen",
   effects: "interface.effects",
   startScreen: "interface.start-screen",
   lastGame: "interface.last-game",

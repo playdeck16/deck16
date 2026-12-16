@@ -21,6 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::catalog::is_language_tag;
+use crate::screen::Screen;
 
 /// File name of the settings inside the Deck16 data directory.
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
@@ -34,6 +35,8 @@ pub const MAX_INTERFACE_KEY_LENGTH: usize = 64;
 
 /// The key of the interface language for [`set`].
 pub const KEY_LANGUAGE: &str = "language";
+/// The key for how games open, see [`Settings::screen`], for [`set`].
+pub const KEY_SCREEN: &str = "screen";
 /// Prefix of the keys in the front end's drawer for [`set`].
 pub const KEY_INTERFACE_PREFIX: &str = "interface.";
 
@@ -45,6 +48,9 @@ pub struct Settings {
     /// `None` follows the system.
     #[serde(default)]
     pub language: Option<String>,
+    /// How games open. `None` as long as the user has not decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
     /// Values a front end keeps for itself. Not interpreted by the core.
     #[serde(default)]
     pub interface: BTreeMap<String, serde_json::Value>,
@@ -55,6 +61,7 @@ impl Default for Settings {
         Settings {
             version: SETTINGS_VERSION,
             language: None,
+            screen: None,
             interface: BTreeMap::new(),
         }
     }
@@ -195,7 +202,8 @@ pub fn save(data_directory: &Path, settings: &Settings) -> Result<(), SettingsEr
 /// Changes one setting and saves. `value` `None` puts the setting back to
 /// its default (or removes it from the front end's drawer).
 ///
-/// Keys: [`KEY_LANGUAGE`] with a language tag, and `interface.<name>` with
+/// Keys: [`KEY_LANGUAGE`] with a language tag, [`KEY_SCREEN`] with
+/// `fullscreen` or `window`, and `interface.<name>` with
 /// any JSON value (text that is not JSON is stored as a string).
 ///
 /// If the stored settings cannot be read, the change is applied to the
@@ -209,6 +217,16 @@ pub fn set(
     let mut settings = load_at_start(data_directory).settings;
     if key == KEY_LANGUAGE {
         settings.language = value.map(str::to_owned);
+    } else if key == KEY_SCREEN {
+        settings.screen = value
+            .map(|text| {
+                text.parse().map_err(|()| SettingsError::InvalidValue {
+                    key: key.to_owned(),
+                    value: text.to_owned(),
+                    expected: "\"fullscreen\" or \"window\"",
+                })
+            })
+            .transpose()?;
     } else if let Some(name) = key.strip_prefix(KEY_INTERFACE_PREFIX) {
         match value {
             Some(text) => {
@@ -267,6 +285,17 @@ fn is_interface_key(name: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn how_games_open_is_remembered_and_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = set(dir.path(), KEY_SCREEN, Some("window")).unwrap();
+        assert_eq!(settings.screen, Some(Screen::Window));
+        assert_eq!(load(dir.path()).unwrap().screen, Some(Screen::Window));
+        let error = set(dir.path(), KEY_SCREEN, Some("half")).unwrap_err();
+        assert_eq!(error.code(), "invalid-setting-value");
+        assert_eq!(set(dir.path(), KEY_SCREEN, None).unwrap().screen, None);
+    }
 
     #[test]
     fn a_missing_file_gives_the_defaults() {

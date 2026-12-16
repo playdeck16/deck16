@@ -72,7 +72,8 @@ test("nonsense in the settings falls back to the defaults", () => {
     settings({ effects: "sparkly", "start-screen": 7, "last-game": null, "box.ut99": {} }), "macos",
   );
   assert.deepEqual(read, {
-    language: null, effects: "full", startScreen: "carousel", lastGame: null, boxes: {},
+    language: null, effects: "full", startScreen: "carousel", screen: null,
+    lastGame: null, boxes: {},
   });
 });
 

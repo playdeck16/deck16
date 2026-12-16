@@ -28,6 +28,7 @@ use deck16_core::install::{Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::paths::data_dir;
 use deck16_core::play::Installed;
+use deck16_core::screen::Screen;
 use deck16_core::servers::{Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
 use std::borrow::Cow;
@@ -218,8 +219,9 @@ fn play(
     game: String,
     server: Option<String>,
     watch: bool,
+    screen: Option<Screen>,
 ) -> Result<(), ErrorInfo> {
-    shell.play(&game, server.as_deref(), watch)
+    shell.play(&game, server.as_deref(), watch, screen)
 }
 
 /// Answers when the game Deck16 started has ended, which may take hours.

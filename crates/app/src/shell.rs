@@ -13,6 +13,7 @@ use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::play::{self, Installed, PlayError, Visitor};
+use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{
     listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
 };
@@ -294,8 +295,16 @@ impl Shell {
         }
     }
 
-    /// Starts a game, and takes it to one of the listed servers.
-    pub fn play(&self, game: &str, server: Option<&str>, watch: bool) -> Result<(), ErrorInfo> {
+    /// Starts a game, and takes it to one of the listed servers. `screen` is
+    /// for this start only; without it the remembered choice applies, and
+    /// without that the game opens as it did last time.
+    pub fn play(
+        &self,
+        game: &str,
+        server: Option<&str>,
+        watch: bool,
+        screen: Option<Screen>,
+    ) -> Result<(), ErrorInfo> {
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
         let installed = play::find(self.catalog()?, game)
             .ok_or_else(|| refused(PlayError::NotInstalled(game.to_owned())))?;
@@ -303,6 +312,17 @@ impl Shell {
             .map(|address| self.server_result(self.servers.check(game, address)))
             .transpose()?
             .map(|server| Visitor { server, watch });
+        let screen = screen.or_else(|| settings::load_at_start(&self.data_dir).settings.screen);
+        if let Some(screen) = screen.filter(|_| installed.complete && !installed.running) {
+            // Better the wrong size than no game.
+            if let Err(error) = screen::prepare(&installed.place, screen) {
+                self.write(
+                    Level::Warning,
+                    "screen-not-set",
+                    &format!("{game}: {error}"),
+                );
+            }
+        }
         let child = play::start(&installed, visitor).map_err(refused)?;
         self.write(
             Level::Info,
@@ -527,7 +547,10 @@ mod tests {
             "unknown-server"
         );
         assert!(shell.saved_servers("ut2004").unwrap().favourites.is_empty());
-        assert_eq!(code(shell.play("doom", None, false)), "game-not-installed");
+        assert_eq!(
+            code(shell.play("doom", None, false, None)),
+            "game-not-installed"
+        );
         assert!(shell.wait_for_game().is_none());
     }
 

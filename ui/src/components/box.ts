@@ -9,10 +9,16 @@ import { css, h } from "../design/dom.ts";
 /** DVD cases are thin; their scans are the paper inlay under plastic. */
 export const isCase = (edition: Edition): boolean => edition.depth < 0.1;
 
-const INLAY = "linear-gradient(#0b0c0e,#15171a)";
+/** The rim of the case around the paper; its colours come from box.css. */
+const INLAY = "linear-gradient(var(--rim-dark),var(--rim))";
 
-export function createBox(app: App, game: Game, height: number): HTMLElement {
+/**
+ * `room` is the height of a DVD case or a carton. A lower case stands on the
+ * same ground: the space it leaves is above it.
+ */
+export function createBox(app: App, game: Game, room: number): HTMLElement {
   const edition = app.edition(game);
+  const height = Math.round(room * (edition.scale ?? 1));
   const thin = isCase(edition);
   const name = app.editionTitle(edition);
 
@@ -56,7 +62,10 @@ export function createBox(app: App, game: Game, height: number): HTMLElement {
 
   const box = h(
     "div",
-    { class: `box ${thin ? "case" : "carton"}`, "aria-hidden": "true" },
+    {
+      class: `box ${thin ? "case" : "carton"}${thin && edition.shell ? ` shell-${edition.shell}` : ""}`,
+      "aria-hidden": "true",
+    },
     front,
     back,
     edge("left"),
@@ -70,6 +79,7 @@ export function createBox(app: App, game: Game, height: number): HTMLElement {
     "--h": `${height}px`,
     "--d": `${Math.round(height * edition.depth)}px`,
     "--box-colour": edition.colour,
+    "margin-top": `${room - height}px`,
   });
   return box;
 }

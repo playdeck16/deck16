@@ -24,6 +24,11 @@ export interface Edition {
   width: number;
   depth: number;
   colour: string;
+  /** How tall it is beside a DVD case, if not as tall: a case of the
+   *  PlayStation 3 is lower, that of the Dreamcast lower still. */
+  scale?: number;
+  /** The plastic of its case, if it is not the black of a DVD case. */
+  shell?: "xbox" | "xbox360" | "clear";
 }
 
 /** The platform a box floats over. */

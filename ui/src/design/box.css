@@ -162,6 +162,37 @@
 /* ------------------------------------ DVD case: a printed paper inlay
    under clear plastic, with a spine, a seam and a notch for the thumb */
 
+.case {
+  --rim-dark: #0b0c0e;
+  --rim: #15171a;
+  --plastic: linear-gradient(90deg, #050506, #17191c 18%, #2a2d31 46%, #1a1c1f 70%, #060607);
+  --plastic-lid: linear-gradient(180deg, #050506, #22252a 40%, #16181b 70%, #050506);
+}
+
+/* The first Xbox: dark green that lets a little light through. */
+.shell-xbox {
+  --rim-dark: #0f2109;
+  --rim: #1c3a12;
+  --plastic: linear-gradient(90deg, #0a1806, #1d3d13 18%, #37662a 46%, #224717 70%, #0a1806);
+  --plastic-lid: linear-gradient(180deg, #0a1806, #2c5520 40%, #1d3d13 70%, #0a1806);
+}
+
+/* The Xbox 360: a lighter, yellower green. */
+.shell-xbox360 {
+  --rim-dark: #3c5f1a;
+  --rim: #5d8a2b;
+  --plastic: linear-gradient(90deg, #2a4610, #577f27 18%, #8dba49 46%, #5c882a 70%, #2a4610);
+  --plastic-lid: linear-gradient(180deg, #2a4610, #7aa63d 40%, #577f27 70%, #2a4610);
+}
+
+/* Clear plastic, as around the games of the PlayStation 3 and the Dreamcast. */
+.shell-clear {
+  --rim-dark: #8d959b;
+  --rim: #b9c0c5;
+  --plastic: linear-gradient(90deg, #5d646a, #a2a9af 18%, #dde2e5 46%, #adb4b9 70%, #5f666c);
+  --plastic-lid: linear-gradient(180deg, #5d646a, #cdd3d7 40%, #a2a9af 70%, #5d646a);
+}
+
 .face.inlay {
   background-origin: content-box, border-box;
   background-clip: content-box, border-box;
@@ -182,16 +213,16 @@
 }
 
 .case .edge.made {
-  border: solid #0d0e10;
+  border: solid var(--rim-dark);
   border-width: calc(var(--h) * 0.014) 0;
 }
 
 .edge.plastic {
-  background: linear-gradient(90deg, #050506, #17191c 18%, #2a2d31 46%, #1a1c1f 70%, #060607);
+  background: var(--plastic);
 }
 
 .lid.plastic {
-  background: linear-gradient(180deg, #050506, #22252a 40%, #16181b 70%, #050506);
+  background: var(--plastic-lid);
 }
 
 .edge.plastic::after {

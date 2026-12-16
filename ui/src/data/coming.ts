@@ -63,7 +63,7 @@ export const COMING: Record<string, Coming> = {
       editions: [{
         id: "eu", title: "Unreal Tournament", year: "2001", region: "region.europe",
         front: "box/dc-f.jpg", logo: "logo/ut99.webp",
-        width: 1.012, depth: 0.085, colour: "#1b2320",
+        width: 1.012, depth: 0.085, colour: "#1b2320", scale: 0.66, shell: "clear",
       }],
       pad: LOOKS["ut99"]!.pad,
     },
@@ -76,7 +76,7 @@ export const COMING: Record<string, Coming> = {
       editions: [{
         id: "us", title: "Unreal Championship", year: "2002", region: "region.northAmerica",
         front: "box/uc-f.jpg", back: "box/uc-b.jpg", spine: "box/uc-s.jpg",
-        width: 0.697, depth: 0.075, colour: "#101210",
+        width: 0.697, depth: 0.075, colour: "#101210", shell: "xbox",
       }],
       pad: LOOKS["unreal2"]!.pad,
     },
@@ -89,7 +89,7 @@ export const COMING: Record<string, Coming> = {
       editions: [{
         id: "us", title: "The Awakening", year: "2004", region: "region.northAmerica",
         front: "box/u2x-f.jpg", back: "box/u2x-b.jpg", spine: "box/u2x-s.jpg",
-        width: 0.697, depth: 0.073, colour: "#101210",
+        width: 0.697, depth: 0.073, colour: "#101210", shell: "xbox",
       }],
       pad: LOOKS["unreal2"]!.pad,
     },
@@ -102,7 +102,7 @@ export const COMING: Record<string, Coming> = {
       editions: [{
         id: "us", title: "The Liandri Conflict", year: "2005", region: "region.northAmerica",
         front: "box/uc2-f.jpg", back: "box/uc2-b.jpg", spine: "box/uc2-s.jpg",
-        width: 0.697, depth: 0.077, colour: "#101210",
+        width: 0.697, depth: 0.077, colour: "#101210", shell: "xbox",
       }],
       pad: pad("unreal", "pad-uc2.webp", "110,232,245", "145deg"),
     },
@@ -115,7 +115,7 @@ export const COMING: Record<string, Coming> = {
       editions: [{
         id: "us", title: "Unreal Tournament 3", year: "2007", region: "region.northAmerica",
         front: "box/ut3ps3-f.jpg", back: "box/ut3ps3-b.jpg", spine: "box/ut3ps3-s.jpg",
-        width: 0.868, depth: 0.0875, colour: "#15171a",
+        width: 0.868, depth: 0.0875, colour: "#15171a", scale: 0.9, shell: "clear",
       }],
       pad: RED,
     },
@@ -129,7 +129,7 @@ export const COMING: Record<string, Coming> = {
       editions: [{
         id: "us", title: "Unreal Tournament 3", year: "2008", region: "region.northAmerica",
         front: "box/ut3x360-f.jpg", back: "box/ut3x360-b.jpg", logo: "logo/ut3.webp",
-        width: 0.709, depth: 0.075, colour: "#4d6b1c",
+        width: 0.709, depth: 0.075, colour: "#4d6b1c", shell: "xbox360",
       }],
       pad: RED,
     },

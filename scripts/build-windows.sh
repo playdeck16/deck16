@@ -20,21 +20,27 @@ mkdir -p target/windows
 export LANG="${LANG:-en_US.UTF-8}" LC_ALL=en_US.UTF-8
 
 # Microsoft's runtime for the games, see crates/app/windows/hooks.nsh. The
-# address always has the newest one, so there is no fixed checksum. It is
-# trusted because it comes from Microsoft's server over HTTPS; the look at
-# the signature finds damaged and wrong files.
+# short address leads to the newest one. The installer gets the address behind
+# it, which always has the same file, and the checksum of that file. The look
+# at the signature finds damaged and wrong files.
 runtime="target/windows/vc_redist.x64.exe"
-if [ ! -f "$runtime" ]; then
-    curl -sSfL -o "$runtime.part" https://aka.ms/vs/17/release/vc_redist.x64.exe
-    report="$(osslsigncode verify "$runtime.part" 2>&1 || true)"
-    if ! grep -q "Calculated message digest" <<<"$report" \
-        || grep -q "MISMATCH" <<<"$report" \
-        || ! grep -q "Subject: .*O=Microsoft Corporation" <<<"$report"; then
-        echo "the Visual C++ runtime is not signed by Microsoft" >&2
-        exit 1
-    fi
-    mv "$runtime.part" "$runtime"
+address="$(curl -sSfIL -o /dev/null -w '%{url_effective}' https://aka.ms/vs/17/release/vc_redist.x64.exe)"
+case "$address" in
+    https://download.visualstudio.microsoft.com/*) ;;
+    *) echo "unexpected address of the Visual C++ runtime: $address" >&2; exit 1 ;;
+esac
+curl -sSfL -o "$runtime" "$address"
+report="$(osslsigncode verify "$runtime" 2>&1 || true)"
+if ! grep -q "Calculated message digest" <<<"$report" \
+    || grep -q "MISMATCH" <<<"$report" \
+    || ! grep -q "Subject: .*O=Microsoft Corporation" <<<"$report"; then
+    echo "the Visual C++ runtime is not signed by Microsoft" >&2
+    exit 1
 fi
+cat >target/windows/runtime.nsh <<END
+!define DECK16_RUNTIME_URL "$address"
+!define DECK16_RUNTIME_SHA256 "$(openssl dgst -sha256 -r "$runtime" | cut -d' ' -f1)"
+END
 
 (cd crates/app && ../../ui/node_modules/.bin/tauri build --target "$target" --bundles nsis -- --locked)
 

@@ -168,7 +168,76 @@ pub(crate) fn own_program(game: &str) -> Option<&'static str> {
     match game {
         "unreal2" => Some("Unreal2"),
         "ut2003" => Some("UT2003"),
+        "ut3" => Some(UT3),
+        "ut4" => Some(UT4),
         _ => None,
+    }
+}
+
+const UT3: &str = "UT3";
+const UT4: &str = "UT4";
+/// The Pre-Alpha has no program of its own: the engine's is told its name.
+const UT4_PROJECT: &str = "UnrealTournament";
+
+/// Where the program of such a game is in its folder. The games of the
+/// third and fourth engine keep it elsewhere than the older ones.
+pub(crate) fn program_path(program: &str) -> String {
+    match program {
+        UT3 => "Binaries/UT3.exe".to_owned(),
+        UT4 => "Engine/Binaries/Win64/UE4-Win64-Shipping.exe".to_owned(),
+        _ => format!("System/{program}.exe"),
+    }
+}
+
+/// Whether a folder is a copy of the game with this program.
+pub(crate) fn is_copy(folder: &Path, program: &str) -> bool {
+    // Every game of the fourth engine has a program of that name.
+    folder.join(program_path(program)).is_file()
+        && (program != UT4 || folder.join(UT4_PROJECT).is_dir())
+}
+
+/// Whether such a copy has what it needs besides the program.
+pub(crate) fn copy_is_complete(folder: &Path, program: &str) -> bool {
+    let some = |folder: PathBuf, ending: &str, least: usize| {
+        fs::read_dir(folder).is_ok_and(|files| {
+            files
+                .flatten()
+                .filter(|file| {
+                    Path::new(&file.file_name())
+                        .extension()
+                        .is_some_and(|found| found.eq_ignore_ascii_case(ending))
+                })
+                .nth(least - 1)
+                .is_some()
+        })
+    };
+    match program {
+        UT3 => some(folder.join("UTGame/CookedPC/Maps"), "ut3", 5),
+        UT4 => some(folder.join(UT4_PROJECT).join("Content/Paks"), "pak", 1),
+        _ => maps_in(&folder.join("Maps")),
+    }
+}
+
+/// What the program of a game has to be told before everything else.
+fn first_arguments(game: &str) -> &'static [&'static str] {
+    match game {
+        "ut4" => &[UT4_PROJECT],
+        _ => &[],
+    }
+}
+
+/// What it has to be told after that. For the Pre-Alpha: that it was not
+/// started by Epic's launcher, which is no longer there for it.
+fn last_arguments(game: &str) -> &'static [&'static str] {
+    match game {
+        "ut4" => &[
+            "-epicapp=UnrealTournamentDev",
+            "-epicenv=Prod",
+            "-EpicPortal",
+            "-nosplash",
+        ],
+        "ut3" => &["-nosplash"],
+        _ => &[],
     }
 }
 
@@ -192,7 +261,13 @@ pub(crate) fn own_place(game: &str, env: Env) -> Option<PathBuf> {
 /// Every copy is the user's own, from a disc, GOG or Steam, and each of them
 /// names its folder differently. The program tells them apart.
 fn own_copies(program: &str, os: Os, env: Env) -> Vec<Place> {
-    let executable = |folder: &Path| folder.join("System").join(format!("{program}.exe"));
+    let executable = |folder: &Path| folder.join(program_path(program));
+    // The newer games keep their settings in the user's documents, and are
+    // told on the command line how to open.
+    let settings = |folder: &Path| {
+        (![UT3, UT4].contains(&program))
+            .then(|| folder.join("System").join(format!("{program}.ini")))
+    };
     #[cfg(windows)]
     let noted = crate::windows::noted_folder(program);
     #[cfg(not(windows))]
@@ -205,10 +280,10 @@ fn own_copies(program: &str, os: Os, env: Env) -> Vec<Place> {
     noted
         .into_iter()
         .chain(folders)
-        .filter(|folder| executable(folder).is_file())
+        .filter(|folder| is_copy(folder, program))
         .map(|install_dir| Place {
             executable: executable(&install_dir),
-            settings: Some(install_dir.join("System").join(format!("{program}.ini"))),
+            settings: settings(&install_dir),
             data_dir: install_dir.clone(),
             install_dir,
         })
@@ -336,7 +411,7 @@ pub fn find(catalog: &Catalog, game: &str) -> Option<Installed> {
 /// Every known game found on this machine.
 pub fn find_all(catalog: &Catalog) -> Vec<Installed> {
     let mut games: Vec<&str> = catalog.games.iter().map(|game| game.id.as_str()).collect();
-    for game in ["ut2004", "unreal2", "ut2003"] {
+    for game in ["ut2004", "unreal2", "ut2003", "ut3", "ut4"] {
         if !games.contains(&game) {
             games.push(game);
         }
@@ -372,7 +447,10 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
     Some(Installed {
         game: game.to_owned(),
         version: app_version(&place.executable),
-        complete: has_maps(&place),
+        complete: match own_program(game) {
+            Some(program @ (UT3 | UT4)) => copy_is_complete(&place.install_dir, program),
+            _ => has_maps(&place),
+        },
         running,
         extras,
         place,
@@ -482,10 +560,11 @@ pub fn start(
     if let Some(directory) = place.executable.parent() {
         command.current_dir(directory);
     }
+    command.args(first_arguments(game));
     if let Some(visitor) = visitor {
         command.arg(address(game, visitor));
     }
-    command.args(more);
+    command.args(more).args(last_arguments(game));
     launch(command)
 }
 

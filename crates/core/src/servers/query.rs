@@ -31,7 +31,20 @@ pub enum Protocol {
     Gamespy,
     /// Unreal Tournament 2004.
     Ut2004,
+    /// The Unreal Tournament of 2014. Its servers only say that they are
+    /// there; everything else is known to the master server.
+    Unreal4,
 }
+
+/// What a game of the fourth engine sends first when it wants to connect: a
+/// packet that says so, padded to the size of the answer, and a closing bit.
+/// A server answers with a number for the next step and keeps nothing.
+const UNREAL4_HELLO: [u8; 25] = {
+    let mut packet = [0; 25];
+    packet[0] = 1;
+    packet[24] = 4;
+    packet
+};
 
 /// What a server says about itself. Missing values were not sent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -366,6 +379,7 @@ pub fn ask(
     let question: Vec<u8> = match protocol {
         Protocol::Gamespy => b"\\info\\".to_vec(),
         Protocol::Ut2004 => [&UT2004_HEADER[..], &[0]].concat(),
+        Protocol::Unreal4 => UNREAL4_HELLO.to_vec(),
     };
     let socket = socket()?;
     let mut waiting: HashMap<SocketAddrV4, Instant> = HashMap::new();
@@ -399,6 +413,7 @@ pub fn ask(
             Protocol::Ut2004 => ut2004_answer(packet)
                 .filter(|(kind, _)| *kind == 0)
                 .and_then(|(_, body)| read_ut2004_facts(body)),
+            Protocol::Unreal4 => (!packet.is_empty()).then(Facts::default),
         };
         // Unreal sends its answer in parts; the first may come without a name.
         if let Some(facts) = facts {
@@ -425,6 +440,9 @@ pub fn ask_details(
                 socket.send_to(&[&UT2004_HEADER[..], &[kind]].concat(), server)?;
             }
         }
+        Protocol::Unreal4 => {
+            socket.send_to(&UNREAL4_HELLO, server)?;
+        }
     }
     let mut packets: Vec<Vec<u8>> = Vec::new();
     let mut first = None;
@@ -440,6 +458,9 @@ pub fn ask_details(
             Ok((length, from)) if from == SocketAddr::V4(server) => {
                 first.get_or_insert_with(|| started.elapsed());
                 packets.push(buffer[..length].to_vec());
+                if protocol == Protocol::Unreal4 {
+                    break;
+                }
                 // Further parts follow closely behind the first.
                 end = end.min(Instant::now() + Duration::from_millis(300));
                 if protocol == Protocol::Gamespy && is_last_gamespy(&buffer[..length]) {
@@ -455,6 +476,7 @@ pub fn ask_details(
     let details = match protocol {
         Protocol::Gamespy => read_gamespy(&packets),
         Protocol::Ut2004 => read_ut2004(&packets),
+        Protocol::Unreal4 => (!packets.is_empty()).then(Details::default),
     };
     Ok(details.zip(first).map(|(details, took)| (took, details)))
 }

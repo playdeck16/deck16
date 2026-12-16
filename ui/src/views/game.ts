@@ -17,7 +17,7 @@ import type { Style } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
 import { COMING } from "../data/coming.ts";
-import { EXTRAS } from "../data/games.ts";
+import { EXTRAS, type Look } from "../data/games.ts";
 import { icon, systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import { preparePads, turnPad } from "../motion/pad-turn.ts";
@@ -126,6 +126,14 @@ export function gameView(app: App): View {
     return now && (now.waiting ? atWork(installing).join() : "running");
   };
   let shownInstall: string | undefined;
+  /** How a game gets online today, with the way to the people who run it. */
+  const onlineNote = ({ text, link, linkText }: NonNullable<Look["online"]>) =>
+    h(
+      "span",
+      {},
+      `${app.text(text)} `,
+      h("button", { type: "button", class: "link", on: { click: () => void app.openLink(link) } }, app.text(linkText)),
+    );
   const putInfo = () => {
     shownInstall = installState();
     const { game } = app;
@@ -191,6 +199,7 @@ export function gameView(app: App): View {
           : app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
       if (wine && !running) notes.push(app.text("wine.text"));
+      if (look.online && !running) notes.push(onlineNote(look.online));
       if (!running && !title) {
         notes.push(
           h(
@@ -256,6 +265,22 @@ export function gameView(app: App): View {
       );
       if (build.emulated) notes.push(app.text("game.emulated"));
       if (!build.tested) notes.push(app.text("game.notTested"));
+    } else if (availability.kind === "not-in-catalog" && look.fetched) {
+      const { size, by, link } = look.fetched;
+      actions.push(
+        button({
+          label: app.text("fetched.install"),
+          icon: "download",
+          kind: "primary",
+          onClick: () => app.install(game.id),
+        }),
+        button({ label: by, onClick: () => void app.openLink(link) }),
+      );
+      notes.push(
+        app.text("fetched.text", { size: i18n.size(size), name: by }),
+        ...(wine ? [app.text("wine.text")] : []),
+        ...(look.online ? [onlineNote(look.online)] : []),
+      );
     } else if (availability.kind === "not-in-catalog" && look.ownDisc) {
       const { link } = look.ownDisc;
       actions.push(
@@ -279,6 +304,7 @@ export function gameView(app: App): View {
             app.text("disc.patchLink"),
           ),
         )]),
+        ...(look.online ? [onlineNote(look.online)] : []),
         archiveHint(app),
       );
     } else {

@@ -280,6 +280,11 @@ fn size_of(files: &[PathBuf]) -> u64 {
         .sum()
 }
 
+/// Whether Deck16 put a game where it is, and may therefore change it.
+pub fn is_ours(installed: &Installed, data_directory: &Path) -> bool {
+    Job::new(installed, data_directory, &play::environment).is_ok()
+}
+
 /// What removing a game would take away. Changes nothing.
 pub fn plan(installed: &Installed, data_directory: &Path) -> Result<Plan, RemoveError> {
     let job = Job::new(installed, data_directory, &play::environment)?;

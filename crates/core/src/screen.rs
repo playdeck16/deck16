@@ -88,6 +88,28 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
     write(target, &after, encoding)
 }
 
+/// The same for the games that are told on the command line how to open:
+/// those of the third and fourth engine. `None` for all others.
+pub fn arguments(game: &str, screen: Screen, size: Option<(u32, u32)>) -> Option<Vec<String>> {
+    if !matches!(game, "ut3" | "ut4") {
+        return None;
+    }
+    let mut arguments = vec![match screen {
+        Screen::Fullscreen => "-fullscreen".to_owned(),
+        Screen::Window => "-windowed".to_owned(),
+    }];
+    if let Some((width, height)) = size {
+        let (width, height) = match screen {
+            Screen::Fullscreen => (width, height),
+            // Three quarters of the screen, in the shape of today's.
+            Screen::Window => (width / 4 * 3, width / 4 * 3 / 16 * 9),
+        };
+        arguments.push(format!("-ResX={width}"));
+        arguments.push(format!("-ResY={height}"));
+    }
+    Some(arguments)
+}
+
 /// Below this a size can only be the game's own choice of long ago.
 const OLD_WIDTH: u32 = 1280;
 

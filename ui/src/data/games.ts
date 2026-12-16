@@ -59,6 +59,11 @@ export interface Look {
   windowsOnlyText?: TextKey;
   /** Nobody may offer it: its own disc installs it. The link has the patch. */
   ownDisc?: { link: string };
+  /** Deck16 fetches it as a whole from the players who keep it: how many
+   *  bytes, their name, and the link to their page. */
+  fetched?: { size: number; by: string; link: string };
+  /** What to know about playing it online, with a link to the service. */
+  online?: { text: TextKey; link: string; linkText: TextKey };
   /** Something that belongs to it and has to be fetched elsewhere. */
   extraLink?: { text: TextKey; link: string };
   editions: [Edition, ...Edition[]];
@@ -244,6 +249,41 @@ export const LOOKS: Record<string, Look> = {
       ],
     },
   },
+};
+
+// The two that came after: the third engine and the fourth.
+const RED_PAD: Pad = { ...LOOKS["ut2004"]!.pad, picture: "pad-ut3.webp", light: "255,96,72", hue: "-45deg" };
+LOOKS["ut3"] = {
+  name: "Unreal Tournament 3",
+  year: "2007",
+  tagline: "tagline.ut3",
+  logo: "logo/ut3.webp",
+  backdrop: "ut3",
+  windowsOnly: true,
+  ownDisc: { link: "ut3sk" },
+  online: { text: "online.ut3", link: "ut3sk-master", linkText: "online.ut3Link" },
+  editions: [{
+    id: "eu", title: "Unreal Tournament 3", year: "2007", region: "region.europe",
+    front: "box/ut3-f.jpg", back: "box/ut3-b.jpg", logo: "logo/ut3.webp",
+    width: 0.709, depth: 0.075, colour: "#2a0b09",
+  }],
+  pad: RED_PAD,
+};
+LOOKS["ut4"] = {
+  name: "Unreal Tournament Pre-Alpha",
+  year: "2014",
+  tagline: "tagline.ut4",
+  logo: "logo/ut4.webp",
+  backdrop: "ut4",
+  windowsOnly: true,
+  fetched: { size: 10_321_694_322, by: "UT4ever", link: "ut4ever" },
+  online: { text: "online.ut4", link: "ut4-account", linkText: "online.ut4Link" },
+  editions: [{
+    id: "pre", title: "Pre-Alpha", year: "2014",
+    front: "box/ut4-f.jpg", logo: "logo/ut4.webp",
+    width: 0.737, depth: 0.075, colour: "#20262c",
+  }],
+  pad: { ...LOOKS["ut99"]!.pad, picture: "pad-ut2003.webp", light: "120,190,255", hue: "165deg" },
 };
 
 /** What can be said about a game on this computer. */

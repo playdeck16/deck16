@@ -15,6 +15,7 @@ use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::log::{Level, Log};
+use deck16_core::online;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
 use deck16_core::remove;
@@ -575,16 +576,12 @@ impl Shell {
                     patched
                 })
             }
-            Some(files) => own::bring(game, &files, &cancel, tell).map(|brought| {
-                // The setup goes on by itself; the game is found later.
-                let installed = (brought == Brought::Game)
-                    .then(|| play::find(catalog, game))
-                    .flatten();
-                if let Some(installed) = &installed {
-                    remove::note(&self.data_dir, installed, started);
-                }
-                installed
-            }),
+            Some(files) => own::bring(game, &files, &cancel, tell)
+                .and_then(|brought| self.brought(game, brought, started, &cancel)),
+            None if own::fetched(game).is_some() => {
+                own::fetch_and_bring(game, &self.data_dir, &cancel, tell)
+                    .and_then(|brought| self.brought(game, brought, started, &cancel))
+            }
             None => install::install(
                 catalog,
                 game,
@@ -615,6 +612,44 @@ impl Shell {
                 Err(ErrorInfo::from(&error))
             }
             Err(error) => Err(self.logged("install-failed", ErrorInfo::from(&error))),
+        }
+    }
+
+    /// What is left to do when a game of the user's own is in its place:
+    /// write down that Deck16 put it there, and get it online.
+    fn brought(
+        &self,
+        game: &str,
+        brought: Brought,
+        started: std::time::SystemTime,
+        cancel: &Cancel,
+    ) -> Result<Option<Installed>, InstallError> {
+        // A setup goes on by itself; the game is found later.
+        let installed = (brought == Brought::Game)
+            .then(|| play::find(self.catalog().ok()?, game))
+            .flatten();
+        if let Some(installed) = &installed {
+            remove::note(&self.data_dir, installed, started);
+            self.go_online(installed, cancel);
+        }
+        Ok(installed)
+    }
+
+    /// Points a game at the master server of today, if it needs that and is
+    /// in a place of Deck16's own. A game that cannot be changed still plays.
+    fn go_online(&self, installed: &Installed, cancel: &Cancel) {
+        let game = &installed.game;
+        if !online::needed(game) || !remove::is_ours(installed, &self.data_dir) {
+            return;
+        }
+        match online::set_up(game, &installed.place, &self.data_dir, cancel) {
+            Ok(true) => self.write(Level::Info, "online-set-up", game),
+            Ok(false) => {}
+            Err(error) => self.write(
+                Level::Warning,
+                "online-not-set-up",
+                &format!("{game}: {error}"),
+            ),
         }
     }
 
@@ -696,6 +731,10 @@ impl Shell {
                     },
                 )
             })?;
+        } else if let Some(arguments) =
+            screen.and_then(|screen| screen::arguments(game, screen, size))
+        {
+            more = arguments;
         } else if let Some(screen) = screen.filter(|_| ready) {
             // Better the wrong size than no game.
             if let Err(error) = screen::prepare(&installed.place, screen, size) {
@@ -707,6 +746,9 @@ impl Shell {
             }
         }
         first.extend(more);
+        if ready {
+            self.go_online(&installed, &Cancel::default());
+        }
         let child = play::start(&installed, visitor, &first).map_err(refused)?;
         if extra != Some(Extra::Xmp) && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);

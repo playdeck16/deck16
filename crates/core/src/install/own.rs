@@ -14,8 +14,8 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use super::common::{in_the_way, move_into, write_error};
-use super::{free_space, Cancel, InstallError, Progress, Step};
+use super::common::{fetch, in_the_way, move_into, write_error};
+use super::{free_space, Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::disc::{self, DiscError};
 use crate::extract::{extract_archive_watched, is_later_volume, volumes, ExtractLimits};
 use crate::play;
@@ -44,6 +44,16 @@ pub fn recognize(files: &[PathBuf]) -> Option<&'static str> {
         let name: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
         if name.contains("2003") || name.contains("ut2k3") {
             Some("ut2003")
+        } else if ["ut3", "utiii", "tournament3", "tournamentiii"]
+            .iter()
+            .any(|word| name.contains(word))
+        {
+            Some("ut3")
+        } else if ["ut4", "tournament4", "prealpha"]
+            .iter()
+            .any(|word| name.contains(word))
+        {
+            Some("ut4")
         } else if ["unreal2", "unrealii", "awakening"]
             .iter()
             .any(|word| name.contains(word))
@@ -54,6 +64,59 @@ pub fn recognize(files: &[PathBuf]) -> Option<&'static str> {
             None
         }
     })
+}
+
+/// The Unreal Tournament of 2014 as Epic gave it away until 2023, kept by
+/// the players at UT4ever: size, SHA-256, address and the name of the file.
+const PRE_ALPHA: (u64, &str, &str) = (
+    10_321_694_322,
+    "389306318119c36f752bfd4348fa56e717e3882da464659876f33f1e2abe20a8",
+    "https://downloads.ut4ever.box.ca/game%20files/UT4.zip",
+);
+
+/// How large the download of a game is that Deck16 fetches as a whole.
+pub fn fetched(game: &str) -> Option<u64> {
+    (game == "ut4").then_some(PRE_ALPHA.0)
+}
+
+/// Fetches such a game and installs it like a copy of the user's own.
+pub fn fetch_and_bring(
+    game: &str,
+    data_directory: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<Brought, InstallError> {
+    let size = fetched(game).ok_or_else(|| InstallError::NotPossible(game.to_owned()))?;
+    let downloads = data_directory.join(DOWNLOADS_DIR_NAME);
+    fs::create_dir_all(&downloads).map_err(write_error(&downloads))?;
+    // The archive and what is in it, which is twice as large.
+    let needed = size * 3 + size / 4;
+    if let Some(free) = free_space(&downloads).filter(|free| *free < needed) {
+        return Err(InstallError::NoSpace { needed, free });
+    }
+    let loaded = fetch(PRE_ALPHA, &downloads, Step::LoadData, cancel, &mut |now| {
+        tell(Progress {
+            overall: now.overall / 2,
+            ..now
+        });
+    })?;
+    // By its ending the archive is known for what it is.
+    let archive = downloads.join(format!("{game}.zip"));
+    fs::rename(&loaded, &archive).map_err(write_error(&archive))?;
+    let brought = bring(game, std::slice::from_ref(&archive), cancel, &mut |now| {
+        tell(Progress {
+            overall: 500 + now.overall / 2,
+            ..now
+        });
+    });
+    // Kept after a failure that another try may get past without loading
+    // everything again.
+    if brought.is_ok() {
+        let _ = fs::remove_file(&archive);
+    } else {
+        let _ = fs::rename(&archive, &loaded);
+    }
+    brought
 }
 
 /// Installs a game from the files the user chose.
@@ -167,6 +230,9 @@ fn unpack(
     done
 }
 
+/// More than this no game unpacks to.
+const LARGEST: u64 = 64 * 1024 * 1024 * 1024;
+
 /// Archives in archives, and an image with whole sectors in the last one.
 const ROUNDS: u32 = 3;
 
@@ -219,7 +285,12 @@ fn unpack_into(
             } else {
                 file.clone()
             };
-            let limits = ExtractLimits::default();
+            // The games of today are larger than any archive of old.
+            let mut limits = ExtractLimits::default();
+            limits.max_total_bytes = limits
+                .max_total_bytes
+                .max(size(file).saturating_mul(4))
+                .min(LARGEST);
             let unpacked = extract_archive_watched(&plain, &folder, &limits, &mut watch);
             cancel.check()?;
             before += size(file);
@@ -523,13 +594,12 @@ fn look(folder: &Path, program: &str, depth: usize, found: &mut Found) {
     };
     let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     entries.sort();
-    let program_file = folder.join("System").join(format!("{program}.exe"));
     // A disc may have the program too, but not all that belongs to it.
     let disc = disc::entry(folder, "autorun.inf").is_some();
     if found.game.is_none()
         && !disc
-        && program_file.is_file()
-        && play::maps_in(&folder.join("Maps"))
+        && play::is_copy(folder, program)
+        && play::copy_is_complete(folder, program)
     {
         found.game = Some(folder.to_owned());
     }

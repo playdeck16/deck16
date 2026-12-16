@@ -166,6 +166,32 @@ them wishes of 333networks, live in the core, so no interface can break them:
 * Bots are recognised by a ping of zero, because the answers do not name them.
 * While a game runs, the window asks nobody.
 
+The Unreal Tournament of 2014 has a list of its own: it comes from the master
+server the community runs in place of Epic's, with the same eight minutes
+between two requests. Its servers say nothing about themselves, but they
+answer the first packet of a game that wants to connect, and that is enough
+to measure the distance. Name, map and players come from the list.
+
+### The games of the third and fourth engine
+
+Unreal Tournament 3 and the Unreal Tournament of 2014 are for Windows; a Mac
+runs them with Wine like Unreal II. They keep their program elsewhere than
+the older games (`play::program_path`) and are told on the command line how
+to open (`screen::arguments`).
+
+* The Unreal Tournament of 2014 draws with Direct3D 11, which Wine cannot do
+  on a Mac by itself. For it `crates/core/src/wine.rs` fetches a second Wine,
+  built so that DXMT can reach the window, and DXMT, which turns Direct3D 11
+  into Metal. Both with a fixed size and SHA-256, both Deck16's alone.
+* Unreal Tournament 3 is installed from the user's own copy, like Unreal II.
+* The Unreal Tournament of 2014 was given away by Epic until 2023. Deck16
+  fetches the original files from UT4ever, the players who keep them, with a
+  fixed size and SHA-256 (`install::own::fetch_and_bring`). A copy the user
+  has can be dropped in as well.
+* `crates/core/src/online.rs` makes them find today's master servers: the
+  file of UT3.sk beside the program of the one, a few lines in the settings
+  of the other. Only in copies Deck16 installed itself, and only by adding.
+
 ### Installing
 
 `crates/core/src/install` fetches the files the signed catalog names, checks

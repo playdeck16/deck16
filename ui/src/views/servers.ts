@@ -100,7 +100,14 @@ export function serversView(app: App): View {
   };
 }
 
+/** Who gives the list of a game, and what they ask of those who use it. */
+const SOURCES = {
+  networks: { text: "servers.source", link: "333networks-home", pause: "servers.standTip" },
+  ut4: { text: "servers.sourceUt4", link: "ut4-account", pause: "servers.standTipPlain" },
+} as const;
+
 function serverPage(app: App, game: string) {
+  const source = game === "ut4" ? SOURCES.ut4 : SOURCES.networks;
   const { i18n } = app.state;
   const life = new AbortController();
   const on = { signal: life.signal };
@@ -350,7 +357,7 @@ function serverPage(app: App, game: string) {
       const problem = list.problem && (i18n.code("error", list.problem.code) ?? list.problem.message);
       stand.textContent =
         (problem ? `${problem} ` : "") + app.text("servers.stand", { time: clock(app, list.fetched) });
-      stand.setAttribute("data-tip", app.text("servers.standTip", { time: clock(app, list.next) }));
+      stand.setAttribute("data-tip", app.text(source.pause, { time: clock(app, list.next) }));
     } else if (list?.problem) {
       stand.textContent = i18n.code("error", list.problem.code) ?? list.problem.message;
     }
@@ -856,8 +863,8 @@ function serverPage(app: App, game: string) {
         h("span", {}, app.text("servers.bots")),
         h(
           "button",
-          { type: "button", class: "link", on: { click: () => void app.openLink("333networks-home") } },
-          app.text("servers.source"),
+          { type: "button", class: "link", on: { click: () => void app.openLink(source.link) } },
+          app.text(source.text),
         ),
       ),
     ],

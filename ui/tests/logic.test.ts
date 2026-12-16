@@ -23,7 +23,7 @@ const build = {
 
 test("the known games are always there, in the order they came out", () => {
   const games = listGames({ os: "macos", arch: "arm64", games: [] });
-  assert.deepEqual(games.map((game) => game.id), ["unreal", "ut99", "ut2003", "unreal2", "ut2004"]);
+  assert.deepEqual(games.map((game) => game.id), ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"]);
   const years = games.map((game) => Number(game.look.year));
   assert.deepEqual(years, [...years].sort());
 });
@@ -54,7 +54,7 @@ test("what the catalog says wins", () => {
   const kinds = Object.fromEntries(games.map(({ id, availability }) => [id, availability.kind]));
   assert.deepEqual(kinds, {
     unreal: "not-in-catalog", ut99: "available", ut2003: "not-in-catalog",
-    unreal2: "available", ut2004: "not-in-catalog",
+    unreal2: "available", ut2004: "not-in-catalog", ut3: "not-in-catalog", ut4: "not-in-catalog",
     "new-game": "unavailable",
   });
   assert.equal(games.at(-1)!.look.editions.length, 1);

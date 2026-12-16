@@ -1275,19 +1275,40 @@ fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json:
         });
     }
     let mut last = (None, 0);
+    let mut tell = |progress: install::Progress| {
+        let now = (Some(progress.step), progress.overall / 10);
+        if now != last {
+            last = now;
+            eprintln!("{:>3} %  {:?}", progress.overall / 10, progress.step);
+        }
+    };
+    if install::own::fetched(game).is_some() {
+        // Not in the catalog: fetched as a whole from those who keep it.
+        let started = std::time::SystemTime::now();
+        let brought = install::own::fetch_and_bring(game, &data_dir, &Cancel::default(), &mut tell);
+        let found = brought.map_err(|e| ErrorInfo::from(&e)).and_then(|_| {
+            play::find(&catalog, game)
+                .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))
+        });
+        if let Ok(installed) = &found {
+            remove::note(&data_dir, installed, started);
+            let online =
+                deck16_core::online::set_up(game, &installed.place, &data_dir, &Cancel::default());
+            if let Err(error) = online {
+                eprintln!("not set up for online play: {error}");
+            }
+        }
+        return report(found, json, |installed| {
+            println!("installed: {}", installed.place.executable.display());
+        });
+    }
     let result = install::install(
         &catalog,
         game,
         disc,
         &data_dir,
         &Cancel::default(),
-        &mut |progress| {
-            let now = (Some(progress.step), progress.overall / 10);
-            if now != last {
-                last = now;
-                eprintln!("{:>3} %  {:?}", progress.overall / 10, progress.step);
-            }
-        },
+        &mut tell,
     );
     report(result.map_err(|e| ErrorInfo::from(&e)), json, |installed| {
         println!("installed: {}", installed.place.executable.display());
@@ -1395,6 +1416,9 @@ fn drop_command(
             let found = find_installed(app)?;
             if let Some(installed) = found.iter().find(|found| found.game == game) {
                 remove::note(&context.data_dir, installed, started);
+                let place = &installed.place;
+                // A game that cannot be changed still plays.
+                let _ = deck16_core::online::set_up(&game, place, &context.data_dir, &cancel);
             }
             done.games.push(game);
         }
@@ -1539,6 +1563,10 @@ fn play_command(
                 message: format!("the settings for Remastered cannot be written: {error}"),
                 details: Vec::new(),
             })?;
+        } else if let Some(arguments) =
+            screen.and_then(|screen| screen::arguments(game, screen, None))
+        {
+            more = arguments;
         } else if let Some(screen) = screen.filter(|_| ready) {
             if let Err(error) = screen::prepare(&installed.place, screen, None) {
                 eprintln!("The screen mode could not be set: {error}");
@@ -1589,7 +1617,12 @@ fn servers_command(app: &App, command: ServersCommand) -> u8 {
                         server.players, server.max_players, server.address, server.map, server.name
                     );
                 }
-                println!("{} servers. Server data by 333networks", list.servers.len());
+                let source = if list.game == "ut4" {
+                    "UT4 Master Server (timiimit)"
+                } else {
+                    "333networks"
+                };
+                println!("{} servers. Server data by {source}", list.servers.len());
             })
         }
         ServersCommand::Ping {

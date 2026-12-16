@@ -57,6 +57,7 @@ pub mod emulator;
 pub mod extract;
 pub mod install;
 pub mod log;
+pub mod online;
 pub mod paths;
 pub mod platform;
 pub mod play;

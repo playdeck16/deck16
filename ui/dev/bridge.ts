@@ -78,7 +78,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         machine: { ...start.machine, os },
         settings,
         art: wishes.has("no-art") ? [] : pictures,
-        server_games: ["unreal", "ut99", "ut2004"],
+        server_games: ["unreal", "ut99", "ut2004", "ut4"],
         consoles: consoles(),
         installs: os === "macos",
         ...(wishes.has("damaged") && {

@@ -196,6 +196,8 @@ pub(super) fn put_in_place(
             moved.push(pair);
         }
     }
+    // What was kept is part of a whole game again.
+    let _ = fs::remove_file(place.data_dir.join(super::common::KEPT));
     reporter.at(Step::Finish, 1, 1);
     Ok(())
 }

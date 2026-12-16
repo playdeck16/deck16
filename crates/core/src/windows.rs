@@ -120,6 +120,28 @@ pub fn free_space(directory: &Path) -> Option<u64> {
     (worked != 0).then_some(free)
 }
 
+/// The folder with the documents of the user, wherever they keep them.
+pub fn documents() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath};
+    let mut found: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the identifier is a constant, there is no flag and no other
+    // user, and `found` is ours.
+    let result =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_Documents, 0, std::ptr::null_mut(), &mut found) };
+    let path = (result == 0 && !found.is_null()).then(|| {
+        // SAFETY: Windows wrote a text that ends with a zero.
+        let length = unsafe { (0..).take_while(|&i| *found.add(i) != 0).count() };
+        // SAFETY: that many characters are there.
+        let text = unsafe { std::slice::from_raw_parts(found, length) };
+        PathBuf::from(std::ffi::OsString::from_wide(text))
+    });
+    // SAFETY: the text is to be given back this way, also after a failure.
+    unsafe { CoTaskMemFree(found.cast()) };
+    path.filter(|path| path.is_absolute())
+}
+
 /// Whether a program with this file name is running.
 pub fn is_running(name: &OsStr) -> bool {
     let wanted = name.to_string_lossy().to_lowercase();

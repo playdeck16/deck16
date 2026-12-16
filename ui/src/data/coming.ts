@@ -36,14 +36,11 @@ const emulated = (program: string, windows: Level, macos: Level, linux: Level): 
   return { macos: way(macos), windows: way(windows), linux: way(linux) };
 };
 
-const direct: TextKey = "coming.direct";
-const proton = (level: Level): Way => ({ level, how: "coming.through", with: "Proton" });
-const noWay: Way = { level: "none", how: "coming.noWay" };
 
 const pad = (from: string, picture: string, light: string, hue: string): Pad => ({
   ...LOOKS[from]!.pad, picture, light, hue,
 });
-const RED = pad("ut2004", "pad-ut3.webp", "255,96,72", "-45deg");
+const RED = LOOKS["ut3"]!.pad;
 
 // In the order they came out.
 export const COMING: Record<string, Coming> = {
@@ -112,19 +109,6 @@ export const COMING: Record<string, Coming> = {
       pad: pad("unreal", "pad-uc2.webp", "110,232,245", "145deg"),
     },
   },
-  ut3: {
-    platform: "PC", text: "coming.ut3", ownDisc: true,
-    ways: { macos: noWay, windows: { level: "good", how: direct }, linux: proton("good") },
-    look: {
-      name: "Unreal Tournament 3", year: "2007", logo: "logo/ut3.webp", backdrop: "ut3",
-      editions: [{
-        id: "eu", title: "Unreal Tournament 3", year: "2007", region: "region.europe",
-        front: "box/ut3-f.jpg", back: "box/ut3-b.jpg", logo: "logo/ut3.webp",
-        width: 0.709, depth: 0.075, colour: "#2a0b09",
-      }],
-      pad: RED,
-    },
-  },
   ut3ps3: {
     platform: "PlayStation 3", text: "coming.ut3ps3", ownDisc: true,
     ways: emulated("RPCS3", "good", "open", "good"),
@@ -149,23 +133,6 @@ export const COMING: Record<string, Coming> = {
         width: 0.709, depth: 0.075, colour: "#4d6b1c",
       }],
       pad: RED,
-    },
-  },
-  ut4: {
-    platform: "PC", text: "coming.ut4", ownDisc: false,
-    ways: {
-      macos: { level: "open", how: "coming.oldBuild" },
-      windows: { level: "good", how: direct },
-      linux: proton("partly"),
-    },
-    look: {
-      name: "Unreal Tournament Pre-Alpha", year: "2014", logo: "logo/ut4.webp", backdrop: "ut4",
-      editions: [{
-        id: "pre", title: "Pre-Alpha", year: "2014",
-        front: "box/ut4-f.jpg", logo: "logo/ut4.webp",
-        width: 0.737, depth: 0.075, colour: "#20262c",
-      }],
-      pad: pad("ut99", "pad-ut2003.webp", "120,190,255", "165deg"),
     },
   },
 };

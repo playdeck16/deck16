@@ -24,10 +24,76 @@ use crate::platform::Os;
 use crate::play::{self, Env};
 
 const VERSION: &str = "11.0";
-const URL: &str = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz";
-const SIZE: u64 = 185_303_032;
-const SHA256: &str = "b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388";
-const PROGRAM: &str = "Wine Stable.app/Contents/Resources/wine/bin/wine";
+
+/// A Wine that is fetched, and what that file must be.
+struct Build {
+    /// Its folder beside the Windows folders.
+    folder: &'static str,
+    file: (u64, &'static str, &'static str),
+    program: &'static str,
+    /// The libraries it needs, if they come apart from it: the file, and the
+    /// folder in it.
+    libraries: Option<((u64, &'static str, &'static str), &'static str)>,
+}
+
+/// For the games that draw with Direct3D 9 or older, which Wine does itself.
+const PLAIN: Build = Build {
+    folder: "wine-11.0",
+    file: (
+        185_303_032,
+        "b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388",
+        "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz",
+    ),
+    program: "Wine Stable.app/Contents/Resources/wine/bin/wine",
+    libraries: None,
+};
+
+/// For the games that draw with Direct3D 11. On a Mac that goes through
+/// Metal, with DXMT, and DXMT needs a Wine whose Mac driver lets it at the
+/// window. The one built from the sources CodeWeavers publish does, and
+/// DXMT's makers name it.
+const METAL: Build = Build {
+    folder: "wine-metal-24.0.7",
+    file: (
+        172_348_356,
+        "203f9e9fd6c2cc77e6525d798a434ced326145db34a356355e05659d3445fd1c",
+        "https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineCX24.0.7_7.tar.xz",
+    ),
+    program: "wswine.bundle/bin/wine",
+    libraries: Some((
+        (
+            103_184_164,
+            "39f8d3ee1bfbb6f106cddef7a6106159b49d4ac5427e7f138f1284e7091a81f5",
+            "https://github.com/Sikarugir-App/Wrapper/releases/download/v1.0/Template-1.0.31.tar.xz",
+        ),
+        "Template-1.0.31.app/Contents/Frameworks",
+    )),
+};
+/// Where the libraries of a Wine lie that come apart from it.
+const LIBRARIES: &str = "Frameworks";
+
+/// Direct3D 11 on Metal.
+const DXMT: (u64, &str, &str) = (
+    35_092_578,
+    "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3",
+    "https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz",
+);
+const DXMT_VERSION: &str = "v0.81";
+/// Written into a Wine and a Windows folder that have DXMT.
+const DXMT_READY: &str = "deck16-dxmt";
+
+/// The Wine a game runs with, by the name of its Windows folder.
+fn build(game: &str) -> &'static Build {
+    if game == "ut4" {
+        &METAL
+    } else {
+        &PLAIN
+    }
+}
+
+fn build_of(prefix: &Path) -> &'static Build {
+    build(&prefix.file_name().unwrap_or_default().to_string_lossy())
+}
 
 /// In Deck16's data directory.
 const DIR_NAME: &str = "windows";
@@ -38,6 +104,9 @@ const SHARP: &str = "deck16-sharp";
 const READY: &str = "deck16-ready";
 /// What a Windows folder needs on the disk, and Wine itself.
 const SPACE: u64 = 1_600 * 1024 * 1024;
+
+/// No entries in menus, and no offers to fetch .NET or a browser.
+const QUIET: &str = "winemenubuilder.exe,mscoree,mshtml=";
 
 /// Whether a game is played this way here.
 pub fn runs(game: &str) -> bool {
@@ -95,17 +164,22 @@ pub(crate) fn prefix(program: &Path) -> Option<PathBuf> {
         .flatten()
 }
 
-/// Wine itself goes with the last game that needed it.
+/// A Wine goes with the last game that needed it.
 pub(crate) fn tidy(env: Env) {
     let Some(root) = root(env) else {
         return;
     };
-    let games = fs::read_dir(&root).into_iter().flatten().flatten();
-    if !games
+    let games: Vec<_> = fs::read_dir(&root)
         .into_iter()
-        .any(|game| game.path().join(DRIVE).is_dir())
-    {
-        let _ = fs::remove_dir_all(root.join(format!("wine-{VERSION}")));
+        .flatten()
+        .flatten()
+        .map(|game| game.path())
+        .filter(|game| game.join(DRIVE).is_dir())
+        .collect();
+    for wine in [&PLAIN, &METAL] {
+        if !games.iter().any(|game| std::ptr::eq(build_of(game), wine)) {
+            let _ = fs::remove_dir_all(root.join(wine.folder));
+        }
     }
 }
 
@@ -122,11 +196,16 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     command.arg(program);
     if let Some(folder) = program.parent() {
         command.current_dir(folder);
+        // Wine prefers its own file of that name to one beside the program.
+        if folder.join(crate::online::UT3_FILE_NAME).is_file() {
+            command.env("WINEDLLOVERRIDES", format!("{QUIET};dinput8=n,b"));
+        }
     }
     Some(command)
 }
 
 /// The same for a setup anywhere on the Mac, in the Windows folder of `game`.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn setup_command(game: &str, setup: &Path, env: Env) -> Option<Command> {
     let drive = drive(game, env)?;
     let prefix = drive.parent()?;
@@ -138,16 +217,21 @@ pub(crate) fn setup_command(game: &str, setup: &Path, env: Env) -> Option<Comman
 
 fn wine(prefix: &Path) -> Command {
     let root = prefix.parent().unwrap_or(prefix);
-    let mut command = Command::new(root.join(format!("wine-{VERSION}")).join(PROGRAM));
+    let build = build_of(prefix);
+    let mut command = Command::new(root.join(build.folder).join(build.program));
     let home = prefix.join("home");
     command
         .env("WINEPREFIX", prefix)
         .env("HOME", &home)
         .env("CFFIXED_USER_HOME", &home)
-        // No entries in menus, and no offers to fetch .NET or a browser.
-        .env("WINEDLLOVERRIDES", "winemenubuilder.exe,mscoree,mshtml=")
+        .env("WINEDLLOVERRIDES", QUIET)
         .env("WINEDEBUG", "-all")
         .env("MVK_CONFIG_LOG_LEVEL", "0");
+    if build.libraries.is_some() {
+        let mut places = root.join(build.folder).join(LIBRARIES).into_os_string();
+        places.push(":/usr/lib");
+        command.env("DYLD_FALLBACK_LIBRARY_PATH", places);
+    }
     command
 }
 
@@ -187,9 +271,14 @@ pub fn set_up(
         return Err(InstallError::NotPossible(game.to_owned()));
     }
     let root = root(&play::environment).ok_or(InstallError::NoPlace)?;
-    let target = root.join(format!("wine-{VERSION}"));
+    let build = build(game);
+    let metal = std::ptr::eq(build, &METAL);
+    let target = root.join(build.folder);
     let prefix = root.join(game);
-    if prefix.join(READY).is_file() && target.join(PROGRAM).is_file() {
+    let complete = |folder: &Path| !metal || folder.join(DXMT_READY).is_file();
+    let whole = target.join(build.program).is_file()
+        && (build.libraries.is_none() || target.join(LIBRARIES).is_dir());
+    if prefix.join(READY).is_file() && whole && complete(&target) && complete(&prefix) {
         return Ok(());
     }
     if !can_translate() {
@@ -202,51 +291,146 @@ pub fn set_up(
             free,
         });
     }
-    if !target.join(PROGRAM).is_file() {
-        let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
-        let file = fetch(
-            (SIZE, SHA256, URL),
-            &downloads,
-            Step::LoadWine,
-            cancel,
-            &mut |now| {
-                tell(Progress {
-                    overall: now.overall * 6 / 10,
-                    ..now
-                });
-            },
-        )?;
-        tell(at(Step::Unpack, 620));
+    let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
+    if !whole {
+        let file = fetch(build.file, &downloads, Step::LoadWine, cancel, &mut |now| {
+            tell(Progress {
+                overall: now.overall * 3 / 10,
+                ..now
+            });
+        })?;
+        let libraries = match build.libraries {
+            Some((wanted, folder)) => {
+                let file = fetch(wanted, &downloads, Step::LoadWine, cancel, &mut |now| {
+                    tell(Progress {
+                        overall: 300 + now.overall * 2 / 10,
+                        ..now
+                    });
+                })?;
+                Some((file, folder))
+            }
+            None => None,
+        };
+        tell(at(Step::Unpack, 520));
         let scratch = Scratch::beside(&target, "wine")?;
         // With the system's own tool: there are links among the libraries,
-        // which Deck16 never makes from an archive. This one is known.
-        let mut unpack = Command::new("/usr/bin/tar");
-        unpack.arg("-xJf").arg(&file).arg("-C").arg(&scratch.0);
-        if !run(unpack, cancel)? || !scratch.0.join(PROGRAM).is_file() {
+        // which Deck16 never makes from an archive. These files are known.
+        unpack(&file, &scratch.0, None, cancel)?;
+        if !scratch.0.join(build.program).is_file() {
             return Err(InstallError::WrongFile("github.com".to_owned()));
+        }
+        if let Some((file, folder)) = &libraries {
+            unpack(file, &scratch.0, Some(folder), cancel)?;
+            let to = scratch.0.join(LIBRARIES);
+            fs::rename(scratch.0.join(folder), &to).map_err(write_error(&to))?;
+            // What was around the libraries, now empty.
+            if let Some(around) = Path::new(folder).components().next() {
+                let _ = fs::remove_dir_all(scratch.0.join(around));
+            }
         }
         if target.symlink_metadata().is_ok() {
             fs::remove_dir_all(&target).map_err(write_error(&target))?;
         }
         fs::rename(&scratch.0, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(file);
+        if let Some((file, _)) = libraries {
+            let _ = fs::remove_file(file);
+        }
     }
-    tell(at(Step::SetUpWine, 720));
+    tell(at(Step::SetUpWine, 620));
     let home = prefix.join("home");
     fs::create_dir_all(&home).map_err(write_error(&home))?;
-    let failed = || InstallError::Write {
-        path: prefix.clone(),
-        source: std::io::Error::other("Wine could not make its Windows folder"),
-    };
-    let mut boot = wine(&prefix);
-    boot.args(["wineboot", "-u"]);
-    if !run(boot, cancel)? {
-        return Err(failed());
+    if !prefix.join(READY).is_file() {
+        let failed = || InstallError::Write {
+            path: prefix.clone(),
+            source: std::io::Error::other("Wine could not make its Windows folder"),
+        };
+        let mut boot = wine(&prefix);
+        boot.args(["wineboot", "-u"]);
+        if !run(boot, cancel)? {
+            return Err(failed());
+        }
+        let ready = prefix.join(READY);
+        fs::write(&ready, VERSION).map_err(write_error(&ready))?;
     }
-    let ready = prefix.join(READY);
-    fs::write(&ready, VERSION).map_err(write_error(&ready))?;
+    if metal {
+        tell(at(Step::SetUpWine, 800));
+        add_metal(&target, &prefix, &downloads, cancel)?;
+    }
     tell(at(Step::SetUpWine, 1000));
     Ok(())
+}
+
+/// Puts DXMT where its makers say: its files take the place of Wine's own
+/// Direct3D 11 in this Wine, which no other game uses, and one of them goes
+/// into the Windows folder of the game as well.
+fn add_metal(
+    wine: &Path,
+    prefix: &Path,
+    downloads: &Path,
+    cancel: &Cancel,
+) -> Result<(), InstallError> {
+    let file = fetch(DXMT, downloads, Step::LoadWine, cancel, &mut |_| {})?;
+    let scratch = Scratch::beside(&wine.join("dxmt"), "dxmt")?;
+    unpack(&file, &scratch.0, None, cancel)?;
+    let from = scratch.0.join(DXMT_VERSION);
+    let libraries = wine
+        .join(METAL.program)
+        .parent()
+        .and_then(Path::parent)
+        .map(|wine| wine.join("lib/wine"))
+        .ok_or(InstallError::NoPlace)?;
+    let windows = from.join("x86_64-windows");
+    let mut copies = vec![
+        (
+            from.join("x86_64-unix/winemetal.so"),
+            libraries.join("x86_64-unix/winemetal.so"),
+        ),
+        (
+            windows.join("winemetal.dll"),
+            prefix.join(DRIVE).join("windows/system32/winemetal.dll"),
+        ),
+    ];
+    for name in ["winemetal.dll", "d3d11.dll", "dxgi.dll", "d3d10core.dll"] {
+        copies.push((
+            windows.join(name),
+            libraries.join("x86_64-windows").join(name),
+        ));
+    }
+    for (from, to) in copies {
+        if !from.is_file() {
+            return Err(InstallError::WrongFile("github.com".to_owned()));
+        }
+        // Not over the old file: it may be a link.
+        let _ = fs::remove_file(&to);
+        fs::copy(&from, &to).map_err(write_error(&to))?;
+    }
+    for folder in [wine, prefix] {
+        let ready = folder.join(DXMT_READY);
+        fs::write(&ready, DXMT_VERSION).map_err(write_error(&ready))?;
+    }
+    let _ = fs::remove_file(file);
+    Ok(())
+}
+
+/// Unpacks a file that is known, or one folder of it, with the system's own
+/// tool.
+fn unpack(
+    file: &Path,
+    into: &Path,
+    only: Option<&str>,
+    cancel: &Cancel,
+) -> Result<(), InstallError> {
+    let mut unpack = Command::new("/usr/bin/tar");
+    unpack.arg("-xf").arg(file).arg("-C").arg(into);
+    // What plays films is large, and no game here shows one with it.
+    unpack.args(["--exclude", "GStreamer.framework"]);
+    unpack.args(only);
+    if run(unpack, cancel)? {
+        Ok(())
+    } else {
+        Err(InstallError::WrongFile("github.com".to_owned()))
+    }
 }
 
 fn at(step: Step, overall: u32) -> Progress {
@@ -314,12 +498,22 @@ mod tests {
         let ours = Path::new("/data/windows/unreal2/drive_c/Games/Unreal2/System/Unreal2.exe");
         assert_eq!(prefix_of(ours), Some(Path::new("/data/windows/unreal2")));
         let command = command(ours).unwrap();
-        assert!(Path::new(command.get_program()).starts_with("/data/windows/wine-11.0"));
+        assert!(
+            Path::new(command.get_program()).starts_with("/data/windows/wine-11.0/Wine Stable.app")
+        );
         let home = command.get_envs().find(|(name, _)| *name == "HOME");
         assert_eq!(
             home.unwrap().1.unwrap(),
             "/data/windows/unreal2/home",
             "a game must not see the user's own files"
+        );
+        let newer = Path::new(
+            "/data/windows/ut4/drive_c/Games/UT4/Engine/Binaries/Win64/UE4-Win64-Shipping.exe",
+        );
+        let command = super::command(newer).unwrap();
+        assert!(
+            Path::new(command.get_program()).starts_with("/data/windows/wine-metal-24.0.7"),
+            "Direct3D 11 needs the Wine that DXMT can work with"
         );
         for other in [
             "/Applications/UT2004.app/Contents/MacOS/UT2004",

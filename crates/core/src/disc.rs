@@ -36,7 +36,7 @@ stable_codes! {
 }
 
 /// The games that are installed by the setup on their own disc.
-const GAMES: [&str; 2] = ["unreal2", "ut2003"];
+const GAMES: [&str; 3] = ["unreal2", "ut2003", "ut3"];
 
 /// Starts the setup of a game from what the user chose: the images of its
 /// discs, all of them at once or only the first, or a setup program.

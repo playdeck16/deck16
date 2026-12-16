@@ -9,6 +9,9 @@
 //! second one by itself: the time of the last attempt is stored on disk, so
 //! not even a restart or a failed attempt leads to more questions.
 //!
+//! The list of the Unreal Tournament of 2014 comes from the master server
+//! the community runs in place of Epic's, and is asked for just as rarely.
+//!
 //! Everything else is asked from the game servers directly (see [`query`]),
 //! and only from servers on the list or saved by the user. A front end
 //! cannot make Deck16 send anything to an address of its own choice.
@@ -48,7 +51,7 @@ struct Listed {
     protocol: Protocol,
 }
 
-const LISTED: [Listed; 3] = [
+const LISTED: [Listed; 4] = [
     Listed {
         game: "unreal",
         address: "https://master.333networks.com/json/unreal",
@@ -63,6 +66,11 @@ const LISTED: [Listed; 3] = [
         game: "ut2004",
         address: "https://ut2004master.333networks.com/json/ut2004",
         protocol: Protocol::Ut2004,
+    },
+    Listed {
+        game: "ut4",
+        address: "https://master-ut4.timiimit.com/ut/api/matchmaking/session/matchMakingRequest",
+        protocol: Protocol::Unreal4,
     },
 ];
 
@@ -288,7 +296,13 @@ impl ServerBook {
     fn fetch_all(&self, listed: &Listed) -> Result<Vec<Server>, ServerError> {
         let mut servers = Vec::new();
         let mut seen = HashSet::new();
-        for page in 1..=MAX_PAGES {
+        let pages = if listed.protocol == Protocol::Unreal4 {
+            servers = read_unreal4_list(&(self.fetch)(listed.address)?, self.allow_local)?;
+            0
+        } else {
+            MAX_PAGES
+        };
+        for page in 1..=pages {
             let bytes = (self.fetch)(&format!("{}?r={PAGE_SIZE}&p={page}", listed.address))?;
             let (entries, total) = read_list(&bytes, self.allow_local)?;
             for server in entries {
@@ -350,18 +364,36 @@ impl ServerBook {
 
     // ----------------------------------------------------------- one server
 
-    /// Where to send questions about a server, if it is a known one.
-    fn known(&self, game: &'static str, address: &str) -> Option<(String, SocketAddrV4)> {
+    fn on_the_list(&self, game: &'static str, address: &str) -> Option<Server> {
         let mut lists = lock(&self.lists);
-        if let Some(server) = self
-            .stored(&mut lists, game)
-            .servers
+        let servers = &self.stored(&mut lists, game).servers;
+        servers
             .iter()
             .find(|server| server.address == address)
-        {
+            .cloned()
+    }
+
+    /// What the list says where a server does not say it itself.
+    fn with_the_list(&self, listed: &Listed, address: &str, facts: Facts) -> Option<Facts> {
+        if listed.protocol != Protocol::Unreal4 {
+            return Some(facts);
+        }
+        let server = self.on_the_list(listed.game, address)?;
+        Some(Facts {
+            name: server.name,
+            map: server.map,
+            mode: server.mode,
+            players: Some(server.players),
+            max_players: Some(server.max_players),
+            ..facts
+        })
+    }
+
+    /// Where to send questions about a server, if it is a known one.
+    fn known(&self, game: &'static str, address: &str) -> Option<(String, SocketAddrV4)> {
+        if let Some(server) = self.on_the_list(game, address) {
             return Some((server.name.clone(), server.query_address()?));
         }
-        drop(lists);
         let saved = self.saved(game).ok()?;
         let server = saved
             .favourites
@@ -397,7 +429,10 @@ impl ServerBook {
             .into_iter()
             .map(|(address, target)| {
                 let (ping, facts) = match answers.remove(&target) {
-                    Some((took, facts)) => (Some(milliseconds(took)), Some(facts)),
+                    Some((took, facts)) => (
+                        Some(milliseconds(took)),
+                        self.with_the_list(listed, address, facts),
+                    ),
                     None => (None, None),
                 };
                 Answer {
@@ -416,7 +451,10 @@ impl ServerBook {
             .known(listed.game, address)
             .ok_or_else(|| ServerError::UnknownServer(address.to_owned()))?;
         let answer = query::ask_details(listed.protocol, target).map_err(ServerError::Network)?;
-        let (took, details) = answer.ok_or_else(|| ServerError::Silent(address.to_owned()))?;
+        let (took, mut details) = answer.ok_or_else(|| ServerError::Silent(address.to_owned()))?;
+        if let Some(facts) = self.with_the_list(listed, address, details.facts.clone()) {
+            details.facts = facts;
+        }
         Ok(Visit {
             address: address.to_owned(),
             ping: milliseconds(took),
@@ -682,11 +720,98 @@ fn read_list(bytes: &[u8], allow_local: bool) -> Result<(Vec<Server>, usize), Se
     Ok((servers, total))
 }
 
+/// The map on which a hub waits. People there are choosing a match.
+const HUB_MAP: &str = "UT-Entry";
+
+/// Reads the answer of the master server of the Unreal Tournament of 2014:
+/// a list of sessions as Epic's service used to describe them.
+fn read_unreal4_list(bytes: &[u8], allow_local: bool) -> Result<Vec<Server>, ServerError> {
+    use serde_json::Value;
+    let entries: Vec<Value> =
+        serde_json::from_slice(bytes).map_err(|e| ServerError::BadList(e.to_string()))?;
+    let mut seen = HashSet::new();
+    let mut servers: Vec<Server> = entries
+        .iter()
+        .filter_map(|entry| {
+            let about = &entry["attributes"];
+            let word = |value: &Value| text::from_web(value.as_str().unwrap_or_default().trim());
+            let count = |value: &Value| u32::try_from(value.as_u64()?).ok().map(|n| n.min(999));
+            let ip: Ipv4Addr = entry["serverAddress"].as_str()?.trim().parse().ok()?;
+            let port = u16::try_from(entry["serverPort"].as_u64()?).ok()?;
+            if port == 0 || !acceptable(ip, allow_local) {
+                return None;
+            }
+            let address = format!("{ip}:{port}");
+            if !seen.insert(address.clone()) {
+                return None;
+            }
+            let name = [&about["UT_SERVERNAME_s"], &entry["serverName"]]
+                .into_iter()
+                .map(word)
+                .find(|name| !name.is_empty())
+                .unwrap_or_else(|| address.clone());
+            let map = word(&about["MAPNAME_s"]);
+            let hub = map == HUB_MAP;
+            Some(Server {
+                address,
+                // The servers answer where the game is played.
+                query_port: port,
+                name,
+                map: if hub { String::new() } else { map },
+                map_title: String::new(),
+                mode: if hub {
+                    "Hub".to_owned()
+                } else {
+                    word(&about["GAMENAME_s"])
+                },
+                country: String::new(),
+                players: count(&about["UT_PLAYERONLINE_i"])
+                    .or_else(|| count(&entry["totalPlayers"]))
+                    .unwrap_or(0),
+                max_players: count(&about["UT_MAXPLAYERS_i"]).unwrap_or(0),
+            })
+        })
+        .collect();
+    servers.sort_by(|a, b| b.players.cmp(&a.players).then_with(|| a.name.cmp(&b.name)));
+    Ok(servers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn the_list_of_the_pre_alpha_is_read() {
+        let list = br#"[
+            {"serverName":"[DS]x","serverAddress":"85.215.170.86","serverPort":7777,"totalPlayers":0,
+             "attributes":{"MAPNAME_s":"DM-Chill","GAMENAME_s":"Deathmatch","UT_SERVERNAME_s":"A server ",
+                           "UT_PLAYERONLINE_i":3,"UT_MAXPLAYERS_i":15}},
+            {"serverName":"hub","serverAddress":"109.230.239.30","serverPort":7877,"totalPlayers":4,
+             "attributes":{"MAPNAME_s":"UT-Entry","UT_MAXPLAYERS_i":60}},
+            {"serverName":"again","serverAddress":"109.230.239.30","serverPort":7877,"attributes":{}},
+            {"serverName":"at home","serverAddress":"192.168.1.2","serverPort":7777,"attributes":{}},
+            {"serverName":"no port","serverAddress":"85.215.170.86","attributes":{}},
+            {}
+        ]"#;
+        let servers = read_unreal4_list(list, false).unwrap();
+        assert_eq!(servers.len(), 2);
+        let (hub, server) = (&servers[0], &servers[1]);
+        assert_eq!(
+            (hub.name.as_str(), hub.mode.as_str(), hub.map.as_str()),
+            ("hub", "Hub", "")
+        );
+        assert_eq!((hub.players, hub.max_players), (4, 60));
+        assert_eq!(server.address, "85.215.170.86:7777");
+        assert_eq!(server.query_port, 7777);
+        assert_eq!(
+            (server.name.as_str(), server.map.as_str()),
+            ("A server", "DM-Chill")
+        );
+        assert_eq!((server.players, server.max_players), (3, 15));
+        assert!(read_unreal4_list(b"{}", false).is_err());
+    }
 
     const LIST: &str = r#"[[
         {"ip":"82.39.133.159","hostport":7777,"queryport":7778,"hostname":"A &gt; <b>B</b>","mapname":"CTF-Face","maptitle":"Facing Worlds","gametype":"CTFGame","country":"GB","numplayers":3,"maxplayers":32},

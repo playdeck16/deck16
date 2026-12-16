@@ -189,12 +189,14 @@ fn game_named(name: &str) -> Option<&'static str> {
 /// The game whose program has this path.
 fn game_with_program(path: &str) -> Option<&'static str> {
     let path = path.replace('\\', "/").to_ascii_lowercase();
-    ["unreal2", "ut2003"].into_iter().find(|game| {
-        play::own_program(game).is_some_and(|program| {
-            let program = format!("system/{}.exe", program.to_ascii_lowercase());
-            path == program || path.ends_with(&format!("/{program}"))
+    ["unreal2", "ut2003", "ut3", "ut4"]
+        .into_iter()
+        .find(|game| {
+            play::own_program(game).is_some_and(|program| {
+                let program = play::program_path(program).to_ascii_lowercase();
+                path == program || path.ends_with(&format!("/{program}"))
+            })
         })
-    })
 }
 
 /// Looks at what was dropped. Reads little of it and writes nothing.
@@ -423,7 +425,18 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         return finds;
     }
     let names: Vec<&str> = listed.iter().map(|entry| entry.path.as_str()).collect();
-    if let Some(game) = names.iter().find_map(|path| game_with_program(path)) {
+    // Every game of the fourth engine has a program of the same name.
+    let pre_alpha = || {
+        names.iter().any(|path| {
+            let path = path.replace('\\', "/").to_ascii_lowercase();
+            path.contains("unrealtournament/content/paks/")
+        })
+    };
+    let with_program = names
+        .iter()
+        .find_map(|path| game_with_program(path))
+        .filter(|game| *game != "ut4" || pre_alpha());
+    if let Some(game) = with_program {
         let (game, sure) = (game.to_owned(), true);
         return vec![whole(What::Game { game, sure })];
     }

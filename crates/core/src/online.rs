@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Online play for the games whose own services are gone.
+//!
+//! Unreal Tournament 3 asked GameSpy for its servers, which closed in 2014.
+//! The Unreal Tournament of 2014 asked Epic, who stopped answering in 2023.
+//! Players run replacements for both, and each game needs one small change
+//! to find them: a file beside the program, or a few lines in its settings.
+//! Deck16 makes that change in the copies it installed itself, and takes
+//! nothing away that was there before.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::install::common::{fetch, write_error};
+use crate::install::{Cancel, InstallError, Step, DOWNLOADS_DIR_NAME};
+use crate::play::Place;
+use crate::screen;
+use crate::style::with_added;
+use crate::wine;
+
+/// The file of UT3.sk, whose master server took over when OpenSpy ended in
+/// December 2026. The game loads it by its name and then asks UT3.sk.
+const UT3_FILE: (u64, &str, &str) = (
+    86_528,
+    "d9378a7118012c2e5b165e788f87f8e54a08daa78d043986dc3ef36bd439bf9b",
+    "https://ut3.sk/assets/dinput8.dll",
+);
+pub(crate) const UT3_FILE_NAME: &str = "dinput8.dll";
+/// What was there under that name before.
+const BEFORE: &str = "dinput8.dll.before-deck16";
+
+/// The master server the community runs for the Unreal Tournament of 2014.
+const UT4_MASTER: &str = "master-ut4.timiimit.com";
+/// The services the game asks, as UT4ever's own settings file names them.
+const UT4_SERVICES: [&str; 7] = [
+    "OnlineContentControlsServiceMcp UnrealTournamentDev",
+    "BaseServiceMcp",
+    "GameServiceMcp",
+    "AccountServiceMcp",
+    "OnlineFriendsMcp",
+    "PersonaServiceMcp",
+    "OnlineImageServiceMcp",
+];
+const UT4_SETTINGS: &str = "UnrealTournament/Saved/Config/WindowsNoEditor/Engine.ini";
+
+/// Whether a game needs such a change at all.
+pub fn needed(game: &str) -> bool {
+    matches!(game, "ut3" | "ut4")
+}
+
+/// Makes a game ask the servers of today. Answers whether anything had to
+/// be changed. Not to be called while the game is running.
+pub fn set_up(
+    game: &str,
+    place: &Place,
+    data_directory: &Path,
+    cancel: &Cancel,
+) -> Result<bool, InstallError> {
+    match game {
+        "ut3" => set_up_ut3(place, data_directory, cancel),
+        "ut4" => {
+            let mut changed = false;
+            for file in ut4_settings(place) {
+                changed |= with_master(&file).map_err(write_error(&file))?;
+            }
+            Ok(changed)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn set_up_ut3(place: &Place, data_directory: &Path, cancel: &Cancel) -> Result<bool, InstallError> {
+    let (_, sha256, _) = UT3_FILE;
+    let target = place.executable.with_file_name(UT3_FILE_NAME);
+    if fs::read(&target).is_ok_and(|bytes| hash(&bytes) == sha256) {
+        return Ok(false);
+    }
+    let downloads = data_directory.join(DOWNLOADS_DIR_NAME);
+    let file = fetch(UT3_FILE, &downloads, Step::LoadPatch, cancel, &mut |_| ())?;
+    let before = target.with_file_name(BEFORE);
+    if target.is_file() && !before.exists() {
+        fs::rename(&target, &before).map_err(write_error(&before))?;
+    }
+    fs::copy(&file, &target).map_err(write_error(&target))?;
+    let _ = fs::remove_file(file);
+    Ok(true)
+}
+
+fn hash(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    crate::extract::hex(&sha2::Sha256::digest(bytes))
+}
+
+/// Where the game keeps the settings of its user: in their documents.
+fn ut4_settings(place: &Place) -> Vec<PathBuf> {
+    documents(place)
+        .into_iter()
+        .map(|documents| documents.join(UT4_SETTINGS))
+        .collect()
+}
+
+/// The documents of everybody who may start the program at this place.
+fn documents(place: &Place) -> Vec<PathBuf> {
+    if let Some(prefix) = wine::prefix(&place.executable) {
+        // Wine names its one user after the one of the Mac.
+        let users = fs::read_dir(prefix.join("drive_c/users"));
+        return users
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|user| user.file_name() != "Public")
+            .map(|user| user.path().join("Documents"))
+            .collect();
+    }
+    #[cfg(windows)]
+    {
+        crate::windows::documents().into_iter().collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Writes the addresses of the master server into a settings file of the
+/// game, and makes the file if the game has not been started yet. Everything
+/// else in it stays.
+fn with_master(file: &Path) -> io::Result<bool> {
+    let (text, encoding) = if file.is_file() {
+        screen::read(file)?
+    } else {
+        (String::new(), screen::Encoding::Bytes)
+    };
+    let mut after = text.clone();
+    for service in UT4_SERVICES {
+        let section = format!("OnlineSubsystemMcp.{service}");
+        for (key, value) in [("Protocol", "https"), ("Domain", UT4_MASTER)] {
+            after = with_added(&after, &section, key, value);
+        }
+    }
+    if after == text {
+        return Ok(false);
+    }
+    screen::write(file, &after, encoding)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_master_server_is_written_once_and_the_rest_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Config/Engine.ini");
+        assert!(with_master(&file).unwrap());
+        let fresh = fs::read_to_string(&file).unwrap();
+        assert!(fresh.contains("[OnlineSubsystemMcp.GameServiceMcp]"));
+        assert_eq!(fresh.matches("Domain=master-ut4.timiimit.com").count(), 7);
+        assert!(!with_master(&file).unwrap());
+
+        let own = "[Core.System]\nPaths=x\n\n[OnlineSubsystemMcp.GameServiceMcp]\nDomain=gone.example\nServiceName=ut\n";
+        fs::write(&file, own).unwrap();
+        assert!(with_master(&file).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("[Core.System]\nPaths=x\n"));
+        assert!(!text.contains("gone.example"));
+        assert_eq!(text.matches("Domain=master-ut4.timiimit.com").count(), 7);
+        assert_eq!(
+            text.matches("[OnlineSubsystemMcp.GameServiceMcp]").count(),
+            1
+        );
+    }
+}

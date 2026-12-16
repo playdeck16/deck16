@@ -524,7 +524,7 @@ fn with_hd_folder(text: &str, on: bool) -> String {
 }
 
 /// Like `with_value`, and adds the section if it is not there.
-fn with_added(text: &str, section: &str, key: &str, value: &str) -> String {
+pub(crate) fn with_added(text: &str, section: &str, key: &str, value: &str) -> String {
     let header = format!("[{section}]");
     if text
         .lines()

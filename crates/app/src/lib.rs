@@ -489,7 +489,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));
     // A setup from last time has ended by now. Large folders take a while.
     std::thread::spawn(|| {
-        for game in ["unreal2", "ut2003"] {
+        for game in ["unreal2", "ut2003", "ut3", "ut4"] {
             deck16_core::install::own::tidy(game);
         }
     });

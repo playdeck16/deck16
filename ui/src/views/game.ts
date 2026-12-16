@@ -203,7 +203,6 @@ export function gameView(app: App): View {
     const facts: [string, string][] = [];
     const notes: (string | HTMLElement)[] = [];
     const actions: HTMLElement[] = [];
-    let levels: HTMLElement | null = null;
     const installed = app.state.installed[game.id];
     const running = app.state.playing === game.id;
     const installing = app.state.installing[game.id];
@@ -214,6 +213,9 @@ export function gameView(app: App): View {
     const parts: HTMLElement[] = [];
     /** A Windows game on a Mac: Wine runs it. */
     const wine = app.start.build.os === "macos" && look.windowsOnly === true;
+    // The level can be chosen before the game is there: it is then started
+    // that way the first time.
+    const levels = !installing && !running && app.state.styles.games[game.id] ? styleChoice() : null;
     if (installing) {
       actions.push(progress.element);
       progress.update();
@@ -254,7 +256,6 @@ export function gameView(app: App): View {
           }),
         ),
       );
-      if (app.state.styles.games[game.id]) levels = styleChoice();
       notes.push(
         title && !running
           ? app.text("console.playText", program)

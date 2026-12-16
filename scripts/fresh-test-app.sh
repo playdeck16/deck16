@@ -44,15 +44,13 @@ mkdir -p "$home"
 
 # macOS hands that environment to an app it starts. A game installed beside
 # the user's own would be the worst this script could do, so the app does
-# not rely on it: what starts is a few lines that set the home themselves.
+# not rely on it: what starts is a small program that sets the home itself.
+# It cannot be a script, macOS lets no app start with the system's shell.
 program="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist")"
-starter="$app/Contents/MacOS/$program-fresh"
-{
-    echo '#!/bin/bash'
-    printf 'export HOME=%q DECK16_ONLY_HOME=1\n' "$home"
-    printf 'exec "$(dirname "$0")"/%q "$@"\n' "$program"
-} > "$starter"
-chmod +x "$starter"
+printf '%s\n' "$home" > "$app/Contents/Resources/fresh-home"
+cc -O2 -Wall -Wextra -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
+    "-DPROGRAM=\"$program\"" -o "$app/Contents/MacOS/$program-fresh" \
+    "$(dirname "$0")/fresh-test-starter.c"
 set_text CFBundleExecutable "$program-fresh"
 
 # The seal covers what was changed. The program itself was sealed as the

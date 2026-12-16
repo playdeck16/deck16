@@ -1,11 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # NOT YET RUN. This file was written while the repository had no GitHub
 # remote. Treat the first run as a test of this file, not of the code.
 #
 # What runs when:
 #   Linux x64, Linux arm64, Windows x64   on every push to main and every pull request
 #   macOS arm64                           every night (only if something changed),
-#                                         in the merge queue, on a pull request that
-#                                         carries the label "macos-ci", and by hand
+#                                         on a pull request that carries the label
+#                                         "macos-ci", and by hand
+#
+# Before a merge: put the label "macos-ci" on the pull request. That is the
+# "macOS before every merge" rule; it is a label and not the merge queue,
+# because the merge queue is not available to every kind of repository.
 #
 # macOS runners cost ten times the minutes of Linux runners in a private
 # repository, which is why macOS is not built on every push.
@@ -17,7 +23,6 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-  merge_group:
   workflow_dispatch:
   schedule:
     - cron: "17 3 * * *"
@@ -64,7 +69,7 @@ jobs:
                 include=""
               fi
               ;;
-            workflow_dispatch | merge_group)
+            workflow_dispatch)
               include="$others,$macos"
               ;;
             pull_request)
@@ -133,27 +138,17 @@ jobs:
         shell: bash
         run: cargo test --workspace --locked --release
 
-      # The acceptance checks once more, spelled out, with the real binary.
-      - name: Release binary rejects a catalog signed with the test key
+      # The acceptance checks of the build step, with the real binaries:
+      # release rejects the test key and does not contain it, tampered and
+      # older catalogs are rejected, both libraries unpack their test file.
+      - name: Acceptance checks
         shell: bash
-        run: |
-          set +e
-          output="$(cargo run --quiet --release --locked -p deck16-cli -- catalog verify testdata/catalog/catalog.test-signed.json 2>&1)"
-          status=$?
-          set -e
-          echo "$output"
-          test "$status" -eq 3
-          echo "$output" | grep -q "error \[test-key-rejected\]"
-
-      - name: Release binary unpacks the test ISO and the test cabinet
-        shell: bash
-        run: |
-          out="$RUNNER_TEMP/deck16-unpack"
-          rm -rf "$out"
-          cargo run --quiet --release --locked -p deck16-cli -- version
-          cargo run --quiet --release --locked -p deck16-cli -- extract testdata/archives/deck16-test.iso "$out/iso"
-          cargo run --quiet --release --locked -p deck16-cli -- unshield testdata/iscab/data1.cab "$out/cab"
+        run: bash scripts/acceptance.sh
 
       - name: License list is complete and current
         shell: bash
         run: cargo xtask licenses --check
+
+      - name: Every source file names its license
+        shell: bash
+        run: cargo xtask headers --check

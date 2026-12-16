@@ -22,5 +22,37 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     }
   ],
-  "total_bytes": 150122
+  "total_bytes": 150122,
+  "cabinets": {
+    "iscab": [
+      {
+        "name": "data1.cab",
+        "sha256": "c5449a40f21ecad5c711231bfebec8fa73eb38e95a42b917502aaddb309d283e"
+      },
+      {
+        "name": "data1.hdr",
+        "sha256": "f0fabf18b3ddfa9d0756b87849b4ee131643026a6a2cb13a82cc9b492ae3e934"
+      }
+    ],
+    "iscab-unsafe": [
+      {
+        "name": "data1.cab",
+        "sha256": "1c5f77e128132c3ec0bc11836321d14709019358c069042c580c529d7458a174"
+      },
+      {
+        "name": "data1.hdr",
+        "sha256": "c9c3c7ae2ba070b168fa2e9b308b489c9c2f17d7cd349c2b9311ea3980accf44"
+      }
+    ],
+    "iscab-badmd5": [
+      {
+        "name": "data1.cab",
+        "sha256": "1c5f77e128132c3ec0bc11836321d14709019358c069042c580c529d7458a174"
+      },
+      {
+        "name": "data1.hdr",
+        "sha256": "47fa06199a4c12548c83c18b32c10c821822500160c4398ec57c4cf5e064df05"
+      }
+    ]
+  }
 }

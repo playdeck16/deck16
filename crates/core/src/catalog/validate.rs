@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Consistency rules a catalog must satisfy beyond having the right shape.
 //!
 //! These rules protect the app from a catalog that parses but makes no sense
@@ -93,6 +95,12 @@ fn validate_game(p: &mut Vec<String>, game: &Game) {
             }
             check_remote_file(p, &b, &build.file);
             check_relative_path(p, &format!("{b}: executable"), &build.executable);
+            if build.launch_args.len() > MAX_LAUNCH_ARGS {
+                p.push(format!("{b}: more than {MAX_LAUNCH_ARGS} launch arguments"));
+            }
+            for argument in &build.launch_args {
+                check_launch_arg(p, &format!("{b}: launch argument"), argument);
+            }
             if let Some(ucc) = &build.ucc {
                 check_relative_path(p, &format!("{b}: ucc"), ucc);
             }
@@ -200,6 +208,9 @@ fn validate_game(p: &mut Vec<String>, game: &Game) {
             }
         }
         // A package without sources is allowed: the user supplies the file.
+        for pattern in &package.exclude {
+            check_exclude_pattern(p, &format!("{d}: exclude pattern"), pattern);
+        }
     }
     if !game.data.iter().any(|d| d.role == DataRole::Base) {
         p.push(format!("{g}: has no base data package"));
@@ -218,7 +229,12 @@ fn validate_game(p: &mut Vec<String>, game: &Game) {
             ));
         }
         check_text(p, &format!("{g}: language code"), &language.code);
-        check_text(p, &format!("{g}: language name"), &language.name);
+        if !is_language_tag(&language.locale) {
+            p.push(format!(
+                "{g}: language \"{}\" has the locale \"{}\", expected a tag like \"de\" or \"pt-BR\"",
+                language.code, language.locale
+            ));
+        }
     }
 
     // Presets and images.
@@ -231,7 +247,6 @@ fn validate_game(p: &mut Vec<String>, game: &Game) {
             ));
         }
         check_id(p, &format!("{g} graphics preset"), &preset.id);
-        check_text(p, &format!("{g}: graphics preset name"), &preset.name);
     }
     for (slot, image) in [
         ("logo", &game.images.logo),
@@ -363,6 +378,54 @@ fn check_file_name(p: &mut Vec<String>, what: &str, name: &str) {
     if !ok {
         p.push(format!("{what} must be a plain file name"));
     }
+}
+
+/// Most arguments a build may be started with.
+const MAX_LAUNCH_ARGS: usize = 32;
+
+/// An argument passed to the game. Arguments are handed to the program one
+/// by one and never through a shell, but they still must not be able to
+/// smuggle in line breaks or be absurdly long.
+fn check_launch_arg(p: &mut Vec<String>, what: &str, argument: &str) {
+    if argument.is_empty() {
+        p.push(format!("{what} is empty"));
+    } else if argument.len() > 256 {
+        p.push(format!("{what} is longer than 256 bytes"));
+    } else if argument.chars().any(char::is_control) {
+        p.push(format!("{what} contains control characters"));
+    }
+}
+
+/// A pattern for files that are left out: a relative path with forward
+/// slashes in which `*` and `?` stand for parts of one name. It can never
+/// reach outside the package.
+fn check_exclude_pattern(p: &mut Vec<String>, what: &str, pattern: &str) {
+    let ok = !pattern.is_empty()
+        && pattern.len() <= 256
+        && !pattern.starts_with('/')
+        && !pattern.contains(['\\', ':'])
+        && !pattern.chars().any(char::is_control)
+        && pattern
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..");
+    if !ok {
+        p.push(format!(
+            "{what} \"{pattern}\" must be a relative path pattern with forward slashes and no \"..\""
+        ));
+    }
+}
+
+/// A language tag as the interface understands it: `de`, `pt-BR`.
+fn is_language_tag(value: &str) -> bool {
+    let mut parts = value.split('-');
+    let language = parts.next().unwrap_or("");
+    let language_ok =
+        (2..=3).contains(&language.len()) && language.chars().all(|c| c.is_ascii_lowercase());
+    let region_ok = match parts.next() {
+        None => true,
+        Some(region) => region.len() == 2 && region.chars().all(|c| c.is_ascii_uppercase()),
+    };
+    language_ok && region_ok && parts.next().is_none()
 }
 
 /// A path below the install directory: relative, forward slashes, no `..`.

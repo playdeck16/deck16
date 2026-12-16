@@ -143,10 +143,17 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["code", "name", "verified"],
+            "required": ["code", "locale", "verified"],
             "properties": {
-              "code": { "$ref": "#/$defs/text" },
-              "name": { "$ref": "#/$defs/text" },
+              "code": {
+                "description": "The code the game itself uses for the language.",
+                "$ref": "#/$defs/text"
+              },
+              "locale": {
+                "description": "The language as a standard tag (en, de, pt-BR). The interface names the language itself; the catalog carries no display name.",
+                "type": "string",
+                "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$"
+              },
               "verified": {
                 "description": "Only verified languages are preselected from the system language.",
                 "type": "boolean"
@@ -159,10 +166,12 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "name", "tested_on"],
+            "required": ["id", "tested_on"],
             "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "name": { "$ref": "#/$defs/text" },
+              "id": {
+                "description": "The key the interface names and translates.",
+                "$ref": "#/$defs/id"
+              },
               "tested_on": {
                 "description": "A preset is only offered on the systems listed here.",
                 "$ref": "#/$defs/osList"
@@ -257,7 +266,17 @@
           "description": "The UCC command line tool, relative to the install directory.",
           "$ref": "#/$defs/relativePath"
         },
-        "launch_args": { "type": "array", "items": { "type": "string" } },
+        "launch_args": {
+          "description": "Arguments the game is started with. Passed one by one, never through a shell.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+          }
+        },
         "code_signature": {
           "description": "macOS: the signature the downloaded app must carry.",
           "type": "object",
@@ -310,9 +329,13 @@
           }
         },
         "exclude": {
-          "description": "Paths inside the package that are not installed (glob patterns).",
+          "description": "Paths inside the package that are not installed. Relative, forward slashes, no '..'; * and ? stand for parts of one name.",
           "type": "array",
-          "items": { "$ref": "#/$defs/text" }
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^(?!.*(^|/)\\.{1,2}(/|$))[^/\\\\:\\u0000-\\u001f]+(/[^/\\\\:\\u0000-\\u001f]+)*$"
+          }
         }
       }
     },

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Turning a signed envelope into a trusted [`Catalog`].
 
 use base64::engine::general_purpose::STANDARD as BASE64;

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 # Architecture
 
 ## The rule
@@ -50,8 +52,19 @@ games.
    * The interface never decides whether a catalog is valid, which build fits
      a machine, where a game is installed or whether a path is safe. It asks.
    * The catalog follows the same rule: it names things with keys
-     (`windows-only`, preset ids, language codes); labels and translations
-     belong to the interface.
+     (`windows-only`, preset ids, language tags); labels and translations
+     belong to the interface. The only names in it are proper names of
+     products and documents, which are the same in every language.
+   * What the core reports about its work comes as codes too: an entry that
+     was skipped while unpacking carries `symbolic-link` or `marked-invalid`,
+     not a sentence.
+   * Steps that only make sense together are one function of the core. The
+     example is `catalog::accept_catalog`: read what was accepted before,
+     check the new catalog against it, remember the result. An interface
+     that did these three steps itself could get the order wrong.
+   * Where a rule protects against a crash or an attack, the types enforce
+     it. unshield only accepts a `VerifiedCabinetSet`, and the only way to
+     get one is to have every file's SHA-256 checked.
 
 5. **Long work reports progress as events.** Downloads and installations
    (from build step 2 on) will run in the core and send progress events with

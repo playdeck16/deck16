@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 # Deck16
 
 A launcher for the classic Unreal games that the [OldUnreal](https://www.oldunreal.com)
@@ -55,6 +57,9 @@ cargo run --release -p deck16-cli -- catalog verify testdata/catalog/catalog.tes
 
 # Unpack the artificial test disc image
 cargo run -p deck16-cli -- extract testdata/archives/deck16-test.iso /tmp/deck16-iso-test
+
+# All acceptance checks of this build step, with the real binaries
+scripts/acceptance.sh
 ```
 
 ## Principles
@@ -72,3 +77,6 @@ cargo run -p deck16-cli -- extract testdata/archives/deck16-test.iso /tmp/deck16
 Deck16 is free software under the GNU General Public License, version 3
 (`LICENSE`). The software it bundles is listed with its licenses in
 `licenses/THIRD-PARTY.txt`, which `cargo xtask licenses` regenerates.
+Every source file names the license in its first lines
+(`SPDX-License-Identifier: GPL-3.0-only`); `cargo xtask headers --check`
+makes sure of it.

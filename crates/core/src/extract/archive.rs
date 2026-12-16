@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Unpacking with libarchive (ISO, zip, 7z, rar, tar).
 
 use deck16_archive_sys as sys;
@@ -12,7 +14,7 @@ use std::ptr;
 use super::safe_path::{safe_relative_path, UnsafePath};
 use super::{
     hex, prepare_destination, ExtractError, ExtractLimits, ExtractReport, ExtractedFile,
-    SkippedEntry,
+    SkipReason, SkippedEntry,
 };
 
 /// Block size libarchive reads the archive file with.
@@ -198,11 +200,11 @@ pub fn extract_archive(
             report.skipped.push(SkippedEntry {
                 path: name,
                 reason: if is_hardlink {
-                    "hard link"
+                    SkipReason::HardLink
                 } else if file_type == sys::AE_IFLNK {
-                    "symbolic link"
+                    SkipReason::SymbolicLink
                 } else {
-                    "not a regular file"
+                    SkipReason::NotARegularFile
                 },
             });
             continue;

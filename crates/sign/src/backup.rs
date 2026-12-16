@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The offline backup of the signing keys: one file, encrypted with a passphrase.
 //!
 //! Layout (`deck16-key-backup-v1`), all binary values base64:
@@ -86,23 +88,53 @@ impl Drop for Contents {
     }
 }
 
+/// Writes an encrypted backup of keys that are in the Keychain.
+/// macOS asks for permission once per key.
 pub fn write(names: &[String], output: &Path) -> Result<(), String> {
+    refuse_existing(output)?;
+    let mut contents = Contents { keys: Vec::new() };
+    for name in names {
+        let key = crate::load_from_keychain(name)?;
+        contents.keys.push(StoredKey::new(name, &key));
+    }
+    write_contents(&contents, output)
+}
+
+/// Creates a key that exists only in an encrypted backup file and never in
+/// the Keychain. Returns its public half.
+pub fn create_offline_key(name: &str, output: &Path) -> Result<[u8; 32], String> {
+    refuse_existing(output)?;
+    let key = SigningKey::generate(&mut OsRng);
+    let public = key.verifying_key().to_bytes();
+    let contents = Contents {
+        keys: vec![StoredKey::new(name, &key)],
+    };
+    write_contents(&contents, output)?;
+    Ok(public)
+}
+
+/// Decrypts a backup in memory and returns its keys for signing.
+/// Nothing is written anywhere.
+pub fn load_keys(input: &Path) -> Result<Vec<(String, SigningKey)>, String> {
+    let contents = read_and_decrypt(input)?;
+    contents
+        .keys
+        .iter()
+        .map(|stored| Ok((stored.name.clone(), stored.signing_key()?)))
+        .collect()
+}
+
+fn refuse_existing(output: &Path) -> Result<(), String> {
     if output.exists() {
         return Err(format!(
             "{} already exists; choose another file name",
             output.display()
         ));
     }
-    let mut contents = Contents { keys: Vec::new() };
-    for name in names {
-        let key = keychain::load(name)?;
-        contents.keys.push(StoredKey {
-            name: name.clone(),
-            seed: hex(&key.to_bytes()),
-            public_key: hex(&key.verifying_key().to_bytes()),
-        });
-    }
+    Ok(())
+}
 
+fn write_contents(contents: &Contents, output: &Path) -> Result<(), String> {
     let mut passphrase = rpassword::prompt_password("Passphrase for the backup: ")
         .map_err(|e| format!("cannot read the passphrase: {e}"))?;
     if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
@@ -120,12 +152,19 @@ pub fn write(names: &[String], output: &Path) -> Result<(), String> {
         return Err("the two passphrases differ; nothing was written".to_owned());
     }
 
-    let file = encrypt(&contents, &passphrase);
+    let file = encrypt(contents, &passphrase);
     passphrase.zeroize();
     let file = file?;
     let mut text = serde_json::to_string_pretty(&file).expect("backup serialises");
     text.push('\n');
-    fs::write(output, text).map_err(|e| format!("cannot write {}: {e}", output.display()))?;
+    // Never replace an existing file, even one that appeared meanwhile.
+    let mut handle = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .map_err(|e| format!("cannot write {}: {e}", output.display()))?;
+    std::io::Write::write_all(&mut handle, text.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", output.display()))?;
 
     println!(
         "Wrote {} with {} key(s).",
@@ -181,6 +220,14 @@ pub fn restore(input: &Path) -> Result<(), String> {
 }
 
 impl StoredKey {
+    fn new(name: &str, key: &SigningKey) -> Self {
+        StoredKey {
+            name: name.to_owned(),
+            seed: hex(&key.to_bytes()),
+            public_key: hex(&key.verifying_key().to_bytes()),
+        }
+    }
+
     /// The private key, after checking that it matches the stored public key.
     fn signing_key(&self) -> Result<SigningKey, String> {
         let mut seed = decode_hex_32(&self.seed)

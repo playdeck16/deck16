@@ -281,21 +281,21 @@
         }
       },
       "languages": [
-        { "code": "int", "name": "English", "verified": true },
-        { "code": "det", "name": "German", "verified": false },
-        { "code": "frt", "name": "French", "verified": false },
-        { "code": "est", "name": "Spanish", "verified": false },
-        { "code": "itt", "name": "Italian", "verified": false },
-        { "code": "rut", "name": "Russian", "verified": false },
-        { "code": "nlt", "name": "Dutch", "verified": false },
-        { "code": "ptt", "name": "Portuguese", "verified": false },
-        { "code": "ctt", "name": "Catalan", "verified": false },
-        { "code": "elt", "name": "Greek", "verified": false }
+        { "code": "int", "locale": "en", "verified": true },
+        { "code": "det", "locale": "de", "verified": false },
+        { "code": "frt", "locale": "fr", "verified": false },
+        { "code": "est", "locale": "es", "verified": false },
+        { "code": "itt", "locale": "it", "verified": false },
+        { "code": "rut", "locale": "ru", "verified": false },
+        { "code": "nlt", "locale": "nl", "verified": false },
+        { "code": "ptt", "locale": "pt", "verified": false },
+        { "code": "ctt", "locale": "ca", "verified": false },
+        { "code": "elt", "locale": "el", "verified": false }
       ],
       "graphics_presets": [
-        { "id": "classic", "name": "Classic", "tested_on": [] },
-        { "id": "enhanced", "name": "Enhanced", "tested_on": [] },
-        { "id": "maximum", "name": "Maximum", "tested_on": [] }
+        { "id": "classic", "tested_on": [] },
+        { "id": "enhanced", "tested_on": [] },
+        { "id": "maximum", "tested_on": [] }
       ],
       "images": {}
     }

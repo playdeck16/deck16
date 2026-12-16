@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The signed envelope: a document plus signatures over its exact bytes.
 //!
 //! ```json

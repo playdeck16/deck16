@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Where Deck16 keeps its own data (settings, state, logs, downloads in progress).
 //!
 //! | System  | Directory                                                    |

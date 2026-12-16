@@ -377,6 +377,22 @@ def make_cabinets(tree: "dict[str, bytes]") -> None:
     make_cabinet(os.path.join(TESTDATA, "iscab-badmd5"), bad)
 
 
+def cabinet_checksums() -> "dict[str, list[dict[str, str]]]":
+    sets = {}
+    for name in ("iscab", "iscab-unsafe", "iscab-badmd5"):
+        directory = os.path.join(TESTDATA, name)
+        sets[name] = [
+            {
+                "name": file_name,
+                "sha256": hashlib.sha256(
+                    open(os.path.join(directory, file_name), "rb").read()
+                ).hexdigest(),
+            }
+            for file_name in sorted(os.listdir(directory))
+        ]
+    return sets
+
+
 def main() -> int:
     if shutil.which("bsdtar") is None:
         print("bsdtar is needed to write the ISO image and the 7z archive", file=sys.stderr)
@@ -388,6 +404,9 @@ def main() -> int:
         "comment": "Written by testdata/gen/make_fixtures.py. Do not edit by hand.",
         "files": expected_files(tree),
         "total_bytes": sum(len(data) for data in tree.values()),
+        # SHA-256 of every cabinet file. unshield only opens files whose
+        # checksum has been verified, so the tests need these.
+        "cabinets": cabinet_checksums(),
     }
     with open(os.path.join(TESTDATA, "fixtures.json"), "w", newline="\n") as handle:
         json.dump(manifest, handle, indent=2)

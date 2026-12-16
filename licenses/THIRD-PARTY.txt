@@ -13,16 +13,12 @@ Part 1: Components
 ------------------
 
 libarchive 3.8.11
-    License: BSD-2-Clause (parts under other permissive licenses, see text)
+    License: BSD-2-Clause AND BSD-3-Clause AND (CC0-1.0 OR OpenSSL OR Apache-2.0)
     Source:  https://github.com/libarchive/libarchive
 
 unshield 1.6.2
     License: MIT
     Source:  https://github.com/twogood/unshield
-
-RSA Data Security, Inc. MD5 Message-Digest Algorithm (part of unshield) 1991
-    License: RSA-MD
-    Source:  https://github.com/twogood/unshield/tree/main/lib/md5
 
 zlib (built by the libz-sys crate) 1.4
     License: Zlib
@@ -167,6 +163,10 @@ liblzma-sys 0.4.11
 libz-sys 1.1.33
     License: MIT OR Apache-2.0
     Source:  https://github.com/rust-lang/libz-sys
+
+md-5 0.10.6
+    License: MIT OR Apache-2.0
+    Source:  https://github.com/RustCrypto/hashes
 
 memchr 2.8.4
     License: Unlicense OR MIT
@@ -379,32 +379,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-==============================================================================
-Applies to:
-  - RSA Data Security, Inc. MD5 Message-Digest Algorithm (part of unshield) 1991 (md5c.c)
-==============================================================================
-
-Copyright (C) 1991-2, RSA Data Security, Inc. Created 1991. All
-rights reserved.
-
-License to copy and use this software is granted provided that it
-is identified as the "RSA Data Security, Inc. MD5 Message-Digest
-Algorithm" in all material mentioning or referencing this software
-or this function.
-
-License is also granted to make and use derivative works provided
-that such works are identified as "derived from the RSA Data
-Security, Inc. MD5 Message-Digest Algorithm" in all material
-mentioning or referencing the derived work.
-
-RSA Data Security, Inc. makes no representations concerning either
-the merchantability of this software or the suitability of this
-software for any particular purpose. It is provided "as is"
-without express or implied warranty of any kind.
-
-These notices must be retained in any copies of any part of this
-documentation and/or software.
 
 ==============================================================================
 Applies to:
@@ -1282,6 +1256,7 @@ Applies to:
   - crypto-common 0.1.7 (LICENSE-APACHE)
   - der 0.7.10 (LICENSE-APACHE)
   - digest 0.10.7 (LICENSE-APACHE)
+  - md-5 0.10.6 (LICENSE-APACHE)
   - pkcs8 0.10.2 (LICENSE-APACHE)
   - sha2 0.10.9 (LICENSE-APACHE)
   - signature 2.2.0 (LICENSE-APACHE)
@@ -2825,6 +2800,40 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 Applies to:
+  - md-5 0.10.6 (LICENSE-MIT)
+  - sha2 0.10.9 (LICENSE-MIT)
+==============================================================================
+
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2016 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+Applies to:
   - memchr 2.8.4 (COPYING)
 ==============================================================================
 
@@ -3089,39 +3098,6 @@ Applies to:
 
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-==============================================================================
-Applies to:
-  - sha2 0.10.9 (LICENSE-MIT)
-==============================================================================
-
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2016 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

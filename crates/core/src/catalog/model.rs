@@ -1,8 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The catalog data model (schema version 1).
 //!
 //! The catalog is data, not code: everything Deck16 knows about a game (where
 //! to download it, how to check it, where it lives on each system, which
 //! languages and defaults it has) comes from here.
+//!
+//! # Names in the catalog
+//!
+//! The catalog carries no wording for the interface. Things the interface has
+//! to name are identified by keys it translates itself: language tags,
+//! preset ids, reason keys such as `windows-only`.
+//!
+//! The `name` fields that do exist (`Game::name`, `Game::edition`,
+//! `Game::maintainer`, `GameVersion::name`, `DataPackage::name`,
+//! `Terms::name`) are proper names of products, versions and documents.
+//! They are the same in every language and are shown as they are.
 //!
 //! Compatibility rules for schema version 1:
 //!
@@ -346,8 +359,10 @@ pub struct Defaults {
 pub struct Language {
     /// Code the game uses (`int`, `det`).
     pub code: String,
-    /// English name.
-    pub name: String,
+    /// The language as a standard tag (`en`, `de`, `pt-BR`). The interface
+    /// uses it to name the language in the user's own language and to match
+    /// it with the system language. The catalog carries no display name.
+    pub locale: String,
     /// Whether the translation counts as checked. Only verified languages are
     /// preselected from the system language.
     pub verified: bool,
@@ -357,8 +372,8 @@ pub struct Language {
 /// the catalog already records where a preset has been tested.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphicsPreset {
+    /// The key the interface names and translates (`classic`).
     pub id: String,
-    pub name: String,
     /// A preset is only offered on systems listed here.
     #[serde(default)]
     pub tested_on: Vec<Os>,

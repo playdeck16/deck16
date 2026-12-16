@@ -1,9 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The public keys this build trusts for catalog signatures.
 //!
 //! Two production keys are compiled in so that one can replace the other
-//! without locking out existing installations. Their private halves exist only
-//! in the maintainer's macOS Keychain and an offline backup; they are never in
-//! this repository and never on a build server.
+//! without locking out existing installations:
+//!
+//! * key **A** signs every catalog. Its private half lives in the
+//!   maintainer's macOS Keychain, readable only after a confirmation in the
+//!   macOS dialog, plus an encrypted offline backup.
+//! * key **B** is the reserve. Its private half has never been anywhere but
+//!   in an encrypted file on an offline medium. It is used only if A is lost
+//!   or has to be replaced.
+//!
+//! Neither private half is ever in this repository or on a build server.
+//! `docs/signing.md` describes the procedure.
 //!
 //! The test key is different: its private half is public
 //! (`testdata/keys/TEST-ONLY-catalog-signing.key`) so that tests can sign
@@ -37,26 +47,14 @@ pub fn key_id(public_key: &[u8; 32]) -> String {
 
 /// Production catalog keys.
 ///
-/// Two keys, created on the maintainer's Mac with `deck16-sign keygen`. The
-/// private halves exist only in that Mac's Keychain and in one encrypted
-/// offline backup (see `docs/signing.md`). Every catalog is signed with both;
-/// one valid signature is enough, so that either key can be replaced.
-pub const PRODUCTION_CATALOG_KEYS: &[TrustedKey] = &[
-    TrustedKey {
-        name: "catalog-2026-a",
-        public_key: [
-            19, 81, 200, 67, 162, 66, 163, 8, 191, 43, 93, 198, 90, 108, 96, 73, 237, 210, 243,
-            120, 110, 35, 235, 66, 47, 136, 180, 114, 202, 114, 211, 134,
-        ],
-    },
-    TrustedKey {
-        name: "catalog-2026-b",
-        public_key: [
-            246, 199, 81, 64, 138, 173, 41, 71, 113, 28, 1, 158, 94, 1, 151, 240, 100, 211, 134,
-            243, 166, 116, 124, 37, 33, 88, 111, 201, 54, 71, 126, 163,
-        ],
-    },
-];
+/// Empty until the maintainer has created the two keys in person (see
+/// "Creating the keys" in `docs/signing.md`). Until then a release build
+/// trusts no key and rejects every catalog, which is the safe state:
+/// `deck16-cli version` says so, and no release is published like that.
+///
+/// Each entry is printed ready to paste by `deck16-sign keygen` (key A) and
+/// `deck16-sign keygen-offline` (key B).
+pub const PRODUCTION_CATALOG_KEYS: &[TrustedKey] = &[];
 
 /// Key id of the public test key. Known to every build so that a release build
 /// can say clearly why it refuses a test-signed catalog.
@@ -115,11 +113,8 @@ mod tests {
     }
 
     #[test]
-    fn there_are_two_usable_production_keys() {
-        let ids: Vec<String> = PRODUCTION_CATALOG_KEYS.iter().map(|k| k.key_id()).collect();
-        // Changing a production key is a deliberate act; this pins the two
-        // that exist so that an accidental edit fails here.
-        assert_eq!(ids, ["3f147e1cea147c63", "9f6a63714fe81e03"]);
+    fn production_keys_are_valid_and_at_most_two() {
+        assert!(PRODUCTION_CATALOG_KEYS.len() <= 2);
         for key in PRODUCTION_CATALOG_KEYS {
             assert!(
                 ed25519_dalek::VerifyingKey::from_bytes(&key.public_key).is_ok(),

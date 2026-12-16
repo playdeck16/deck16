@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Raw FFI declarations for the statically linked libarchive and libunshield.
 //!
 //! Only the small part of each API that Deck16 uses is declared here, written
@@ -5,6 +7,8 @@
 //! The safe wrappers live in `deck16-core`.
 
 #![allow(non_camel_case_types)]
+
+pub mod md5_shim;
 
 use std::os::raw::{c_char, c_int, c_void};
 

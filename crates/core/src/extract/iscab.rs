@@ -1,8 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Unpacking InstallShield cabinets (`data1.cab` with `data1.hdr`) with unshield.
 //!
-//! unshield parses the cabinet header with little bounds checking. Deck16
-//! therefore only ever hands it cabinets whose SHA-256 matches the catalog,
-//! never arbitrary files from the internet.
+//! unshield parses the cabinet header with little bounds checking; a crafted
+//! or merely truncated header can crash the whole process. The rule is
+//! therefore enforced by the types here, not left to the caller: unshield
+//! only opens a [`VerifiedCabinetSet`], and such a set only comes from
+//! [`VerifiedCabinetSet::verify`], which compares every file of the set with
+//! its expected SHA-256 and refuses files in the same directory that unshield
+//! would read but that nobody vouched for.
+//!
+//! One gap remains and is part of the caller's contract: the files are
+//! checked and then opened by name, so the directory must be one that no
+//! other program writes to in between (Deck16's own work directory).
 
 use deck16_archive_sys as sys;
 use sha2::{Digest, Sha256};
@@ -10,17 +20,179 @@ use std::ffi::{CStr, CString};
 use std::fs;
 use std::io::{self, Read};
 use std::os::raw::c_int;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::safe_path::safe_relative_path;
 use super::{
     hex, prepare_destination, ExtractError, ExtractLimits, ExtractReport, ExtractedFile,
-    SkippedEntry,
+    SkipReason, SkippedEntry,
 };
 
 /// Version of the bundled unshield, for example `1.6.2`.
 pub fn unshield_version() -> &'static str {
     sys::UNSHIELD_VERSION
+}
+
+/// One file of a cabinet set and the checksum it must have.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExpectedFile {
+    /// Plain file name, for example `data1.cab`.
+    pub name: String,
+    /// SHA-256 of the file, lower-case hex.
+    pub sha256: String,
+}
+
+/// The files of one InstallShield cabinet set (`data1.hdr`, `data1.cab`,
+/// `data2.cab`, ...) in a directory, each proven to have its expected SHA-256.
+///
+/// There is no other way to construct this type, and unshield accepts
+/// nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedCabinetSet {
+    directory: PathBuf,
+    prefix: String,
+    files: Vec<String>,
+}
+
+/// `data1.cab` -> (`data`, 1, `cab`). The prefix has no digit and no dot,
+/// because unshield cuts the name at the first of either.
+fn split_cabinet_name(name: &str) -> Option<(&str, u32, &str)> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    let extension_ok =
+        extension.eq_ignore_ascii_case("cab") || extension.eq_ignore_ascii_case("hdr");
+    let digits_at = stem.find(|c: char| c.is_ascii_digit())?;
+    let (prefix, number) = stem.split_at(digits_at);
+    let prefix_ok = !prefix.is_empty()
+        && prefix
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-');
+    let number_ok = number.len() <= 3 && number.chars().all(|c| c.is_ascii_digit());
+    if !(extension_ok && prefix_ok && number_ok) {
+        return None;
+    }
+    Some((prefix, number.parse().ok()?, extension))
+}
+
+impl VerifiedCabinetSet {
+    /// Checks the cabinet set in `directory` against `expected`.
+    ///
+    /// Fails unless every listed file is a regular file with exactly the
+    /// listed SHA-256, and unless the directory holds no further file that
+    /// unshield would treat as part of the set.
+    pub fn verify(directory: &Path, expected: &[ExpectedFile]) -> Result<Self, ExtractError> {
+        let invalid = |message: String| ExtractError::InvalidCabinetSet(message);
+        if expected.is_empty() {
+            return Err(invalid("it is empty".to_owned()));
+        }
+
+        let mut prefix: Option<String> = None;
+        let mut has_first_volume = false;
+        let mut seen_lower: Vec<String> = Vec::new();
+        for file in expected {
+            let Some((file_prefix, number, _)) = split_cabinet_name(&file.name) else {
+                return Err(invalid(format!(
+                    "\"{}\" is not a cabinet file name like data1.cab or data1.hdr",
+                    file.name
+                )));
+            };
+            match &prefix {
+                None => prefix = Some(file_prefix.to_ascii_lowercase()),
+                Some(known) if !known.eq_ignore_ascii_case(file_prefix) => {
+                    return Err(invalid(format!(
+                        "\"{}\" does not belong to the same set as the other files",
+                        file.name
+                    )))
+                }
+                Some(_) => {}
+            }
+            has_first_volume |= number == 1;
+            let lower = file.name.to_ascii_lowercase();
+            if seen_lower.contains(&lower) {
+                return Err(invalid(format!("\"{}\" is listed twice", file.name)));
+            }
+            seen_lower.push(lower);
+            let sha_ok = file.sha256.len() == 64
+                && file
+                    .sha256
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+            if !sha_ok {
+                return Err(invalid(format!(
+                    "the checksum of \"{}\" is not a SHA-256 in lower-case hex",
+                    file.name
+                )));
+            }
+        }
+        let prefix = prefix.expect("the list is not empty");
+        if !has_first_volume {
+            return Err(invalid(format!(
+                "the first volume ({prefix}1.cab or {prefix}1.hdr) is missing"
+            )));
+        }
+
+        // Nothing unshield could pick up may be in the directory unchecked.
+        // unshield looks files up without regard to upper and lower case.
+        let open_error = |path: &Path, e: io::Error| ExtractError::Open {
+            path: path.to_owned(),
+            message: e.to_string(),
+        };
+        let entries = fs::read_dir(directory).map_err(|e| open_error(directory, e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| open_error(directory, e))?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some((entry_prefix, _, _)) = split_cabinet_name(name) else {
+                continue;
+            };
+            if entry_prefix.eq_ignore_ascii_case(&prefix)
+                && !expected.iter().any(|file| file.name == name)
+            {
+                return Err(ExtractError::UnverifiedFile { path: entry.path() });
+            }
+        }
+
+        for file in expected {
+            let path = directory.join(&file.name);
+            let metadata = fs::symlink_metadata(&path).map_err(|e| open_error(&path, e))?;
+            if !metadata.file_type().is_file() {
+                return Err(ExtractError::Open {
+                    path,
+                    message: "not a regular file".to_owned(),
+                });
+            }
+            let (_, actual) = hash_file(&path).map_err(|e| open_error(&path, e))?;
+            if actual != file.sha256 {
+                return Err(ExtractError::ChecksumMismatch {
+                    path,
+                    expected: file.sha256.clone(),
+                    actual,
+                });
+            }
+        }
+
+        Ok(Self {
+            directory: directory.to_owned(),
+            prefix,
+            files: expected.iter().map(|file| file.name.clone()).collect(),
+        })
+    }
+
+    /// The directory the set lies in.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// The verified file names.
+    pub fn file_names(&self) -> &[String] {
+        &self.files
+    }
+
+    /// The name unshield derives all file names of the set from. The file
+    /// itself need not exist (a set may consist of `data1.hdr` and
+    /// `data2.cab` upwards); unshield only uses the part before the number.
+    fn name_for_unshield(&self) -> PathBuf {
+        self.directory.join(format!("{}1.cab", self.prefix))
+    }
 }
 
 /// An open cabinet, closed when dropped.
@@ -33,20 +205,15 @@ impl Drop for Cabinet {
     }
 }
 
-/// Unpacks the cabinet set that `cabinet` belongs to into `dest`, which must
-/// be a new or empty directory. `cabinet` is the path of `data1.cab` or
-/// `data1.hdr`; the other volumes are found next to it.
+/// Unpacks a verified cabinet set into `dest`, which must be a new or empty
+/// directory.
 pub fn extract_installshield_cab(
-    cabinet: &Path,
+    set: &VerifiedCabinetSet,
     dest: &Path,
     limits: &ExtractLimits,
 ) -> Result<ExtractReport, ExtractError> {
-    if !cabinet.is_file() {
-        return Err(ExtractError::Open {
-            path: cabinet.to_owned(),
-            message: "no such file".to_owned(),
-        });
-    }
+    let cabinet = set.name_for_unshield();
+    let cabinet = cabinet.as_path();
     let c_cabinet = path_for_c(cabinet)?;
 
     // SAFETY: setting the log level has no preconditions. unshield prints to
@@ -57,7 +224,7 @@ pub fn extract_installshield_cab(
     if raw.is_null() {
         return Err(ExtractError::Open {
             path: cabinet.to_owned(),
-            message: "not an InstallShield cabinet, or its header file is missing".to_owned(),
+            message: "not an InstallShield cabinet".to_owned(),
         });
     }
     let cab = Cabinet(raw);
@@ -88,7 +255,7 @@ pub fn extract_installshield_cab(
         if !unsafe { sys::unshield_file_is_valid(cab.0, index) } {
             report.skipped.push(SkippedEntry {
                 path: name,
-                reason: "marked invalid in the cabinet",
+                reason: SkipReason::MarkedInvalid,
             });
             continue;
         }

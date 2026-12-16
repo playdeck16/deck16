@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 # The Deck16 catalog
 
 `catalog.json` is everything Deck16 knows about the games: which versions
@@ -29,12 +31,22 @@ only https, no path tricks, every supported system complete).
 | `games[].data[]` | Game data (disc images, add-ons) with size, SHA-256 and download sources. |
 | `games[].install` | Per system: where the game and its settings live. |
 | `games[].defaults` | Per system: renderer, language and screen mode on first start. |
-| `games[].languages` | Language codes the game has. `verified` means we checked it in the game. |
-| `games[].graphics_presets` | Named settings bundles, with the systems they were tested on. |
+| `games[].versions[].builds[].launch_args` | Arguments the game is started with. Passed one by one, never through a shell; no control characters, at most 32 of at most 256 bytes. |
+| `games[].data[].exclude` | Files of a data package that are not installed. Relative patterns with forward slashes and no `..`; `*` and `?` stand for parts of one name. |
+| `games[].languages` | The game's own code for each language (`det`) and the standard tag (`de`). `verified` means we checked it in the game. |
+| `games[].graphics_presets` | Settings bundles by id, with the systems they were tested on. |
 | `games[].images` | Artwork per role, with hash and origin. Empty until the rights are clear. |
 
 Path templates may use `{home}`, `{xdg_data_home}`, `{local_app_data}`,
 `{install_dir}` and `{data_dir}`.
+
+### Names
+
+The catalog carries no wording for the interface. Languages are identified by
+a standard tag and graphics presets by an id; the interface names and
+translates them itself. The `name` fields that remain (game, edition,
+maintainer, version, data package, terms) are proper names of products and
+documents, the same in every language, and are shown as they are.
 
 ### Compatibility
 
@@ -69,7 +81,7 @@ real machines:
 * Linux: the settings directory (`~/.utpg`) and the install location.
 * Languages other than `int` (present as files in the macOS patch, not yet
   started in the game).
-* Graphics presets: names only, no settings and no tested systems yet.
+* Graphics presets: ids only, no settings and no tested systems yet.
 * Bonus Pack 4 has a checksum but no download source yet.
 * `tested_on` is empty everywhere on purpose: within Deck16 nothing has been
   installed and started yet.

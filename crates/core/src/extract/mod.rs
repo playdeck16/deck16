@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Unpacking archives.
 //!
 //! Two libraries do the work, both built from pinned sources and linked
@@ -6,19 +8,34 @@
 //! * **libarchive** for ISO images, zip, 7z, rar and tar archives,
 //! * **unshield** for the InstallShield cabinets on the UT2004 discs.
 //!
+//! unshield reads cabinet headers with little bounds checking; a crafted
+//! header can crash it. It therefore never sees a file whose SHA-256 has not
+//! been checked first: [`extract_installshield_cab`] only accepts a
+//! [`VerifiedCabinetSet`], and the only way to get one is
+//! [`VerifiedCabinetSet::verify`].
+//!
 //! This module proves that both libraries build and unpack on every target.
 //! It already refuses the classic archive attacks that are cheap to refuse
 //! (paths that leave the destination, absolute paths, links, overwriting,
 //! unbounded output). The complete hardening (Windows device names, overlong
 //! paths, names differing only in case, non-ASCII names) is part of the
 //! installer work and builds on this.
+//!
+//! Known gaps, to be closed with the installer work:
+//!
+//! * zip entries whose names contain umlauts or other non-ASCII characters
+//!   stored in a legacy code page are refused ("an entry has no name")
+//!   instead of being unpacked,
+//! * when an extraction fails, the files written up to that point stay in
+//!   the destination; the caller has to remove the directory,
+//! * execute permissions stored in an archive are not applied.
 
 mod archive;
 mod iscab;
 mod safe_path;
 
 pub use archive::{extract_archive, libarchive_version};
-pub use iscab::{extract_installshield_cab, unshield_version};
+pub use iscab::{extract_installshield_cab, unshield_version, ExpectedFile, VerifiedCabinetSet};
 pub use safe_path::{safe_relative_path, UnsafePath};
 
 use std::io;
@@ -57,7 +74,35 @@ pub struct ExtractedFile {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkippedEntry {
     pub path: String,
-    pub reason: &'static str,
+    pub reason: SkipReason,
+}
+
+/// Why an entry was not written. Written to JSON as the stable code that
+/// [`SkipReason::code`] returns; the wording shown to people is up to the
+/// front end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SkipReason {
+    /// A symbolic link. Links are never created.
+    SymbolicLink,
+    /// A hard link. Links are never created.
+    HardLink,
+    /// A device, pipe or other special entry.
+    NotARegularFile,
+    /// The cabinet itself marks the file as invalid.
+    MarkedInvalid,
+}
+
+impl SkipReason {
+    /// Stable identifier. Not renamed once released.
+    pub fn code(self) -> &'static str {
+        match self {
+            SkipReason::SymbolicLink => "symbolic-link",
+            SkipReason::HardLink => "hard-link",
+            SkipReason::NotARegularFile => "not-a-regular-file",
+            SkipReason::MarkedInvalid => "marked-invalid",
+        }
+    }
 }
 
 /// What an extraction did.
@@ -95,6 +140,16 @@ pub enum ExtractError {
     Write { path: PathBuf, source: io::Error },
     #[error("the path {path} cannot be passed to the unpacking library: {reason}")]
     UnsupportedPath { path: PathBuf, reason: &'static str },
+    #[error("{path} does not have the expected checksum (SHA-256 {actual}, expected {expected})")]
+    ChecksumMismatch {
+        path: PathBuf,
+        expected: String,
+        actual: String,
+    },
+    #[error("{path} belongs to the cabinet set but no checksum is known for it")]
+    UnverifiedFile { path: PathBuf },
+    #[error("the list of cabinet files is not usable: {0}")]
+    InvalidCabinetSet(String),
 }
 
 impl ExtractError {
@@ -110,6 +165,9 @@ impl ExtractError {
             ExtractError::AlreadyExists { .. } => "already-exists",
             ExtractError::Write { .. } => "write-failed",
             ExtractError::UnsupportedPath { .. } => "unsupported-path",
+            ExtractError::ChecksumMismatch { .. } => "checksum-mismatch",
+            ExtractError::UnverifiedFile { .. } => "unverified-file",
+            ExtractError::InvalidCabinetSet(_) => "invalid-cabinet-set",
         }
     }
 }

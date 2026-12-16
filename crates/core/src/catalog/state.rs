@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Remembers the highest catalog sequence number the app has accepted, so that
 //! an older catalog can never be played back to it later.
 

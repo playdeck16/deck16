@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `deck16-cli`: the Deck16 core on the command line.
 //!
 //! This tool is the first front end of the core and deliberately a thin one:
@@ -11,10 +13,10 @@
 
 use clap::{Parser, Subcommand};
 use deck16_core::api::{build_info, ErrorInfo};
-use deck16_core::catalog::state::{load_sequence, store_sequence};
-use deck16_core::catalog::{verify_catalog, Game, VerifiedCatalog, VerifyPolicy};
+use deck16_core::catalog::{accept_catalog, verify_catalog, Game, VerifiedCatalog, VerifyPolicy};
 use deck16_core::extract::{
-    extract_archive, extract_installshield_cab, ExtractError, ExtractLimits, ExtractReport,
+    extract_archive, extract_installshield_cab, ExpectedFile, ExtractError, ExtractLimits,
+    ExtractReport, SkipReason, VerifiedCabinetSet,
 };
 use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
@@ -73,9 +75,14 @@ enum Command {
     },
     /// Unpack an InstallShield cabinet (data1.cab with data1.hdr) into a new directory
     Unshield {
-        cabinet: PathBuf,
+        /// The directory with data1.hdr, data1.cab, data2.cab ...
+        directory: PathBuf,
         /// Must not exist yet, or be empty
         destination: PathBuf,
+        /// A file of the cabinet set and its SHA-256, as NAME=HEX. Give it
+        /// once for every file; nothing is unpacked unless all of them match
+        #[arg(long = "expect", value_name = "NAME=SHA256", required = true, value_parser = parse_expected_file)]
+        expected: Vec<ExpectedFile>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -126,11 +133,14 @@ fn main() -> ExitCode {
             json,
         ),
         Command::Unshield {
-            cabinet,
+            directory,
             destination,
+            expected,
             json,
         } => report_extraction(
-            extract_installshield_cab(&cabinet, &destination, &ExtractLimits::default()),
+            VerifiedCabinetSet::verify(&directory, &expected).and_then(|set| {
+                extract_installshield_cab(&set, &destination, &ExtractLimits::default())
+            }),
             json,
         ),
         Command::Licenses => {
@@ -139,6 +149,16 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(code)
+}
+
+fn parse_expected_file(text: &str) -> Result<ExpectedFile, String> {
+    let (name, sha256) = text
+        .split_once('=')
+        .ok_or_else(|| "expected NAME=SHA256, for example data1.cab=3a7b...".to_owned())?;
+    Ok(ExpectedFile {
+        name: name.to_owned(),
+        sha256: sha256.to_ascii_lowercase(),
+    })
 }
 
 fn print_json<T: Serialize>(value: &T) {
@@ -218,29 +238,32 @@ fn catalog_verify(
         Ok(bytes) => bytes,
         Err(error) => return fail(io_error("read", file, error), json, EXIT_FAILURE),
     };
-    let seen = match state {
-        Some(path) => match load_sequence(path) {
-            Ok(sequence) => sequence,
-            Err(error) => return fail(ErrorInfo::from(&error), json, EXIT_FAILURE),
-        },
-        None => min_sequence.unwrap_or(0),
+    // With a state file the core does everything the app does, in one call.
+    // Without one the catalog is only looked at and nothing is remembered.
+    let result = match state {
+        Some(path) => accept_catalog(&bytes, path).map_err(|error| {
+            let exit = if error.is_rejection() {
+                EXIT_CATALOG_REJECTED
+            } else {
+                EXIT_FAILURE
+            };
+            (ErrorInfo::from(&error), exit)
+        }),
+        None => verify_catalog(
+            &bytes,
+            &VerifyPolicy::for_this_build(min_sequence.unwrap_or(0)),
+        )
+        .map_err(|error| (ErrorInfo::from(&error), EXIT_CATALOG_REJECTED)),
     };
-
-    let verified = match verify_catalog(&bytes, &VerifyPolicy::for_this_build(seen)) {
+    let verified = match result {
         Ok(verified) => verified,
-        Err(error) => {
-            let info = ErrorInfo::from(&error);
-            if !json {
+        Err((info, exit)) => {
+            if exit == EXIT_CATALOG_REJECTED && !json {
                 eprintln!("Catalog REJECTED.");
             }
-            return fail(info, json, EXIT_CATALOG_REJECTED);
+            return fail(info, json, exit);
         }
     };
-    if let Some(path) = state {
-        if let Err(error) = store_sequence(path, verified.catalog.sequence) {
-            return fail(ErrorInfo::from(&error), json, EXIT_FAILURE);
-        }
-    }
 
     if json {
         #[derive(Serialize)]
@@ -357,6 +380,16 @@ fn paths(json: bool) -> u8 {
 
 // ----------------------------------------------------------------- extraction
 
+/// The wording is the front end's business; the core only gives the reason.
+fn skip_reason_text(reason: SkipReason) -> &'static str {
+    match reason {
+        SkipReason::SymbolicLink => "symbolic link",
+        SkipReason::HardLink => "hard link",
+        SkipReason::NotARegularFile => "not a regular file",
+        SkipReason::MarkedInvalid => "marked invalid in the cabinet",
+    }
+}
+
 fn report_extraction(result: Result<ExtractReport, ExtractError>, json: bool) -> u8 {
     let report = match result {
         Ok(report) => report,
@@ -387,7 +420,11 @@ fn report_extraction(result: Result<ExtractReport, ExtractError>, json: bool) ->
         println!("  {}  {:>12}  {}", file.sha256, file.size, file.path);
     }
     for skipped in &report.skipped {
-        println!("  skipped: {} ({})", skipped.path, skipped.reason);
+        println!(
+            "  skipped: {} ({})",
+            skipped.path,
+            skip_reason_text(skipped.reason)
+        );
     }
     0
 }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Runs the real `deck16-cli` binary. These are the acceptance checks of the
 //! first build step: the tool reads and verifies a catalog, rejects tampered,
 //! older and too-new ones, and a release build rejects the test key.
@@ -342,19 +344,74 @@ fn extract_unpacks_the_test_iso() {
 fn unshield_unpacks_the_test_cabinet() {
     let temp = tempfile::tempdir().unwrap();
     let dest = temp.path().join("out");
-    let cabinet = repo("testdata/iscab/data1.cab");
-    let output = cli(&[
+    let directory = repo("testdata/iscab");
+    let expect = cabinet_arguments("iscab");
+    let mut arguments = vec![
         "unshield",
-        cabinet.to_str().unwrap(),
+        directory.to_str().unwrap(),
         dest.to_str().unwrap(),
         "--json",
-    ]);
+    ];
+    arguments.extend(expect.iter().map(String::as_str));
+    let output = cli(&arguments);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let result = json(&output);
     assert_eq!(result["format"], "InstallShield cabinet");
     assert_eq!(sorted_files(&result), expected_files());
     assert_eq!(result["skipped"][0]["path"], "System/Removed.dll");
+    // The reason leaves the core as a code, not as a sentence.
+    assert_eq!(result["skipped"][0]["reason"], "marked-invalid");
     assert!(dest.join("Maps").join("DM-Deck16Test.unr").is_file());
+}
+
+#[test]
+fn unshield_refuses_a_cabinet_with_the_wrong_checksum() {
+    let temp = tempfile::tempdir().unwrap();
+    let dest = temp.path().join("out");
+    let directory = repo("testdata/iscab");
+    // Checksums of another cabinet set: the files are intact, but not the
+    // ones that were vouched for.
+    let expect = cabinet_arguments("iscab-unsafe");
+    let mut arguments = vec![
+        "unshield",
+        directory.to_str().unwrap(),
+        dest.to_str().unwrap(),
+        "--json",
+    ];
+    arguments.extend(expect.iter().map(String::as_str));
+    let output = cli(&arguments);
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(json(&output)["error"]["code"], "checksum-mismatch");
+    assert!(!dest.exists(), "nothing may be unpacked");
+
+    // Without any checksum the command is not even accepted.
+    let output = cli(&[
+        "unshield",
+        directory.to_str().unwrap(),
+        dest.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+/// `--expect NAME=SHA256` for every file of a cabinet set in `testdata/`.
+fn cabinet_arguments(set: &str) -> Vec<String> {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(repo("testdata/fixtures.json")).unwrap()).unwrap();
+    manifest["cabinets"][set]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| {
+            [
+                "--expect".to_owned(),
+                format!(
+                    "{}={}",
+                    file["name"].as_str().unwrap(),
+                    file["sha256"].as_str().unwrap()
+                ),
+            ]
+        })
+        .collect()
 }
 
 #[test]

@@ -1,9 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `deck16-sign`: the maintainer's tool for catalog signing keys and signatures.
 //!
 //! This program is never shipped to users. It does three things:
 //!
 //! * `keygen` creates a signing key and stores its private half in the macOS
-//!   Keychain. The private key is never printed and never written to a file.
+//!   Keychain so that no program, this one included, can read it without the
+//!   maintainer confirming in the macOS dialog. `keygen-offline` creates a key
+//!   that only ever exists in an encrypted backup file. Private keys are never
+//!   printed.
 //! * `sign` checks a catalog and wraps it in a signed envelope.
 //! * `backup`, `check-backup` and `restore` handle the offline backup, a file
 //!   encrypted with a passphrase.
@@ -43,12 +48,37 @@ enum Command {
         #[arg(long)]
         name: String,
     },
-    /// Print the public half of a key stored in the Keychain.
+    /// Create a signing key that exists only in an encrypted backup file,
+    /// never in the Keychain, and print its public half.
+    KeygenOffline {
+        /// Name of the key, for example catalog-2026-b.
+        #[arg(long)]
+        name: String,
+        /// The backup file to write. It must not exist yet.
+        #[arg(long = "out")]
+        output: PathBuf,
+    },
+    /// Print the public half of a key stored in the Keychain (macOS asks first).
     Public {
         #[arg(long)]
         name: String,
     },
+    /// Show whether any program can read a Keychain key without asking.
+    /// Shows no dialog and does not read the key.
+    Access {
+        #[arg(long)]
+        name: String,
+    },
+    /// Remove a key from the Keychain for good.
+    Delete {
+        #[arg(long)]
+        name: String,
+        /// Repeat the name to confirm.
+        #[arg(long)]
+        confirm: String,
+    },
     /// Check a catalog and write it as a signed envelope.
+    #[command(group(clap::ArgGroup::new("predecessor").required(true).args(["previous", "first"])))]
     Sign {
         /// The catalog document (JSON).
         #[arg(long = "in")]
@@ -56,17 +86,25 @@ enum Command {
         /// Where to write the signed envelope.
         #[arg(long = "out")]
         output: PathBuf,
-        /// Name of a Keychain key to sign with. Give it twice to sign with two keys.
+        /// Name of a Keychain key to sign with (macOS asks first).
         #[arg(long = "key")]
         keys: Vec<String>,
+        /// Also sign with the keys in this encrypted backup file (asks for
+        /// its passphrase). For the key that is kept offline.
+        #[arg(long = "offline-key", value_name = "BACKUP")]
+        offline_keys: Vec<PathBuf>,
         /// Sign with the public test key file instead (for test data only).
-        #[arg(long, conflicts_with = "keys")]
+        #[arg(long, conflicts_with_all = ["keys", "offline_keys"])]
         test_key: Option<PathBuf>,
         /// The envelope published before this one. Its sequence number must be lower.
         #[arg(long)]
         previous: Option<PathBuf>,
+        /// State that this is the very first catalog, with nothing before it.
+        /// Only accepted for sequence number 1.
+        #[arg(long)]
+        first: bool,
     },
-    /// Write an encrypted offline backup of Keychain keys.
+    /// Write an encrypted offline backup of Keychain keys (macOS asks first).
     Backup {
         #[arg(long = "name", required = true)]
         names: Vec<String>,
@@ -78,7 +116,7 @@ enum Command {
         #[arg(long = "in")]
         input: PathBuf,
     },
-    /// Put the keys from a backup back into the Keychain.
+    /// Put the keys from a backup into the Keychain.
     Restore {
         #[arg(long = "in")]
         input: PathBuf,
@@ -98,18 +136,36 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Keygen { name } => keygen(&name),
+        Command::KeygenOffline { name, output } => {
+            check_name(&name)?;
+            let public = backup::create_offline_key(&name, &output)?;
+            println!("Created key \"{name}\". It exists only in that file.");
+            print_public(&name, &public);
+            Ok(())
+        }
         Command::Public { name } => {
-            let key = keychain::load(&name)?;
-            print_public(&name, &key);
+            let key = load_from_keychain(&name)?;
+            print_public(&name, &key.verifying_key().to_bytes());
+            Ok(())
+        }
+        Command::Access { name } => access(&name),
+        Command::Delete { name, confirm } => {
+            if name != confirm {
+                return Err("--confirm must repeat the name; nothing was deleted".to_owned());
+            }
+            keychain::delete(&name)?;
+            println!("Deleted key \"{name}\" from the Keychain.");
             Ok(())
         }
         Command::Sign {
             input,
             output,
             keys,
+            offline_keys,
             test_key,
             previous,
-        } => sign(input, output, keys, test_key, previous),
+            first,
+        } => sign(input, output, keys, offline_keys, test_key, previous, first),
         Command::Backup { names, output } => backup::write(&names, &output),
         Command::CheckBackup { input } => backup::check(&input),
         Command::Restore { input } => backup::restore(&input),
@@ -137,19 +193,73 @@ fn keygen(name: &str) -> Result<(), String> {
         ));
     }
     let key = SigningKey::generate(&mut rand_core::OsRng);
+    // `store` creates the item so that no program may read it silently, and
+    // checks that before it returns.
     keychain::store(name, &key)?;
     println!("Created key \"{name}\" in the macOS Keychain.");
-    print_public(name, &key);
+    println!("No program can read it without your confirmation, this one included.");
+    print_public(name, &key.verifying_key().to_bytes());
     println!();
     println!("Next: add the entry above to PRODUCTION_CATALOG_KEYS in");
     println!("crates/core/src/catalog/keys.rs and make the offline backup (docs/signing.md).");
     Ok(())
 }
 
-fn print_public(name: &str, key: &SigningKey) {
-    let public = key.verifying_key().to_bytes();
-    println!("key id:     {}", key_id(&public));
-    println!("public key: {}", hex(&public));
+fn access(name: &str) -> Result<(), String> {
+    match keychain::silent_access(name)? {
+        keychain::SilentAccess::Nobody => {}
+        keychain::SilentAccess::Applications(count) => {
+            return Err(format!(
+                "key \"{name}\": {count} program(s) can read it WITHOUT asking you. \
+                 Someone chose \"Always Allow\" in the macOS dialog. Open Keychain Access, \
+                 find the item \"{} {name}\", and remove every program under Access Control.",
+                keychain::SERVICE
+            ))
+        }
+        keychain::SilentAccess::Everybody => {
+            return Err(format!(
+                "key \"{name}\": EVERY program can read it without asking. \
+                 Treat the key as exposed and replace it (docs/signing.md)."
+            ))
+        }
+    }
+    if keychain::this_program_reads_silently(name)? {
+        return Err(format!(
+            "key \"{name}\": the access list is empty, yet this program could read the key \
+             without asking. Treat the key as exposed and replace it (docs/signing.md)."
+        ));
+    }
+    println!("Key \"{name}\": no program can read it without asking you. Good.");
+    println!("(Access list read back, and a read attempt without dialog was refused by macOS.)");
+    Ok(())
+}
+
+/// Reads a key (macOS asks first) and then makes sure the answer in that
+/// dialog was not "Always Allow".
+pub(crate) fn load_from_keychain(name: &str) -> Result<SigningKey, String> {
+    let key = keychain::load(name)?;
+    match keychain::silent_access(name) {
+        Ok(keychain::SilentAccess::Nobody) => {}
+        Ok(_) => {
+            eprintln!();
+            eprintln!("WARNING: key \"{name}\" can now be read by a program without asking you.");
+            eprintln!("This happens when \"Always Allow\" is chosen in the macOS dialog.");
+            eprintln!("Undo it now: open Keychain Access, find the item");
+            eprintln!(
+                "\"{} {name}\", open Access Control and remove every program from the list.",
+                keychain::SERVICE
+            );
+            eprintln!("Then check with: deck16-sign access --name {name}");
+            eprintln!();
+        }
+        Err(e) => eprintln!("WARNING: cannot check the access list of key \"{name}\": {e}"),
+    }
+    Ok(key)
+}
+
+fn print_public(name: &str, public: &[u8; 32]) {
+    println!("key id:     {}", key_id(public));
+    println!("public key: {}", hex(public));
     println!();
     println!("    TrustedKey {{");
     println!("        name: \"{name}\",");
@@ -161,8 +271,10 @@ fn sign(
     input: PathBuf,
     output: PathBuf,
     key_names: Vec<String>,
+    offline_keys: Vec<PathBuf>,
     test_key: Option<PathBuf>,
     previous: Option<PathBuf>,
+    first: bool,
 ) -> Result<(), String> {
     let payload = fs::read(&input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
 
@@ -176,6 +288,15 @@ fn sign(
             problems.join("\n  - ")
         ));
     }
+    if first && catalog.sequence != 1 {
+        return Err(format!(
+            "--first is only for the very first catalog (sequence 1); this one has sequence {}. \
+             Give the last published envelope with --previous.",
+            catalog.sequence
+        ));
+    }
+    // A guard against the maintainer's own mistakes, not a security check:
+    // only the sequence number of the previous file is read.
     if let Some(previous) = &previous {
         let bytes =
             fs::read(previous).map_err(|e| format!("cannot read {}: {e}", previous.display()))?;
@@ -194,18 +315,24 @@ fn sign(
         }
     }
 
-    let signing_keys: Vec<SigningKey> = match (&test_key, key_names.is_empty()) {
-        (Some(path), _) => {
-            let text = fs::read_to_string(path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            vec![signing_key_from_hex(&text)?]
+    let mut signing_keys: Vec<SigningKey> = Vec::new();
+    if let Some(path) = &test_key {
+        let text =
+            fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        signing_keys.push(signing_key_from_hex(&text)?);
+    } else {
+        for name in &key_names {
+            signing_keys.push(load_from_keychain(name)?);
         }
-        (None, false) => key_names
-            .iter()
-            .map(|name| keychain::load(name))
-            .collect::<Result<_, _>>()?,
-        (None, true) => return Err("give --key <name> or --test-key <file>".to_owned()),
-    };
+        for path in &offline_keys {
+            for (_name, key) in backup::load_keys(path)? {
+                signing_keys.push(key);
+            }
+        }
+    }
+    if signing_keys.is_empty() {
+        return Err("give --key <name>, --offline-key <backup> or --test-key <file>".to_owned());
+    }
 
     let key_refs: Vec<&SigningKey> = signing_keys.iter().collect();
     let envelope = sign_payload(CONTENT_TYPE_CATALOG, &payload, &key_refs);

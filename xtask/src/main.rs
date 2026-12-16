@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Repository maintenance tasks.
 //!
 //! `cargo xtask licenses` writes `licenses/THIRD-PARTY.txt`: every piece of
@@ -5,6 +7,9 @@
 //! `cargo xtask licenses --check` fails if the committed file is out of date
 //! or if a dependency has a license that is not on the allow list. CI runs
 //! the check, so a new dependency cannot slip in unnoticed.
+//!
+//! `cargo xtask headers --check` fails if a source file does not name its
+//! license in its first lines (`SPDX-License-Identifier: GPL-3.0-only`).
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -44,7 +49,8 @@ fn main() -> ExitCode {
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["licenses"] => licenses(false),
         ["licenses", "--check"] => licenses(true),
-        _ => Err("usage: cargo xtask licenses [--check]".to_owned()),
+        ["headers"] | ["headers", "--check"] => headers(),
+        _ => Err("usage: cargo xtask licenses [--check] | cargo xtask headers --check".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -353,7 +359,9 @@ fn bundled_components(root: &Path, packages: &[&Package]) -> Result<Vec<Componen
             number / 1000 % 1000,
             number % 1000
         ),
-        license: "BSD-2-Clause (parts under other permissive licenses, see text)".to_owned(),
+        // From COPYING: most files BSD-2-Clause, two with the 3-clause UC
+        // Regents notice, BLAKE2 triple-licensed, one file public domain.
+        license: "BSD-2-Clause AND BSD-3-Clause AND (CC0-1.0 OR OpenSSL OR Apache-2.0)".to_owned(),
         origin: "https://github.com/libarchive/libarchive".to_owned(),
         texts: vec![(
             "COPYING".to_owned(),
@@ -361,7 +369,8 @@ fn bundled_components(root: &Path, packages: &[&Package]) -> Result<Vec<Componen
         )],
     });
 
-    // unshield, and the MD5 implementation it carries.
+    // unshield. Its bundled MD5 code (RSA reference implementation) is not
+    // compiled; see crates/archive-sys/shim/openssl/evp.h.
     let unshield = root.join("third_party/unshield");
     let cmake = read(unshield.join("CMakeLists.txt"))?;
     let part = |name: &str| {
@@ -375,22 +384,6 @@ fn bundled_components(root: &Path, packages: &[&Package]) -> Result<Vec<Componen
         origin: "https://github.com/twogood/unshield".to_owned(),
         texts: vec![("LICENSE".to_owned(), read_text(&unshield.join("LICENSE"))?)],
     });
-    let md5_source = read(unshield.join("lib/md5/md5c.c"))?;
-    let notice_start = md5_source
-        .find("/* Copyright (C) 1991-2, RSA Data Security")
-        .ok_or("the MD5 source has no RSA notice any more")?;
-    let notice_end = md5_source[notice_start..]
-        .find("*/")
-        .ok_or("the RSA notice is not closed")?;
-    let notice = md5_source[notice_start + 2..notice_start + notice_end].trim();
-    components.push(Component {
-        name: "RSA Data Security, Inc. MD5 Message-Digest Algorithm (part of unshield)".to_owned(),
-        version: "1991".to_owned(),
-        license: "RSA-MD".to_owned(),
-        origin: "https://github.com/twogood/unshield/tree/main/lib/md5".to_owned(),
-        texts: vec![("md5c.c".to_owned(), normalize(notice))],
-    });
-
     // zlib inside libz-sys.
     let zlib = crate_dir(packages, "libz-sys")?.join("src/zlib");
     components.push(Component {
@@ -442,6 +435,11 @@ fn bundled_components(root: &Path, packages: &[&Package]) -> Result<Vec<Componen
         )],
     });
 
+    // The C parts go through the same allow list as the crates.
+    for component in &components {
+        check_expression(&component.license)
+            .map_err(|e| format!("{} {}: {e}", component.name, component.version))?;
+    }
     Ok(components)
 }
 
@@ -550,9 +548,170 @@ fn licenses(check: bool) -> Result<(), String> {
     Ok(())
 }
 
+// -------------------------------------------------------------------- headers
+
+/// The line every source file of this repository carries near its top.
+const LICENSE_LINE: &str = "SPDX-License-Identifier: GPL-3.0-only";
+
+/// Directories that hold no source files of this repository.
+const NOT_OUR_SOURCES: &[&str] = &[
+    ".git",
+    "target",
+    // Foreign sources with their own licenses.
+    "third_party",
+    // Generated license list.
+    "licenses",
+    // Private material of the maintainer, never committed.
+    "assets",
+    "local",
+    // Binary test fixtures.
+    "testdata/archives",
+    "testdata/iscab",
+    "testdata/iscab-unsafe",
+    "testdata/iscab-badmd5",
+];
+
+/// What the header check makes of a file, going by its name.
+#[derive(Debug, PartialEq, Eq)]
+enum HeaderRule {
+    /// Must carry the license line.
+    Required,
+    /// Cannot carry a comment (JSON, key material) or is generated.
+    Exempt,
+    /// A kind of file nobody has decided about yet.
+    Unknown,
+}
+
+fn header_rule(relative: &str) -> HeaderRule {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let extension = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    match name {
+        ".gitignore" | ".gitattributes" | ".gitmodules" => return HeaderRule::Required,
+        // The license itself, and files cargo writes.
+        "LICENSE" | "Cargo.lock" | ".DS_Store" => return HeaderRule::Exempt,
+        _ => {}
+    }
+    match extension {
+        "rs" | "py" | "sh" | "toml" | "yml" | "yaml" | "md" | "h" | "c" => HeaderRule::Required,
+        // JSON has no comments; the test key file is read as raw hex.
+        "json" | "key" => HeaderRule::Exempt,
+        _ => HeaderRule::Unknown,
+    }
+}
+
+fn has_license_line(text: &str) -> bool {
+    text.lines().take(5).any(|line| line.contains(LICENSE_LINE))
+}
+
+fn collect_files(root: &Path, directory: &Path, found: &mut Vec<String>) -> Result<(), String> {
+    let entries =
+        fs::read_dir(directory).map_err(|e| format!("cannot read {}: {e}", directory.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", directory.display()))?;
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .expect("walked from the root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if NOT_OUR_SOURCES.contains(&relative.as_str()) {
+            continue;
+        }
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if kind.is_dir() {
+            collect_files(root, &path, found)?;
+        } else if kind.is_file() {
+            found.push(relative);
+        }
+    }
+    Ok(())
+}
+
+fn headers() -> Result<(), String> {
+    let root = repo_root();
+    let mut files = Vec::new();
+    collect_files(&root, &root, &mut files)?;
+    files.sort();
+
+    let mut problems = Vec::new();
+    let mut checked = 0;
+    for relative in &files {
+        match header_rule(relative) {
+            HeaderRule::Exempt => {}
+            HeaderRule::Unknown => problems.push(format!(
+                "{relative}: unknown kind of file; decide in xtask (header_rule) whether it needs the license line"
+            )),
+            HeaderRule::Required => {
+                checked += 1;
+                let text = fs::read_to_string(root.join(relative))
+                    .map_err(|e| format!("cannot read {relative}: {e}"))?;
+                if !has_license_line(&text) {
+                    problems.push(format!(
+                        "{relative}: no \"{LICENSE_LINE}\" in the first five lines"
+                    ));
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        println!("{checked} source files name their license.");
+        Ok(())
+    } else {
+        Err(format!("license headers:\n  {}", problems.join("\n  ")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_are_sorted_into_header_rules() {
+        for name in [
+            "crates/core/src/lib.rs",
+            "scripts/acceptance.sh",
+            "Cargo.toml",
+            ".github/workflows/ci.yml",
+            "README.md",
+            ".gitignore",
+            "crates/archive-sys/shim/openssl/evp.h",
+        ] {
+            assert_eq!(header_rule(name), HeaderRule::Required, "{name}");
+        }
+        for name in ["catalog/catalog.json", "Cargo.lock", "LICENSE"] {
+            assert_eq!(header_rule(name), HeaderRule::Exempt, "{name}");
+        }
+        assert_eq!(header_rule("tool.exe"), HeaderRule::Unknown);
+        assert_eq!(header_rule("Makefile"), HeaderRule::Unknown);
+    }
+
+    #[test]
+    fn the_license_line_must_be_near_the_top() {
+        assert!(has_license_line(
+            "#!/bin/sh\n# SPDX-License-Identifier: GPL-3.0-only\n"
+        ));
+        assert!(has_license_line(
+            "<!-- SPDX-License-Identifier: GPL-3.0-only -->\n# Title\n"
+        ));
+        assert!(!has_license_line("// SPDX-License-Identifier: MIT\n"));
+        assert!(!has_license_line(
+            "\n\n\n\n\n\n// SPDX-License-Identifier: GPL-3.0-only\n"
+        ));
+    }
+
+    #[test]
+    fn bundled_c_code_passes_the_same_allow_list() {
+        // The expressions used for libarchive and friends in bundled_components.
+        assert!(check_expression(
+            "BSD-2-Clause AND BSD-3-Clause AND (CC0-1.0 OR OpenSSL OR Apache-2.0)"
+        )
+        .is_ok());
+        assert!(check_expression("MIT").is_ok());
+        // The RSA reference MD5 (not compiled any more) would not pass.
+        assert!(check_expression("RSA-MD").is_err());
+    }
 
     #[test]
     fn license_expressions_are_checked_against_the_allow_list() {

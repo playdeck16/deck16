@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Acceptance tests for the signed catalog: the example catalog is complete
 //! and consistent, and tampered, outdated or too-new catalogs are rejected.
 //!
@@ -7,10 +9,12 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use deck16_core::api::ErrorInfo;
 use deck16_core::catalog::envelope::{signing_key_from_hex, EnvelopeSignature};
+use deck16_core::catalog::state::load_sequence;
 use deck16_core::catalog::{
-    key_id, sign_payload, validate, verify_catalog, Catalog, CatalogError, DataRole,
-    SignedEnvelope, TrustedKey, VerifyPolicy, CONTENT_TYPE_CATALOG, MAX_ENVELOPE_BYTES,
+    accept_catalog, key_id, sign_payload, validate, verify_catalog, Catalog, CatalogError,
+    DataRole, SignedEnvelope, TrustedKey, VerifyPolicy, CONTENT_TYPE_CATALOG, MAX_ENVELOPE_BYTES,
 };
 use deck16_core::platform::{Arch, Os};
 use ed25519_dalek::SigningKey;
@@ -132,6 +136,46 @@ fn json_schema_rejects_what_the_rules_reject() {
             Box::new(|v| v["games"][0]["install"]["macos"]["data_dir"] = json!("{temp}/ut")),
         ),
         ("sequence zero", Box::new(|v| v["sequence"] = json!(0))),
+        (
+            "display name for a language",
+            Box::new(|v| v["games"][0]["languages"][0]["name"] = json!("English")),
+        ),
+        (
+            "language without a tag",
+            Box::new(|v| {
+                v["games"][0]["languages"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("locale");
+            }),
+        ),
+        (
+            "language tag that is none",
+            Box::new(|v| v["games"][0]["languages"][0]["locale"] = json!("English")),
+        ),
+        (
+            "display name for a graphics preset",
+            Box::new(|v| v["games"][0]["graphics_presets"][0]["name"] = json!("Classic")),
+        ),
+        (
+            "launch argument with a line break",
+            Box::new(|v| {
+                v["games"][0]["versions"][0]["builds"][0]["launch_args"] =
+                    json!(["-windowed\n-exec=evil"])
+            }),
+        ),
+        (
+            "empty launch argument",
+            Box::new(|v| v["games"][0]["versions"][0]["builds"][0]["launch_args"] = json!([""])),
+        ),
+        (
+            "exclude pattern leaving the package",
+            Box::new(|v| v["games"][0]["data"][0]["exclude"] = json!(["../System/*.ini"])),
+        ),
+        (
+            "absolute exclude pattern",
+            Box::new(|v| v["games"][0]["data"][0]["exclude"] = json!(["/etc/passwd"])),
+        ),
     ];
     for (name, change) in cases {
         let mut instance = example_value();
@@ -554,6 +598,49 @@ fn a_signed_but_inconsistent_catalog_is_rejected() {
             "sequence must be 1 or higher",
             Box::new(|v| v["sequence"] = json!(0)),
         ),
+        (
+            "expected a tag like",
+            Box::new(|v| v["games"][0]["languages"][1]["locale"] = json!("German")),
+        ),
+        (
+            "launch argument contains control characters",
+            Box::new(|v| {
+                v["games"][0]["versions"][0]["builds"][0]["launch_args"] =
+                    json!(["-windowed\n-exec=evil"])
+            }),
+        ),
+        (
+            "launch argument is empty",
+            Box::new(|v| v["games"][0]["versions"][0]["builds"][1]["launch_args"] = json!([""])),
+        ),
+        (
+            "launch argument is longer than",
+            Box::new(|v| {
+                v["games"][0]["versions"][0]["builds"][0]["launch_args"] = json!(["x".repeat(300)])
+            }),
+        ),
+        (
+            "more than 32 launch arguments",
+            Box::new(|v| {
+                v["games"][0]["versions"][0]["builds"][0]["launch_args"] = json!(vec!["-a"; 33])
+            }),
+        ),
+        (
+            "must be a relative path pattern",
+            Box::new(|v| v["games"][0]["data"][0]["exclude"] = json!(["../System/*.ini"])),
+        ),
+        (
+            "must be a relative path pattern",
+            Box::new(|v| v["games"][0]["data"][0]["exclude"] = json!(["/etc/passwd"])),
+        ),
+        (
+            "must be a relative path pattern",
+            Box::new(|v| v["games"][0]["data"][0]["exclude"] = json!(["System\\*.dll"])),
+        ),
+        (
+            "must be a relative path pattern",
+            Box::new(|v| v["games"][0]["data"][0]["exclude"] = json!(["System//x"])),
+        ),
     ];
     for (expected, change) in cases {
         let error = rejection(&sign(&changed(change), &[&key]), &policy(0));
@@ -634,6 +721,59 @@ fn release_build_rejects_the_test_signed_catalog() {
     let error = rejection(SIGNED_EXAMPLE, &VerifyPolicy::for_this_build(0));
     assert_eq!(error, CatalogError::TestKeyRejected);
     assert_eq!(error.code(), "test-key-rejected");
+}
+
+// ------------------------------------------------- accepting, in one call
+
+#[test]
+fn accepting_a_catalog_reads_checks_and_remembers_in_one_call() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("data").join("catalog-state.json");
+    let first = accept_catalog(SIGNED_EXAMPLE, &state);
+
+    if !cfg!(debug_assertions) {
+        // A release build refuses the test key, and a refused catalog leaves
+        // no trace.
+        let error = first.unwrap_err();
+        assert!(error.is_rejection());
+        assert_eq!(error.code(), "test-key-rejected");
+        assert!(!state.exists());
+        return;
+    }
+
+    let sequence = first.unwrap().catalog.sequence;
+    assert_eq!(load_sequence(&state).unwrap(), sequence);
+
+    let newer = sign(
+        &changed(|v| v["sequence"] = json!(sequence + 5)),
+        &[&test_key()],
+    );
+    assert_eq!(
+        accept_catalog(&newer, &state).unwrap().catalog.sequence,
+        sequence + 5
+    );
+    assert_eq!(load_sequence(&state).unwrap(), sequence + 5);
+
+    // The older one is now refused, and the record stays where it was.
+    let error = accept_catalog(SIGNED_EXAMPLE, &state).unwrap_err();
+    assert!(error.is_rejection());
+    assert_eq!(error.code(), "rollback");
+    assert_eq!(ErrorInfo::from(&error).code, "rollback");
+    assert_eq!(load_sequence(&state).unwrap(), sequence + 5);
+
+    // The same catalog again is fine.
+    accept_catalog(&newer, &state).unwrap();
+}
+
+#[test]
+fn a_damaged_record_stops_acceptance() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("catalog-state.json");
+    std::fs::write(&state, b"{ not json").unwrap();
+    let error = accept_catalog(SIGNED_EXAMPLE, &state).unwrap_err();
+    assert!(!error.is_rejection());
+    assert_eq!(error.code(), "state-damaged");
+    assert_eq!(std::fs::read(&state).unwrap(), b"{ not json");
 }
 
 #[test]

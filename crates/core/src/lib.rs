@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deck16 core library.
 //!
 //! Everything the launcher does without a window lives here, so that it can be

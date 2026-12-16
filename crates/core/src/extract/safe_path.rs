@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Turning a path stored in an archive into a path below the destination.
 
 use std::fmt;

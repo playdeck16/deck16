@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 [package]
 name = "deck16-core"
 description = "Deck16 core library: signed catalog, data directories, archive extraction."

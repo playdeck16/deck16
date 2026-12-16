@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The shapes in which results and errors leave the core.
 //!
 //! Every front end (the command line tool now, the app window later) talks to
@@ -15,7 +17,7 @@
 use serde::Serialize;
 
 use crate::catalog::state::StateError;
-use crate::catalog::{trusted_catalog_keys, CatalogError, SCHEMA_VERSION};
+use crate::catalog::{trusted_catalog_keys, AcceptError, CatalogError, SCHEMA_VERSION};
 use crate::extract::ExtractError;
 use crate::paths::PathError;
 use crate::platform::{Arch, Os};
@@ -44,6 +46,15 @@ impl From<&CatalogError> for ErrorInfo {
             code: error.code(),
             message: error.to_string(),
             details,
+        }
+    }
+}
+
+impl From<&AcceptError> for ErrorInfo {
+    fn from(error: &AcceptError) -> Self {
+        match error {
+            AcceptError::Rejected(error) => error.into(),
+            AcceptError::State(error) => error.into(),
         }
     }
 }

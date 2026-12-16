@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readPreferences } from "../src/core/preferences.ts";
+import { atWork, type Installs, nextInLine, without } from "../src/core/queue.ts";
 import { Store } from "../src/core/store.ts";
 import type { GameOverview, Settings } from "../src/core/types.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
@@ -69,11 +70,11 @@ const settings = (stored: Record<string, unknown>): Settings => ({
 
 test("nonsense in the settings falls back to the defaults", () => {
   const read = readPreferences(
-    settings({ effects: "sparkly", "start-screen": 7, "last-game": null, "box.ut99": {} }), "macos",
+    settings({ effects: "sparkly", "start-screen": 7, "last-game": null, "box.ut99": {}, friends: "Xan" }), "macos",
   );
   assert.deepEqual(read, {
     language: null, effects: "full", startScreen: "carousel", screen: null,
-    lastGame: null, boxes: {},
+    lastGame: null, boxes: {}, friends: [],
   });
 });
 
@@ -144,4 +145,15 @@ test("the carousel is even and a swipe stays inside the row", () => {
   assert.equal(swipeTarget(1, -60, -2, 312, 3), 2);
   assert.equal(swipeTarget(0, 900, 5, 312, 3), 0);
   assert.equal(swipeTarget(3, -900, -5, 312, 3), 3);
+});
+
+test("two games load at once, the others wait for their turn", () => {
+  let installs: Installs = { ut99: {}, unreal: { waiting: true }, ut2004: { waiting: true } };
+  assert.equal(nextInLine(installs), "unreal");
+  installs = { ...installs, unreal: {} };
+  assert.deepEqual(atWork(installs), ["ut99", "unreal"]);
+  assert.equal(nextInLine(installs), undefined);
+  installs = without(installs, "ut99");
+  assert.equal(nextInLine(installs), "ut2004");
+  assert.equal(nextInLine(without(installs, "ut2004")), undefined);
 });

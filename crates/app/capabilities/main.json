@@ -22,6 +22,11 @@
     "allow-install",
     "allow-cancel-install",
     "allow-play",
-    "allow-wait-for-game"
+    "allow-wait-for-game",
+    "allow-return-to-game",
+    "allow-end-game",
+    "allow-follow-window",
+    "allow-set-fullscreen",
+    "allow-drag-window"
   ]
 }

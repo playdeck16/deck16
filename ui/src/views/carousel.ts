@@ -336,7 +336,7 @@ export function carousel(app: App): View {
       observer.observe(stage);
     },
     update: (_, changed) => {
-      if (changed.has("installed") || changed.has("playing")) putMeta();
+      if (changed.has("installed") || changed.has("playing") || changed.has("installing")) putMeta();
     },
     destroy: () => {
       listeners.abort();

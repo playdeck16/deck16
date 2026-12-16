@@ -7,13 +7,14 @@ import type { Game } from "../data/games.ts";
 export function statusText(app: App, game: Game): string {
   const { availability } = game;
   if (app.state.playing === game.id) return app.text("game.running");
-  if (app.state.installing?.game === game.id) return app.text("install.running");
+  const installing = app.state.installing[game.id];
+  if (installing) return app.text(installing.waiting ? "install.waiting" : "install.running");
   if (app.state.installed[game.id]) return app.text("game.installed");
   switch (availability.kind) {
     case "available":
       return app.text("game.ready");
     case "not-in-catalog":
-      return app.text("game.notInCatalog");
+      return app.text(game.look.windowsOnly ? "game.notFound" : "game.notInCatalog");
     case "unavailable":
       return (
         app.state.i18n.code("reason", availability.reason) ?? app.text("reason.not-offered")

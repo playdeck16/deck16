@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Two small surprises: a box that is shaken stomps its foot, and one that is
-// spun too fast gets dizzy, falls over and hops back up.
+// Three small surprises: a box that is shaken stomps its foot, one that is
+// spun too fast gets dizzy, falls over and hops back up, and one that is
+// poked shies away.
 
 import type { BoxParts } from "./box-motion.ts";
 
@@ -51,6 +52,43 @@ export async function stomps({ body, box, pad }: BoxParts): Promise<void> {
   );
   setTimeout(() => box.classList.remove("angry"), 2450);
   await finished(stomp);
+}
+
+/** Backs out of the light, looks away ashamed, peeks and comes back. */
+export async function shies({ body, box, scene }: BoxParts): Promise<void> {
+  const width = parseFloat(getComputedStyle(box).getPropertyValue("--w")) || 250;
+  const pose = (
+    offset: number, back: number, turn: number, lean: number, easing = "ease-in-out",
+  ): Keyframe => ({
+    offset,
+    easing,
+    transform:
+      `translate3d(${(-0.62 * width * back).toFixed(1)}px,0,${(-3.4 * width * back).toFixed(1)}px)` +
+      ` rotateY(${turn}deg) rotateX(${lean}deg)`,
+  });
+  const duration = 3000;
+  // Behind the platform now, so its light passes in front.
+  const behind = setTimeout(() => scene?.classList.add("fallen"), duration * 0.09);
+  const before = setTimeout(() => scene?.classList.remove("fallen"), duration * 0.84);
+  await finished(
+    body.animate(
+      [
+        pose(0, 0, 0, 0, "cubic-bezier(.2,.8,.3,1)"),
+        pose(0.2, 1, -34, -9),
+        pose(0.38, 1.05, -38, -11),
+        // A look whether the coast is clear.
+        pose(0.48, 1.02, -8, -3),
+        pose(0.58, 1.02, -8, -3),
+        pose(0.88, 0, 4, 0),
+        pose(0.95, 0, -1.5, 0),
+        pose(1, 0, 0, 0),
+      ],
+      { duration },
+    ),
+  );
+  clearTimeout(behind);
+  clearTimeout(before);
+  scene?.classList.remove("fallen");
 }
 
 export async function falls({ body, box, pad, padWidth, scene }: BoxParts): Promise<void> {

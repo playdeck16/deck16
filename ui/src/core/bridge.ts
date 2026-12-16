@@ -13,10 +13,11 @@ export function callAndFollow<T, P>(
   command: string,
   args: Record<string, unknown>,
   onProgress: (progress: P) => void,
+  name = "progress",
 ): Promise<T> {
   const progress = new Channel<P>();
   progress.onmessage = onProgress;
-  return invoke<T>(command, { ...args, progress });
+  return invoke<T>(command, { ...args, [name]: progress });
 }
 
 /** The address under which a picture can be loaded. */

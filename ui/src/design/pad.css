@@ -15,6 +15,30 @@
   height: auto;
 }
 
+/* The turned platform, drawn over its picture (see motion/pad-turn.ts). */
+.pad-turning {
+  position: absolute;
+  left: -12%;
+  top: 0;
+  z-index: 1;
+  width: 124%;
+  height: 124%;
+  transform: translateY(-9.677%);
+}
+
+.pad.turning .pad-picture {
+  visibility: hidden;
+}
+
+.pad .lamps {
+  transition: opacity 0.4s;
+}
+
+.pad.turning .lamps {
+  opacity: 0;
+  transition: none;
+}
+
 .pad-foot {
   fill: #080b0e;
 }

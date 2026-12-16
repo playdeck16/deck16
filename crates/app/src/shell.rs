@@ -67,8 +67,8 @@ pub struct Shell {
     catalog: OnceLock<Catalog>,
     servers: ServerBook,
     session: Arc<Session>,
-    /// Stops the installation that is running, if one is.
-    installing: Mutex<Option<Cancel>>,
+    /// Stops the installations that are running, by game.
+    installing: Mutex<BTreeMap<String, Cancel>>,
     /// The images of original discs the user chose, by game. Only their
     /// names go to the interface.
     discs: Mutex<BTreeMap<String, PathBuf>>,
@@ -239,7 +239,8 @@ impl Shell {
         Ok(Some(name))
     }
 
-    /// Installs a game and reports on the way. One at a time.
+    /// Installs a game and reports on the way. Others may be running, but
+    /// not of the same game; how many at once is up to the interface.
     pub fn install(
         &self,
         game: &str,
@@ -249,14 +250,14 @@ impl Shell {
         let cancel = Cancel::default();
         {
             let mut running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
-            if running.is_some() {
+            if running.contains_key(game) {
                 return Err(ErrorInfo {
                     code: "install-running",
-                    message: "another installation is still running".to_owned(),
+                    message: "this game is being installed already".to_owned(),
                     details: Vec::new(),
                 });
             }
-            *running = Some(cancel.clone());
+            running.insert(game.to_owned(), cancel.clone());
         }
         self.write(Level::Info, "install-started", game);
         let disc = self
@@ -273,7 +274,10 @@ impl Shell {
             &cancel,
             tell,
         );
-        *self.installing.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.installing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(game);
         match result {
             Ok(installed) => {
                 self.write(Level::Info, "install-done", game);
@@ -287,10 +291,10 @@ impl Shell {
         }
     }
 
-    /// Stops the running installation. Its call then ends with an error.
-    pub fn cancel_install(&self) {
+    /// Stops the installation of a game. Its call then ends with an error.
+    pub fn cancel_install(&self, game: &str) {
         let running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cancel) = running.as_ref() {
+        if let Some(cancel) = running.get(game) {
             cancel.now();
         }
     }
@@ -349,6 +353,11 @@ impl Shell {
     /// What tells when the game Deck16 started has ended.
     pub(crate) fn session(&self) -> Arc<Session> {
         self.session.clone()
+    }
+
+    /// The keys for leaving a game are taken by another program.
+    pub(crate) fn note_missing_keys(&self) {
+        self.write(Level::Warning, "keys-not-free", "Shift+Escape");
     }
 
     /// Waits for the end of the game Deck16 started. `None`: there is none.

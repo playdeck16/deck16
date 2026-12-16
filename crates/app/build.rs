@@ -26,6 +26,11 @@ const COMMANDS: &[&str] = &[
     "cancel_install",
     "play",
     "wait_for_game",
+    "return_to_game",
+    "end_game",
+    "follow_window",
+    "set_fullscreen",
+    "drag_window",
 ];
 
 /// Where the finished interface is expected (`build.frontendDist`).

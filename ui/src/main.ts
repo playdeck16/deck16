@@ -18,6 +18,7 @@ import "./views/servers.css";
 import { App, type Page, type State } from "./app.ts";
 import { backdrop } from "./components/backdrop.ts";
 import { installTips } from "./components/tips.ts";
+import { askToLeave } from "./components/leave.ts";
 import { toast } from "./components/toast.ts";
 import * as commands from "./core/commands.ts";
 import { css, h } from "./design/dom.ts";
@@ -161,6 +162,38 @@ function watchGames(app: App): void {
   look();
 }
 
+/** The window itself: how much of the top is taken, and its keys. */
+function followWindow(app: App): void {
+  const root = document.documentElement;
+  commands
+    .followWindow((news) => {
+      if (news.kind === "ask-to-leave") {
+        askToLeave(app);
+        return;
+      }
+      css(root, { "--notch": `${news.notch}px`, "--title": `${news.title}px` });
+      if (news.fullscreen !== app.state.fullscreen) app.store.set({ fullscreen: news.fullscreen });
+    })
+    .catch((thrown: unknown) => {
+      commands.reportProblem(commands.asErrorInfo(thrown).message).catch(() => {});
+    });
+  addEventListener("keydown", (event) => {
+    const full = event.key === "F11" || (event.key.toLowerCase() === "f" && event.metaKey && event.ctrlKey);
+    if (full && !event.repeat) {
+      event.preventDefault();
+      void commands.setFullscreen(!app.state.fullscreen);
+    }
+    if (event.key === "Escape" && !document.querySelector("dialog[open]")) askToLeave(app);
+  });
+  // Where the title bar would be, the window can be taken hold of.
+  addEventListener("pointerdown", (event) => {
+    const height = parseFloat(getComputedStyle(root).getPropertyValue("--title")) || 0;
+    const target = event.target as Element;
+    if (event.button !== 0 || event.clientY >= height || target.closest("button,a,input,select,dialog")) return;
+    void commands.dragWindow();
+  });
+}
+
 /** A desktop app, not a web page: no browser menu, no dragging of pictures. */
 function feelNative(): void {
   addEventListener("contextmenu", (event) => {
@@ -217,6 +250,7 @@ async function main(): Promise<void> {
   installTips();
   restWhileHidden(app);
   new Window(app);
+  followWindow(app);
   watchGames(app);
 
   const problem = start.settings_problem;

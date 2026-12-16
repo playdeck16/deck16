@@ -12,6 +12,10 @@ export interface Entry {
   answer?: Answer;
   /** When it was asked, in milliseconds. */
   asked?: number;
+  /** The people on it, without bots, as far as they were asked for. */
+  people?: readonly string[];
+  /** When they were asked for, in milliseconds. */
+  peopleAsked?: number;
 }
 
 export type Show = "active" | "all" | "favourites";
@@ -26,11 +30,13 @@ export interface Wishes {
   free: boolean;
   /** Only servers without a password. Known once a server answered. */
   open: boolean;
+  /** Only servers a short way off. Known once a server answered. */
+  near: boolean;
   order: Order;
 }
 
 export const DEFAULT_WISHES: Wishes = {
-  show: "active", search: "", mode: "", free: false, open: false, order: "players",
+  show: "active", search: "", mode: "", free: false, open: false, near: false, order: "players",
 };
 
 // The names the games themselves use. The first pattern that fits counts.
@@ -76,6 +82,9 @@ export const nameOf = (entry: Entry) => entry.answer?.facts?.name || entry.serve
 export const mapOf = (entry: Entry) => entry.answer?.facts?.map || entry.server.map;
 export const playersOf = (entry: Entry) => entry.answer?.facts?.players ?? entry.server.players;
 export const placesOf = (entry: Entry) => entry.answer?.facts?.max_players ?? entry.server.max_players;
+/** Round trips up to this many milliseconds feel direct. */
+const NEAR = 80;
+
 export const pingOf = (entry: Entry) => entry.answer?.ping ?? null;
 export const isSilent = (entry: Entry) => entry.answer !== undefined && entry.answer.ping === null;
 
@@ -102,11 +111,12 @@ export function choose(
     if (wishes.show === "favourites" && !favourites.has(server.address)) return false;
     if (wishes.mode && modeOf(server.mode) !== wishes.mode) return false;
     if (wishes.free && playersOf(entry) >= placesOf(entry)) return false;
+    if (wishes.near && (pingOf(entry) ?? Infinity) > NEAR) return false;
     if (wishes.open && answer?.facts?.password === true) return false;
     const text = [
       nameOf(entry), mapOf(entry), server.map_title, server.mode, modeOf(server.mode), server.address,
     ].join(" ").toLowerCase();
-    return words.every((word) => text.includes(word));
+    return words.every((word) => text.includes(word)) || peopleFound(entry, wishes.search).length > 0;
   };
   const first = COMPARE[wishes.order];
   return [...entries]
@@ -116,6 +126,27 @@ export function choose(
         first(a, b) || COMPARE.players(a, b) || COMPARE.ping(a, b) || COMPARE.name(a, b) ||
         a.server.address.localeCompare(b.server.address),
     );
+}
+
+/** From here on a search can mean a player. */
+export const NAME_LENGTH = 3;
+
+/** The people on a server whose name has the searched text in it. */
+export function peopleFound({ people }: Entry, search: string): string[] {
+  const text = search.trim().toLowerCase();
+  if (text.length < NAME_LENGTH || !people) return [];
+  return people.filter((name) => name.toLowerCase().includes(text));
+}
+
+/** Where friends are right now: their names with the server they are on. */
+export function friendsOnline(
+  entries: Iterable<Entry>,
+  friends: readonly string[],
+): { name: string; entry: Entry }[] {
+  const wanted = new Set(friends);
+  return [...entries].flatMap((entry) =>
+    (entry.people ?? []).filter((name) => wanted.has(name)).map((name) => ({ name, entry })),
+  );
 }
 
 /** A colour from a server name, light enough to read on a dark ground. */

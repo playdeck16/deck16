@@ -7,10 +7,12 @@
 import { artAddress } from "./core/bridge.ts";
 import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
+import { type Install, type Installs, nextInLine, without } from "./core/queue.ts";
 import { Store } from "./core/store.ts";
-import type { InstallProgress, Installed, Start } from "./core/types.ts";
+import type { Installed, Start } from "./core/types.ts";
 import { type Edition, type Game, listGames } from "./data/games.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
+import type { Wanted } from "./components/place.ts";
 import { askScreen } from "./components/screen.ts";
 import { toast } from "./components/toast.ts";
 
@@ -26,12 +28,18 @@ export interface State extends Preferences {
   installed: Readonly<Record<string, Installed>>;
   /** The id of a game that is open right now. Deck16 keeps still then. */
   playing: string | null;
-  /** The installation that is running, and how far it is. */
-  installing: ({ game: string; stopping?: boolean } & Partial<InstallProgress>) | null;
+  /** The installations that are running or waiting, and how far they are. */
+  installing: Installs;
+  /** The full server a free place is wanted on. */
+  wanted: Wanted | null;
+  /** Deck16 itself covers the whole screen. */
+  fullscreen: boolean;
 }
 
 /** A game that ends sooner than this did not really start. */
 const TOO_SHORT = 15;
+
+const MAX_FRIENDS = 100;
 
 const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "vault", "settings"];
 
@@ -60,7 +68,9 @@ export class App {
       i18n,
       installed: {},
       playing: null,
-      installing: null,
+      installing: {},
+      wanted: null,
+      fullscreen: false,
     });
   }
 
@@ -83,6 +93,10 @@ export class App {
 
   get game(): Game {
     return this.games.find((game) => game.id === this.state.game) ?? this.games[0]!;
+  }
+
+  nameOf(id: string): string {
+    return this.games.find((game) => game.id === id)?.name ?? id;
   }
 
   edition(game: Game): Edition {
@@ -131,6 +145,18 @@ export class App {
     void this.#save(SETTING.box(game), edition);
   }
 
+  isFriend(player: string): boolean {
+    return this.state.friends.includes(player);
+  }
+
+  setFriend(player: string, friend: boolean): void {
+    const others = this.state.friends.filter((name) => name !== player);
+    // The newest are kept if there are ever too many.
+    const friends = friend ? [...others, player].slice(-MAX_FRIENDS) : others;
+    this.store.set({ friends });
+    void this.#save(SETTING.friends, JSON.stringify(friends));
+  }
+
   async setLanguage(language: string | null): Promise<void> {
     const i18n = await loadLanguage(pickLanguage([language, ...navigator.languages]));
     this.store.set({ language, i18n });
@@ -146,6 +172,11 @@ export class App {
     });
   }
 
+  /** The running game was started from here, so it can be ended from here. */
+  get holdsGame(): boolean {
+    return this.state.playing !== null && this.#waiting;
+  }
+
   canPlay(game: string): boolean {
     return this.state.installed[game]?.complete === true && this.state.playing === null;
   }
@@ -153,8 +184,11 @@ export class App {
   /** Starts a game, if wanted on a server, and waits for its end. */
   async play(game: string, server: string | null = null, watch = false): Promise<void> {
     if (!this.canPlay(game)) return;
-    const name = this.games.find(({ id }) => id === game)?.name ?? game;
-    const screen = this.state.screen ?? (await askScreen(this, name));
+    const name = this.nameOf(game);
+    // From a full screen straight to a full screen.
+    const screen = this.state.fullscreen
+      ? "fullscreen"
+      : (this.state.screen ?? (await askScreen(this, name)));
     // Meanwhile the question may have been closed or another game started.
     if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
@@ -174,29 +208,48 @@ export class App {
     await this.refreshInstalled();
   }
 
+  /** Puts a game in line for installing. It begins as soon as there is room. */
+  install(game: string): void {
+    if (this.state.installing[game]) return;
+    this.store.set({ installing: { ...this.state.installing, [game]: { waiting: true } } });
+    this.#installNext();
+  }
+
+  #installNext(): void {
+    const game = nextInLine(this.state.installing);
+    if (!game) return;
+    this.store.set({ installing: { ...this.state.installing, [game]: {} } });
+    void this.#install(game);
+    this.#installNext();
+  }
+
   /** Installs a game and keeps `installing` up to date on the way. */
-  async install(game: string): Promise<void> {
-    if (this.state.installing) return;
-    this.store.set({ installing: { game } });
-    const name = this.games.find(({ id }) => id === game)?.name ?? game;
+  async #install(game: string): Promise<void> {
     try {
-      await commands.install(game, (progress) => {
-        const { installing } = this.state;
-        if (installing) this.store.set({ installing: { ...installing, ...progress } });
-      });
-      toast(this.text("install.done", { game: name }));
+      await commands.install(game, (progress) => this.#installing(game, progress));
+      toast(this.text("install.done", { game: this.nameOf(game) }));
     } catch (thrown) {
       toast(this.errorText(thrown));
     }
-    this.store.set({ installing: null });
+    this.store.set({ installing: without(this.state.installing, game) });
+    this.#installNext();
     await this.refreshInstalled();
   }
 
-  cancelInstall(): void {
+  #installing(game: string, change: Install): void {
     const { installing } = this.state;
-    if (!installing) return;
-    this.store.set({ installing: { ...installing, stopping: true } });
-    void commands.cancelInstall();
+    const now = installing[game];
+    if (now) this.store.set({ installing: { ...installing, [game]: { ...now, ...change } } });
+  }
+
+  cancelInstall(game: string): void {
+    const now = this.state.installing[game];
+    if (now?.waiting) {
+      this.store.set({ installing: without(this.state.installing, game) });
+    } else if (now) {
+      this.#installing(game, { stopping: true });
+      void commands.cancelInstall(game);
+    }
   }
 
   async openLink(name: string): Promise<void> {

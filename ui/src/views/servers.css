@@ -384,7 +384,8 @@
 
 .people li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px 38px;
+  grid-template-columns: 18px minmax(0, 1fr) 44px 38px;
+  align-items: center;
   gap: 8px;
   padding: 5px 4px 5px 10px;
   font-variant-numeric: tabular-nums;
@@ -397,6 +398,22 @@
 
 .people li.blue {
   box-shadow: inset 2px 0 0 #62a0ff;
+}
+
+.people .star {
+  padding: 0;
+}
+
+.server .found {
+  margin-right: 8px;
+  padding: 1px 7px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgb(70 211 234 / 0.16);
+}
+
+.friends button {
+  color: #ffce70;
 }
 
 .people span {

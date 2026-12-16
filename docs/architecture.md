@@ -117,6 +117,9 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `saved_servers`, `set_favourite` | Favourites and the servers joined last |
 | `installed_games`, `play` | Finds games, starts one, if wanted on a server from the list |
 | `wait_for_game` | Answers when the game that was started has ended |
+| `return_to_game`, `end_game` | Back to the running game, or out of it |
+| `follow_window` | Takes a channel for news: fullscreen, the height the camera takes, and "Shift+Escape was pressed" |
+| `set_fullscreen`, `drag_window` | The window itself |
 | `install_plan`, `install`, `cancel_install` | What an installation would fetch, the installation itself, and its end |
 | `report_problem` | Writes a problem of the interface into the log |
 
@@ -126,6 +129,8 @@ codes. `ui/` is the interface. The set of commands is the contract:
   are, so old and new interface code keep working.
 * Long work gets a channel along with its call and answers when it is done.
   The window may not listen to any other events.
+* On a Mac, Deck16 never uses the system's own fullscreen. From there a game
+  cannot get to fullscreen itself (`crates/app/src/window_mode.rs`).
 
 Inside `ui/src` the same split is repeated on a smaller scale:
 
@@ -164,9 +169,10 @@ them wishes of 333networks, live in the core, so no interface can break them:
 their SHA-256, unpacks them next to their final places and renames at the
 very end. What is there already is never changed. A cancelled or failed
 installation leaves nothing behind but the downloads, which are continued
-next time. So far this is done for macOS, following OldUnreal's own
-instructions: the program must carry their signature, and of the disc only
-maps, music, sounds and textures are used.
+next time. This follows OldUnreal's own instructions: on macOS the program
+must carry their signature, and of the disc only maps, music, sounds and
+textures are used; on Windows the patch is laid over the disc's folders.
+Linux is still missing. Unreal II is never fetched, only found and started.
 
 To try it without touching the games of the machine, a debug build takes a
 throwaway home: `HOME=<directory> DECK16_ONLY_HOME=1 deck16-cli install ut99`.

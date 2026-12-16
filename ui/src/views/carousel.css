@@ -5,7 +5,7 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   align-items: center;
   justify-items: center;
-  padding-top: 3.5vh;
+  padding-top: calc(3.5vh + var(--notch, 0px));
   overflow: hidden;
   touch-action: pan-y;
 }
@@ -15,7 +15,7 @@
 .brand {
   position: absolute;
   left: 32px;
-  top: 26px;
+  top: calc(26px + var(--title, 0px) * 0.6);
   z-index: 30;
   display: flex;
   align-items: center;

@@ -5,7 +5,12 @@
 use serde::Serialize;
 use std::process::Child;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 use std::time::Instant;
+
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// How long a game may take to end by itself.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// How a game ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -19,6 +24,10 @@ pub struct GameEnd {
 #[derive(Default)]
 struct Inner {
     running: bool,
+    /// The program, until its end was noticed.
+    child: Option<Child>,
+    /// The user wanted it to end, so any end is a good one.
+    told_to_end: bool,
     last: Option<GameEnd>,
 }
 
@@ -40,15 +49,30 @@ impl Session {
     pub fn begin(
         session: &Arc<Session>,
         game: &str,
-        mut child: Child,
+        child: Child,
         at_end: impl FnOnce(&GameEnd) + Send + 'static,
     ) {
-        session.lock().running = true;
+        {
+            let mut inner = session.lock();
+            inner.running = true;
+            inner.told_to_end = false;
+            inner.child = Some(child);
+        }
         let session = session.clone();
         let game = game.to_owned();
         let started = Instant::now();
         std::thread::spawn(move || {
-            let clean = child.wait().is_ok_and(|status| status.success());
+            let clean = loop {
+                // Looking now and then instead of waiting keeps the program
+                // in reach for `end`.
+                let status = session.lock().child.as_mut().map(Child::try_wait);
+                match status {
+                    Some(Ok(None)) => std::thread::sleep(LOOK_EVERY),
+                    Some(Ok(Some(status))) => break status.success(),
+                    _ => break false,
+                }
+            };
+            let clean = clean || session.lock().told_to_end;
             let end = GameEnd {
                 game,
                 seconds: started.elapsed().as_secs(),
@@ -57,9 +81,39 @@ impl Session {
             at_end(&end);
             let mut inner = session.lock();
             inner.running = false;
+            inner.child = None;
             inner.last = Some(end);
             session.ended.notify_all();
         });
+    }
+
+    /// The process of the running game.
+    pub fn process(&self) -> Option<u32> {
+        self.lock().child.as_ref().map(Child::id)
+    }
+
+    /// Ends the game: first with `ask`, which gives it time to save its
+    /// settings, then, if it does not react, without asking.
+    pub fn end(&self, ask: impl FnOnce(u32) -> bool) {
+        let Some(process) = self.process() else {
+            return;
+        };
+        self.lock().told_to_end = true;
+        let asked = ask(process);
+        let until = Instant::now() + if asked { PATIENCE } else { Duration::ZERO };
+        loop {
+            let mut inner = self.lock();
+            // Another game may have been started meanwhile.
+            let Some(child) = inner.child.as_mut().filter(|child| child.id() == process) else {
+                return;
+            };
+            if Instant::now() >= until {
+                let _ = child.kill();
+                return;
+            }
+            drop(inner);
+            std::thread::sleep(LOOK_EVERY);
+        }
     }
 
     /// Waits until the game ends. `None` if none is running.
@@ -97,5 +151,18 @@ mod tests {
             assert_eq!((end.game.as_str(), end.clean), ("ut99", clean));
         }
         assert_eq!(session.wait(), None);
+    }
+
+    #[test]
+    fn a_game_can_be_ended() {
+        let session = Arc::new(Session::default());
+        session.end(|_| panic!("there is nothing to end"));
+        let child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        Session::begin(&session, "ut99", child, |_| {});
+        // Cannot be asked, so it is not given any time.
+        session.end(|_| false);
+        let end = session.wait().unwrap();
+        assert!(end.clean && end.seconds < 5);
+        assert_eq!(session.process(), None);
     }
 }

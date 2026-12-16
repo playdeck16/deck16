@@ -4,10 +4,25 @@
 
 import { call, callAndFollow } from "./bridge.ts";
 import type {
-  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, SavedServers, Screen, ServerList, Settings, Start, Visit,
+  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, SavedServers, Screen, ServerList, Settings, Start, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
+
+/** Hears from now on what the app says without being asked. */
+export const followWindow = (heard: (news: News) => void) =>
+  callAndFollow<void, News>("follow_window", {}, heard, "news");
+
+export const setFullscreen = (full: boolean) => call<void>("set_fullscreen", { full });
+
+/** Moves the window with the mouse. To be called while a button is held. */
+export const dragWindow = () => call<void>("drag_window");
+
+/** Brings the running game back to the front. */
+export const returnToGame = () => call<boolean>("return_to_game");
+
+/** Ends the running game. */
+export const endGame = () => call<void>("end_game");
 
 export const setSetting = (key: string, value: string | null) =>
   call<Settings>("set_setting", { key, value });
@@ -55,7 +70,7 @@ export const chooseDisc = (game: string, prompt: string) =>
 export const install = (game: string, onProgress: (progress: InstallProgress) => void) =>
   callAndFollow<Installed, InstallProgress>("install", { game }, onProgress);
 
-export const cancelInstall = () => call<void>("cancel_install");
+export const cancelInstall = (game: string) => call<void>("cancel_install", { game });
 
 export const play = (game: string, server: string | null, watch: boolean, screen: Screen | null) =>
   call<void>("play", { game, server, watch, screen });

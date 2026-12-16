@@ -4,16 +4,20 @@
 
 import type { App } from "../app.ts";
 import { createBox, isCase } from "../components/box.ts";
+import { askToLeave } from "../components/leave.ts";
+import { returnToGame } from "../core/commands.ts";
 import { button, segment } from "../components/controls.ts";
 import { createPad } from "../components/pad.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
+import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
+import { preparePads, turnPad } from "../motion/pad-turn.ts";
 import { getBored } from "../motion/idle.ts";
 import { clamp } from "../motion/physics.ts";
 import { reducedMotion } from "../motion/reduced.ts";
-import { installProgress, openInstallDialog } from "./install.ts";
+import { installProgress, openInstallDialog, waitingNote } from "./install.ts";
 import type { View } from "./view.ts";
 
 const SYSTEMS = { macos: "macOS", windows: "Windows", linux: "Linux" } as const;
@@ -42,6 +46,7 @@ export function gameView(app: App): View {
   let motion: BoxMotion | null = null;
   let body: HTMLElement | null = null;
   let turn = 0;
+  let shownPad = app.game.look.pad;
 
   const boxHeight = () => Math.round(clamp(innerHeight * 0.46, 240, 400));
 
@@ -54,6 +59,7 @@ export function gameView(app: App): View {
     const box = createBox(app, game, height);
     body = h("div", { class: "body" }, box);
     const grip = h("div", { class: "float" }, body);
+    shownPad = game.look.pad;
     const pad = createPad(app, game.look.pad, Math.round(width * 0.8));
     pad.prepend(h("div", { class: "shadow" }));
     scene.replaceChildren(grip, pad);
@@ -93,6 +99,7 @@ export function gameView(app: App): View {
     scene
       .querySelector(".pad")
       ?.animate([{ opacity: 1 }, { opacity: 0.25 }], { duration: 230, fill: "forwards" });
+    turnPad(scene.querySelector<HTMLElement>(".pad"), shownPad, body);
     setTimeout(() => {
       if (token !== turn || !element.isConnected) return;
       putBox();
@@ -108,14 +115,21 @@ export function gameView(app: App): View {
       scene
         .querySelector(".pad")
         ?.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 420, easing: "ease-out" });
+      turnPad(scene.querySelector<HTMLElement>(".pad"), shownPad, body!);
     }, 225);
   };
 
   // --------------------------------------------------------------- facts
 
+  /** What the card is built for: which games load and which one waits. */
+  const installState = () => {
+    const { installing } = app.state;
+    const now = installing[app.game.id];
+    return now && (now.waiting ? atWork(installing).join() : "running");
+  };
   let shownInstall: string | undefined;
   const putInfo = () => {
-    shownInstall = app.state.installing?.game;
+    shownInstall = installState();
     const { game } = app;
     const { i18n } = app.state;
     const { look, entry, availability } = game;
@@ -127,17 +141,30 @@ export function gameView(app: App): View {
     const actions: HTMLElement[] = [];
     const installed = app.state.installed[game.id];
     const running = app.state.playing === game.id;
-    const installing = app.state.installing?.game === game.id;
+    const installing = app.state.installing[game.id];
     if (installing) {
       actions.push(progress.element);
       progress.update();
-      notes.push(app.text("install.note"), app.text("install.thanks"));
+      notes.push(
+        installing.waiting ? waitingNote(app) : app.text("install.note"),
+        app.text("install.thanks"),
+      );
     } else if (installed) {
       if (installed.version) facts.push([app.text("game.yourVersion"), installed.version]);
       if (availability.kind === "available") {
         facts.push([app.text("game.patchedBy"), entry!.maintainer]);
       }
-      actions.push(
+      if (running && app.holdsGame) {
+        actions.push(
+          button({
+            label: app.text("leave.back"),
+            icon: "play",
+            kind: "primary",
+            onClick: () => void returnToGame(),
+          }),
+          button({ label: app.text("leave.leave"), onClick: () => askToLeave(app) }),
+        );
+      } else actions.push(
         button({
           label: app.text("game.play"),
           icon: "play",
@@ -162,7 +189,7 @@ export function gameView(app: App): View {
           label: app.text("game.install"),
           icon: "download",
           kind: "primary",
-          disabled: !app.start.installs || app.state.installing !== null,
+          disabled: !app.start.installs,
           onClick: () => void openInstallDialog(app, game),
         }),
         ...(app.start.installs ? [] : [h("span", { class: "badge" }, app.text("common.later"))]),
@@ -182,7 +209,7 @@ export function gameView(app: App): View {
     } else {
       notes.push(
         availability.kind === "not-in-catalog"
-          ? app.text("game.notInCatalogText")
+          ? app.text(look.windowsOnly ? "game.bringYourOwn" : "game.notInCatalogText")
           : (i18n.code("reason", availability.reason, ".text") ?? app.text("reason.not-offered.text")),
       );
     }
@@ -268,7 +295,10 @@ export function gameView(app: App): View {
 
   return {
     element,
-    shown: putBox,
+    shown: () => {
+      putBox();
+      if (!reducedMotion()) preparePads(app);
+    },
     update: (_, changed) => {
       if (changed.has("game") || changed.has("boxes")) {
         swapBox();
@@ -277,8 +307,7 @@ export function gameView(app: App): View {
       } else if (changed.has("installed") || changed.has("playing")) putInfo();
       else if (changed.has("installing")) {
         // Built anew only when it begins or ends, not with every step.
-        const now = app.state.installing?.game;
-        if (now !== shownInstall) putInfo();
+        if (installState() !== shownInstall) putInfo();
         else progress.update();
       }
     },

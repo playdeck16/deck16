@@ -161,6 +161,17 @@ export interface Installed {
   running: boolean;
 }
 
+export interface WindowState {
+  fullscreen: boolean;
+  /** Height at the top that the camera interrupts. */
+  notch: number;
+  /** Height at the top with the system's window buttons on the content. */
+  title: number;
+}
+
+/** What the app says without being asked. */
+export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" };
+
 export interface GameEnd {
   game: string;
   seconds: number;

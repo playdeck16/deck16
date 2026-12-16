@@ -6,12 +6,13 @@
 import type { App } from "../app.ts";
 import { copyText } from "../components/clipboard.ts";
 import { button, segment } from "../components/controls.ts";
+import { watchPlace } from "../components/place.ts";
 import { toast } from "../components/toast.ts";
 import * as commands from "../core/commands.ts";
 import type { ErrorInfo, Piece, SavedServers, ServerList, Visit } from "../core/types.ts";
 import {
-  choose, DEFAULT_WISHES, type Entry, flag, isSilent, mapOf, modeOf, modesOf, nameOf, type Order,
-  pingOf, placesOf, playersOf, readable, type Show, type Wishes,
+  choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, isSilent, mapOf, modeOf, modesOf, nameOf,
+  NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, type Wishes,
 } from "../data/servers.ts";
 import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
@@ -24,11 +25,16 @@ const ROWS = 80;
 const PING_LASTS = 120_000;
 /** How often the chosen server is asked again. */
 const VISIT_EVERY = 15_000;
+/** After this time the people on a server are asked for anew. */
+const PEOPLE_LAST = 180_000;
 /** Fewer players than this are no number to show off. */
 const MANY = 10;
 
 // Kept while the app runs, so that coming back finds everything as it was.
 const wishes = new Map<string, Wishes>();
+
+/** Changes that matter for the details of a server. */
+const REACT = ["installed", "playing", "wanted", "friends"] as const;
 
 const COLUMNS: [Order | "mode", TextKey][] = [
   ["name", "servers.server"],
@@ -86,7 +92,7 @@ export function serversView(app: App): View {
     shown: open,
     update: (_, changed) => {
       if (changed.has("game")) open();
-      else if (changed.has("installed") || changed.has("playing")) {
+      else if (REACT.some((key) => changed.has(key))) {
         element.dispatchEvent(new Event("games"));
       }
     },
@@ -132,7 +138,12 @@ function serverPage(app: App, game: string) {
     spellcheck: "false",
     autocomplete: "off",
     maxlength: "60",
-    on: { input: () => change({ search: search.value }) },
+    on: {
+      input: () => {
+        change({ search: search.value });
+        void askPeople();
+      },
+    },
   });
   search.value = wish.search;
   const modes = h("select", {
@@ -140,6 +151,7 @@ function serverPage(app: App, game: string) {
     on: { change: () => change({ mode: modes.value }) },
   });
   const recent = h("div", { class: "recent" });
+  const friends = h("div", { class: "recent friends", hidden: true });
   const body = h("div", {
     class: "server-rows",
     tabindex: "0",
@@ -160,7 +172,7 @@ function serverPage(app: App, game: string) {
     wish.show,
     (show) => change({ show }),
   );
-  const toggle = (key: "free" | "open", label: TextKey, tip: TextKey) => {
+  const toggle = (key: "free" | "open" | "near", label: TextKey, tip: TextKey) => {
     const element = h(
       "button",
       {
@@ -232,6 +244,8 @@ function serverPage(app: App, game: string) {
         ...(now.answer?.facts?.password ? [icon("lock", 13)] : []),
         ...nameParts(now.answer?.facts?.name_pieces, nameOf(now)),
       );
+      const found = peopleFound(now, wish.search);
+      if (found.length > 0) name.prepend(h("b", { class: "found" }, found.slice(0, 3).join(", ")));
       map.textContent = mapOf(now);
       const [here, places] = [playersOf(now), placesOf(now)];
       players.textContent = `${here}/${places}`;
@@ -269,10 +283,30 @@ function serverPage(app: App, game: string) {
       }
     } else body.replaceChildren(emptyNote());
     drawSummary();
+    drawFriends();
+  }
+
+  /** Who of the friends is playing, and where. */
+  function drawFriends(): void {
+    const online = friendsOnline(entries.values(), app.state.friends);
+    friends.hidden = online.length === 0;
+    friends.replaceChildren(
+      h("b", {}, app.text("friends.online")),
+      ...online.slice(0, 6).map(({ name, entry }) =>
+        h(
+          "button",
+          { type: "button", tip: nameOf(entry), on: { click: () => pick(entry.server.address) } },
+          `${name} · ${mapOf(entry)}`,
+        ),
+      ),
+    );
   }
 
   function emptyNote(): HTMLElement {
     if (loading) return h("p", { class: "empty" }, app.text("servers.loading"));
+    if (askingPeople && wish.search.trim().length >= NAME_LENGTH) {
+      return h("p", { class: "empty" }, app.text("servers.askingPeople"));
+    }
     const nothing = entries.size === 0;
     const text: TextKey = nothing
       ? "servers.noList"
@@ -293,7 +327,7 @@ function serverPage(app: App, game: string) {
             search.value = "";
             modes.value = "";
             showFilter.querySelectorAll("button")[1]?.click();
-            change({ ...DEFAULT_WISHES, show: "all", free: wish.free, open: wish.open });
+            change({ ...DEFAULT_WISHES, show: "all", free: wish.free, open: wish.open, near: wish.near });
           },
         }),
     );
@@ -412,10 +446,58 @@ function serverPage(app: App, game: string) {
     }
   }
 
+  let askingPeople = false;
+
+  /**
+   * Asks the servers with players who is on them. Only if somebody is being
+   * looked for: a name in the search, or a friend.
+   */
+  async function askPeople(): Promise<void> {
+    const wanted = () =>
+      wish.search.trim().length >= NAME_LENGTH || app.state.friends.length > 0;
+    if (askingPeople || !wanted()) return;
+    askingPeople = true;
+    let last = Date.now();
+    const one = async () => {
+      while (alive() && !atRest() && wanted()) {
+        const old = Date.now() - PEOPLE_LAST;
+        const entry = [...entries.values()]
+          .filter((entry) => playersOf(entry) > 0 && (entry.peopleAsked ?? 0) < old)
+          .sort((a, b) => playersOf(b) - playersOf(a))[0];
+        if (!entry) return;
+        entry.peopleAsked = Date.now();
+        try {
+          learn(entry, await commands.visitServer(game, entry.server.address));
+        } catch {
+          // Does not answer; nobody can be found there.
+        }
+        if (alive() && Date.now() - last > 700) {
+          last = Date.now();
+          draw();
+        }
+      }
+    };
+    await Promise.all([one(), one(), one()]);
+    askingPeople = false;
+    if (alive()) draw();
+  }
+
+  /** Keeps what a visit told about a server. */
+  function learn(entry: Entry, { address, ping, facts, players }: Visit): void {
+    // The list may have been renewed while the server was asked.
+    const now = entries.get(address) ?? entry;
+    now.answer = { address, ping, facts };
+    now.asked = now.peopleAsked = Date.now();
+    now.people = players.filter(({ bot }) => !bot).map(({ name }) => name);
+  }
+
   let wakeTimer = 0;
   function wake(): void {
     clearTimeout(wakeTimer);
-    wakeTimer = window.setTimeout(() => void ask(), 150);
+    wakeTimer = window.setTimeout(() => {
+      void ask();
+      void askPeople();
+    }, 150);
   }
 
   // ------------------------------------------------------------ the list
@@ -425,8 +507,7 @@ function serverPage(app: App, game: string) {
     const known = new Map(entries);
     entries.clear();
     for (const server of fresh.servers) {
-      const { answer, asked } = known.get(server.address) ?? {};
-      entries.set(server.address, { server, ...(answer && { answer }), ...(asked && { asked }) });
+      entries.set(server.address, { ...known.get(server.address), server });
     }
     // A favourite can be away from the list and still be there.
     for (const { address, name } of saved.favourites) {
@@ -503,8 +584,7 @@ function serverPage(app: App, game: string) {
       visitProblem = null;
       const entry = entries.get(address);
       if (entry) {
-        entry.answer = { address, ping: now.ping, facts: now.facts };
-        entry.asked = Date.now();
+        learn(entry, now);
         rows.get(address)?.update(entry);
       }
     } catch (thrown) {
@@ -532,6 +612,8 @@ function serverPage(app: App, game: string) {
     const { playing } = app.state;
     const ready = app.canPlay(game);
     const installed = app.state.installed[game];
+    const full = entry !== undefined && placesOf(entry) > 0 && playersOf(entry) >= placesOf(entry);
+    const wanted = app.state.wanted?.address === address;
 
     const parts: (Node | null)[] = [
       h("h3", {}, ...nameParts(facts?.name_pieces, name)),
@@ -569,6 +651,14 @@ function serverPage(app: App, game: string) {
           disabled: !ready,
           onClick: () => void join(address, true),
         }),
+        full || wanted
+          ? button({
+              label: app.text(wanted ? "place.stop" : "place.watch"),
+              icon: "bell",
+              tip: app.text("place.tip"),
+              onClick: () => watchPlace(app, wanted ? null : { game, address, name }),
+            })
+          : null,
       ),
       ready
         ? null
@@ -621,11 +711,29 @@ function serverPage(app: App, game: string) {
         h(
           "li",
           { class: team === 0 ? "red" : team === 1 ? "blue" : "" },
+          bot ? h("i", {}) : friendStar(name),
           h("span", {}, name),
           h("b", {}, String(score)),
           h("small", {}, bot ? app.text("servers.bot") : ping ? `${ping}` : "–"),
         ),
       ),
+    );
+  }
+
+  function friendStar(name: string): HTMLElement {
+    const friend = app.isFriend(name);
+    const label = app.text(friend ? "friends.remove" : "friends.add");
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "star",
+        tip: label,
+        "aria-label": `${label}: ${name}`,
+        "aria-pressed": String(friend),
+        on: { click: () => app.setFriend(name, !friend) },
+      },
+      icon(friend ? "starred" : "star", 13),
     );
   }
 
@@ -697,6 +805,7 @@ function serverPage(app: App, game: string) {
       "games",
       () => {
         drawDetails();
+        drawFriends();
         wake();
       },
       on,
@@ -721,9 +830,11 @@ function serverPage(app: App, game: string) {
         h("label", { class: "search" }, icon("search", 16), search),
         showFilter,
         modes,
+        toggle("near", "servers.near", "servers.nearTip"),
         toggle("free", "servers.free", "servers.freeTip"),
         toggle("open", "servers.open", "servers.openTip"),
       ),
+      friends,
       recent,
       h(
         "div",

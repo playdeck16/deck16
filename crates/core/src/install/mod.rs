@@ -10,12 +10,17 @@
 //! or cancelled installation leaves the machine as it was, except for the
 //! downloads, which are used again next time.
 //!
-//! So far this works on macOS. The other systems get their own last steps.
+//! So far this works on macOS and Windows. Linux gets its own last steps.
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+mod common;
 pub mod download;
+// Compiled on every system, so that its tests run everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod folder;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod take;
 pub mod uz;
 
@@ -33,7 +38,7 @@ use crate::web::{self, WebError};
 use download::{Stage, Wanted};
 
 /// Whether Deck16 can install games on this system.
-pub const POSSIBLE: bool = cfg!(target_os = "macos");
+pub const POSSIBLE: bool = cfg!(any(target_os = "macos", windows));
 
 /// Directory of the downloads inside the Deck16 data directory.
 pub const DOWNLOADS_DIR_NAME: &str = "downloads";
@@ -193,7 +198,7 @@ struct Job<'a> {
     game: &'a Game,
     place: Place,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    signature: &'a crate::catalog::CodeSignature,
+    signature: Option<&'a crate::catalog::CodeSignature>,
     patch: Wanted<'a>,
     patch_name: &'a str,
     /// Missing if the maps are there already.
@@ -202,7 +207,7 @@ struct Job<'a> {
 
 /// The original disc.
 struct Data<'a> {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     package: &'a DataPackage,
     /// Without addresses if the user has to bring it along.
     wanted: Wanted<'a>,
@@ -233,7 +238,10 @@ fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
         })
         .ok_or_else(not_possible)?
         .build;
-    let signature = build.code_signature.as_ref().ok_or_else(not_possible)?;
+    let signature = build.code_signature.as_ref();
+    if cfg!(target_os = "macos") && signature.is_none() {
+        return Err(not_possible());
+    }
     let place = play::places(
         game,
         crate::platform::Os::current(),
@@ -241,7 +249,7 @@ fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
         &play::environment,
     )
     .into_iter()
-    .find(|place| can_write_in(&place.install_dir))
+    .find(|place| can_write_in(around(place)))
     .ok_or(InstallError::NoPlace)?;
     let data = game
         .data
@@ -267,6 +275,15 @@ fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
         }),
         place,
     })
+}
+
+/// The directory a game is put into. On Windows `install_dir` is the game's
+/// own folder, which must not be there before.
+fn around(place: &Place) -> &Path {
+    match place.install_dir.parent() {
+        Some(parent) if cfg!(windows) => parent,
+        _ => &place.install_dir,
+    }
 }
 
 /// Whether something can be put into a directory, which may still have to
@@ -350,7 +367,7 @@ impl Reporter<'_> {
     }
 
     /// The same for a part of putting everything in place.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     fn next_placing(&mut self, share: f64) {
         self.next(share * self.placing);
     }
@@ -463,7 +480,10 @@ pub fn install(
 #[cfg(target_os = "macos")]
 use macos::put_in_place;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+use folder::put_in_place;
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn put_in_place(
     job: &Job,
     _patch: &Path,
@@ -476,11 +496,9 @@ fn put_in_place(
 
 /// Free bytes on the disk of a path, which need not exist yet. `None` if
 /// that cannot be found out; a full disk is then noticed while writing.
+#[cfg(not(windows))]
 fn free_space(path: &Path) -> Option<u64> {
     let there = path.ancestors().find(|path| path.exists())?;
-    if !cfg!(unix) {
-        return None;
-    }
     let output = std::process::Command::new("/bin/df")
         .args(["-Pk"])
         .arg(there)
@@ -496,6 +514,12 @@ fn free_space(path: &Path) -> Option<u64> {
         .parse()
         .ok()?;
     blocks.checked_mul(1024)
+}
+
+#[cfg(windows)]
+fn free_space(path: &Path) -> Option<u64> {
+    let there = path.ancestors().find(|path| path.exists())?;
+    crate::windows::free_space(there)
 }
 
 #[cfg(test)]

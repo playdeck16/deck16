@@ -11,7 +11,6 @@ export function askScreen(app: App, game: string): Promise<Screen | null> {
   return new Promise((done) => {
     let answer: Screen | null = null;
     const remember = h("input", { type: "checkbox" });
-    remember.checked = true;
     const choose = (screen: Screen) => {
       answer = screen;
       if (remember.checked) app.setScreen(screen);

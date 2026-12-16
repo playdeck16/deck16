@@ -7,6 +7,7 @@ import { button } from "../components/controls.ts";
 import { openDialog } from "../components/dialog.ts";
 import { toast } from "../components/toast.ts";
 import { chooseDisc, installPlan } from "../core/commands.ts";
+import { atWork } from "../core/queue.ts";
 import type { InstallPlan, InstallStep } from "../core/types.ts";
 import type { Game } from "../data/games.ts";
 import { h } from "../design/dom.ts";
@@ -36,7 +37,7 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
   const own = plan.own_disc;
   const go = () => {
     close();
-    void app.install(game.id);
+    app.install(game.id);
   };
   const choose = async () => {
     try {
@@ -105,6 +106,21 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
   );
 }
 
+/** How far the one is that will make room first, as "UT2004 63 %". */
+function ahead(app: App): string {
+  const { installing } = app.state;
+  const part = (game: string) => installing[game]!.overall ?? 0;
+  const first = atWork(installing).sort((a, b) => part(b) - part(a))[0];
+  return first ? `${app.nameOf(first)}: ${Math.floor(part(first) / 10)} %` : "";
+}
+
+/** Says what a waiting game waits for. */
+export function waitingNote(app: App): string {
+  const names = atWork(app.state.installing).map((game) => app.nameOf(game));
+  const list = new Intl.ListFormat(app.state.i18n.language, { type: "disjunction" });
+  return app.text("install.waitingText", { games: list.format(names) });
+}
+
 /** The bar with what is happening right now. */
 export function installProgress(app: App): { element: HTMLElement; update: () => void } {
   const step = h("span", {});
@@ -119,13 +135,24 @@ export function installProgress(app: App): { element: HTMLElement; update: () =>
     label: app.text("install.cancel"),
     small: true,
     tip: app.text("install.cancelTip"),
-    onClick: () => app.cancelInstall(),
+    onClick: () => app.cancelInstall(app.game.id),
   });
   const element = h("div", { class: "install" }, h("div", {}, step, amount), bar, stop);
 
   const update = () => {
-    const { installing, i18n } = app.state;
+    const { i18n } = app.state;
+    const installing = app.state.installing[app.game.id];
     if (!installing) return;
+    element.classList.toggle("waiting", installing.waiting === true);
+    if (installing.waiting) {
+      step.textContent = app.text("install.waiting");
+      amount.textContent = ahead(app);
+      fill.style.transform = "scaleX(0)";
+      bar.setAttribute("aria-valuenow", "0");
+      bar.setAttribute("aria-label", step.textContent);
+      stop.hidden = false;
+      return;
+    }
     const { step: now, done = 0, total = 0, overall = 0, stopping } = installing;
     const percent = Math.floor(overall / 10);
     const loading = now === "load-patch" || now === "load-data";

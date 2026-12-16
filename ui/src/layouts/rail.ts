@@ -6,6 +6,7 @@
 // to the pages.
 
 import type { App, Page } from "../app.ts";
+import { setFullscreen } from "../core/commands.ts";
 import { h } from "../design/dom.ts";
 import { icon, symbol } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
@@ -146,6 +147,20 @@ export function railLayout(app: App): Layout {
     on,
   );
 
+  const fullscreen = h("button", {
+    type: "button",
+    class: "language-button fullscreen-button",
+    on: { click: () => void setFullscreen(!app.state.fullscreen) },
+  });
+  const drawFullscreen = () => {
+    const full = app.state.fullscreen;
+    const label = app.text(full ? "nav.window" : "nav.fullscreen");
+    fullscreen.replaceChildren(icon(full ? "shrink" : "grow", 15));
+    fullscreen.setAttribute("aria-label", label);
+    fullscreen.setAttribute("data-tip", label);
+  };
+  drawFullscreen();
+
   const element = h(
     "div",
     { class: "screen rail-layout" },
@@ -189,6 +204,7 @@ export function railLayout(app: App): Layout {
           { class: "top-right" },
           app.start.build.accepts_test_key && testBadge(app),
           language,
+          fullscreen,
           h(
             "button",
             {
@@ -215,6 +231,7 @@ export function railLayout(app: App): Layout {
     update: (_, changed) => {
       if (changed.has("game") || changed.has("boxes")) drawCovers();
       if (changed.has("page")) markSection(true);
+      if (changed.has("fullscreen")) drawFullscreen();
     },
     destroy: () => listeners.abort(),
   };

@@ -12,9 +12,11 @@
 //! may call only the commands below (`capabilities/main.json`) and opens
 //! other websites only in the user's browser and only from a fixed list.
 
+mod game_window;
 mod graphics;
 mod session;
 mod shell;
+mod window_mode;
 mod window_place;
 
 pub use session::GameEnd;
@@ -38,7 +40,8 @@ use tauri::http::{Response, StatusCode};
 use tauri::ipc::Channel;
 use tauri::utils::config::Color;
 use tauri::webview::NewWindowResponse;
-use tauri::{Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use window_mode::{Mode, News};
 
 /// The address scheme of the pictures: `deck16-art://localhost/box/x.jpg`.
 const ART_SCHEME: &str = "deck16-art";
@@ -209,26 +212,108 @@ async fn install(
 }
 
 #[tauri::command(async)]
-fn cancel_install(shell: State<'_, Shell>) {
-    shell.cancel_install();
+fn cancel_install(shell: State<'_, Shell>, game: String) {
+    shell.cancel_install(&game);
 }
 
 #[tauri::command(async)]
 fn play(
+    app: AppHandle,
     shell: State<'_, Shell>,
     game: String,
     server: Option<String>,
     watch: bool,
     screen: Option<Screen>,
 ) -> Result<(), ErrorInfo> {
-    shell.play(&game, server.as_deref(), watch, screen)
+    shell.play(&game, server.as_deref(), watch, screen)?;
+    listen_for_keys(&app, true);
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let session = shell.session();
+        std::thread::spawn(move || {
+            game_window::watch_keys(
+                || session.process().is_some(),
+                || {
+                    // Time for the usual way, and in Deck16 itself the page
+                    // answers the keys.
+                    std::thread::sleep(Duration::from_millis(400));
+                    if window.is_focused().unwrap_or(false) {
+                        return;
+                    }
+                    // A game that has the screen for itself stays in front
+                    // of everything until it is hidden.
+                    if let Some(process) = session.process() {
+                        game_window::hide(process);
+                    }
+                    ask_to_leave(&window);
+                },
+            );
+        });
+    }
+    Ok(())
+}
+
+/// The keys for leaving a game work only while one is running.
+fn listen_for_keys(app: &AppHandle, on: bool) {
+    let told = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !game_window::listen(on) {
+            told.state::<Shell>().note_missing_keys();
+        }
+    });
+}
+
+/// Comes to the front with the question whether to leave the game.
+fn ask_to_leave(window: &WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    window.state::<Mode>().send(News::AskToLeave);
+}
+
+/// Goes back to the running game.
+#[tauri::command]
+fn return_to_game(shell: State<'_, Shell>) -> bool {
+    shell
+        .session()
+        .process()
+        .is_some_and(game_window::bring_forward)
+}
+
+/// Ends the running game.
+#[tauri::command(async)]
+fn end_game(shell: State<'_, Shell>) {
+    shell.session().end(game_window::ask_to_close);
+}
+
+// ------------------------------------------------------------------ window
+
+/// From now on `news` hears what the interface has to know unasked.
+#[tauri::command(async)]
+fn follow_window(window: WebviewWindow, news: Channel<News>) {
+    window_mode::follow(&window, news);
+}
+
+#[tauri::command(async)]
+fn set_fullscreen(window: WebviewWindow, full: bool) {
+    window_mode::set_fullscreen(&window, full);
+}
+
+/// The content reaches to the upper edge, so the interface says where the
+/// window can be taken hold of.
+#[tauri::command(async)]
+fn drag_window(window: WebviewWindow) {
+    let _ = window.start_dragging();
 }
 
 /// Answers when the game Deck16 started has ended, which may take hours.
 #[tauri::command]
-async fn wait_for_game(shell: State<'_, Shell>) -> Result<Option<GameEnd>, ErrorInfo> {
+async fn wait_for_game(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+) -> Result<Option<GameEnd>, ErrorInfo> {
     let session = shell.session();
     let end = tauri::async_runtime::spawn_blocking(move || session.wait()).await;
+    listen_for_keys(&app, false);
     Ok(end.unwrap_or_default())
 }
 
@@ -265,6 +350,9 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
         .status(status)
         .header("Content-Type", media_type)
         .header("X-Content-Type-Options", "nosniff")
+        // The page may look at the pixels, to turn a platform. No other page
+        // runs in this window.
+        .header("Access-Control-Allow-Origin", "*")
         .header("Cache-Control", "max-age=3600")
         .body(bytes)
         .expect("the parts of this response are valid")
@@ -295,7 +383,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         Ok(page) if cfg!(debug_assertions) => WebviewUrl::App(format!("index.html#{page}").into()),
         _ => WebviewUrl::default(),
     };
-    let window = WebviewWindowBuilder::new(app, WINDOW, page)
+    let builder = WebviewWindowBuilder::new(app, WINDOW, page)
         .title(window_title())
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
@@ -307,10 +395,20 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         .general_autofill_enabled(false)
         .devtools(cfg!(debug_assertions))
         .on_navigation(is_own_page)
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
-    window_place::restore(&window, &data_dir);
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    let window = builder.build()?;
+    window_mode::set_up(&window);
+    let fullscreen = window_place::restore(&window, &data_dir);
     window.show()?;
+    if fullscreen {
+        window_mode::set_fullscreen(&window, true);
+    }
+    let asked = window.clone();
+    game_window::on_keys(move || ask_to_leave(&asked));
     Ok(())
 }
 
@@ -369,6 +467,11 @@ pub fn run() {
             cancel_install,
             play,
             wait_for_game,
+            return_to_game,
+            end_game,
+            follow_window,
+            set_fullscreen,
+            drag_window,
         ])
         .setup(move |app| set_up(app, data_dir))
         .build(tauri::generate_context!())

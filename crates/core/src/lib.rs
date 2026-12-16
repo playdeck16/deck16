@@ -58,6 +58,8 @@ pub mod screen;
 pub mod servers;
 pub mod settings;
 pub mod web;
+#[cfg(windows)]
+mod windows;
 
 /// The identifier of the app wherever a system wants one in reverse domain
 /// form: the Flatpak application id, the macOS bundle identifier, the

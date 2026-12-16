@@ -49,16 +49,39 @@ fn excluded(pattern: &str, path: &str) -> bool {
             .all(|(pattern, name)| name_matches(&chars(pattern), &chars(name)))
 }
 
-/// Finds a path whatever its upper and lower case.
+/// Finds something in a folder whatever its upper and lower case.
+pub fn find_entry(folder: &Path, name: &str) -> Option<PathBuf> {
+    fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == name.to_lowercase())
+        .map(|entry| entry.path())
+}
+
+/// The same for a whole path of folders.
 fn find_folder(root: &Path, path: &str) -> Option<PathBuf> {
     path.split('/').try_fold(root.to_owned(), |folder, name| {
-        fs::read_dir(folder)
-            .ok()?
-            .flatten()
-            .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == name.to_lowercase())
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
+        find_entry(&folder, name).filter(|path| path.is_dir())
     })
+}
+
+/// Takes the game code (`System/*.u`) from the disc that the patch relies on
+/// but does not bring itself. `ready` already has the patch.
+pub fn take_missing_code(content: &Path, ready: &Path) -> Result<(), InstallError> {
+    let (Some(from), Some(to)) = (find_folder(content, "System"), find_folder(ready, "System"))
+    else {
+        return Ok(());
+    };
+    for entry in fs::read_dir(&from).map_err(write_error(&from))? {
+        let entry = entry.map_err(write_error(&from))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.to_lowercase().ends_with(".u") && find_entry(&to, &name).is_none() {
+            let target = to.join(&*name);
+            fs::rename(entry.path(), &target).map_err(write_error(&target))?;
+        }
+    }
+    Ok(())
 }
 
 /// Moves the folders of `package` from `content`, the unpacked disc, to

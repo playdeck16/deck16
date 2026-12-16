@@ -34,6 +34,11 @@ export interface Pad {
   ring: number;
   /** Height of the picture as a share of its width. */
   ratio: number;
+  /**
+   * The solid in the picture: how many sides it has (0 if it is round), half
+   * its width on top and below, and its height, as shares of the width.
+   */
+  shape?: [number, number, number, number];
   /** Colour of the light, "red,green,blue". */
   light: string;
   /** Turns the sand-coloured mist into that colour. */
@@ -94,6 +99,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-unreal.webp", centre: 0.3211, ring: 0.1376, ratio: 0.2817,
+      shape: [6, 0.3, 0.41, 0.088],
       light: "176,136,255", hue: "215deg",
       lamps: [
         [0.732, 0.416, 0], [0.5, 0.511, 0], [0.268, 0.416, 0],
@@ -121,6 +127,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-ut99.webp", centre: 0.3586, ring: 0.155, ratio: 0.283,
+      shape: [8, 0.368, 0.45, 0.071],
       light: "255,206,112", hue: "-8deg",
       lamps: [
         [0.779, 0.645, 1], [0.5, 0.727, 1], [0.221, 0.645, 1], [0.819, 0.452, 0],
@@ -155,6 +162,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-unreal2.webp", centre: 0.3649, ring: 0.15, ratio: 0.3122,
+      shape: [4, 0.369, 0.44, 0.083],
       light: "255,138,60", hue: "-28deg",
       lamps: [
         [0.828, 0.421, 0], [0.804, 0.56, 0], [0.588, 0.575, 0], [0.412, 0.575, 0],
@@ -183,6 +191,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-ut2004.webp", centre: 0.3425, ring: 0.1484, ratio: 0.2812,
+      shape: [0, 0.375, 0.464, 0.073],
       light: "255,200,120", hue: "-12deg",
       lamps: [
         [0.786, 0.641, 1], [0.5, 0.726, 1], [0.214, 0.641, 1], [0.828, 0.389, 0],

@@ -155,8 +155,51 @@ fn places_beyond_the_catalog(game: &str, os: Os, env: Env) -> Vec<Place> {
                 })
             })
             .collect(),
+        ("unreal2", Os::Windows) => folders_with_unreal2(env)
+            .into_iter()
+            .map(|install_dir| Place {
+                executable: install_dir.join("System").join("Unreal2.exe"),
+                settings: Some(install_dir.join("System").join("Unreal2.ini")),
+                data_dir: install_dir.clone(),
+                install_dir,
+            })
+            .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Where Unreal II is on a Windows machine. There is nothing to download for
+/// it, so every copy is the user's own, from a disc, GOG or Steam, and each
+/// of them names its folder differently. The program tells them apart.
+fn folders_with_unreal2(env: Env) -> Vec<PathBuf> {
+    const STEAM: &str = "steamapps/common";
+    let mut parents: Vec<PathBuf> = Vec::new();
+    for name in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(programs) = env(name).map(PathBuf::from) {
+            parents.push(programs.join("Steam").join(STEAM));
+            parents.push(programs.join("GOG Galaxy/Games"));
+            parents.push(programs.join("GOG.com"));
+            parents.push(programs);
+        }
+    }
+    let system = env("SystemDrive").map_or_else(|| "C:".into(), PathBuf::from);
+    let drives = ('D'..='H').map(|letter| PathBuf::from(format!("{letter}:")));
+    for drive in std::iter::once(system).chain(drives) {
+        let mut root = drive.into_os_string();
+        root.push("/");
+        let root = PathBuf::from(root);
+        parents.push(root.join("SteamLibrary").join(STEAM));
+        for folder in ["Steam/steamapps/common", "GOG Games", "Games", "Spiele"] {
+            parents.push(root.join(folder));
+        }
+        parents.push(root);
+    }
+    parents
+        .iter()
+        .filter_map(|parent| fs::read_dir(parent).ok())
+        .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
+        .filter(|folder| folder.join("System").join("Unreal2.exe").is_file())
+        .collect()
 }
 
 /// A game on this machine.
@@ -182,8 +225,10 @@ pub fn find(catalog: &Catalog, game: &str) -> Option<Installed> {
 /// Every known game found on this machine.
 pub fn find_all(catalog: &Catalog) -> Vec<Installed> {
     let mut games: Vec<&str> = catalog.games.iter().map(|game| game.id.as_str()).collect();
-    if !games.contains(&"ut2004") {
-        games.push("ut2004");
+    for game in ["ut2004", "unreal2"] {
+        if !games.contains(&game) {
+            games.push(game);
+        }
     }
     games
         .into_iter()
@@ -226,7 +271,9 @@ pub(crate) fn has_maps(place: &Place) -> bool {
         maps.flatten()
             .filter(|entry| {
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                name.ends_with(".unr") || name.ends_with(".ut2")
+                [".unr", ".ut2", ".un2"]
+                    .iter()
+                    .any(|ending| name.ends_with(ending))
             })
             .nth(4)
             .is_some()
@@ -263,10 +310,8 @@ fn address(game: &str, visitor: Visitor) -> String {
 
 /// Whether a program with this name is running. Where that cannot be found
 /// out, the answer is no.
+#[cfg(not(windows))]
 fn is_running(executable: &Path) -> bool {
-    if !cfg!(unix) {
-        return false;
-    }
     let Some(name) = executable.file_name() else {
         return false;
     };
@@ -278,6 +323,13 @@ fn is_running(executable: &Path) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+#[cfg(windows)]
+fn is_running(executable: &Path) -> bool {
+    executable
+        .file_name()
+        .is_some_and(crate::windows::is_running)
 }
 
 /// Starts a game, and takes it to a server if there is one. The game goes on
@@ -339,6 +391,8 @@ mod tests {
 
     const MAC: (Os, Arch) = (Os::Macos, Arch::Arm64);
 
+    // With paths as they are on a Mac and on Linux.
+    #[cfg(unix)]
     #[test]
     fn placeholders_are_filled_or_refused() {
         let env = env_with(Path::new("/home/xan"));
@@ -387,6 +441,30 @@ mod tests {
             put(&place.data_dir.join("Maps").join(map), "");
         }
         assert!(has_maps(place));
+    }
+
+    #[test]
+    fn unreal2_is_found_under_any_name() {
+        let disk = tempfile::tempdir().unwrap();
+        let root = disk.path().to_owned();
+        let env = move |name: &str| match name {
+            "ProgramFiles(x86)" => Some(root.join("Programs").into_os_string()),
+            "SystemDrive" => Some(root.clone().into_os_string()),
+            _ => None,
+        };
+        let find = || find_on(&catalog(), "unreal2", Os::Windows, Arch::X86_64, &env);
+        assert_eq!(find(), None);
+        let folder = disk
+            .path()
+            .join("Programs/Steam/steamapps/common/Unreal 2 The Awakening");
+        put(&folder.join("System/Unreal2.exe"), "program");
+        assert!(!find().unwrap().complete);
+        for map in ["a.un2", "b.un2", "c.un2", "d.un2", "e.UN2"] {
+            put(&folder.join("Maps").join(map), "");
+        }
+        let found = find().unwrap();
+        assert!(found.complete);
+        assert_eq!(found.place.install_dir, folder);
     }
 
     #[test]

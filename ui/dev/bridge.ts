@@ -22,7 +22,7 @@ const settings: Settings = {
 };
 
 const wait = (time: number) => new Promise((done) => setTimeout(done, time));
-let stopped = false;
+const stopped = new Set<string>();
 const added: string[] = [];
 let running: Promise<GameEnd> | null = null;
 
@@ -100,7 +100,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     case "choose_disc":
       return "UT2004.ISO" as T;
     case "cancel_install":
-      stopped = true;
+      stopped.add(game);
       return undefined as T;
     case "play":
       if (args["server"]) servers.joined(game, args["server"] as string);
@@ -114,11 +114,18 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
 }
 
 export async function callAndFollow<T, P>(
-  _command: string,
+  command: string,
   args: Record<string, unknown>,
   onProgress: (progress: P) => void,
 ): Promise<T> {
-  stopped = false;
+  if (command === "follow_window") {
+    const [notch, title] = [Number(wishes.get("notch") ?? 0), Number(wishes.get("title") ?? 0)];
+    onProgress({ kind: "window", fullscreen: wishes.has("full"), notch, title } as P);
+    if (wishes.has("leave")) setTimeout(() => onProgress({ kind: "ask-to-leave" } as P), 2500);
+    return undefined as T;
+  }
+  const game = args["game"] as string;
+  stopped.delete(game);
   const steps = [
     ["load-patch", 98_947_266, 100], ["check", 98_947_266, 110],
     ["load-data", 649_633_792, 780], ["check", 649_633_792, 800],
@@ -129,12 +136,12 @@ export async function callAndFollow<T, P>(
     const from = overall;
     for (let part = 1; part <= 20; part += 1) {
       await wait(step === "load-data" ? 250 : 60);
-      if (stopped) throw { code: "install-cancelled", message: "recorded" };
+      if (stopped.has(game)) throw { code: "install-cancelled", message: "recorded" };
       overall = Math.round(from + ((end - from) * part) / 20);
       onProgress({ step, total, done: Math.round((total * part) / 20), overall } as P);
     }
   }
-  added.push(args["game"] as string);
+  added.push(game);
   return undefined as T;
 }
 

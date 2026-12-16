@@ -18,6 +18,8 @@ export interface Preferences {
   lastGame: string | null;
   /** The chosen box edition per game. */
   boxes: Record<string, string>;
+  /** Players the user wants to find again, by name. */
+  friends: readonly string[];
 }
 
 const BOX = "box.";
@@ -38,6 +40,9 @@ export function readPreferences(settings: Settings, os: Start["build"]["os"]): P
     startScreen: stored["start-screen"] === "last" ? "last" : "carousel",
     lastGame: typeof stored["last-game"] === "string" ? stored["last-game"] : null,
     boxes,
+    friends: Array.isArray(stored["friends"])
+      ? stored["friends"].filter((name): name is string => typeof name === "string")
+      : [],
   };
 }
 
@@ -47,5 +52,6 @@ export const SETTING = {
   effects: "interface.effects",
   startScreen: "interface.start-screen",
   lastGame: "interface.last-game",
+  friends: "interface.friends",
   box: (game: string) => `interface.${BOX}${game}`,
 } as const;

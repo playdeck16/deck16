@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import type { Answer, Facts, Server } from "../src/core/types.ts";
 import {
-  choose, DEFAULT_WISHES, type Entry, flag, modeOf, modesOf, readable,
+  choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, modeOf, modesOf, readable,
 } from "../src/data/servers.ts";
 
 const server = (address: string, changes: Partial<Server> = {}): Server => ({
@@ -76,4 +76,19 @@ test("countries become flags", () => {
   assert.equal(flag("DE"), "🇩🇪");
   assert.equal(flag(""), "");
   assert.equal(flag("<b"), "");
+});
+
+test("a search finds players, and friends are found without one", () => {
+  const list: Entry[] = [
+    { server: server("a", { players: 2 }), people: ["Xan", "[EX]Loque"] },
+    { server: server("b", { players: 1 }) },
+  ];
+  assert.equal(names(choose(list, { ...DEFAULT_WISHES, search: "loque" }, none)), "a");
+  // Two letters are in too many names.
+  assert.equal(names(choose(list, { ...DEFAULT_WISHES, search: "xa" }, none)), "");
+  assert.deepEqual(friendsOnline(list, ["Xan", "Malcolm"]).map(({ name }) => name), ["Xan"]);
+});
+
+test("near servers are those that answered quickly", () => {
+  assert.equal(names(choose(LIST, { ...DEFAULT_WISHES, near: true }, none)), "b d");
 });

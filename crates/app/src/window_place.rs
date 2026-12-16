@@ -28,6 +28,8 @@ pub struct Place {
     pub area: Area,
     #[serde(default)]
     pub maximized: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
 }
 
 /// The stored place if it can be used with these screens. One that was
@@ -96,11 +98,24 @@ fn screens<R: Runtime>(window: &WebviewWindow<R>) -> Vec<Area> {
 }
 
 fn current<R: Runtime>(window: &WebviewWindow<R>, before: Option<Place>) -> Option<Place> {
-    let full = window.is_fullscreen().ok()? || window.is_minimized().ok()?;
-    let maximized = window.is_maximized().ok()?;
-    if full || maximized {
+    if window.is_minimized().ok()? {
+        return before;
+    }
+    let fullscreen = crate::window_mode::is_fullscreen(window);
+    if fullscreen {
         // Keep the size to go back to.
-        return before.map(|place| Place { maximized, ..place });
+        return before.map(|place| Place {
+            fullscreen,
+            ..place
+        });
+    }
+    let maximized = window.is_maximized().ok()?;
+    if maximized {
+        return before.map(|place| Place {
+            maximized,
+            fullscreen,
+            ..place
+        });
     }
     let scale = window.scale_factor().ok()?;
     let at = window.outer_position().ok()?.to_logical::<f64>(scale);
@@ -113,6 +128,7 @@ fn current<R: Runtime>(window: &WebviewWindow<R>, before: Option<Place>) -> Opti
             height: size.height,
         },
         maximized,
+        fullscreen,
     })
 }
 
@@ -134,9 +150,13 @@ impl Keeper {
 }
 
 /// Puts the window where it was last time and follows it from now on.
-pub fn restore<R: Runtime>(window: &WebviewWindow<R>, data_dir: &Path) {
+/// Returns whether it covered the screen.
+pub fn restore<R: Runtime>(window: &WebviewWindow<R>, data_dir: &Path) -> bool {
     let place = read(data_dir).and_then(|place| fit(place, &screens(window)));
-    if let Some(Place { area, maximized }) = place {
+    if let Some(Place {
+        area, maximized, ..
+    }) = place
+    {
         // The position first: the size then counts for the right screen.
         let _ = window.set_position(tauri::LogicalPosition::new(area.x, area.y));
         let _ = window.set_size(tauri::LogicalSize::new(area.width, area.height));
@@ -161,6 +181,7 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>, data_dir: &Path) {
             _ => {}
         }
     });
+    place.is_some_and(|place| place.fullscreen)
 }
 
 #[cfg(test)]
@@ -179,6 +200,7 @@ mod tests {
         Place {
             area: area(x, y, width, height),
             maximized: false,
+            fullscreen: false,
         }
     }
     const BOOK: Area = area(0.0, 0.0, 1728.0, 1117.0);

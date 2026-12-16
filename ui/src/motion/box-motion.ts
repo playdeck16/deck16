@@ -5,7 +5,7 @@
 
 import { approach, clamp, nearestTurn, nearness, shortestTo, springStep } from "./physics.ts";
 import { reducedMotion } from "./reduced.ts";
-import { falls, stomps } from "./tantrums.ts";
+import { falls, shies, stomps } from "./tantrums.ts";
 
 const TURN = { stiffness: 170, damping: 11.5 };
 const TILT = { stiffness: 150, damping: 10 };
@@ -48,13 +48,14 @@ export class BoxMotion {
   #listeners = new AbortController();
   #bounds: { rect: DOMRect; at: number } | null = null;
 
-  // For the two surprises: direction changes and speed of the current drag.
+  // For the surprises: direction changes and speed of the current drag.
   #lastX = 0;
   #lastMove = 0;
   #direction = 0;
   #changes: number[] = [];
   #peak = 0;
   #grabbedAt = 0;
+  #pressedAt = 0;
 
   constructor(parts: BoxParts, base: { x: number; y: number }, look = { x: 0, y: 0 }) {
     this.#parts = parts;
@@ -64,7 +65,7 @@ export class BoxMotion {
     parts.grip.addEventListener("pointerdown", (event) => this.#grab(event), on);
     parts.grip.addEventListener("pointermove", (event) => this.#pull(event), on);
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
-      parts.grip.addEventListener(type, () => this.#release(), on);
+      parts.grip.addEventListener(type, () => this.#release(type === "pointerup"), on);
     }
     addEventListener("blur", () => this.#release(), on);
     this.#wake();
@@ -182,6 +183,7 @@ export class BoxMotion {
     this.#tilt.velocity = 0;
     this.#lastX = event.clientX;
     this.#lastMove = performance.now();
+    this.#pressedAt = this.#lastMove;
     this.#parts.grip.setPointerCapture(event.pointerId);
     this.#wake();
   }
@@ -218,9 +220,16 @@ export class BoxMotion {
     this.#wake();
   }
 
-  #release(): void {
+  #release(lifted = false): void {
     if (!this.#drag) return;
     this.#drag = null;
+    const poked = lifted && !this.dragged && performance.now() - this.#pressedAt < 350;
+    // In the carousel a click opens the game instead.
+    if (poked && !this.#parts.padWidth && !reducedMotion()) {
+      this.#turnTo(nearestTurn(this.#turn.position, this.#rest));
+      void this.#surprise(shies);
+      return;
+    }
     if (performance.now() - this.#lastMove > 90) this.#turn.velocity = 0;
     this.#turn.velocity = clamp(this.#turn.velocity, -2600, 2600);
 

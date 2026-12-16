@@ -188,7 +188,7 @@
   "install.done": "{game} está instalado. ¡Que te diviertas!",
   "disc.install": "Instalar desde mis archivos",
   "disc.prompt": "Elige la ISO o el archivo comprimido de {game}, o todos si hay varios discos",
-  "disc.started": "Se inicia la instalación de {game}. Cuando termine, Deck16 encontrará el juego por sí solo.",
+  "disc.started": "Se abre el instalador de {game}. Si pide el segundo disco, elige su unidad o la carpeta que ha abierto Deck16. Después Deck16 encuentra el juego solo.",
   "disc.text": "Arrastra tu juego a la ventana: RAR, ZIP, 7Z, ISO o BIN. Deck16 lo descomprime y deja tu archivo como está. Un juego completo queda listo al momento; un disco inicia su instalación. Si el juego ya está, Deck16 lo encuentra por sí solo.",
   "disc.unknown": "Deck16 no sabe a qué juego pertenece esto. Abre primero el juego y arrastra después el archivo aquí.",
   "disc.patch": "La antigua protección anticopia suele dar problemas en los Windows nuevos. El último parche suele ayudar.",

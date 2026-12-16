@@ -42,12 +42,15 @@ pub fn start_setup(game: &str, chosen: &[PathBuf]) -> Result<(), DiscError> {
     if !cfg!(windows) || !GAMES.contains(&game) || chosen.is_empty() {
         return Err(DiscError::NotPossible(game.to_owned()));
     }
-    let setup = match chosen {
-        [program] if has_ending(program, &["exe"]) => program.clone(),
+    // A program is there beside images if a disc came as loose files.
+    let (programs, images): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        chosen.iter().partition(|file| has_ending(file, &["exe"]));
+    let setup = match images.as_slice() {
+        [] => programs[0].clone(),
         images => {
             // Every disc goes in first: the setup asks for the others later.
             let mut discs = Vec::new();
-            for image in images {
+            for &image in images {
                 if !has_ending(image, &["iso", "img"]) || !image.is_file() {
                     return Err(DiscError::NotOpened(image.clone()));
                 }
@@ -57,6 +60,7 @@ pub fn start_setup(game: &str, chosen: &[PathBuf]) -> Result<(), DiscError> {
             discs
                 .iter()
                 .find_map(|disc| find_setup(disc))
+                .or_else(|| programs.first().map(|program| program.to_path_buf()))
                 .ok_or_else(|| DiscError::WithoutSetup(images[0].clone()))?
         }
     };

@@ -188,7 +188,7 @@
   "install.done": "{game} is installed. Have fun!",
   "disc.install": "Install from my own files",
   "disc.prompt": "Choose the ISO or the archive of {game}, all of them if there are several discs",
-  "disc.started": "The setup of {game} is starting. When it is done, Deck16 finds the game by itself.",
+  "disc.started": "The setup of {game} is starting. If it asks for the second disc, choose its drive or the folder Deck16 has opened. Deck16 then finds the game by itself.",
   "disc.text": "Just drag your game into the window: RAR, ZIP, 7Z, ISO or BIN. Deck16 unpacks it and leaves your file as it is. A complete game is ready to start right away; a disc starts its installation. If the game is already there, Deck16 finds it by itself.",
   "disc.unknown": "Deck16 cannot tell which game this belongs to. Open the game first, then drag the file here.",
   "disc.patch": "The old copy protection often causes trouble on new versions of Windows. The last patch usually helps.",

@@ -12,6 +12,19 @@ const COMMANDS: &[&str] = &[
     "third_party_licenses",
     "open_link",
     "report_problem",
+    "server_list",
+    "stored_servers",
+    "ping_servers",
+    "visit_server",
+    "quick_server",
+    "saved_servers",
+    "set_favourite",
+    "installed_games",
+    "install_plan",
+    "install",
+    "cancel_install",
+    "play",
+    "wait_for_game",
 ];
 
 /// Where the finished interface is expected (`build.frontendDist`).

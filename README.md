@@ -6,7 +6,12 @@ A launcher for the classic Unreal games that the [OldUnreal](https://www.oldunre
 community keeps alive: it installs the game, applies the community patch and
 starts it, on macOS, Windows and Linux.
 
-**Status: early development.** The app window is there. Installing games comes next.
+**Status: early development.** What works today:
+
+* The server browser for Unreal, Unreal Tournament and UT2004: who plays where,
+  ping, favourites, joining and watching (list by [333networks](https://333networks.com/)).
+* Finding and starting games that are installed already.
+* Installing Unreal Tournament on macOS, from the original disc and the patch.
 
 > On Windows and Linux not yet tested on real machines.
 
@@ -81,6 +86,13 @@ cargo run -p deck16-cli -- games
 # The same for a test catalog with three games, judged for another machine
 cargo run -p deck16-cli -- --built-in-catalog testdata/catalog/catalog.multi.test-signed.json games --os linux --arch arm64
 
+# The games found on this computer, and who is playing Unreal Tournament online
+cargo run -p deck16-cli -- installed
+cargo run -p deck16-cli -- servers list ut99
+
+# What installing Unreal Tournament would fetch (leave out --plan to do it)
+cargo run -p deck16-cli -- install ut99 --plan
+
 # A report of the app's state (changes nothing)
 cargo run -p deck16-cli -- diagnostics
 
@@ -93,10 +105,13 @@ scripts/acceptance.sh
 
 ## Principles
 
-* **No telemetry.** Deck16 contacts only the servers it downloads from.
+* **No telemetry.** Deck16 contacts only the servers it downloads from, and,
+  while the server browser is open, 333networks and the game servers shown.
 * **Nothing is trusted unsigned.** The catalog that tells Deck16 what to
   download is signed; a tampered, outdated or too-new catalog is refused.
   See `docs/signing.md`.
+* **Nothing is overwritten.** Deck16 installs a game only where there is none,
+  and leaves existing installations as they are.
 * **The core knows nothing about the interface.** See `docs/architecture.md`.
 * **No game data in this repository.** Games are downloaded from their
   official sources after the user has accepted the rights holder's terms.

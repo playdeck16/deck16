@@ -1,0 +1,754 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Who is playing right now: the list of servers, what one of them is like,
+// and the way in. Names and everything else in here are foreign text.
+
+import type { App } from "../app.ts";
+import { copyText } from "../components/clipboard.ts";
+import { button, segment } from "../components/controls.ts";
+import { toast } from "../components/toast.ts";
+import * as commands from "../core/commands.ts";
+import type { ErrorInfo, Piece, SavedServers, ServerList, Visit } from "../core/types.ts";
+import {
+  choose, DEFAULT_WISHES, type Entry, flag, isSilent, mapOf, modeOf, modesOf, nameOf, type Order,
+  pingOf, placesOf, playersOf, readable, type Show, type Wishes,
+} from "../data/servers.ts";
+import { css, h } from "../design/dom.ts";
+import { icon } from "../design/icons.ts";
+import type { TextKey } from "../i18n/index.ts";
+import type { View } from "./view.ts";
+
+/** Rows added at a time; more come while scrolling. */
+const ROWS = 80;
+/** After this time a ping is measured anew, in milliseconds. */
+const PING_LASTS = 120_000;
+/** How often the chosen server is asked again. */
+const VISIT_EVERY = 15_000;
+/** Fewer players than this are no number to show off. */
+const MANY = 10;
+
+// Kept while the app runs, so that coming back finds everything as it was.
+const wishes = new Map<string, Wishes>();
+
+const COLUMNS: [Order | "mode", TextKey][] = [
+  ["name", "servers.server"],
+  ["map", "servers.map"],
+  ["mode", "servers.mode"],
+  ["players", "servers.players"],
+  ["ping", "servers.ping"],
+];
+
+interface Row {
+  element: HTMLElement;
+  update(entry: Entry): void;
+}
+
+const clock = (app: App, seconds: number) =>
+  new Intl.DateTimeFormat(app.state.i18n.language, { timeStyle: "short" }).format(seconds * 1000);
+
+const pingClass = (ping: number) => (ping < 60 ? "good" : ping < 120 ? "fair" : "far");
+
+function nameParts(pieces: readonly Piece[] | undefined, name: string): Node[] {
+  if (!pieces?.length) return [document.createTextNode(name)];
+  return pieces.map(({ text, colour }) => {
+    const part = h("span", {}, text);
+    if (colour) css(part, { color: readable(colour) });
+    return part;
+  });
+}
+
+export function serversView(app: App): View {
+  const element = h("section", { class: "servers", "aria-label": app.text("nav.servers") });
+  let stop = () => {};
+
+  const open = () => {
+    stop();
+    stop = () => {};
+    if (!app.start.server_games.includes(app.game.id)) {
+      const text = app.text("servers.notForGame", { game: app.game.name });
+      element.replaceChildren(
+        h(
+          "header",
+          { class: "servers-head" },
+          h("div", {}, h("h2", {}, app.text("nav.servers")), h("p", { class: "summary" }, text)),
+        ),
+      );
+      return;
+    }
+    const page = serverPage(app, app.game.id);
+    stop = page.destroy;
+    element.replaceChildren(...page.children);
+    page.start();
+  };
+
+  return {
+    element,
+    shown: open,
+    update: (_, changed) => {
+      if (changed.has("game")) open();
+      else if (changed.has("installed") || changed.has("playing")) {
+        element.dispatchEvent(new Event("games"));
+      }
+    },
+    destroy: () => stop(),
+  };
+}
+
+function serverPage(app: App, game: string) {
+  const { i18n } = app.state;
+  const life = new AbortController();
+  const on = { signal: life.signal };
+  const alive = () => !life.signal.aborted;
+  /** Nobody is looking, or a game needs the line: no questions. */
+  const atRest = () => document.hidden || app.state.playing !== null;
+
+  const entries = new Map<string, Entry>();
+  const rows = new Map<string, Row>();
+  let list: ServerList | null = null;
+  let saved: SavedServers = { favourites: [], recent: [] };
+  let favourites: ReadonlySet<string> = new Set();
+  let wish: Wishes = wishes.get(game) ?? { ...DEFAULT_WISHES };
+  let shown: Entry[] = [];
+  let limit = ROWS;
+  let chosen: string | null = null;
+  let visit: Visit | null = null;
+  let visitProblem: ErrorInfo | null = null;
+  let loading = true;
+
+  // ----------------------------------------------------------------- parts
+
+  const summary = h("p", { class: "summary", role: "status" });
+  const quick = button({
+    label: app.text("servers.quick"),
+    icon: "quick",
+    kind: "primary",
+    tip: app.text("servers.quickTip"),
+    onClick: () => void goQuick(),
+  });
+  const search = h("input", {
+    type: "search",
+    placeholder: app.text("servers.search"),
+    "aria-label": app.text("servers.search"),
+    spellcheck: "false",
+    autocomplete: "off",
+    maxlength: "60",
+    on: { input: () => change({ search: search.value }) },
+  });
+  search.value = wish.search;
+  const modes = h("select", {
+    "aria-label": app.text("servers.mode"),
+    on: { change: () => change({ mode: modes.value }) },
+  });
+  const recent = h("div", { class: "recent" });
+  const body = h("div", {
+    class: "server-rows",
+    tabindex: "0",
+    role: "group",
+    "aria-label": app.text("nav.servers"),
+    on: { scroll: () => scrolled(), keydown: (event) => step(event) },
+  });
+  const details = h("aside", { class: "glass server-details", "aria-live": "off" });
+  const stand = h("span", {});
+
+  const showFilter = segment<Show>(
+    app.text("servers.filter"),
+    [
+      { value: "active", label: app.text("servers.active"), tip: app.text("servers.activeTip") },
+      { value: "all", label: app.text("servers.all") },
+      { value: "favourites", label: app.text("servers.favourites") },
+    ],
+    wish.show,
+    (show) => change({ show }),
+  );
+  const toggle = (key: "free" | "open", label: TextKey, tip: TextKey) => {
+    const element = h(
+      "button",
+      {
+        type: "button",
+        class: "toggle",
+        tip: app.text(tip),
+        "aria-pressed": String(wish[key]),
+        on: {
+          click: () => {
+            change({ [key]: !wish[key] });
+            element.setAttribute("aria-pressed", String(wish[key]));
+          },
+        },
+      },
+      icon("ok", 12),
+      app.text(label),
+    );
+    return element;
+  };
+  const heads = COLUMNS.map(([column, label]) =>
+    column === "mode"
+      ? h("span", { class: "mode" }, app.text(label))
+      : h(
+          "button",
+          {
+            type: "button",
+            class: column,
+            tip: app.text("servers.sortTip"),
+            on: { click: () => change({ order: column }) },
+          },
+          app.text(label),
+        ),
+  );
+  const markOrder = () =>
+    COLUMNS.forEach(([column], i) => {
+      if (column !== "mode") heads[i]!.setAttribute("aria-pressed", String(column === wish.order));
+    });
+
+  // ------------------------------------------------------------------ rows
+
+  function makeRow(entry: Entry): Row {
+    const { address } = entry.server;
+    const star = h("button", {
+      type: "button",
+      class: "star",
+      on: { click: () => void toggleFavourite(address) },
+    });
+    const name = h("span", { class: "name" });
+    const map = h("span", { class: "map" });
+    const mode = h("span", { class: "mode" }, modeOf(entry.server.mode));
+    const players = h("span", { class: "players" });
+    const ping = h("span", { class: "ping" });
+    const main = h(
+      "button",
+      {
+        type: "button",
+        class: "server",
+        on: { click: () => pick(address), dblclick: () => void join(address) },
+      },
+      name, map, mode, players, ping,
+    );
+    const element = h("div", { class: "server-row" }, star, main);
+    const update = (now: Entry) => {
+      const favourite = favourites.has(address);
+      star.replaceChildren(icon(favourite ? "starred" : "star", 15));
+      star.setAttribute("aria-pressed", String(favourite));
+      star.setAttribute("aria-label", app.text(favourite ? "servers.unstar" : "servers.star"));
+      name.replaceChildren(
+        ...(now.answer?.facts?.password ? [icon("lock", 13)] : []),
+        ...nameParts(now.answer?.facts?.name_pieces, nameOf(now)),
+      );
+      map.textContent = mapOf(now);
+      const [here, places] = [playersOf(now), placesOf(now)];
+      players.textContent = `${here}/${places}`;
+      players.classList.toggle("some", here > 0);
+      players.classList.toggle("full", here > 0 && here >= places);
+      const took = pingOf(now);
+      ping.textContent = took !== null ? `${took}` : isSilent(now) ? "–" : "";
+      ping.className = `ping ${took !== null ? pingClass(took) : ""}`;
+      element.classList.toggle("silent", isSilent(now));
+      main.setAttribute("aria-current", String(address === chosen));
+    };
+    update(entry);
+    return { element, update };
+  }
+
+  function rowOf(entry: Entry): Row {
+    const { address } = entry.server;
+    let row = rows.get(address);
+    if (row) row.update(entry);
+    else rows.set(address, (row = makeRow(entry)));
+    return row;
+  }
+
+  function draw(): void {
+    shown = choose(entries.values(), wish, favourites);
+    const elements = shown.slice(0, limit).map((entry) => rowOf(entry).element);
+    if (elements.length > 0) {
+      const { scrollTop } = body;
+      const focused = document.activeElement;
+      body.replaceChildren(...elements);
+      body.scrollTop = scrollTop;
+      // Moving an element takes the focus away from it.
+      if (focused instanceof HTMLElement && body.contains(focused)) {
+        focused.focus({ preventScroll: true });
+      }
+    } else body.replaceChildren(emptyNote());
+    drawSummary();
+  }
+
+  function emptyNote(): HTMLElement {
+    if (loading) return h("p", { class: "empty" }, app.text("servers.loading"));
+    const nothing = entries.size === 0;
+    const text: TextKey = nothing
+      ? "servers.noList"
+      : wish.show === "favourites" && favourites.size === 0
+        ? "servers.noFavourites"
+        : wish.show === "active" && !wish.search && !wish.mode
+          ? "servers.nobody"
+          : "servers.nothingFits";
+    return h(
+      "div",
+      { class: "empty" },
+      h("p", {}, app.text(text)),
+      !nothing &&
+        button({
+          label: app.text("servers.showAll"),
+          small: true,
+          onClick: () => {
+            search.value = "";
+            modes.value = "";
+            showFilter.querySelectorAll("button")[1]?.click();
+            change({ ...DEFAULT_WISHES, show: "all", free: wish.free, open: wish.open });
+          },
+        }),
+    );
+  }
+
+  function drawSummary(): void {
+    let people = 0;
+    let busy = 0;
+    for (const entry of entries.values()) {
+      const here = playersOf(entry);
+      people += here;
+      if (here > 0) busy += 1;
+    }
+    const counts = { servers: entries.size, people, busy };
+    summary.textContent =
+      entries.size === 0
+        ? app.text("servers.lead")
+        : app.text(people >= MANY ? "servers.summary" : "servers.summaryQuiet", counts);
+    if (list?.fetched) {
+      const problem = list.problem && (i18n.code("error", list.problem.code) ?? list.problem.message);
+      stand.textContent =
+        (problem ? `${problem} ` : "") + app.text("servers.stand", { time: clock(app, list.fetched) });
+      stand.setAttribute("data-tip", app.text("servers.standTip", { time: clock(app, list.next) }));
+    } else if (list?.problem) {
+      stand.textContent = i18n.code("error", list.problem.code) ?? list.problem.message;
+    }
+  }
+
+  function drawModes(): void {
+    const groups = modesOf(entries.values()).slice(0, 24);
+    if (wish.mode && !groups.some(([mode]) => mode === wish.mode)) groups.push([wish.mode, 0]);
+    modes.replaceChildren(
+      h("option", { value: "" }, app.text("servers.allModes")),
+      ...groups.map(([mode, count]) => h("option", { value: mode }, `${mode} (${count})`)),
+    );
+    modes.value = wish.mode;
+  }
+
+  function change(changes: Partial<Wishes>): void {
+    wish = { ...wish, ...changes };
+    wishes.set(game, wish);
+    limit = ROWS;
+    markOrder();
+    draw();
+    body.scrollTop = 0;
+    wake();
+  }
+
+  function scrolled(): void {
+    if (limit < shown.length && body.scrollTop + body.clientHeight > body.scrollHeight - 400) {
+      limit += ROWS;
+      draw();
+    }
+    wake();
+  }
+
+  /** Up and down move through the list. */
+  function step(event: KeyboardEvent): void {
+    const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (event.key === "Enter" && event.target === body && chosen) void join(chosen);
+    if (!move || shown.length === 0) return;
+    event.preventDefault();
+    const at = shown.findIndex(({ server }) => server.address === chosen);
+    const next = shown[Math.min(shown.length - 1, Math.max(0, at + move))]!;
+    if (shown.indexOf(next) >= limit) {
+      limit += ROWS;
+      draw();
+    }
+    pick(next.server.address);
+    rows.get(next.server.address)?.element.scrollIntoView({ block: "nearest" });
+  }
+
+  // ------------------------------------------------------------- questions
+
+  let asking = false;
+
+  /** The next servers to ask: those in sight, then those with players. */
+  function nextToAsk(): string[] {
+    const old = Date.now() - PING_LASTS;
+    const due = (entry: Entry | undefined) => entry !== undefined && (entry.asked ?? 0) < old;
+    const first = Math.floor(body.scrollTop / (rows.get(shown[0]?.server.address ?? "")?.element.offsetHeight || 40));
+    const count = Math.ceil(body.clientHeight / 40) + 1;
+    const wanted = new Set<string>();
+    const add = (some: Iterable<Entry>) => {
+      for (const entry of some) {
+        if (wanted.size >= commands.PING_AT_ONCE) return;
+        if (due(entry)) wanted.add(entry.server.address);
+      }
+    };
+    add(shown.slice(first, first + count));
+    add([...entries.values()].filter((entry) => playersOf(entry) > 0));
+    return [...wanted];
+  }
+
+  /** Asks one group after the other until all are known. */
+  async function ask(): Promise<void> {
+    if (asking) return;
+    asking = true;
+    try {
+      while (alive() && !atRest()) {
+        const addresses = nextToAsk();
+        if (addresses.length === 0) break;
+        for (const address of addresses) entries.get(address)!.asked = Date.now();
+        const answers = await commands.pingServers(game, addresses);
+        if (!alive()) return;
+        for (const answer of answers) {
+          const entry = entries.get(answer.address);
+          if (entry) entry.answer = answer;
+        }
+        draw();
+      }
+    } catch (thrown) {
+      if (alive()) stand.textContent = app.errorText(thrown);
+    } finally {
+      asking = false;
+    }
+  }
+
+  let wakeTimer = 0;
+  function wake(): void {
+    clearTimeout(wakeTimer);
+    wakeTimer = window.setTimeout(() => void ask(), 150);
+  }
+
+  // ------------------------------------------------------------ the list
+
+  function take(fresh: ServerList): void {
+    list = fresh;
+    const known = new Map(entries);
+    entries.clear();
+    for (const server of fresh.servers) {
+      const { answer, asked } = known.get(server.address) ?? {};
+      entries.set(server.address, { server, ...(answer && { answer }), ...(asked && { asked }) });
+    }
+    // A favourite can be away from the list and still be there.
+    for (const { address, name } of saved.favourites) {
+      if (!entries.has(address)) {
+        const server = { address, name, map: "", mode: "", country: "", players: 0, max_players: 0 };
+        entries.set(address, known.get(address) ?? { server });
+      }
+    }
+    drawModes();
+    draw();
+    wake();
+  }
+
+  function takeSaved(now: SavedServers): void {
+    saved = now;
+    favourites = new Set(now.favourites.map(({ address }) => address));
+    recent.hidden = now.recent.length === 0;
+    recent.replaceChildren(
+      h("b", {}, app.text("servers.recent")),
+      ...now.recent.slice(0, 4).map(({ address, name }) =>
+        h("button", { type: "button", tip: name, on: { click: () => pick(address) } }, name),
+      ),
+    );
+  }
+
+  async function load(): Promise<void> {
+    try {
+      takeSaved(await commands.savedServers(game));
+      const stored = await commands.storedServers(game);
+      if (!alive()) return;
+      if (stored.fetched !== null) {
+        loading = false;
+        take(stored);
+      }
+      const fresh = await commands.serverList(game);
+      if (!alive()) return;
+      loading = false;
+      if (fresh.fetched !== stored.fetched || fresh.problem || stored.fetched === null) take(fresh);
+      else {
+        list = fresh;
+        drawSummary();
+      }
+    } catch (thrown) {
+      if (!alive()) return;
+      loading = false;
+      draw();
+      stand.textContent = app.errorText(thrown);
+    }
+  }
+
+  // -------------------------------------------------------------- one server
+
+  function pick(address: string): void {
+    if (chosen === address) return;
+    const before = chosen;
+    chosen = address;
+    visit = null;
+    visitProblem = null;
+    for (const changed of [before, address]) {
+      const entry = changed && entries.get(changed);
+      if (entry) rows.get(changed)?.update(entry);
+    }
+    drawDetails();
+    void look();
+  }
+
+  async function look(): Promise<void> {
+    const address = chosen;
+    if (!address || atRest()) return;
+    try {
+      const now = await commands.visitServer(game, address);
+      if (!alive() || chosen !== address) return;
+      visit = now;
+      visitProblem = null;
+      const entry = entries.get(address);
+      if (entry) {
+        entry.answer = { address, ping: now.ping, facts: now.facts };
+        entry.asked = Date.now();
+        rows.get(address)?.update(entry);
+      }
+    } catch (thrown) {
+      if (!alive() || chosen !== address) return;
+      visitProblem = commands.asErrorInfo(thrown);
+    }
+    drawDetails();
+  }
+
+  function drawDetails(): void {
+    const { scrollTop } = details.querySelector(".people") ?? { scrollTop: 0 };
+    const address = chosen;
+    const entry = address ? entries.get(address) : undefined;
+    if (!address) {
+      details.replaceChildren(h("p", { class: "empty" }, app.text("servers.choose")));
+      return;
+    }
+    const facts = visit?.facts ?? entry?.answer?.facts;
+    const name = entry ? nameOf(entry) : (saved.recent.find((s) => s.address === address)?.name ?? address);
+    const map = facts?.map || entry?.server.map || "";
+    const title = facts?.map_title || entry?.server.map_title || "";
+    const country = entry?.server.country ?? "";
+    const line = (label: TextKey, value: string | number | null | undefined) =>
+      value ? h("div", {}, h("dt", {}, app.text(label)), h("dd", {}, String(value))) : null;
+    const { playing } = app.state;
+    const ready = app.canPlay(game);
+    const installed = app.state.installed[game];
+
+    const parts: (Node | null)[] = [
+      h("h3", {}, ...nameParts(facts?.name_pieces, name)),
+      h(
+        "p",
+        { class: "where" },
+        map,
+        title && title !== map ? h("small", {}, title) : null,
+      ),
+      h(
+        "dl",
+        { class: "facts" },
+        line("servers.mode", modeOf(facts?.mode || entry?.server.mode || "")),
+        entry && line("servers.players", `${playersOf(entry)}/${placesOf(entry)}`),
+        line("servers.ping", visit ? `${visit.ping} ms` : entry && pingOf(entry) ? `${pingOf(entry)} ms` : null),
+        line("servers.country", country && `${flag(country)} ${countryName(country)}`),
+        line("servers.version", facts?.version),
+        line("servers.timeLimit", visit?.time_limit && app.text("servers.minutes", { minutes: visit.time_limit })),
+        line("servers.scoreLimit", visit?.score_limit),
+      ),
+      h(
+        "div",
+        { class: "actions" },
+        button({
+          label: app.text("servers.join"),
+          icon: "play",
+          kind: "primary",
+          disabled: !ready,
+          onClick: () => void join(address),
+        }),
+        button({
+          label: app.text("servers.watch"),
+          icon: "eye",
+          tip: app.text("servers.watchTip"),
+          disabled: !ready,
+          onClick: () => void join(address, true),
+        }),
+      ),
+      ready
+        ? null
+        : h(
+            "p",
+            { class: "note" },
+            playing
+              ? app.text("servers.playing")
+              : installed
+                ? app.text("game.incomplete")
+                : app.text("servers.notInstalled", { game: app.game.name }),
+          ),
+      facts?.password ? h("p", { class: "note" }, icon("lock", 13), app.text("servers.password")) : null,
+      visitProblem &&
+        h("p", { class: "note" }, i18n.code("error", visitProblem.code) ?? app.text("error.unknown")),
+      people(),
+      visit && visit.mutators.length > 0
+        ? h("p", { class: "note mutators" }, h("b", {}, app.text("servers.mutators")), visit.mutators.join(", "))
+        : null,
+      h(
+        "button",
+        {
+          type: "button",
+          class: "link address",
+          tip: app.text("servers.copyTip"),
+          on: {
+            click: () =>
+              void copyText(address).then((copied) => copied && toast(app.text("diagnostics.copied"))),
+          },
+        },
+        address,
+      ),
+    ];
+    details.replaceChildren(...parts.filter((part) => part !== null));
+    const now = details.querySelector(".people");
+    if (now) now.scrollTop = scrollTop;
+  }
+
+  function people(): HTMLElement | null {
+    if (!visit) return visitProblem ? null : h("p", { class: "note" }, app.text("servers.asking"));
+    if (visit.players.length === 0) {
+      const some = (visit.facts.players ?? 0) > 0;
+      return h("p", { class: "note" }, app.text(some ? "servers.noNames" : "servers.empty"));
+    }
+    const sorted = [...visit.players].sort((a, b) => b.score - a.score);
+    return h(
+      "ul",
+      { class: "people" },
+      ...sorted.map(({ name, score, ping, team, bot }) =>
+        h(
+          "li",
+          { class: team === 0 ? "red" : team === 1 ? "blue" : "" },
+          h("span", {}, name),
+          h("b", {}, String(score)),
+          h("small", {}, bot ? app.text("servers.bot") : ping ? `${ping}` : "–"),
+        ),
+      ),
+    );
+  }
+
+  function countryName(country: string): string {
+    try {
+      return new Intl.DisplayNames(i18n.language, { type: "region" }).of(country) ?? country;
+    } catch {
+      return country;
+    }
+  }
+
+  // --------------------------------------------------------------- actions
+
+  async function toggleFavourite(address: string): Promise<void> {
+    try {
+      takeSaved(await commands.setFavourite(game, address, !favourites.has(address)));
+      if (alive()) draw();
+    } catch (thrown) {
+      toast(app.errorText(thrown));
+    }
+  }
+
+  async function join(address: string, watch = false): Promise<void> {
+    if (!app.canPlay(game)) return;
+    await app.play(game, address, watch);
+    if (!alive()) return;
+    takeSaved(await commands.savedServers(game));
+  }
+
+  async function goQuick(): Promise<void> {
+    if (quick.classList.contains("busy")) return;
+    quick.classList.add("busy");
+    try {
+      const found = await commands.quickServer(game);
+      if (!alive()) return;
+      pick(found.address);
+      toast(
+        app.text("servers.quickFound", {
+          name: found.facts.name,
+          players: (found.facts.players ?? 0) - found.players.filter(({ bot }) => bot).length,
+          ping: found.ping,
+        }),
+      );
+      await join(found.address);
+    } catch (thrown) {
+      if (alive()) toast(app.errorText(thrown));
+    } finally {
+      quick.classList.remove("busy");
+    }
+  }
+
+  // ------------------------------------------------------------------ life
+
+  const timers = [
+    setInterval(() => void look(), VISIT_EVERY),
+    // The core alone decides whether it is time for a new list.
+    setInterval(() => {
+      if (!atRest() && list && Date.now() / 1000 > list.next) void load();
+      else if (!atRest()) wake();
+    }, 20_000),
+  ];
+  life.signal.addEventListener("abort", () => {
+    timers.forEach(clearInterval);
+    clearTimeout(wakeTimer);
+  });
+  document.addEventListener("visibilitychange", () => !document.hidden && wake(), on);
+  const start = () => {
+    body.closest(".servers")?.addEventListener(
+      "games",
+      () => {
+        drawDetails();
+        wake();
+      },
+      on,
+    );
+    drawDetails();
+    markOrder();
+    draw();
+    void load();
+  };
+
+  return {
+    children: [
+      h(
+        "header",
+        { class: "servers-head" },
+        h("div", {}, h("h2", {}, app.text("nav.servers")), summary),
+        quick,
+      ),
+      h(
+        "div",
+        { class: "server-filters" },
+        h("label", { class: "search" }, icon("search", 16), search),
+        showFilter,
+        modes,
+        toggle("free", "servers.free", "servers.freeTip"),
+        toggle("open", "servers.open", "servers.openTip"),
+      ),
+      recent,
+      h(
+        "div",
+        { class: "server-body" },
+        h(
+          "div",
+          { class: "glass server-list" },
+          h("div", { class: "server-heads" }, ...heads),
+          body,
+        ),
+        details,
+      ),
+      h(
+        "footer",
+        { class: "servers-foot" },
+        stand,
+        h("span", {}, app.text("servers.bots")),
+        h(
+          "button",
+          { type: "button", class: "link", on: { click: () => void app.openLink("333networks-home") } },
+          app.text("servers.source"),
+        ),
+      ),
+    ],
+    start,
+    destroy: () => life.abort(),
+  };
+}

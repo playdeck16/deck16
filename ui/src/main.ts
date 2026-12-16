@@ -13,6 +13,7 @@ import "./layouts/rail.css";
 import "./views/carousel.css";
 import "./views/game.css";
 import "./views/pages.css";
+import "./views/servers.css";
 
 import { App, type Page, type State } from "./app.ts";
 import { backdrop } from "./components/backdrop.ts";
@@ -26,12 +27,13 @@ import { type Layout, railLayout } from "./layouts/rail.ts";
 import { carousel } from "./views/carousel.ts";
 import { gameView } from "./views/game.ts";
 import { settingsView } from "./views/settings.ts";
-import { mods, servers, vault } from "./views/soon.ts";
+import { serversView } from "./views/servers.ts";
+import { mods, vault } from "./views/soon.ts";
 import type { MakeView, View } from "./views/view.ts";
 
 const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
   play: gameView,
-  servers,
+  servers: serversView,
   mods,
   vault,
   settings: settingsView,
@@ -134,11 +136,29 @@ function reportProblems(): void {
   });
 }
 
-/** The window is out of sight: nothing has to move. */
-function restWhileHidden(): void {
-  const update = () => document.documentElement.classList.toggle("hidden-window", document.hidden);
+/** Out of sight, or a game needs the computer: nothing has to move. */
+function restWhileHidden(app: App): void {
+  const update = () => {
+    const rest = document.hidden || app.state.playing !== null;
+    document.documentElement.classList.toggle("hidden-window", rest);
+  };
   document.addEventListener("visibilitychange", update);
+  app.store.subscribe((_, changed) => changed.has("playing") && update());
   update();
+}
+
+/** Games come and go while Deck16 is open; look when the user comes back. */
+function watchGames(app: App): void {
+  let last = 0;
+  const look = () => {
+    if (Date.now() - last < 3000) return;
+    last = Date.now();
+    app.refreshInstalled().catch((thrown: unknown) => {
+      commands.reportProblem(commands.asErrorInfo(thrown).message).catch(() => {});
+    });
+  };
+  addEventListener("focus", look);
+  look();
 }
 
 /** A desktop app, not a web page: no browser menu, no dragging of pictures. */
@@ -178,7 +198,6 @@ function showFailure(i18n: Translator, thrown: unknown): void {
 
 async function main(): Promise<void> {
   reportProblems();
-  restWhileHidden();
   feelNative();
   let start;
   try {
@@ -196,7 +215,9 @@ async function main(): Promise<void> {
     if (address) css(document.documentElement, { [`--${name}`]: `url("${address}")` });
   }
   installTips();
+  restWhileHidden(app);
   new Window(app);
+  watchGames(app);
 
   const problem = start.settings_problem;
   if (problem) toast(i18n.code("error", problem.code) ?? problem.message);

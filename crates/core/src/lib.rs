@@ -49,10 +49,14 @@ pub mod art;
 pub mod catalog;
 pub mod diagnostics;
 pub mod extract;
+pub mod install;
 pub mod log;
 pub mod paths;
 pub mod platform;
+pub mod play;
+pub mod servers;
 pub mod settings;
+pub mod web;
 
 /// The identifier of the app wherever a system wants one in reverse domain
 /// form: the Flatpak application id, the macOS bundle identifier, the

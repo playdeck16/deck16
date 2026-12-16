@@ -205,6 +205,6 @@ fn prepare_destination(dest: &std::path::Path) -> Result<(), ExtractError> {
 }
 
 /// Lower-case hex of a SHA-256 digest.
-fn hex(digest: &[u8]) -> String {
+pub(crate) fn hex(digest: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }

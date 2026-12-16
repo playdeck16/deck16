@@ -8,6 +8,19 @@
     "allow-diagnostics-report",
     "allow-third-party-licenses",
     "allow-open-link",
-    "allow-report-problem"
+    "allow-report-problem",
+    "allow-server-list",
+    "allow-stored-servers",
+    "allow-ping-servers",
+    "allow-visit-server",
+    "allow-quick-server",
+    "allow-saved-servers",
+    "allow-set-favourite",
+    "allow-installed-games",
+    "allow-install-plan",
+    "allow-install",
+    "allow-cancel-install",
+    "allow-play",
+    "allow-wait-for-game"
   ]
 }

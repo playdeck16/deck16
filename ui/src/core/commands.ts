@@ -2,8 +2,10 @@
 
 // Every question the interface can ask, one function each.
 
-import { call } from "./bridge.ts";
-import type { ErrorInfo, Settings, Start } from "./types.ts";
+import { call, callAndFollow } from "./bridge.ts";
+import type {
+  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, SavedServers, ServerList, Settings, Start, Visit,
+} from "./types.ts";
 
 export const start = () => call<Start>("start");
 
@@ -18,6 +20,44 @@ export const thirdPartyLicenses = () => call<string>("third_party_licenses");
 export const openLink = (name: string) => call<void>("open_link", { name });
 
 export const reportProblem = (message: string) => call<void>("report_problem", { message });
+
+/** The server list of a game; a new one if it is time for that. */
+export const serverList = (game: string) => call<ServerList>("server_list", { game });
+
+/** The last server list, without any connection. */
+export const storedServers = (game: string) => call<ServerList>("stored_servers", { game });
+
+/** The most servers the core asks in one go. */
+export const PING_AT_ONCE = 20;
+
+export const pingServers = (game: string, addresses: string[]) =>
+  call<Answer[]>("ping_servers", { game, addresses });
+
+export const visitServer = (game: string, address: string) =>
+  call<Visit>("visit_server", { game, address });
+
+export const quickServer = (game: string) => call<Visit>("quick_server", { game });
+
+export const savedServers = (game: string) => call<SavedServers>("saved_servers", { game });
+
+export const setFavourite = (game: string, address: string, favourite: boolean) =>
+  call<SavedServers>("set_favourite", { game, address, favourite });
+
+export const installedGames = () => call<Installed[]>("installed_games");
+
+export const installPlan = (game: string) => call<InstallPlan>("install_plan", { game });
+
+/** Answers when the game is installed. */
+export const install = (game: string, onProgress: (progress: InstallProgress) => void) =>
+  callAndFollow<Installed, InstallProgress>("install", { game }, onProgress);
+
+export const cancelInstall = () => call<void>("cancel_install");
+
+export const play = (game: string, server: string | null, watch: boolean) =>
+  call<void>("play", { game, server, watch });
+
+/** Answers when the game Deck16 started has ended. */
+export const waitForGame = () => call<GameEnd | null>("wait_for_game");
 
 /** Whatever was thrown, as an error with a code. */
 export function asErrorInfo(thrown: unknown): ErrorInfo {

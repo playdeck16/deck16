@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Choosing and ordering servers, and what their game modes are called.
+// Servers name a mode by its class in the game; mods add their own.
+
+import type { Answer, Server } from "../core/types.ts";
+
+/** A server with everything known about it so far. */
+export interface Entry {
+  server: Server;
+  /** The last answer, if it was asked. A null ping means silence. */
+  answer?: Answer;
+  /** When it was asked, in milliseconds. */
+  asked?: number;
+}
+
+export type Show = "active" | "all" | "favourites";
+export type Order = "players" | "ping" | "name" | "map";
+
+export interface Wishes {
+  show: Show;
+  search: string;
+  /** A group from `modeOf`, or empty for all. */
+  mode: string;
+  /** Only servers with a free place. */
+  free: boolean;
+  /** Only servers without a password. Known once a server answered. */
+  open: boolean;
+  order: Order;
+}
+
+export const DEFAULT_WISHES: Wishes = {
+  show: "active", search: "", mode: "", free: false, open: false, order: "players",
+};
+
+// The names the games themselves use. The first pattern that fits counts.
+const MODES: [RegExp, string][] = [
+  [/bunny/i, "BunnyTrack"],
+  [/onslaught|^ons/i, "Onslaught"],
+  [/monster ?hunt|_hunt$/i, "Monster Hunt"],
+  [/invasion/i, "Invasion"],
+  [/jailbreak/i, "Jailbreak"],
+  [/siege/i, "Siege"],
+  [/^to\d/i, "Tactical Ops"],
+  [/bombing/i, "Bombing Run"],
+  [/assault|^asgame/i, "Assault"],
+  [/dom(ination|$)|doubledom/i, "Domination"],
+  [/arenamaster|freon|rocketarena/i, "Team Arena Master"],
+  [/lastman/i, "Last Man Standing"],
+  [/vehiclectf/i, "Vehicle CTF"],
+  [/instagibctf/i, "Instagib CTF"],
+  [/ctf|capture/i, "Capture the Flag"],
+  [/coop/i, "Coop"],
+  [/duel/i, "Duel"],
+  [/^x?team|teamgame|teamdeath|tdm/i, "Team Deathmatch"],
+  [/death ?match/i, "Deathmatch"],
+];
+
+/** The common name of a game mode, or the server's own word for it. */
+export function modeOf(mode: string): string {
+  return MODES.find(([pattern]) => pattern.test(mode))?.[1] ?? mode;
+}
+
+/** All modes in a list with how many servers have them, the most first. */
+export function modesOf(entries: Iterable<Entry>): [string, number][] {
+  const counts = new Map<string, number>();
+  for (const { server } of entries) {
+    const mode = modeOf(server.mode);
+    if (mode) counts.set(mode, (counts.get(mode) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+// What the server said itself is newer than the list.
+export const nameOf = (entry: Entry) => entry.answer?.facts?.name || entry.server.name;
+export const mapOf = (entry: Entry) => entry.answer?.facts?.map || entry.server.map;
+export const playersOf = (entry: Entry) => entry.answer?.facts?.players ?? entry.server.players;
+export const placesOf = (entry: Entry) => entry.answer?.facts?.max_players ?? entry.server.max_players;
+export const pingOf = (entry: Entry) => entry.answer?.ping ?? null;
+export const isSilent = (entry: Entry) => entry.answer !== undefined && entry.answer.ping === null;
+
+const COMPARE: Record<Order, (a: Entry, b: Entry) => number> = {
+  players: (a, b) => playersOf(b) - playersOf(a),
+  ping: (a, b) => (pingOf(a) ?? 1e6) - (pingOf(b) ?? 1e6),
+  name: (a, b) => sortable(nameOf(a)).localeCompare(sortable(nameOf(b))),
+  map: (a, b) => mapOf(a).localeCompare(mapOf(b)),
+};
+
+/** Server names like to start with "*** [" to be first in a list. */
+const sortable = (name: string) => name.replace(/^[^\p{L}\p{N}]+/u, "") || name;
+
+/** The servers that fit the wishes, in the wished order. */
+export function choose(
+  entries: Iterable<Entry>,
+  wishes: Wishes,
+  favourites: ReadonlySet<string>,
+): Entry[] {
+  const words = wishes.search.toLowerCase().split(/\s+/).filter(Boolean);
+  const fits = (entry: Entry) => {
+    const { server, answer } = entry;
+    if (wishes.show === "active" && playersOf(entry) === 0) return false;
+    if (wishes.show === "favourites" && !favourites.has(server.address)) return false;
+    if (wishes.mode && modeOf(server.mode) !== wishes.mode) return false;
+    if (wishes.free && playersOf(entry) >= placesOf(entry)) return false;
+    if (wishes.open && answer?.facts?.password === true) return false;
+    const text = [
+      nameOf(entry), mapOf(entry), server.map_title, server.mode, modeOf(server.mode), server.address,
+    ].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+  const first = COMPARE[wishes.order];
+  return [...entries]
+    .filter(fits)
+    .sort(
+      (a, b) =>
+        first(a, b) || COMPARE.players(a, b) || COMPARE.ping(a, b) || COMPARE.name(a, b) ||
+        a.server.address.localeCompare(b.server.address),
+    );
+}
+
+/** A colour from a server name, light enough to read on a dark ground. */
+export function readable(colour: string): string {
+  const parts = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(colour)?.slice(1);
+  if (!parts) return "";
+  const [red, green, blue] = parts.map((part) => parseInt(part, 16)) as [number, number, number];
+  const light = (0.299 * red + 0.587 * green + 0.114 * blue) / 255;
+  const white = light >= 0.5 ? 0 : (0.5 - light) / (1 - light);
+  const mixed = [red, green, blue].map((part) => Math.round(part + (255 - part) * white));
+  return `rgb(${mixed.join(" ")})`;
+}
+
+/** "DE" as a flag. Systems without flags show the two letters. */
+export function flag(country: string): string {
+  return /^[A-Z]{2}$/.test(country)
+    ? String.fromCodePoint(...[...country].map((letter) => letter.charCodeAt(0) + 0x1f1a5))
+    : "";
+}

@@ -8,7 +8,7 @@ import { artAddress } from "./core/bridge.ts";
 import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
 import { Store } from "./core/store.ts";
-import type { Start } from "./core/types.ts";
+import type { InstallProgress, Installed, Start } from "./core/types.ts";
 import { type Edition, type Game, listGames } from "./data/games.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import { toast } from "./components/toast.ts";
@@ -21,13 +21,26 @@ export interface State extends Preferences {
   /** The id of the chosen game. */
   game: string;
   i18n: Translator;
+  /** The games found on this computer, by id. */
+  installed: Readonly<Record<string, Installed>>;
+  /** The id of a game that is open right now. Deck16 keeps still then. */
+  playing: string | null;
+  /** The installation that is running, and how far it is. */
+  installing: ({ game: string; stopping?: boolean } & Partial<InstallProgress>) | null;
 }
+
+/** A game that ends sooner than this did not really start. */
+const TOO_SHORT = 15;
+
+const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "vault", "settings"];
 
 export class App {
   readonly start: Start;
   readonly games: Game[];
   readonly store: Store<State>;
   readonly #art: ReadonlySet<string>;
+  /** Waiting for the end of a game started from here. */
+  #waiting = false;
 
   constructor(start: Start, i18n: Translator) {
     this.start = start;
@@ -37,11 +50,16 @@ export class App {
     const last = this.games.find((game) => game.id === preferences.lastGame);
     const first = this.games.find((game) => game.id === "ut99") ?? this.games[0]!;
     const direct = preferences.startScreen === "last" && last !== undefined;
+    // Only development builds open the window with a page in the address.
+    const asked = location.hash.slice(1);
     this.store = new Store<State>({
       ...preferences,
-      page: direct ? "play" : "carousel",
+      page: PAGES.includes(asked) ? (asked as Page) : direct ? "play" : "carousel",
       game: (direct ? last : first).id,
       i18n,
+      installed: {},
+      playing: null,
+      installing: null,
     });
   }
 
@@ -110,6 +128,65 @@ export class App {
     const i18n = await loadLanguage(pickLanguage([language, ...navigator.languages]));
     this.store.set({ language, i18n });
     await this.#save(SETTING.language, language);
+  }
+
+  /** Looks again which games are there and whether one is open. */
+  async refreshInstalled(): Promise<void> {
+    const found = await commands.installedGames();
+    this.store.set({
+      installed: Object.fromEntries(found.map((game) => [game.game, game])),
+      ...(!this.#waiting && { playing: found.find((game) => game.running)?.game ?? null }),
+    });
+  }
+
+  canPlay(game: string): boolean {
+    return this.state.installed[game]?.complete === true && this.state.playing === null;
+  }
+
+  /** Starts a game, if wanted on a server, and waits for its end. */
+  async play(game: string, server: string | null = null, watch = false): Promise<void> {
+    if (!this.canPlay(game)) return;
+    this.#waiting = true;
+    this.store.set({ playing: game });
+    const name = this.games.find(({ id }) => id === game)?.name ?? game;
+    try {
+      await commands.play(game, server, watch);
+      toast(this.text("game.starting", { game: name }));
+      const end = await commands.waitForGame();
+      if (end && !end.clean && end.seconds < TOO_SHORT) {
+        toast(this.text("game.endedAtOnce", { game: name }));
+      }
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+    this.#waiting = false;
+    this.store.set({ playing: null });
+    await this.refreshInstalled();
+  }
+
+  /** Installs a game and keeps `installing` up to date on the way. */
+  async install(game: string): Promise<void> {
+    if (this.state.installing) return;
+    this.store.set({ installing: { game } });
+    const name = this.games.find(({ id }) => id === game)?.name ?? game;
+    try {
+      await commands.install(game, (progress) => {
+        const { installing } = this.state;
+        if (installing) this.store.set({ installing: { ...installing, ...progress } });
+      });
+      toast(this.text("install.done", { game: name }));
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+    this.store.set({ installing: null });
+    await this.refreshInstalled();
+  }
+
+  cancelInstall(): void {
+    const { installing } = this.state;
+    if (!installing) return;
+    this.store.set({ installing: { ...installing, stopping: true } });
+    void commands.cancelInstall();
   }
 
   async openLink(name: string): Promise<void> {

@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Finding games that are already on this machine, and starting them.
+//!
+//! A copy the user installed some other way is as good as one from Deck16.
+//! It is found where the game's own installer puts it, started as it is,
+//! and never changed.
+
+use serde::Serialize;
+use std::ffi::OsString;
+use std::fs;
+use std::net::SocketAddrV4;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use crate::catalog::{Catalog, Game, InstallLayout};
+use crate::platform::{Arch, Os};
+
+#[derive(Debug, thiserror::Error)]
+pub enum PlayError {
+    #[error("{0} is not installed")]
+    NotInstalled(String),
+    #[error("the data of {0} is missing")]
+    NoData(String),
+    #[error("{0} is already running")]
+    AlreadyRunning(String),
+    #[error("{path} cannot be started: {source}")]
+    CannotStart {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+stable_codes! {
+    /// Stable identifier of the failure.
+    PlayError {
+        PlayError::NotInstalled(_) => "game-not-installed",
+        PlayError::NoData(_) => "game-data-missing",
+        PlayError::AlreadyRunning(_) => "game-already-running",
+        PlayError::CannotStart { .. } => "game-not-started",
+    }
+}
+
+/// Reads an environment variable. A parameter, so that tests need no real one.
+pub type Env<'a> = &'a dyn Fn(&str) -> Option<OsString>;
+
+/// The environment of this process.
+pub fn environment(name: &str) -> Option<OsString> {
+    std::env::var_os(name)
+}
+
+/// Where a game would be or is, worked out for this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// Holds the program (`/Applications`, the game's directory).
+    pub install_dir: PathBuf,
+    /// Holds maps, music, sounds and the user's own files.
+    pub data_dir: PathBuf,
+    pub executable: PathBuf,
+}
+
+/// Fills in the placeholders of a path from the catalog. `None` if this
+/// machine does not say what one of them is.
+fn fill(
+    path: &str,
+    install_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+    env: Env,
+) -> Option<PathBuf> {
+    let absolute = |name: &str| {
+        env(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let (start, rest) = match path.strip_prefix('{').and_then(|rest| rest.split_once('}')) {
+        Some((name, rest)) => {
+            let start = match name {
+                "home" => absolute("HOME").or_else(|| absolute("USERPROFILE"))?,
+                "xdg_data_home" => absolute("XDG_DATA_HOME")
+                    .or_else(|| Some(absolute("HOME")?.join(".local/share")))?,
+                "local_app_data" => absolute("LOCALAPPDATA")?,
+                "install_dir" => install_dir?.to_owned(),
+                "data_dir" => data_dir?.to_owned(),
+                _ => return None,
+            };
+            (start, rest)
+        }
+        None => (PathBuf::from("/"), path),
+    };
+    let rest = rest.trim_start_matches('/');
+    Some(if rest.is_empty() {
+        start
+    } else {
+        start.join(rest)
+    })
+}
+
+/// Every place the catalog allows for a game on this system, best first.
+pub fn places(game: &Game, os: Os, arch: Arch, env: Env) -> Vec<Place> {
+    let mut places = all_places(game, os, arch, env);
+    // Development only: keep the machine's real copies out of a test.
+    if cfg!(debug_assertions) && env("DECK16_ONLY_HOME").is_some() {
+        if let Some(home) = env("HOME") {
+            places.retain(|place| place.install_dir.starts_with(&home));
+        }
+    }
+    places
+}
+
+fn all_places(game: &Game, os: Os, arch: Arch, env: Env) -> Vec<Place> {
+    let Some(layout) = game.install.get(os).and_then(Option::as_ref) else {
+        return Vec::new();
+    };
+    let Some(found) = game.recommended().and_then(|v| v.build_for(os, arch)) else {
+        return Vec::new();
+    };
+    places_in(layout, &found.build.executable, env)
+}
+
+fn places_in(layout: &InstallLayout, executable: &str, env: Env) -> Vec<Place> {
+    layout
+        .install_dirs
+        .iter()
+        .filter_map(|directory| {
+            let install_dir = fill(directory, None, None, env)?;
+            Some(Place {
+                data_dir: fill(&layout.data_dir, Some(&install_dir), None, env)?,
+                executable: install_dir.join(executable),
+                install_dir,
+            })
+        })
+        .collect()
+}
+
+/// Games that can be found and started although the catalog does not have
+/// them yet. Nothing is ever downloaded or written on the basis of this.
+fn places_beyond_the_catalog(game: &str, os: Os, env: Env) -> Vec<Place> {
+    match (game, os) {
+        ("ut2004", Os::Macos) => ["/Applications", "{home}/Applications"]
+            .iter()
+            .filter_map(|directory| {
+                let install_dir = fill(directory, None, None, env)?;
+                Some(Place {
+                    executable: install_dir.join("UT2004.app/Contents/MacOS/UT2004"),
+                    data_dir: fill("{home}/Library/Application Support/UT2004", None, None, env)?,
+                    install_dir,
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A game on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Installed {
+    pub game: String,
+    /// The version the program gives itself, where that can be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// False if the program is there but not the maps.
+    pub complete: bool,
+    /// The game is open right now, whoever started it.
+    pub running: bool,
+    #[serde(skip)]
+    pub place: Place,
+}
+
+/// Looks for a game on this machine. Changes nothing.
+pub fn find(catalog: &Catalog, game: &str) -> Option<Installed> {
+    find_on(catalog, game, Os::current(), Arch::current(), &environment)
+}
+
+/// Every known game found on this machine.
+pub fn find_all(catalog: &Catalog) -> Vec<Installed> {
+    let mut games: Vec<&str> = catalog.games.iter().map(|game| game.id.as_str()).collect();
+    if !games.contains(&"ut2004") {
+        games.push("ut2004");
+    }
+    games
+        .into_iter()
+        .filter_map(|game| find(catalog, game))
+        .collect()
+}
+
+fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Option<Installed> {
+    let mut candidates = catalog
+        .game(game)
+        .map(|game| places(game, os, arch, env))
+        .unwrap_or_default();
+    if candidates.is_empty() {
+        candidates = places_beyond_the_catalog(game, os, env);
+    }
+    let place = candidates
+        .into_iter()
+        .find(|place| place.executable.is_file())?;
+    Some(Installed {
+        game: game.to_owned(),
+        version: app_version(&place.executable),
+        complete: has_maps(&place),
+        running: is_running(&place.executable),
+        place,
+    })
+}
+
+/// Whether the place has the maps, which only come with the game's data.
+pub(crate) fn has_maps(place: &Place) -> bool {
+    let beside = place.executable.parent().map(Path::to_owned);
+    [
+        Some(place.data_dir.clone()),
+        Some(place.install_dir.clone()),
+        beside,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|directory| fs::read_dir(directory.join("Maps")).ok())
+    .any(|maps| {
+        maps.flatten()
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                name.ends_with(".unr") || name.ends_with(".ut2")
+            })
+            .nth(4)
+            .is_some()
+    })
+}
+
+/// The version from a macOS app's `Info.plist`.
+fn app_version(executable: &Path) -> Option<String> {
+    let contents = executable.parent()?.parent()?;
+    let text = fs::read_to_string(contents.join("Info.plist")).ok()?;
+    let after = text.split("<key>CFBundleShortVersionString</key>").nth(1)?;
+    let value = after.split("<string>").nth(1)?.split("</string>").next()?;
+    (!value.is_empty() && value.len() <= 20).then(|| value.to_owned())
+}
+
+/// How to go to a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Visitor {
+    pub server: SocketAddrV4,
+    /// Only watch. Takes no place from the players.
+    pub watch: bool,
+}
+
+/// The address as the games read it from the command line.
+fn address(game: &str, visitor: Visitor) -> String {
+    let Visitor { server, watch } = visitor;
+    match (watch, game) {
+        (false, _) => server.to_string(),
+        (true, "ut99") => format!("{server}?OverrideClass=Botpack.CHSpectator"),
+        (true, "unreal") => format!("{server}?OverrideClass=UnrealShare.UnrealSpectator"),
+        (true, _) => format!("{server}?SpectatorOnly=1"),
+    }
+}
+
+/// Whether a program with this name is running. Where that cannot be found
+/// out, the answer is no.
+fn is_running(executable: &Path) -> bool {
+    if !cfg!(unix) {
+        return false;
+    }
+    let Some(name) = executable.file_name() else {
+        return false;
+    };
+    Command::new("/usr/bin/pgrep")
+        .arg("-x")
+        .arg(name)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Starts a game, and takes it to a server if there is one. The game goes on
+/// when Deck16 is closed; waiting for its end is up to the caller.
+pub fn start(installed: &Installed, visitor: Option<Visitor>) -> Result<Child, PlayError> {
+    let Installed { game, place, .. } = installed;
+    if !installed.complete {
+        return Err(PlayError::NoData(game.clone()));
+    }
+    if is_running(&place.executable) {
+        return Err(PlayError::AlreadyRunning(game.clone()));
+    }
+    let mut command = Command::new(&place.executable);
+    if let Some(directory) = place.executable.parent() {
+        command.current_dir(directory);
+    }
+    if let Some(visitor) = visitor {
+        command.arg(address(game, visitor));
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Its own group: closing a terminal or Deck16 does not end the game.
+        command.process_group(0);
+    }
+    command.spawn().map_err(|source| PlayError::CannotStart {
+        path: place.executable.clone(),
+        source,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::CatalogStore;
+
+    fn catalog() -> Catalog {
+        let dir = tempfile::tempdir().unwrap();
+        CatalogStore::new(dir.path())
+            .look(crate::catalog::bundled_catalog())
+            .unwrap()
+            .verified
+            .catalog
+    }
+
+    fn env_with(home: &Path) -> impl Fn(&str) -> Option<OsString> {
+        let home = home.to_owned();
+        move |name| (name == "HOME").then(|| home.clone().into_os_string())
+    }
+
+    fn put(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    const MAC: (Os, Arch) = (Os::Macos, Arch::Arm64);
+
+    #[test]
+    fn placeholders_are_filled_or_refused() {
+        let env = env_with(Path::new("/home/xan"));
+        let fill = |path: &str| {
+            fill(
+                path,
+                Some(Path::new("/games/ut")),
+                Some(Path::new("/d")),
+                &env,
+            )
+        };
+        assert_eq!(fill("{home}/x/y"), Some("/home/xan/x/y".into()));
+        assert_eq!(
+            fill("{xdg_data_home}/x"),
+            Some("/home/xan/.local/share/x".into())
+        );
+        assert_eq!(fill("{install_dir}"), Some("/games/ut".into()));
+        assert_eq!(fill("{data_dir}/System"), Some("/d/System".into()));
+        assert_eq!(fill("/Applications"), Some("/Applications".into()));
+        assert_eq!(fill("{local_app_data}/x"), None);
+        assert_eq!(fill("{something}/x"), None);
+    }
+
+    #[test]
+    fn a_copy_in_the_home_directory_is_found_with_its_version() {
+        let home = tempfile::tempdir().unwrap();
+        let env = env_with(home.path());
+        let catalog = catalog();
+        // /Applications of the machine running this test may have a copy.
+        let places: Vec<Place> = places(catalog.game("ut99").unwrap(), MAC.0, MAC.1, &env);
+        assert_eq!(places.len(), 2);
+        assert_eq!(places[0].install_dir, Path::new("/Applications"));
+        let place = &places[1];
+        assert!(place.executable.starts_with(home.path()));
+        assert_eq!(app_version(&place.executable), None);
+        put(&place.executable, "program");
+        put(
+            &place
+                .install_dir
+                .join("UnrealTournament.app/Contents/Info.plist"),
+            "<dict><key>CFBundleShortVersionString</key>\n\t<string>469e</string></dict>",
+        );
+        assert_eq!(app_version(&place.executable).as_deref(), Some("469e"));
+        assert!(!has_maps(place));
+        for map in ["a.unr", "b.unr", "c.unr", "d.UNR", "e.unr"] {
+            put(&place.data_dir.join("Maps").join(map), "");
+        }
+        assert!(has_maps(place));
+    }
+
+    #[test]
+    fn nothing_is_found_where_nothing_is() {
+        let home = tempfile::tempdir().unwrap();
+        let env = env_with(home.path());
+        for game in ["ut99", "ut2004", "unreal", "nonsense"] {
+            assert_eq!(
+                find_on(&catalog(), game, Os::Linux, Arch::X86_64, &env),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_server_becomes_the_first_argument() {
+        let server = "82.39.133.159:7777".parse().unwrap();
+        let play = Visitor {
+            server,
+            watch: false,
+        };
+        let watch = Visitor {
+            server,
+            watch: true,
+        };
+        assert_eq!(address("ut99", play), "82.39.133.159:7777");
+        assert_eq!(
+            address("ut2004", watch),
+            "82.39.133.159:7777?SpectatorOnly=1"
+        );
+        assert!(address("ut99", watch).contains("CHSpectator"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_game_is_started_in_its_own_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("System/deck16-test-game");
+        put(
+            &executable,
+            "#!/bin/sh\necho \"$1 $(basename \"$PWD\")\" > ../said\n",
+        );
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut installed = Installed {
+            game: "ut2004".into(),
+            version: None,
+            complete: false,
+            running: false,
+            place: Place {
+                install_dir: dir.path().into(),
+                data_dir: dir.path().into(),
+                executable,
+            },
+        };
+        assert_eq!(
+            start(&installed, None).unwrap_err().code(),
+            "game-data-missing"
+        );
+        installed.complete = true;
+        let visitor = Visitor {
+            server: "1.2.3.4:5".parse().unwrap(),
+            watch: false,
+        };
+        start(&installed, Some(visitor)).unwrap().wait().unwrap();
+        let said = fs::read_to_string(dir.path().join("said")).unwrap();
+        assert_eq!(said, "1.2.3.4:5 System\n");
+        installed.place.executable = dir.path().join("missing");
+        assert_eq!(
+            start(&installed, None).unwrap_err().code(),
+            "game-not-started"
+        );
+    }
+}

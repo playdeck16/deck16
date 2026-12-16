@@ -7,11 +7,13 @@ import { createBox, isCase } from "../components/box.ts";
 import { button, segment } from "../components/controls.ts";
 import { createPad } from "../components/pad.ts";
 import { statusText } from "../components/status.ts";
+import { storedServers } from "../core/commands.ts";
 import { h } from "../design/dom.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import { getBored } from "../motion/idle.ts";
 import { clamp } from "../motion/physics.ts";
 import { reducedMotion } from "../motion/reduced.ts";
+import { installProgress, openInstallDialog } from "./install.ts";
 import type { View } from "./view.ts";
 
 const SYSTEMS = { macos: "macOS", windows: "Windows", linux: "Linux" } as const;
@@ -26,6 +28,17 @@ export function gameView(app: App): View {
     h("div", { class: "stage" }, scene, sides),
     info,
   );
+  const online = h(
+    "p",
+    { class: "online", hidden: true },
+    h("span", {}),
+    h(
+      "button",
+      { type: "button", class: "link", on: { click: () => app.go("servers") } },
+      app.text("game.toServers"),
+    ),
+  );
+  const progress = installProgress(app);
   let motion: BoxMotion | null = null;
   let body: HTMLElement | null = null;
   let turn = 0;
@@ -100,7 +113,9 @@ export function gameView(app: App): View {
 
   // --------------------------------------------------------------- facts
 
+  let shownInstall: string | undefined;
   const putInfo = () => {
+    shownInstall = app.state.installing?.game;
     const { game } = app;
     const { i18n } = app.state;
     const { look, entry, availability } = game;
@@ -110,7 +125,31 @@ export function gameView(app: App): View {
     const facts: [string, string][] = [];
     const notes: string[] = [];
     const actions: HTMLElement[] = [];
-    if (availability.kind === "available") {
+    const installed = app.state.installed[game.id];
+    const running = app.state.playing === game.id;
+    const installing = app.state.installing?.game === game.id;
+    if (installing) {
+      actions.push(progress.element);
+      progress.update();
+      notes.push(app.text("install.note"));
+    } else if (installed) {
+      if (installed.version) facts.push([app.text("game.yourVersion"), installed.version]);
+      if (availability.kind === "available") {
+        facts.push([app.text("game.patchedBy"), entry!.maintainer]);
+      }
+      actions.push(
+        button({
+          label: app.text("game.play"),
+          icon: "play",
+          kind: "primary",
+          disabled: !app.canPlay(game.id),
+          onClick: () => void app.play(game.id),
+        }),
+      );
+      notes.push(
+        app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
+      );
+    } else if (availability.kind === "available") {
       const { build } = availability;
       facts.push(
         [app.text("game.patch"), build.version_name],
@@ -123,11 +162,16 @@ export function gameView(app: App): View {
           label: app.text("game.install"),
           icon: "download",
           kind: "primary",
-          disabled: true,
+          disabled: !app.start.installs || app.state.installing !== null,
+          onClick: () => void openInstallDialog(app, game),
         }),
-        h("span", { class: "badge" }, app.text("common.later")),
+        ...(app.start.installs ? [] : [h("span", { class: "badge" }, app.text("common.later"))]),
       );
-      notes.push(app.text("game.installSoon", { version: build.version_name }));
+      notes.push(
+        app.text(app.start.installs ? "game.installText" : "game.installSoon", {
+          version: build.version_name,
+        }),
+      );
       if (build.emulated) notes.push(app.text("game.emulated"));
       if (!build.tested) notes.push(app.text("game.notTested"));
     } else {
@@ -147,12 +191,13 @@ export function gameView(app: App): View {
         { class: "glass card" },
         h(
           "p",
-          { class: `status ${availability.kind}` },
+          { class: `status ${installed ? "available" : availability.kind}` },
           statusText(app, game),
           entry?.stability === "testing" && h("span", { class: "badge" }, app.text("game.testing")),
         ),
         facts.length > 0 &&
           h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
+        online,
         actions.length > 0 && h("div", { class: "actions" }, ...actions),
         ...notes.map((note) => h("p", { class: "note" }, note)),
         entry &&
@@ -185,6 +230,20 @@ export function gameView(app: App): View {
     if (logo) info.querySelector(".logo")?.setAttribute("alt", game.name);
   };
 
+  /** How much is going on online, from the list that is there anyway. */
+  const putOnline = async () => {
+    const { id } = app.game;
+    online.hidden = true;
+    if (!app.start.server_games.includes(id)) return;
+    const { servers, fetched } = await storedServers(id);
+    if (id !== app.game.id || !fetched || Date.now() / 1000 - fetched > 30 * 60) return;
+    const busy = servers.filter(({ players }) => players > 0);
+    const people = busy.reduce((sum, { players }) => sum + players, 0);
+    if (people < 10) return;
+    online.firstChild!.textContent = app.text("game.online", { people, busy: busy.length });
+    online.hidden = false;
+  };
+
   // ---------------------------------------------------------------- life
 
   const follow = (event: PointerEvent) => motion?.follow(event);
@@ -200,6 +259,7 @@ export function gameView(app: App): View {
     () => motion?.resting === true && !document.querySelector("dialog[open]"),
   );
   putInfo();
+  void putOnline();
 
   return {
     element,
@@ -208,6 +268,13 @@ export function gameView(app: App): View {
       if (changed.has("game") || changed.has("boxes")) {
         swapBox();
         putInfo();
+        void putOnline();
+      } else if (changed.has("installed") || changed.has("playing")) putInfo();
+      else if (changed.has("installing")) {
+        // Built anew only when it begins or ends, not with every step.
+        const now = app.state.installing?.game;
+        if (now !== shownInstall) putInfo();
+        else progress.update();
       }
     },
     destroy: () => {

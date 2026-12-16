@@ -25,11 +25,6 @@ const soon =
     ),
   });
 
-export const servers = soon("nav.servers", "soon.serversLead", [
-  "soon.servers1",
-  "soon.servers2",
-  "soon.servers3",
-]);
 export const mods = soon("nav.mods", "soon.modsLead", ["soon.mods1", "soon.mods2", "soon.mods3"]);
 export const vault = soon("nav.vault", "soon.vaultLead", [
   "soon.vault1",

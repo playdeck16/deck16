@@ -44,6 +44,17 @@ const SHIPPED: &[Shipped] = &[
     },
 ];
 
+/// The systems Deck16 is built for. Packages that other systems alone need,
+/// such as Android or browsers, are in no binary and so not in the lists.
+const SYSTEMS: &[&str] = &[
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-msvc",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+];
+
 /// Licenses that may be combined with GPL-3.0-only code in one binary.
 /// Adding one here is a deliberate decision, not a formality.
 const ALLOWED_LICENSES: &[&str] = &[
@@ -133,10 +144,11 @@ struct DepKind {
     kind: Option<String>,
 }
 
-fn cargo_metadata(root: &Path) -> Result<Metadata, String> {
+fn cargo_metadata(root: &Path, system: &str) -> Result<Metadata, String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let output = Command::new(cargo)
         .args(["metadata", "--format-version", "1", "--locked"])
+        .args(["--filter-platform", system])
         .current_dir(root)
         .output()
         .map_err(|e| format!("cannot run cargo metadata: {e}"))?;
@@ -149,8 +161,8 @@ fn cargo_metadata(root: &Path) -> Result<Metadata, String> {
     serde_json::from_slice(&output.stdout).map_err(|e| format!("cannot read cargo metadata: {e}"))
 }
 
-/// Every package the shipped binary links, on any supported system:
-/// the normal (not build, not dev) dependencies, followed transitively.
+/// Every package the shipped binary links on the system of `metadata`: the
+/// normal (not build, not dev) dependencies, followed transitively.
 fn shipped_packages<'a>(metadata: &'a Metadata, shipped: &str) -> Result<Vec<&'a Package>, String> {
     let by_id: BTreeMap<&str, &Package> = metadata
         .packages
@@ -594,21 +606,31 @@ fn render(components: &[Component]) -> String {
 
 fn licenses(check: bool) -> Result<(), String> {
     let root = repo_root();
-    let metadata = cargo_metadata(&root)?;
+    // One at a time: cargo fails when asked for several systems at once.
+    let systems = SYSTEMS
+        .iter()
+        .map(|system| cargo_metadata(&root, system))
+        .collect::<Result<Vec<_>, _>>()?;
     for shipped in SHIPPED {
-        license_list(&root, &metadata, shipped, check)?;
+        license_list(&root, &systems, shipped, check)?;
     }
     Ok(())
 }
 
 fn license_list(
     root: &Path,
-    metadata: &Metadata,
+    systems: &[Metadata],
     shipped: &Shipped,
     check: bool,
 ) -> Result<(), String> {
     let output = shipped.output;
-    let packages = shipped_packages(metadata, shipped.package)?;
+    let mut found = BTreeMap::new();
+    for metadata in systems {
+        for package in shipped_packages(metadata, shipped.package)? {
+            found.insert((&package.name, &package.version), package);
+        }
+    }
+    let packages: Vec<&Package> = found.into_values().collect();
 
     let mut components = bundled_components(root, &packages)?;
     if shipped.interface {

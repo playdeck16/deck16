@@ -169,6 +169,10 @@
   font-size: 14px;
 }
 
+.connections dl + p {
+  margin-top: 20px;
+}
+
 .connections b {
   font-weight: 600;
 }

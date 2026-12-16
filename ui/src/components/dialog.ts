@@ -4,8 +4,9 @@ import type { App } from "../app.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 
-/** Opens a window inside the window. Escape, the cross and a click outside close it. */
-export function openDialog(app: App, title: string, ...content: (HTMLElement | null)[]): void {
+/** Opens a window inside the window. Escape, the cross and a click outside
+ * close it, and so does the function it returns. */
+export function openDialog(app: App, title: string, ...content: (HTMLElement | null)[]): () => void {
   const heading = h("h2", { id: "dialog-title" }, title);
   const dialog = h(
     "dialog",
@@ -32,4 +33,5 @@ export function openDialog(app: App, title: string, ...content: (HTMLElement | n
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
+  return () => dialog.close();
 }

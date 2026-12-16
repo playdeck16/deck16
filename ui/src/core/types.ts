@@ -63,4 +63,123 @@ export interface Start {
   settings: Settings;
   settings_problem?: ErrorInfo;
   art: string[];
+  /** The games whose servers can be listed. */
+  server_games: string[];
+  /** Whether Deck16 can install games on this system. */
+  installs: boolean;
+}
+
+// ------------------------------------------------- servers, installed games
+// Defined in crates/core/src/servers and play.rs.
+
+export interface Server {
+  /** `ip:port`, identifies the server. */
+  address: string;
+  name: string;
+  map: string;
+  map_title?: string;
+  mode: string;
+  country: string;
+  players: number;
+  max_players: number;
+}
+
+export interface ServerList {
+  game: string;
+  servers: Server[];
+  /** Seconds since 1970, null if there never was a list. */
+  fetched: number | null;
+  next: number;
+  problem?: ErrorInfo;
+}
+
+/** A part of a server name in one colour. */
+export interface Piece {
+  text: string;
+  colour?: string;
+}
+
+export interface Facts {
+  name: string;
+  name_pieces: Piece[];
+  map: string;
+  map_title: string;
+  mode: string;
+  players: number | null;
+  max_players: number | null;
+  version: string | null;
+  password: boolean | null;
+}
+
+export interface Answer {
+  address: string;
+  ping: number | null;
+  facts?: Facts;
+}
+
+export interface Player {
+  name: string;
+  score: number;
+  ping: number | null;
+  team: number | null;
+  /** Played by the computer. */
+  bot: boolean;
+}
+
+export interface Visit {
+  address: string;
+  ping: number;
+  facts: Facts;
+  players: Player[];
+  mutators: string[];
+  time_limit: number | null;
+  score_limit: number | null;
+}
+
+export interface SavedServer {
+  address: string;
+  name: string;
+}
+
+export interface SavedServers {
+  favourites: SavedServer[];
+  recent: SavedServer[];
+}
+
+export interface Installed {
+  game: string;
+  version?: string;
+  /** False if the maps are missing. */
+  complete: boolean;
+  running: boolean;
+}
+
+export interface GameEnd {
+  game: string;
+  seconds: number;
+  clean: boolean;
+}
+
+// ------------------------------------------------------------- installing
+// Defined in crates/core/src/install.
+
+export type InstallStep = "load-patch" | "load-data" | "check" | "unpack" | "maps" | "finish";
+
+export interface InstallProgress {
+  step: InstallStep;
+  done: number;
+  /** 0 if it cannot be told. */
+  total: number;
+  /** Out of 1000, over all steps. */
+  overall: number;
+}
+
+export interface InstallPlan {
+  game: string;
+  files: { name: string; from: string; size: number }[];
+  /** Bytes still to be fetched. */
+  download: number;
+  /** Bytes that have to be free on the disk. */
+  space: number;
+  terms: string;
 }

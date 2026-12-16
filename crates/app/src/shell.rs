@@ -8,24 +8,31 @@
 
 use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
-use deck16_core::catalog::{overview_for_this_machine, CatalogStore, MachineOverview};
+use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
+use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::log::{Level, Log};
+use deck16_core::play::{self, Installed, PlayError, Visitor};
+use deck16_core::servers::{
+    listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
+};
 use deck16_core::settings::{self, Settings};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::graphics;
+use crate::session::{GameEnd, Session};
 
 /// Every page outside the app the interface can have opened, by name. The
 /// interface sends the name and never an address.
 const LINKS: &str = include_str!("../links.json");
 
 /// Codes of the errors that come from this shell and not from the core.
-pub const ERROR_CODES: [&str; 2] = ["link-not-opened", "unknown-link"];
+pub const ERROR_CODES: [&str; 3] = ["install-running", "link-not-opened", "unknown-link"];
 
 /// Problems the interface may write into the log per run. A loop in the
 /// interface must not flush everything else out of the log.
@@ -43,6 +50,10 @@ pub struct Start {
     pub settings_problem: Option<ErrorInfo>,
     /// The names of all pictures that can be loaded.
     pub art: Vec<String>,
+    /// The games whose servers can be listed.
+    pub server_games: Vec<&'static str>,
+    /// Whether Deck16 can install games on this system.
+    pub installs: bool,
 }
 
 pub struct Shell {
@@ -51,6 +62,12 @@ pub struct Shell {
     art: ArtLibrary,
     log: Log,
     reported: AtomicU32,
+    /// The catalog in use since the start.
+    catalog: OnceLock<Catalog>,
+    servers: ServerBook,
+    session: Arc<Session>,
+    /// Stops the installation that is running, if one is.
+    installing: Mutex<Option<Cancel>>,
 }
 
 impl Shell {
@@ -62,6 +79,10 @@ impl Shell {
         Shell {
             log: Log::in_data_dir(&data_dir),
             art: ArtLibrary::new(art_folders),
+            servers: ServerBook::new(&data_dir),
+            session: Arc::default(),
+            installing: Mutex::default(),
+            catalog: OnceLock::new(),
             data_dir,
             built_in_catalog,
             reported: AtomicU32::new(0),
@@ -75,6 +96,7 @@ impl Shell {
         for note in &catalog.notes {
             self.write(Level::Warning, "catalog-note", &note.message);
         }
+        let _ = self.catalog.set(catalog.verified.catalog.clone());
         let stored = settings::load_at_start(&self.data_dir);
         let settings_problem = stored
             .problem
@@ -87,6 +109,8 @@ impl Shell {
             settings: stored.settings,
             settings_problem,
             art: self.art.names(),
+            server_games: listed_games(),
+            installs: install::POSSIBLE,
         };
         self.write(Level::Info, graphics::READY, deck16_core::APP_VERSION);
         Ok(start)
@@ -95,6 +119,167 @@ impl Shell {
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<Settings, ErrorInfo> {
         settings::set(&self.data_dir, key, value)
             .map_err(|error| self.logged("setting-not-saved", ErrorInfo::from(&error)))
+    }
+
+    // --------------------------------------------------------------- servers
+
+    fn server_result<T>(&self, result: Result<T, ServerError>) -> Result<T, ErrorInfo> {
+        result.map_err(|error| {
+            let info = ErrorInfo::from(&error);
+            match error {
+                // Happens all the time and says nothing about the app.
+                ServerError::Silent(_) | ServerError::NoneSuitable => info,
+                _ => self.logged("servers", info),
+            }
+        })
+    }
+
+    /// The server list of a game, a new one if it is time for that.
+    pub fn server_list(&self, game: &str) -> Result<ServerList, ErrorInfo> {
+        let list = self.server_result(self.servers.list(game))?;
+        if let Some(problem) = &list.problem {
+            let message = format!("[{}] {}", problem.code, problem.message);
+            self.write(Level::Warning, "server-list", &message);
+        }
+        Ok(list)
+    }
+
+    /// The server list as it was last, without any connection.
+    pub fn stored_servers(&self, game: &str) -> Result<ServerList, ErrorInfo> {
+        self.server_result(self.servers.stored_list(game))
+    }
+
+    pub fn ping_servers(&self, game: &str, addresses: &[String]) -> Result<Vec<Answer>, ErrorInfo> {
+        self.server_result(self.servers.ping(game, addresses))
+    }
+
+    pub fn visit_server(&self, game: &str, address: &str) -> Result<Visit, ErrorInfo> {
+        self.server_result(self.servers.visit(game, address))
+    }
+
+    pub fn quick_server(&self, game: &str) -> Result<Visit, ErrorInfo> {
+        self.server_result(self.servers.quick(game))
+    }
+
+    pub fn saved_servers(&self, game: &str) -> Result<SavedServers, ErrorInfo> {
+        self.server_result(self.servers.saved(game))
+    }
+
+    pub fn set_favourite(
+        &self,
+        game: &str,
+        address: &str,
+        favourite: bool,
+    ) -> Result<SavedServers, ErrorInfo> {
+        self.server_result(self.servers.set_favourite(game, address, favourite))
+    }
+
+    // ------------------------------------------------------- installed games
+
+    fn catalog(&self) -> Result<&Catalog, ErrorInfo> {
+        if let Some(catalog) = self.catalog.get() {
+            return Ok(catalog);
+        }
+        let start = CatalogStore::new(&self.data_dir)
+            .load_at_start(&self.built_in_catalog)
+            .map_err(|error| ErrorInfo::from(&error))?;
+        Ok(self.catalog.get_or_init(|| start.verified.catalog))
+    }
+
+    /// The games found on this machine, however they got there.
+    pub fn installed_games(&self) -> Result<Vec<Installed>, ErrorInfo> {
+        Ok(play::find_all(self.catalog()?))
+    }
+
+    /// What installing a game would fetch and need.
+    pub fn install_plan(&self, game: &str) -> Result<Plan, ErrorInfo> {
+        install::plan(self.catalog()?, game, &self.data_dir)
+            .map_err(|error| self.logged("install-not-planned", ErrorInfo::from(&error)))
+    }
+
+    /// Installs a game and reports on the way. One at a time.
+    pub fn install(
+        &self,
+        game: &str,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<Installed, ErrorInfo> {
+        let catalog = self.catalog()?;
+        let cancel = Cancel::default();
+        {
+            let mut running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+            if running.is_some() {
+                return Err(ErrorInfo {
+                    code: "install-running",
+                    message: "another installation is still running".to_owned(),
+                    details: Vec::new(),
+                });
+            }
+            *running = Some(cancel.clone());
+        }
+        self.write(Level::Info, "install-started", game);
+        let result = install::install(catalog, game, &self.data_dir, &cancel, tell);
+        *self.installing.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        match result {
+            Ok(installed) => {
+                self.write(Level::Info, "install-done", game);
+                Ok(installed)
+            }
+            Err(error @ InstallError::Cancelled) => {
+                self.write(Level::Info, "install-cancelled", game);
+                Err(ErrorInfo::from(&error))
+            }
+            Err(error) => Err(self.logged("install-failed", ErrorInfo::from(&error))),
+        }
+    }
+
+    /// Stops the running installation. Its call then ends with an error.
+    pub fn cancel_install(&self) {
+        let running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cancel) = running.as_ref() {
+            cancel.now();
+        }
+    }
+
+    /// Starts a game, and takes it to one of the listed servers.
+    pub fn play(&self, game: &str, server: Option<&str>, watch: bool) -> Result<(), ErrorInfo> {
+        let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
+        let installed = play::find(self.catalog()?, game)
+            .ok_or_else(|| refused(PlayError::NotInstalled(game.to_owned())))?;
+        let visitor = server
+            .map(|address| self.server_result(self.servers.check(game, address)))
+            .transpose()?
+            .map(|server| Visitor { server, watch });
+        let child = play::start(&installed, visitor).map_err(refused)?;
+        self.write(
+            Level::Info,
+            "game-started",
+            &format!(
+                "{game} {}{}",
+                installed.version.as_deref().unwrap_or("?"),
+                server.map_or(String::new(), |address| format!(" at {address}"))
+            ),
+        );
+        if let Some(address) = server {
+            // Only a note for next time; the game is on its way already.
+            let _ = self.servers.joined(game, address);
+        }
+        let log = Log::in_data_dir(&self.data_dir);
+        Session::begin(&self.session, game, child, move |end| {
+            let how = if end.clean { "ended" } else { "failed" };
+            let message = format!("{} {how} after {} s", end.game, end.seconds);
+            let _ = log.write(Level::Info, "game-ended", &message);
+        });
+        Ok(())
+    }
+
+    /// What tells when the game Deck16 started has ended.
+    pub(crate) fn session(&self) -> Arc<Session> {
+        self.session.clone()
+    }
+
+    /// Waits for the end of the game Deck16 started. `None`: there is none.
+    pub fn wait_for_game(&self) -> Option<GameEnd> {
+        self.session.wait()
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
@@ -182,7 +367,15 @@ mod tests {
         assert!(start.settings_problem.is_none());
 
         let json = serde_json::to_value(&start).unwrap();
-        for part in ["build", "catalog", "machine", "settings", "art"] {
+        for part in [
+            "build",
+            "catalog",
+            "machine",
+            "settings",
+            "art",
+            "server_games",
+            "installs",
+        ] {
             assert!(json.get(part).is_some(), "{part}");
         }
     }
@@ -257,6 +450,31 @@ mod tests {
             assert!(address.starts_with("https://"), "{name}: {address}");
             assert!(!address.contains(char::is_whitespace), "{name}");
         }
+    }
+
+    #[test]
+    fn unknown_servers_and_games_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = shell(&dir);
+        let code = |result: Result<(), ErrorInfo>| result.unwrap_err().code;
+        let address = "82.39.133.159:7777";
+        assert_eq!(code(shell.server_list("doom").map(drop)), "no-server-list");
+        assert!(shell.stored_servers("ut99").unwrap().servers.is_empty());
+        assert_eq!(
+            code(shell.ping_servers("ut99", &[address.into()]).map(drop)),
+            "unknown-server"
+        );
+        assert_eq!(
+            code(shell.visit_server("ut99", address).map(drop)),
+            "unknown-server"
+        );
+        assert_eq!(
+            code(shell.set_favourite("ut99", address, true).map(drop)),
+            "unknown-server"
+        );
+        assert!(shell.saved_servers("ut2004").unwrap().favourites.is_empty());
+        assert_eq!(code(shell.play("doom", None, false)), "game-not-installed");
+        assert!(shell.wait_for_game().is_none());
     }
 
     #[test]

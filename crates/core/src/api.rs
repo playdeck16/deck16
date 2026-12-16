@@ -22,10 +22,14 @@ use crate::catalog::{
     SCHEMA_VERSION,
 };
 use crate::extract::{ExtractError, SkipReason};
+use crate::install::InstallError;
 use crate::log::LogError;
 use crate::paths::PathError;
 use crate::platform::{Arch, Os};
+use crate::play::PlayError;
+use crate::servers::ServerError;
 use crate::settings::SettingsError;
+use crate::web::WebError;
 
 /// An error in the form every front end receives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -131,6 +135,36 @@ impl From<&LogError> for ErrorInfo {
     }
 }
 
+impl From<&InstallError> for ErrorInfo {
+    fn from(error: &InstallError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
+impl From<&PlayError> for ErrorInfo {
+    fn from(error: &PlayError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
+impl From<&ServerError> for ErrorInfo {
+    fn from(error: &ServerError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
 /// Every stable code the core can hand to a front end, by kind.
 ///
 /// A front end that translates codes checks its translations against these
@@ -166,7 +200,7 @@ pub fn code_lists() -> CodeLists {
 }
 
 /// The code lists of every error type that becomes an [`ErrorInfo`].
-const ERROR_CODE_LISTS: [&[&str]; 7] = [
+const ERROR_CODE_LISTS: [&[&str]; 11] = [
     CatalogError::CODES,
     StateError::CODES,
     StartError::CODES,
@@ -174,6 +208,10 @@ const ERROR_CODE_LISTS: [&[&str]; 7] = [
     PathError::CODES,
     SettingsError::CODES,
     LogError::CODES,
+    InstallError::CODES,
+    PlayError::CODES,
+    ServerError::CODES,
+    WebError::CODES,
 ];
 
 /// A key this build accepts catalog signatures from.

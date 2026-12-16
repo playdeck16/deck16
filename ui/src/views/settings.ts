@@ -22,14 +22,24 @@ const EPIC_NOTICE =
   "Portions of the materials used are trademarks and/or copyrighted works of Epic Games, Inc. " +
   "All rights reserved by Epic. This material is not official and is not endorsed by Epic.";
 
-/** Who the finished app will talk to. Nothing of this is in use yet. */
-const CONNECTIONS: [string | { text: TextKey }, TextKey][] = [
-  ["Deck16", "connections.catalog"],
+type Connection = [string | { text: TextKey }, TextKey];
+
+/** Who this version talks to, and only while the servers page is open. */
+const CONNECTIONS: Connection[] = [
+  ["333networks", "connections.333networks"],
+  [{ text: "connections.gameServers" }, "connections.gameServersText"],
+];
+
+/** Who comes on top while a game is being installed. */
+const INSTALL_CONNECTIONS: Connection[] = [
   ["GitHub", "connections.github"],
   ["Internet Archive", "connections.archive"],
-  ["333networks", "connections.333networks"],
+];
+
+/** Who comes on top with the features that need them. */
+const LATER_CONNECTIONS: Connection[] = [
+  ["Deck16", "connections.catalog"],
   ["Unreal Archive", "connections.unrealArchive"],
-  [{ text: "connections.gameServers" }, "connections.gameServersText"],
   ["OldUnreal", "connections.oldunreal"],
 ];
 
@@ -220,19 +230,25 @@ export function testBadge(app: App): HTMLElement {
 }
 
 function connections(app: App): HTMLElement {
+  const table = (connections: Connection[]) =>
+    h(
+      "dl",
+      {},
+      ...connections.flatMap(([who, why]) => [
+        h("dt", {}, typeof who === "string" ? who : app.text(who.text)),
+        h("dd", {}, app.text(why)),
+      ]),
+    );
   return h(
     "div",
     { class: "glass connections" },
     h("p", {}, app.text("connections.text")),
-    h("p", {}, h("b", {}, app.text("connections.none"))),
-    h(
-      "dl",
-      {},
-      ...CONNECTIONS.flatMap(([who, why]) => [
-        h("dt", {}, typeof who === "string" ? who : app.text(who.text)),
-        h("dd", {}, app.text(why)),
-      ]),
-    ),
+    h("p", {}, h("b", {}, app.text("connections.now"))),
+    table(CONNECTIONS),
+    app.start.installs && h("p", {}, h("b", {}, app.text("connections.install"))),
+    app.start.installs && table(INSTALL_CONNECTIONS),
+    h("p", {}, h("b", {}, app.text("connections.later"))),
+    table(app.start.installs ? LATER_CONNECTIONS : [...INSTALL_CONNECTIONS, ...LATER_CONNECTIONS]),
   );
 }
 

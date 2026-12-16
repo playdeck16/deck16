@@ -227,3 +227,57 @@
     display: none;
   }
 }
+
+.online {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 14px;
+  color: var(--soft);
+}
+
+/* ----------------------------------------------------------- installing */
+
+.install {
+  display: grid;
+  flex: 1;
+  gap: 12px;
+}
+
+.install > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-weight: 600;
+}
+
+.install .btn {
+  justify-self: start;
+}
+
+.install-amount {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.install-bar {
+  height: 8px;
+  overflow: hidden;
+  background: var(--line);
+}
+
+.install-bar > div {
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+
+.install-files {
+  margin: 4px 0 0;
+}
+
+.install-files ~ .note {
+  margin: 18px 0;
+}

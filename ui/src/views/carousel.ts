@@ -167,9 +167,14 @@ export function carousel(app: App): View {
         ? h("img", { src: logo, alt: game.name, draggable: "false" })
         : h("h1", {}, game.name),
     );
-    meta.textContent = [game.look.year, statusText(app, game)].filter(Boolean).join(" · ");
+    putMeta();
     previous.disabled = index === 0;
     next.disabled = index === last;
+  };
+
+  const putMeta = () => {
+    const game = games[index]!;
+    meta.textContent = [game.look.year, statusText(app, game)].filter(Boolean).join(" · ");
   };
 
   /** The boxes at the side notice the pointer too, a little. */
@@ -329,6 +334,9 @@ export function carousel(app: App): View {
       builtFor = `${stage.clientWidth}x${stage.clientHeight}`;
       build();
       observer.observe(stage);
+    },
+    update: (_, changed) => {
+      if (changed.has("installed") || changed.has("playing")) putMeta();
     },
     destroy: () => {
       listeners.abort();

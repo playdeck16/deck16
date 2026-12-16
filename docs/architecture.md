@@ -25,7 +25,8 @@ games.
 │ Core (crates/core)                                         │
 │   catalog, signatures, data directories, unpacking,        │
 │   which game fits this machine, settings, log, diagnostics │
-│   later: downloads, installation, game settings, launching │
+│   downloads, installation, launching, game servers         │
+│   later: game settings, mods                               │
 │   knows:  nothing about windows, pages or looks            │
 └────────────────────────────────────────────────────────────┘
 ```
@@ -90,9 +91,8 @@ games.
      it. unshield only accepts a `VerifiedCabinetSet`, and the only way to
      get one is to have every file's SHA-256 checked.
 
-5. **Long work reports progress as events.** Downloads and installations
-   (from build step 2 on) will run in the core and send progress events with
-   plain numbers. The interface only draws them, so a different interface
+5. **Long work reports its progress.** Downloads and installations run in
+   the core and report plain numbers and the name of the step on the way. The interface only draws them, so a different interface
    gets correct progress without any core change.
 
 6. **The command line tool is the proof.** `deck16-cli` uses nothing but the
@@ -112,14 +112,20 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `diagnostics_report` | The report behind "Copy diagnostics" |
 | `third_party_licenses` | The list of bundled software |
 | `open_link` | Opens a page **by its name** from `crates/app/links.json` in the browser; the interface cannot open any other address |
+| `server_list`, `stored_servers` | The servers of a game; the first asks 333networks if the list is old enough |
+| `ping_servers`, `visit_server`, `quick_server` | Ask servers from the list how they are, or find a good one |
+| `saved_servers`, `set_favourite` | Favourites and the servers joined last |
+| `installed_games`, `play` | Finds games, starts one, if wanted on a server from the list |
+| `wait_for_game` | Answers when the game that was started has ended |
+| `install_plan`, `install`, `cancel_install` | What an installation would fetch, the installation itself, and its end |
 | `report_problem` | Writes a problem of the interface into the log |
 
 * Changing layout, navigation, style or even the whole front-end technology
   touches only `ui/`. No command changes, no core test changes.
 * Adding a feature adds a command (or a field); existing ones stay as they
   are, so old and new interface code keep working.
-* Long work sends events named after what they are about
-  (`install-progress`), with plain numbers and codes as content.
+* Long work gets a channel along with its call and answers when it is done.
+  The window may not listen to any other events.
 
 Inside `ui/src` the same split is repeated on a smaller scale:
 
@@ -136,6 +142,34 @@ Inside `ui/src` the same split is repeated on a smaller scale:
 `crates/app/tests/interface.rs` compares the six languages with each other
 and with the core's code lists, and refuses foreign addresses and raw HTML
 in the interface.
+
+### Game servers
+
+`crates/core/src/servers` gets the list from 333networks and asks the game
+servers themselves for everything that changes quickly. The rules, most of
+them wishes of 333networks, live in the core, so no interface can break them:
+
+* A game's list is fetched at most every eight minutes, however often an
+  interface asks. Without a connection the last list is shown with its time.
+* Only servers from the list are asked, never private or local addresses, at
+  most 20 at once, each with one second to answer.
+* Names and everything else a server sends is foreign text. It is cut to a
+  sensible length, freed of control characters and never treated as HTML.
+* Bots are recognised by a ping of zero, because the answers do not name them.
+* While a game runs, the window asks nobody.
+
+### Installing
+
+`crates/core/src/install` fetches the files the signed catalog names, checks
+their SHA-256, unpacks them next to their final places and renames at the
+very end. What is there already is never changed. A cancelled or failed
+installation leaves nothing behind but the downloads, which are continued
+next time. So far this is done for macOS, following OldUnreal's own
+instructions: the program must carry their signature, and of the disc only
+maps, music, sounds and textures are used.
+
+To try it without touching the games of the machine, a debug build takes a
+throwaway home: `HOME=<directory> DECK16_ONLY_HOME=1 deck16-cli install ut99`.
 
 ### Artwork
 

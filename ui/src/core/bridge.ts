@@ -2,10 +2,21 @@
 
 // The only file that knows the app runs in Tauri.
 
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, args);
+}
+
+/** Like `call`, for long work that reports on the way. */
+export function callAndFollow<T, P>(
+  command: string,
+  args: Record<string, unknown>,
+  onProgress: (progress: P) => void,
+): Promise<T> {
+  const progress = new Channel<P>();
+  progress.onmessage = onProgress;
+  return invoke<T>(command, { ...args, progress });
 }
 
 /** The address under which a picture can be loaded. */

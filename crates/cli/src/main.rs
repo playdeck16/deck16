@@ -18,7 +18,7 @@
 use clap::{Parser, Subcommand};
 use deck16_core::api::{build_info, code_lists, ErrorInfo};
 use deck16_core::catalog::{
-    accept_catalog, bundled_catalog, overview, overview_for_this_machine, verify_catalog,
+    accept_catalog, bundled_catalog, overview, overview_for_this_machine, verify_catalog, Catalog,
     CatalogStore, Game, GameOverview, MachineOverview, StartCatalog, StartNote, VerifiedCatalog,
     VerifyPolicy,
 };
@@ -27,9 +27,12 @@ use deck16_core::extract::{
     extract_archive, extract_installshield_cab, ExpectedFile, ExtractError, ExtractLimits,
     ExtractReport, VerifiedCabinetSet,
 };
+use deck16_core::install::{self, Cancel};
 use deck16_core::log::{Level, Log, LogEntry};
 use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
+use deck16_core::play::{self, Installed, PlayError, Visitor};
+use deck16_core::servers::{Answer, SavedServers, ServerBook, ServerError, Visit};
 use deck16_core::settings::{self, Settings};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -118,6 +121,42 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Find the games on this machine, however they got there
+    Installed {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a game: fetch it, check it, put it in place
+    Install {
+        /// Its id, for example `ut99`
+        game: String,
+        /// Only show what would be fetched
+        #[arg(long)]
+        plan: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start a game that is installed
+    Play {
+        /// Its id, for example `ut99`
+        game: String,
+        /// Go to this server from the list
+        #[arg(long, value_name = "IP:PORT")]
+        server: Option<String>,
+        /// Only watch on the server
+        #[arg(long, requires = "server")]
+        watch: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Look at running game servers (list by 333networks)
+    Servers {
+        #[command(subcommand)]
+        command: ServersCommand,
+    },
     /// Show or change what the app remembers
     Settings {
         #[command(subcommand)]
@@ -143,6 +182,63 @@ enum Command {
     },
     /// Print the licenses of Deck16 and of all software it contains
     Licenses,
+}
+
+#[derive(Subcommand)]
+enum ServersCommand {
+    /// Show the list of a game. Gets a new one at most every eight minutes
+    List {
+        game: String,
+        /// Show the list from last time without any connection
+        #[arg(long)]
+        stored: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask up to 20 servers from the list how they are
+    Ping {
+        game: String,
+        #[arg(required = true, value_name = "IP:PORT")]
+        addresses: Vec<String>,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show everything about one server from the list
+    Show {
+        game: String,
+        #[arg(value_name = "IP:PORT")]
+        address: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find a good server to play on right now
+    Quick {
+        game: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the favourites and the servers joined last
+    Saved {
+        game: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a server to the favourites or take it out
+    Favourite {
+        game: String,
+        #[arg(value_name = "IP:PORT")]
+        address: String,
+        #[arg(long)]
+        remove: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -253,6 +349,15 @@ fn main() -> ExitCode {
             command: CatalogCommand::Accept { file, json },
         } => catalog_accept(&app, &file, json),
         Command::Games { os, arch, json } => games(&app, os.zip(arch), json),
+        Command::Installed { json } => installed(&app, json),
+        Command::Install { game, plan, json } => install_command(&app, &game, plan, json),
+        Command::Play {
+            game,
+            server,
+            watch,
+            json,
+        } => play_command(&app, &game, server.as_deref(), watch, json),
+        Command::Servers { command } => servers_command(&app, command),
         Command::Settings { command } => settings_command(&app, command),
         Command::Log { command } => log_command(&app, command),
         Command::Diagnostics { json } => diagnostics_command(&app, json),
@@ -1017,6 +1122,231 @@ fn report_extraction(result: Result<ExtractReport, ExtractError>, json: bool) ->
         );
     }
     0
+}
+
+// ------------------------------------------------- servers, installed games
+
+/// Prints what worked with `print`, or the error.
+fn report<T: Serialize>(result: Result<T, ErrorInfo>, json: bool, print: impl FnOnce(&T)) -> u8 {
+    match result {
+        Ok(value) => {
+            if json {
+                print_ok_json(&value);
+            } else {
+                print(&value);
+            }
+            0
+        }
+        Err(error) => fail(error, json, EXIT_FAILURE),
+    }
+}
+
+fn catalog_in_use(app: &App) -> Result<Catalog, ErrorInfo> {
+    let (store, built_in) = app.catalog()?;
+    let start = store
+        .load_at_start(&built_in)
+        .map_err(|error| ErrorInfo::from(&error))?;
+    Ok(start.verified.catalog)
+}
+
+fn find_installed(app: &App) -> Result<Vec<Installed>, ErrorInfo> {
+    Ok(play::find_all(&catalog_in_use(app)?))
+}
+
+fn install_command(app: &App, game: &str, plan: bool, json: bool) -> u8 {
+    let prepared = catalog_in_use(app).and_then(|catalog| Ok((catalog, app.data_dir()?)));
+    let (catalog, data_dir) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    if plan {
+        let plan = install::plan(&catalog, game, &data_dir);
+        return report(plan.map_err(|e| ErrorInfo::from(&e)), json, |plan| {
+            for file in &plan.files {
+                println!("{:>12} bytes  {} from {}", file.size, file.name, file.from);
+            }
+            println!("{:>12} bytes still to be fetched", plan.download);
+            println!("{:>12} bytes of disk space needed", plan.space);
+            println!("terms: {}", plan.terms);
+        });
+    }
+    let mut last = (None, 0);
+    let result = install::install(
+        &catalog,
+        game,
+        &data_dir,
+        &Cancel::default(),
+        &mut |progress| {
+            let now = (Some(progress.step), progress.overall / 10);
+            if now != last {
+                last = now;
+                eprintln!("{:>3} %  {:?}", progress.overall / 10, progress.step);
+            }
+        },
+    );
+    report(result.map_err(|e| ErrorInfo::from(&e)), json, |installed| {
+        println!("installed: {}", installed.place.executable.display());
+    })
+}
+
+fn installed(app: &App, json: bool) -> u8 {
+    #[derive(Serialize)]
+    struct Found {
+        games: Vec<Installed>,
+    }
+    let found = find_installed(app).map(|games| Found { games });
+    report(found, json, |found| {
+        if found.games.is_empty() {
+            println!("no known game found on this machine");
+        }
+        for game in &found.games {
+            println!(
+                "{:<8} {:<8} {}{}",
+                game.game,
+                game.version.as_deref().unwrap_or("?"),
+                game.place.executable.display(),
+                match (game.complete, game.running) {
+                    (false, _) => " (game data missing)",
+                    (true, true) => " (running)",
+                    (true, false) => "",
+                }
+            );
+        }
+    })
+}
+
+fn play_command(app: &App, game: &str, server: Option<&str>, watch: bool, json: bool) -> u8 {
+    #[derive(Serialize)]
+    struct Started {
+        game: String,
+        process: u32,
+    }
+    let start = || {
+        let installed = find_installed(app)?
+            .into_iter()
+            .find(|installed| installed.game == game)
+            .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))?;
+        let visitor = match server {
+            None => None,
+            Some(address) => {
+                let book = ServerBook::new(&app.data_dir()?);
+                let server = book
+                    .check(game, address)
+                    .map_err(|error| ErrorInfo::from(&error))?;
+                Some(Visitor { server, watch })
+            }
+        };
+        let child = play::start(&installed, visitor).map_err(|error| ErrorInfo::from(&error))?;
+        Ok(Started {
+            game: game.to_owned(),
+            process: child.id(),
+        })
+    };
+    report(start(), json, |started| {
+        println!("{} started (process {})", started.game, started.process)
+    })
+}
+
+fn servers_command(app: &App, command: ServersCommand) -> u8 {
+    let json = match &command {
+        ServersCommand::List { json, .. }
+        | ServersCommand::Ping { json, .. }
+        | ServersCommand::Show { json, .. }
+        | ServersCommand::Quick { json, .. }
+        | ServersCommand::Saved { json, .. }
+        | ServersCommand::Favourite { json, .. } => *json,
+    };
+    let book = match app.data_dir() {
+        Ok(directory) => ServerBook::new(&directory),
+        Err(error) => return fail(error, json, EXIT_FAILURE),
+    };
+    fn told<T>(result: Result<T, ServerError>) -> Result<T, ErrorInfo> {
+        result.map_err(|error| ErrorInfo::from(&error))
+    }
+    match command {
+        ServersCommand::List { game, stored, .. } => {
+            let list = if stored {
+                book.stored_list(&game)
+            } else {
+                book.list(&game)
+            };
+            report(told(list), json, |list| {
+                if let Some(problem) = &list.problem {
+                    eprintln!("no new list [{}]: {}", problem.code, problem.message);
+                }
+                for server in &list.servers {
+                    println!(
+                        "{:>3}/{:<3} {:<22} {:<28} {}",
+                        server.players, server.max_players, server.address, server.map, server.name
+                    );
+                }
+                println!("{} servers. Server data by 333networks", list.servers.len());
+            })
+        }
+        ServersCommand::Ping {
+            game, addresses, ..
+        } => {
+            #[derive(Serialize)]
+            struct Answers {
+                answers: Vec<Answer>,
+            }
+            let answers = book
+                .ping(&game, &addresses)
+                .map(|answers| Answers { answers });
+            report(told(answers), json, |Answers { answers }| {
+                for answer in answers {
+                    match answer.ping {
+                        Some(ping) => println!("{:<22} {ping} ms", answer.address),
+                        None => println!("{:<22} no answer", answer.address),
+                    }
+                }
+            })
+        }
+        ServersCommand::Show { game, address, .. } => {
+            report(told(book.visit(&game, &address)), json, print_visit)
+        }
+        ServersCommand::Quick { game, .. } => report(told(book.quick(&game)), json, print_visit),
+        ServersCommand::Saved { game, .. } => report(told(book.saved(&game)), json, print_saved),
+        ServersCommand::Favourite {
+            game,
+            address,
+            remove,
+            ..
+        } => report(
+            told(book.set_favourite(&game, &address, !remove)),
+            json,
+            print_saved,
+        ),
+    }
+}
+
+fn print_visit(visit: &Visit) {
+    let facts = &visit.details.facts;
+    println!("{}", facts.name);
+    println!(
+        "  {}  {}  {} ms  {}/{} players  version {}",
+        visit.address,
+        facts.map,
+        visit.ping,
+        facts.players.unwrap_or(0),
+        facts.max_players.unwrap_or(0),
+        facts.version.as_deref().unwrap_or("?"),
+    );
+    for player in &visit.details.players {
+        println!("  {:>5}  {}", player.score, player.name);
+    }
+}
+
+fn print_saved(saved: &SavedServers) {
+    for (title, servers) in [
+        ("favourites", &saved.favourites),
+        ("joined last", &saved.recent),
+    ] {
+        println!("{title}:");
+        for server in servers {
+            println!("  {:<22} {}", server.address, server.name);
+        }
+    }
 }
 
 #[cfg(test)]

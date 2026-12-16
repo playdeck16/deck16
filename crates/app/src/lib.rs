@@ -13,20 +13,28 @@
 //! other websites only in the user's browser and only from a fixed list.
 
 mod graphics;
+mod session;
 mod shell;
+mod window_place;
 
+pub use session::GameEnd;
 pub use shell::{links, Shell, Start, ERROR_CODES};
 
 use deck16_core::api::ErrorInfo;
 use deck16_core::art::ART_DIR_NAME;
 use deck16_core::catalog::{bundled_catalog, test_key_trusted};
 use deck16_core::diagnostics::Diagnostics;
+use deck16_core::install::{Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::paths::data_dir;
+use deck16_core::play::Installed;
+use deck16_core::servers::{Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use tauri::http::{Response, StatusCode};
+use tauri::ipc::Channel;
 use tauri::utils::config::Color;
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
@@ -72,6 +80,118 @@ fn open_link(shell: State<'_, Shell>, name: String) -> Result<(), ErrorInfo> {
 #[tauri::command(async)]
 fn report_problem(shell: State<'_, Shell>, message: String) {
     shell.report_problem(&message);
+}
+
+#[tauri::command(async)]
+fn server_list(shell: State<'_, Shell>, game: String) -> Result<ServerList, ErrorInfo> {
+    shell.server_list(&game)
+}
+
+#[tauri::command(async)]
+fn stored_servers(shell: State<'_, Shell>, game: String) -> Result<ServerList, ErrorInfo> {
+    shell.stored_servers(&game)
+}
+
+#[tauri::command(async)]
+fn ping_servers(
+    shell: State<'_, Shell>,
+    game: String,
+    addresses: Vec<String>,
+) -> Result<Vec<Answer>, ErrorInfo> {
+    shell.ping_servers(&game, &addresses)
+}
+
+#[tauri::command(async)]
+fn visit_server(
+    shell: State<'_, Shell>,
+    game: String,
+    address: String,
+) -> Result<Visit, ErrorInfo> {
+    shell.visit_server(&game, &address)
+}
+
+#[tauri::command(async)]
+fn quick_server(shell: State<'_, Shell>, game: String) -> Result<Visit, ErrorInfo> {
+    shell.quick_server(&game)
+}
+
+#[tauri::command(async)]
+fn saved_servers(shell: State<'_, Shell>, game: String) -> Result<SavedServers, ErrorInfo> {
+    shell.saved_servers(&game)
+}
+
+#[tauri::command(async)]
+fn set_favourite(
+    shell: State<'_, Shell>,
+    game: String,
+    address: String,
+    favourite: bool,
+) -> Result<SavedServers, ErrorInfo> {
+    shell.set_favourite(&game, &address, favourite)
+}
+
+#[tauri::command(async)]
+fn installed_games(shell: State<'_, Shell>) -> Result<Vec<Installed>, ErrorInfo> {
+    shell.installed_games()
+}
+
+#[tauri::command(async)]
+fn install_plan(shell: State<'_, Shell>, game: String) -> Result<Plan, ErrorInfo> {
+    shell.install_plan(&game)
+}
+
+/// Answers when the game is installed; `progress` hears about the way there.
+#[tauri::command]
+async fn install(
+    app: tauri::AppHandle,
+    game: String,
+    progress: Channel<Progress>,
+) -> Result<Installed, ErrorInfo> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let mut last = None::<(Instant, Progress)>;
+        app.state::<Shell>().install(&game, &mut |now| {
+            // A download reports far more often than anyone can look.
+            let soon = last.as_ref().is_some_and(|(told, before)| {
+                before.step == now.step
+                    && now.done != now.total
+                    && told.elapsed() < Duration::from_millis(100)
+            });
+            if !soon {
+                let _ = progress.send(now.clone());
+                last = Some((Instant::now(), now));
+            }
+        })
+    });
+    work.await.unwrap_or_else(|error| {
+        Err(ErrorInfo {
+            code: "io-error",
+            message: format!("the installation ended unexpectedly: {error}"),
+            details: Vec::new(),
+        })
+    })
+}
+
+#[tauri::command(async)]
+fn cancel_install(shell: State<'_, Shell>) {
+    shell.cancel_install();
+}
+
+#[tauri::command(async)]
+fn play(
+    shell: State<'_, Shell>,
+    game: String,
+    server: Option<String>,
+    watch: bool,
+) -> Result<(), ErrorInfo> {
+    shell.play(&game, server.as_deref(), watch)
+}
+
+/// Answers when the game Deck16 started has ended, which may take hours.
+#[tauri::command]
+async fn wait_for_game(shell: State<'_, Shell>) -> Result<Option<GameEnd>, ErrorInfo> {
+    let session = shell.session();
+    let end = tauri::async_runtime::spawn_blocking(move || session.wait()).await;
+    Ok(end.unwrap_or_default())
 }
 
 // -------------------------------------------------------------------- set-up
@@ -130,13 +250,19 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     if let Ok(resources) = app.path().resource_dir() {
         art_folders.push(resources.join(ART_DIR_NAME));
     }
-    app.manage(Shell::new(data_dir, built_in_catalog, art_folders));
+    app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));
 
-    WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::default())
+    // Development only: opens the window with a page, such as "servers".
+    let page = match std::env::var("DECK16_OPEN_PAGE") {
+        Ok(page) if cfg!(debug_assertions) => WebviewUrl::App(format!("index.html#{page}").into()),
+        _ => WebviewUrl::default(),
+    };
+    let window = WebviewWindowBuilder::new(app, WINDOW, page)
         .title(window_title())
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
         .center()
+        .visible(false)
         .theme(Some(tauri::Theme::Dark))
         // The colour of the interface, so that nothing flashes white.
         .background_color(Color(7, 9, 12, 255))
@@ -145,6 +271,8 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         .on_navigation(is_own_page)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
+    window_place::restore(&window, &data_dir);
+    window.show()?;
     Ok(())
 }
 
@@ -189,10 +317,34 @@ pub fn run() {
             third_party_licenses,
             open_link,
             report_problem,
+            server_list,
+            stored_servers,
+            ping_servers,
+            visit_server,
+            quick_server,
+            saved_servers,
+            set_favourite,
+            installed_games,
+            install_plan,
+            install,
+            cancel_install,
+            play,
+            wait_for_game,
         ])
         .setup(move |app| set_up(app, data_dir))
-        .run(tauri::generate_context!())
-        .expect("the app window cannot be opened");
+        .build(tauri::generate_context!())
+        .expect("the app window cannot be opened")
+        .run(|app, event| {
+            // Quitting from the menu does not close the window first.
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                if let Some(keeper) = app.try_state::<window_place::Keeper>() {
+                    keeper.save();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

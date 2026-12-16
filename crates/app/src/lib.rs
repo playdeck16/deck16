@@ -164,8 +164,10 @@ fn choose_disc(
 /// Writes down how long the window for choosing took to be asked for. It
 /// once took seconds, and only the log of a user's own Mac shows that.
 fn note_wait(shell: &Shell) {
-    let waited = format!("asked for after {} ms", pick::last_wait());
-    shell.write(Level::Info, "file-panel", &waited);
+    let (waited, clicks) = pick::last_time();
+    let heard = if clicks { "heard" } else { "not heard" };
+    let note = format!("asked for after {waited} ms, clicks in it {heard}");
+    shell.write(Level::Info, "file-panel", &note);
 }
 
 /// Lets the user choose the images of their own discs, or the setup on one,

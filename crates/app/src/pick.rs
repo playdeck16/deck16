@@ -19,12 +19,16 @@ pub fn any(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
 }
 
 /// How long the last window for choosing took to be asked for, counted
-/// from the call: milliseconds, for the log.
-pub fn last_wait() -> u64 {
+/// from the call, in milliseconds, and whether the app heard the clicks in
+/// it: for the log.
+pub fn last_time() -> (u64, bool) {
     #[cfg(target_os = "macos")]
-    return mac::WAITED.load(std::sync::atomic::Ordering::Relaxed);
+    return (
+        mac::WAITED.load(std::sync::atomic::Ordering::Relaxed),
+        mac::HEARS_CLICKS.load(std::sync::atomic::Ordering::Relaxed),
+    );
     #[cfg(not(target_os = "macos"))]
-    0
+    (0, false)
 }
 
 /// Gets the window for choosing ready before anyone asks for it, where that
@@ -47,8 +51,9 @@ pub fn warm(window: &WebviewWindow) {
 #[cfg(target_os = "macos")]
 mod mac {
     use block2::RcBlock;
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{msg_send, sel};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, NSObject};
+    use objc2::{define_class, msg_send, sel, ClassType};
     use std::ffi::{c_char, CStr, CString};
     use std::io;
     use std::path::PathBuf;
@@ -62,6 +67,163 @@ mod mac {
     /// The one panel, kept for good. Only the main thread touches it.
     static PANEL: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
     pub static WAITED: AtomicU64 = AtomicU64::new(0);
+
+    /// When the button of the mouse last went down in the panel, in
+    /// milliseconds of `now`, and the how-manieth click in a row that was.
+    static PRESSED: AtomicU64 = AtomicU64::new(0);
+    static CLICKS: AtomicU64 = AtomicU64::new(0);
+    /// Whether the app hears of the clicks in the panel at all. The panel is
+    /// drawn by a process of the system, so that is not a given.
+    pub static HEARS_CLICKS: AtomicBool = AtomicBool::new(false);
+    /// When the selection in the panel last changed.
+    static SELECTED: AtomicU64 = AtomicU64::new(0);
+
+    fn now() -> u64 {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        // Never 0: that means "not yet".
+        START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+    }
+
+    /// Whether a folder was just clicked twice, not chosen with the button.
+    fn clicked_twice(pause: u64) -> bool {
+        // 0 is "not yet", which is not "just now".
+        let within = |then: &AtomicU64, span: u64| {
+            let then = then.load(Ordering::Relaxed);
+            then != 0 && now().saturating_sub(then) < span
+        };
+        if HEARS_CLICKS.load(Ordering::Relaxed) {
+            CLICKS.load(Ordering::Relaxed) >= 2 && within(&PRESSED, 800)
+        } else {
+            // The first click chose it, the second came right after. Whoever
+            // has set a long pause still gets to the button in half a second.
+            within(&SELECTED, pause.min(500))
+        }
+    }
+
+    define_class!(
+        // SAFETY: `NSObject` asks nothing of its subclasses, and this one
+        // has no `Drop`.
+        #[unsafe(super(NSObject))]
+        #[name = "Deck16FileChooser"]
+        struct Chooser;
+
+        /// What the panel asks while it is open. A folder can be chosen,
+        /// with a click and the button. Clicked twice it opens, as it does
+        /// everywhere: the panel takes that for a choice in some of its
+        /// views, and the whole folder was searched at once.
+        impl Chooser {
+            #[unsafe(method(panelSelectionDidChange:))]
+            fn selection_changed(&self, _panel: *mut AnyObject) {
+                SELECTED.store(now(), Ordering::Relaxed);
+            }
+
+            #[unsafe(method(panel:validateURL:error:))]
+            fn validate(
+                &self,
+                panel: *mut AnyObject,
+                place: *mut AnyObject,
+                _error: *mut *mut AnyObject,
+            ) -> bool {
+                // SAFETY: the panel hands out itself and a living `NSURL`,
+                // or nothing, on the main thread.
+                unsafe { may_choose(panel, place) }
+            }
+        }
+    );
+
+    /// Whether this may be the choice. Not a folder that was clicked twice:
+    /// that one is opened in the panel instead.
+    ///
+    /// # Safety
+    /// `panel` must be the panel and `place` a living `NSURL`, or null, and
+    /// this the main thread.
+    unsafe fn may_choose(panel: *mut AnyObject, place: *mut AnyObject) -> bool {
+        if panel.is_null() || place.is_null() {
+            return true;
+        }
+        // SAFETY: as promised by the caller; the messages are public.
+        unsafe {
+            let Some(path) = path_of(place) else {
+                return true;
+            };
+            let program = path.extension().is_some_and(|ending| ending == "app");
+            if program || !path.is_dir() {
+                return true;
+            }
+            let pause: f64 = match AnyClass::get(c"NSEvent") {
+                Some(events) => msg_send![events, doubleClickInterval],
+                None => 0.5,
+            };
+            if !clicked_twice((pause * 1000.0) as u64) {
+                return true;
+            }
+            let _: () = msg_send![panel, setDirectoryURL: place];
+            // Not again for the same two clicks.
+            CLICKS.store(0, Ordering::Relaxed);
+            SELECTED.store(0, Ordering::Relaxed);
+            false
+        }
+    }
+
+    /// The path of an `NSURL`.
+    ///
+    /// # Safety
+    /// `place` must be a living `NSURL`.
+    unsafe fn path_of(place: *mut AnyObject) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: public messages of Foundation.
+        unsafe {
+            let path: *mut AnyObject = msg_send![place, path];
+            if path.is_null() {
+                return None;
+            }
+            let name: *const c_char = msg_send![path, UTF8String];
+            if name.is_null() {
+                return None;
+            }
+            let bytes = CStr::from_ptr(name).to_bytes();
+            Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+        }
+    }
+
+    /// Lets the panel ask the app about choices, and listens for the clicks
+    /// in it. Both are kept as long as the panel, which is for good.
+    ///
+    /// # Safety
+    /// `panel` must be the living panel, and this the main thread.
+    unsafe fn watch(panel: *mut AnyObject) {
+        // SAFETY: public messages of AppKit, with their documented types.
+        unsafe {
+            let chooser: Retained<Chooser> = msg_send![Chooser::class(), new];
+            let chooser = Retained::into_raw(chooser);
+            let _: () = msg_send![panel, setDelegate: chooser];
+            let Some(events) = AnyClass::get(c"NSEvent") else {
+                return;
+            };
+            let panel = panel as usize;
+            let listen = RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+                if !event.is_null() {
+                    let window: *mut AnyObject = msg_send![event, window];
+                    if window as usize == panel {
+                        let clicks: isize = msg_send![event, clickCount];
+                        HEARS_CLICKS.store(true, Ordering::Relaxed);
+                        CLICKS.store(clicks.max(0) as u64, Ordering::Relaxed);
+                        PRESSED.store(now(), Ordering::Relaxed);
+                    }
+                }
+                event
+            });
+            // 2 is the mask of the left button going down.
+            let monitor: *mut AnyObject = msg_send![
+                events,
+                addLocalMonitorForEventsMatchingMask: 2u64,
+                handler: &*listen
+            ];
+            if !monitor.is_null() {
+                let _: *mut AnyObject = msg_send![monitor, retain];
+            }
+        }
+    }
 
     pub fn warm(window: &WebviewWindow) {
         let window = window.clone();
@@ -126,6 +288,7 @@ mod mac {
             if !panel.is_null() {
                 let _: *mut AnyObject = msg_send![panel, retain];
                 PANEL.store(panel, Ordering::Relaxed);
+                watch(panel);
             }
             panel
         }
@@ -164,6 +327,8 @@ mod mac {
                 msg_send![window, attachedSheet]
             };
             let waited = || WAITED.store(asked.elapsed().as_millis() as u64, Ordering::Relaxed);
+            CLICKS.store(0, Ordering::Relaxed);
+            SELECTED.store(0, Ordering::Relaxed);
             if window.is_null() || !has_sheet.is_null() {
                 waited();
                 let answered: isize = msg_send![panel, runModal];
@@ -245,15 +410,8 @@ mod mac {
             let mut chosen = Vec::with_capacity(count);
             for at in 0..count {
                 let place: *mut AnyObject = msg_send![places, objectAtIndex: at];
-                let path: *mut AnyObject = msg_send![place, path];
-                if path.is_null() {
-                    continue;
-                }
-                let name: *const c_char = msg_send![path, UTF8String];
-                if !name.is_null() {
-                    use std::os::unix::ffi::OsStrExt;
-                    let bytes = CStr::from_ptr(name).to_bytes();
-                    chosen.push(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)));
+                if !place.is_null() {
+                    chosen.extend(path_of(place));
                 }
             }
             chosen

@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = ["crates/archive-sys", "crates/core", "crates/cli", "crates/sign", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "GPL-3.0-only"
+repository = "https://github.com/deck16/deck16"
+publish = false
+
+[workspace.dependencies]
+deck16-archive-sys = { path = "crates/archive-sys" }
+deck16-core = { path = "crates/core" }
+
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+ed25519-dalek = { version = "2.1", default-features = false, features = ["std", "zeroize"] }
+semver = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+
+[profile.release]
+# Release builds must never trust the test signing key. The key is only
+# compiled in when debug assertions are on (see crates/core/src/catalog/keys.rs),
+# so this setting is part of the trust model. Do not turn it on.
+debug-assertions = false
+overflow-checks = true
+lto = "thin"
+strip = "symbols"
+
+# The key backup uses scrypt with real-world parameters. Unoptimized it takes
+# most of a minute per run, which only slows the tests down.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3

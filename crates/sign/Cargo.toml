@@ -1,0 +1,29 @@
+[package]
+name = "deck16-sign"
+description = "Maintainer tool: creates signing keys and signs the Deck16 catalog. Never shipped to users."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "deck16-sign"
+path = "src/main.rs"
+
+[dependencies]
+deck16-core.workspace = true
+base64.workspace = true
+clap.workspace = true
+ed25519-dalek = { workspace = true, features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = "1"
+scrypt = { version = "0.11", default-features = false }
+chacha20poly1305 = "0.10"
+serde.workspace = true
+serde_json.workspace = true
+rpassword = "7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

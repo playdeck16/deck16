@@ -1,0 +1,86 @@
+# Architecture
+
+## The rule
+
+**The core decides what is true. The interface decides how it looks.**
+Neither does the other's job.
+
+Deck16 is split so that the whole user interface can be replaced (a sidebar
+today, a full-screen slider tomorrow, something unusual after that) without
+changing or re-testing the part that downloads, verifies, unpacks and starts
+games.
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ Interface (replaceable)                                    │
+│   today:  deck16-cli   (text or JSON on a terminal)        │
+│   later:  the app window (web technology inside Tauri)     │
+│   knows:  layout, navigation, wording, translations, art   │
+└───────────────▲────────────────────────────┬───────────────┘
+                │ plain data (JSON)          │ commands
+                │ results, events, errors    │ "verify this", "install that"
+┌───────────────┴────────────────────────────▼───────────────┐
+│ Core (crates/core)                                         │
+│   catalog, signatures, data directories, unpacking,        │
+│   later: downloads, installation, game settings, launching │
+│   knows:  nothing about windows, pages or looks            │
+└────────────────────────────────────────────────────────────┘
+```
+
+## What this means in the code
+
+1. **One direction.** Interfaces depend on the core. The core never depends
+   on, calls into or imports anything from an interface. `crates/core` has no
+   dependency on any UI or windowing library, and must never get one.
+
+2. **Plain data across the border.** Everything the core hands out is a
+   struct that can be written as JSON (`serde::Serialize`). An interface may
+   show all of it, part of it or none of it, in any arrangement. The types
+   live next to the code that produces them; `deck16_core::api` holds the
+   ones that are about the border itself (`ErrorInfo`, `BuildInfo`).
+
+3. **Errors are codes, not sentences.** Every error has a stable code such as
+   `rollback` or `unsafe-path` (`ErrorInfo::code`). The interface chooses the
+   words and the language for each code. The English `message` is for logs and
+   the command line. Codes are not renamed once released.
+
+4. **No presentation in the core, no rules in the interface.**
+   * The core never returns text meant to be shown as is, colours, icons,
+     positions or anything like "show this on page X".
+   * The interface never decides whether a catalog is valid, which build fits
+     a machine, where a game is installed or whether a path is safe. It asks.
+   * The catalog follows the same rule: it names things with keys
+     (`windows-only`, preset ids, language codes); labels and translations
+     belong to the interface.
+
+5. **Long work reports progress as events.** Downloads and installations
+   (from build step 2 on) will run in the core and send progress events with
+   plain numbers. The interface only draws them, so a different interface
+   gets correct progress without any core change.
+
+6. **The command line tool is the proof.** `deck16-cli` uses nothing but the
+   public interface of the core. Whatever it can do, any other interface can
+   do too. With `--json` it prints exactly what the core returned.
+
+## What comes with the app window (build step 1b)
+
+The window will talk to the core through Tauri commands and events. They will
+be thin wrappers around the same functions the command line tool calls, with
+the same data shapes and error codes. The set of commands is the contract:
+
+* Changing layout, navigation, style or even the whole front-end framework
+  touches only the interface. No command changes, no core test changes.
+* Adding a feature adds a command (or a field); existing ones stay as they
+  are, so old and new interface code keep working.
+
+Inside the interface, the same split is repeated on a smaller scale: one
+layer fetches data from the commands and holds the state, the views only draw
+that state. A new navigation is then a new set of views over the same state.
+
+## Safety and speed do not depend on the interface
+
+Everything that must be right lives in the core and is tested there:
+signature checks, hash checks, safe unpacking, where files are written. A new
+or experimental interface therefore cannot weaken any of it, and heavy work
+(hashing, unpacking) runs in native code regardless of how the interface is
+built.

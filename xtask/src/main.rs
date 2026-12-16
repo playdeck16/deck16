@@ -1,0 +1,610 @@
+//! Repository maintenance tasks.
+//!
+//! `cargo xtask licenses` writes `licenses/THIRD-PARTY.txt`: every piece of
+//! foreign software that ends up in a Deck16 binary, with its license text.
+//! `cargo xtask licenses --check` fails if the committed file is out of date
+//! or if a dependency has a license that is not on the allow list. CI runs
+//! the check, so a new dependency cannot slip in unnoticed.
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+/// The package whose dependencies are shipped to users.
+const SHIPPED_PACKAGE: &str = "deck16-cli";
+
+/// Where the list is written, relative to the repository root.
+const OUTPUT: &str = "licenses/THIRD-PARTY.txt";
+
+/// Licenses that may be combined with GPL-3.0-only code in one binary.
+/// Adding one here is a deliberate decision, not a formality.
+const ALLOWED_LICENSES: &[&str] = &[
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+    "bzip2-1.0.6",
+];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["licenses"] => licenses(false),
+        ["licenses", "--check"] => licenses(true),
+        _ => Err("usage: cargo xtask licenses [--check]".to_owned()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives one level below the repository root")
+        .to_owned()
+}
+
+// ------------------------------------------------------------ cargo metadata
+
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<Package>,
+    resolve: Resolve,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    id: String,
+    name: String,
+    version: String,
+    license: Option<String>,
+    repository: Option<String>,
+    manifest_path: PathBuf,
+    source: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Resolve {
+    nodes: Vec<Node>,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    id: String,
+    deps: Vec<NodeDep>,
+}
+
+#[derive(Deserialize)]
+struct NodeDep {
+    pkg: String,
+    dep_kinds: Vec<DepKind>,
+}
+
+#[derive(Deserialize)]
+struct DepKind {
+    kind: Option<String>,
+}
+
+fn cargo_metadata(root: &Path) -> Result<Metadata, String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let output = Command::new(cargo)
+        .args(["metadata", "--format-version", "1", "--locked"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("cannot run cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("cannot read cargo metadata: {e}"))
+}
+
+/// Every package the shipped binary links, on any supported system:
+/// the normal (not build, not dev) dependencies, followed transitively.
+fn shipped_packages(metadata: &Metadata) -> Result<Vec<&Package>, String> {
+    let by_id: BTreeMap<&str, &Package> = metadata
+        .packages
+        .iter()
+        .map(|p| (p.id.as_str(), p))
+        .collect();
+    let nodes: BTreeMap<&str, &Node> = metadata
+        .resolve
+        .nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n))
+        .collect();
+    let start = metadata
+        .packages
+        .iter()
+        .find(|p| p.name == SHIPPED_PACKAGE)
+        .ok_or_else(|| format!("package {SHIPPED_PACKAGE} not found"))?;
+
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut queue = vec![start.id.as_str()];
+    while let Some(id) = queue.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let node = nodes
+            .get(id)
+            .ok_or_else(|| format!("no dependency information for {id}"))?;
+        for dep in &node.deps {
+            if dep.dep_kinds.iter().any(|k| k.kind.is_none()) {
+                queue.push(dep.pkg.as_str());
+            }
+        }
+    }
+    let mut packages: Vec<&Package> = seen
+        .into_iter()
+        .map(|id| by_id[id])
+        // Our own crates are covered by the repository's LICENSE.
+        .filter(|p| p.source.is_some())
+        .collect();
+    packages.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+    Ok(packages)
+}
+
+// ------------------------------------------------------- license expressions
+
+/// Checks an SPDX expression against the allow list. With `OR` one side is
+/// enough, with `AND` both sides are needed. Returns the first license that
+/// is not allowed and has no allowed alternative.
+fn check_expression(expression: &str) -> Result<(), String> {
+    // Older crates write "MIT/Apache-2.0" for "MIT OR Apache-2.0".
+    let normalized = expression.replace('/', " OR ");
+    let spaced = normalized.replace('(', " ( ").replace(')', " ) ");
+    let tokens: Vec<&str> = spaced.split_whitespace().collect();
+    let mut position = 0;
+    let result = parse_or(&tokens, &mut position)?;
+    if position != tokens.len() {
+        return Err(format!("cannot read license expression \"{expression}\""));
+    }
+    result.map_err(|license| format!("license \"{license}\" is not on the allow list"))
+}
+
+type Verdict = Result<(), String>;
+
+fn parse_or(tokens: &[&str], position: &mut usize) -> Result<Verdict, String> {
+    let mut verdict = parse_and(tokens, position)?;
+    while tokens.get(*position) == Some(&"OR") {
+        *position += 1;
+        let right = parse_and(tokens, position)?;
+        verdict = match (verdict, right) {
+            (Ok(()), _) | (_, Ok(())) => Ok(()),
+            (Err(left), Err(_)) => Err(left),
+        };
+    }
+    Ok(verdict)
+}
+
+fn parse_and(tokens: &[&str], position: &mut usize) -> Result<Verdict, String> {
+    let mut verdict = parse_atom(tokens, position)?;
+    while tokens.get(*position) == Some(&"AND") {
+        *position += 1;
+        let right = parse_atom(tokens, position)?;
+        verdict = verdict.and(right);
+    }
+    Ok(verdict)
+}
+
+fn parse_atom(tokens: &[&str], position: &mut usize) -> Result<Verdict, String> {
+    let token = *tokens
+        .get(*position)
+        .ok_or_else(|| "license expression ends unexpectedly".to_owned())?;
+    *position += 1;
+    if token == "(" {
+        let inner = parse_or(tokens, position)?;
+        if tokens.get(*position) != Some(&")") {
+            return Err("license expression has an unclosed bracket".to_owned());
+        }
+        *position += 1;
+        return Ok(inner);
+    }
+    if matches!(token, ")" | "OR" | "AND" | "WITH") {
+        return Err(format!("unexpected \"{token}\" in license expression"));
+    }
+    let mut license = token.to_owned();
+    if tokens.get(*position) == Some(&"WITH") {
+        let exception = tokens
+            .get(*position + 1)
+            .ok_or_else(|| "license expression ends after WITH".to_owned())?;
+        license = format!("{token} WITH {exception}");
+        *position += 2;
+    }
+    Ok(if ALLOWED_LICENSES.contains(&license.as_str()) {
+        Ok(())
+    } else {
+        Err(license)
+    })
+}
+
+// ----------------------------------------------------------------- components
+
+/// One piece of software in the list.
+struct Component {
+    name: String,
+    version: String,
+    license: String,
+    origin: String,
+    /// (file name, text)
+    texts: Vec<(String, String)>,
+}
+
+fn is_license_file(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    ["LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE"]
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+}
+
+fn read_text(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    // A few old license files are Latin-1; keep every byte readable.
+    let text = String::from_utf8(bytes.clone())
+        .unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect());
+    Ok(normalize(&text))
+}
+
+/// Same text on every system: LF line ends, no trailing blanks, one final newline.
+fn normalize(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.replace("\r\n", "\n").replace('\r', "\n").lines() {
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    format!("{}\n", out.trim_matches('\n'))
+}
+
+fn crate_component(package: &Package) -> Result<Component, String> {
+    let license = package
+        .license
+        .clone()
+        .ok_or_else(|| format!("{} {} declares no license", package.name, package.version))?;
+    check_expression(&license).map_err(|e| format!("{} {}: {e}", package.name, package.version))?;
+
+    let directory = package
+        .manifest_path
+        .parent()
+        .ok_or("a manifest has no directory")?;
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .map_err(|e| format!("cannot list {}: {e}", directory.display()))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_license_file(name))
+        .collect();
+    names.sort();
+    let mut texts = Vec::new();
+    for name in names {
+        texts.push((name.clone(), read_text(&directory.join(&name))?));
+    }
+    Ok(Component {
+        name: package.name.clone(),
+        version: package.version.clone(),
+        license,
+        origin: package
+            .repository
+            .clone()
+            .unwrap_or_else(|| "https://crates.io/crates/".to_owned() + &package.name),
+        texts,
+    })
+}
+
+/// The directory of a crate from the registry, to reach the C sources it bundles.
+fn crate_dir<'a>(packages: &[&'a Package], name: &str) -> Result<&'a Path, String> {
+    packages
+        .iter()
+        .find(|p| p.name == name)
+        .and_then(|p| p.manifest_path.parent())
+        .ok_or_else(|| format!("the crate {name} is not among the shipped dependencies"))
+}
+
+/// The text after `marker` up to the next character that cannot be part of a
+/// version number.
+fn version_after(text: &str, marker: &str) -> Option<String> {
+    let start = text.find(marker)? + marker.len();
+    let version: String = text[start..]
+        .trim_start_matches([' ', '"'])
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .collect();
+    (!version.is_empty()).then_some(version)
+}
+
+/// C libraries that are compiled into the binary but are not crates of their
+/// own: the two submodules and what the compression crates bundle.
+fn bundled_components(root: &Path, packages: &[&Package]) -> Result<Vec<Component>, String> {
+    let read = |path: PathBuf| {
+        fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    };
+    let mut components = Vec::new();
+
+    // libarchive: build/version holds 3008011 for 3.8.11.
+    let libarchive = root.join("third_party/libarchive");
+    let number: u32 = read(libarchive.join("build/version"))?
+        .trim()
+        .parse()
+        .map_err(|_| "cannot read the libarchive version".to_owned())?;
+    components.push(Component {
+        name: "libarchive".to_owned(),
+        version: format!(
+            "{}.{}.{}",
+            number / 1_000_000,
+            number / 1000 % 1000,
+            number % 1000
+        ),
+        license: "BSD-2-Clause (parts under other permissive licenses, see text)".to_owned(),
+        origin: "https://github.com/libarchive/libarchive".to_owned(),
+        texts: vec![(
+            "COPYING".to_owned(),
+            read_text(&libarchive.join("COPYING"))?,
+        )],
+    });
+
+    // unshield, and the MD5 implementation it carries.
+    let unshield = root.join("third_party/unshield");
+    let cmake = read(unshield.join("CMakeLists.txt"))?;
+    let part = |name: &str| {
+        version_after(&cmake, &format!("set(PROJECT_VERSION_{name}"))
+            .ok_or_else(|| "cannot read the unshield version".to_owned())
+    };
+    components.push(Component {
+        name: "unshield".to_owned(),
+        version: format!("{}.{}.{}", part("MAJOR")?, part("MINOR")?, part("PATCH")?),
+        license: "MIT".to_owned(),
+        origin: "https://github.com/twogood/unshield".to_owned(),
+        texts: vec![("LICENSE".to_owned(), read_text(&unshield.join("LICENSE"))?)],
+    });
+    let md5_source = read(unshield.join("lib/md5/md5c.c"))?;
+    let notice_start = md5_source
+        .find("/* Copyright (C) 1991-2, RSA Data Security")
+        .ok_or("the MD5 source has no RSA notice any more")?;
+    let notice_end = md5_source[notice_start..]
+        .find("*/")
+        .ok_or("the RSA notice is not closed")?;
+    let notice = md5_source[notice_start + 2..notice_start + notice_end].trim();
+    components.push(Component {
+        name: "RSA Data Security, Inc. MD5 Message-Digest Algorithm (part of unshield)".to_owned(),
+        version: "1991".to_owned(),
+        license: "RSA-MD".to_owned(),
+        origin: "https://github.com/twogood/unshield/tree/main/lib/md5".to_owned(),
+        texts: vec![("md5c.c".to_owned(), normalize(notice))],
+    });
+
+    // zlib inside libz-sys.
+    let zlib = crate_dir(packages, "libz-sys")?.join("src/zlib");
+    components.push(Component {
+        name: "zlib (built by the libz-sys crate)".to_owned(),
+        version: version_after(&read(zlib.join("zlib.h"))?, "#define ZLIB_VERSION")
+            .ok_or("cannot read the zlib version")?,
+        license: "Zlib".to_owned(),
+        origin: "https://zlib.net".to_owned(),
+        texts: vec![("LICENSE".to_owned(), read_text(&zlib.join("LICENSE"))?)],
+    });
+
+    // liblzma (XZ Utils) inside liblzma-sys. Only liblzma is linked, which is 0BSD.
+    let xz = crate_dir(packages, "liblzma-sys")?.join("xz");
+    let version_header = read(xz.join("src/liblzma/api/lzma/version.h"))?;
+    let part = |name: &str| {
+        version_after(&version_header, &format!("#define LZMA_VERSION_{name}"))
+            .ok_or_else(|| "cannot read the liblzma version".to_owned())
+    };
+    components.push(Component {
+        name: "liblzma from XZ Utils (built by the liblzma-sys crate)".to_owned(),
+        version: format!("{}.{}.{}", part("MAJOR")?, part("MINOR")?, part("PATCH")?),
+        license: "0BSD".to_owned(),
+        origin: "https://tukaani.org/xz/".to_owned(),
+        texts: vec![
+            ("COPYING".to_owned(), read_text(&xz.join("COPYING"))?),
+            (
+                "COPYING.0BSD".to_owned(),
+                read_text(&xz.join("COPYING.0BSD"))?,
+            ),
+        ],
+    });
+
+    // bzip2 inside bzip2-sys. The source directory carries the version.
+    let bzip2_crate = crate_dir(packages, "bzip2-sys")?;
+    let bzip2_dir = fs::read_dir(bzip2_crate)
+        .map_err(|e| format!("cannot list {}: {e}", bzip2_crate.display()))?
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .find(|name| name.starts_with("bzip2-"))
+        .ok_or("the bzip2-sys crate no longer bundles a bzip2-* directory")?;
+    components.push(Component {
+        name: "bzip2 (built by the bzip2-sys crate)".to_owned(),
+        version: bzip2_dir.trim_start_matches("bzip2-").to_owned(),
+        license: "bzip2-1.0.6".to_owned(),
+        origin: "https://sourceware.org/bzip2/".to_owned(),
+        texts: vec![(
+            "LICENSE".to_owned(),
+            read_text(&bzip2_crate.join(&bzip2_dir).join("LICENSE"))?,
+        )],
+    });
+
+    Ok(components)
+}
+
+// --------------------------------------------------------------------- output
+
+fn render(components: &[Component]) -> String {
+    let mut out = String::new();
+    out.push_str(
+        "Third-party software in Deck16\n\
+         ==============================\n\
+         \n\
+         Written by `cargo xtask licenses`. Do not edit by hand.\n\
+         \n\
+         Deck16 itself is free software under the GNU General Public License,\n\
+         version 3 (see the file LICENSE). It contains the software listed below.\n\
+         Part 1 lists every component with its license, part 2 has the license\n\
+         texts. A text shared by several components is printed once.\n\
+         \n\
+         \n\
+         Part 1: Components\n\
+         ------------------\n\
+         \n",
+    );
+    for component in components {
+        out.push_str(&format!(
+            "{} {}\n    License: {}\n    Source:  {}\n",
+            component.name, component.version, component.license, component.origin
+        ));
+        if component.texts.is_empty() {
+            out.push_str("    (the package contains no license file)\n");
+        }
+        out.push('\n');
+    }
+
+    // Group identical texts.
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    for component in components {
+        for (file, text) in &component.texts {
+            let digest: String = Sha256::digest(text.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let user = format!("{} {} ({file})", component.name, component.version);
+            match groups.get_mut(&digest) {
+                Some((_, users)) => users.push(user),
+                None => {
+                    order.push(digest.clone());
+                    groups.insert(digest, (text.clone(), vec![user]));
+                }
+            }
+        }
+    }
+    out.push_str("\nPart 2: License texts\n---------------------\n");
+    for digest in order {
+        let (text, users) = &groups[&digest];
+        out.push_str(&format!("\n{}\n", "=".repeat(78)));
+        out.push_str("Applies to:\n");
+        for user in users {
+            out.push_str(&format!("  - {user}\n"));
+        }
+        out.push_str(&format!("{}\n\n", "=".repeat(78)));
+        out.push_str(text);
+    }
+    out
+}
+
+fn licenses(check: bool) -> Result<(), String> {
+    let root = repo_root();
+    let metadata = cargo_metadata(&root)?;
+    let packages = shipped_packages(&metadata)?;
+
+    let mut components = bundled_components(&root, &packages)?;
+    for package in &packages {
+        components.push(crate_component(package)?);
+    }
+    let missing: Vec<String> = components
+        .iter()
+        .filter(|c| c.texts.is_empty())
+        .map(|c| format!("{} {}", c.name, c.version))
+        .collect();
+    if !missing.is_empty() {
+        eprintln!(
+            "note: no license file inside the package of: {}",
+            missing.join(", ")
+        );
+    }
+
+    let rendered = render(&components);
+    let target = root.join(OUTPUT);
+    if check {
+        let committed = fs::read_to_string(&target)
+            .map_err(|e| format!("cannot read {}: {e}", target.display()))?;
+        if normalize(&committed) != normalize(&rendered) {
+            return Err(format!(
+                "{OUTPUT} is out of date. Run `cargo xtask licenses` and commit the result."
+            ));
+        }
+        println!("{OUTPUT} is up to date ({} components).", components.len());
+    } else {
+        fs::create_dir_all(target.parent().expect("the output has a directory"))
+            .and_then(|()| fs::write(&target, &rendered))
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        println!("Wrote {OUTPUT} ({} components).", components.len());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn license_expressions_are_checked_against_the_allow_list() {
+        assert!(check_expression("MIT").is_ok());
+        assert!(check_expression("MIT OR Apache-2.0").is_ok());
+        assert!(check_expression("MIT/Apache-2.0").is_ok());
+        assert!(check_expression("(MIT OR Apache-2.0) AND Unicode-3.0").is_ok());
+        assert!(check_expression("Apache-2.0 WITH LLVM-exception OR MIT").is_ok());
+        // One allowed alternative is enough.
+        assert!(check_expression("GPL-2.0-only OR MIT").is_ok());
+        // With AND, every part must be allowed.
+        assert!(check_expression("MIT AND GPL-2.0-only").is_err());
+        assert!(check_expression("GPL-2.0-only").is_err());
+        assert!(check_expression("SSPL-1.0 OR BUSL-1.1").is_err());
+        assert!(check_expression("MIT OR").is_err());
+        assert!(check_expression("(MIT").is_err());
+        assert!(check_expression("").is_err());
+    }
+
+    #[test]
+    fn license_files_are_recognised_by_name() {
+        for name in [
+            "LICENSE",
+            "LICENSE-MIT",
+            "license.md",
+            "COPYING",
+            "NOTICE",
+            "UNLICENSE",
+        ] {
+            assert!(is_license_file(name), "{name}");
+        }
+        for name in ["README.md", "Cargo.toml", "build.rs"] {
+            assert!(!is_license_file(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn texts_are_normalized() {
+        assert_eq!(normalize("a  \r\nb\r\n\r\n\r\n"), "a\nb\n");
+        assert_eq!(normalize("\n\nx"), "x\n");
+    }
+
+    #[test]
+    fn versions_are_cut_out_of_headers() {
+        assert_eq!(
+            version_after("#define ZLIB_VERSION \"1.3.1\"\n", "#define ZLIB_VERSION").as_deref(),
+            Some("1.3.1")
+        );
+        assert_eq!(
+            version_after("set(PROJECT_VERSION_MAJOR 1)", "set(PROJECT_VERSION_MAJOR").as_deref(),
+            Some("1")
+        );
+        assert_eq!(version_after("nothing here", "#define X"), None);
+    }
+}

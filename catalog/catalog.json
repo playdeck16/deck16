@@ -1,0 +1,303 @@
+{
+  "schema_version": 1,
+  "sequence": 1,
+  "published": "2026-12-16",
+  "min_app_version": "0.1.0",
+  "games": [
+    {
+      "id": "ut99",
+      "name": "Unreal Tournament",
+      "edition": "Game of the Year Edition",
+      "maintainer": "OldUnreal",
+      "stability": "stable",
+      "platforms": {
+        "macos": { "supported": true },
+        "windows": { "supported": true },
+        "linux": { "supported": true }
+      },
+      "terms": {
+        "name": "Epic Games Terms of Service",
+        "url": "https://legal.epicgames.com/en-US/epicgames/tos"
+      },
+      "recommended_version": "469e",
+      "versions": [
+        {
+          "id": "469e",
+          "name": "v469e",
+          "kind": "final",
+          "released": "2025-11-11",
+          "release_page": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/tag/v469e",
+          "tested_on": [],
+          "builds": [
+            {
+              "os": "macos",
+              "arch": ["arm64", "x86_64"],
+              "min_os_version": "10.9",
+              "file": {
+                "name": "OldUnreal-UTPatch469e-macOS.dmg",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-macOS.dmg",
+                "size": 98947266,
+                "sha256": "b6b3a1f462e4b702df0eecf90d663ef1f847cc36aadca1ec6dd35278d091fa0d",
+                "format": "dmg"
+              },
+              "executable": "UnrealTournament.app/Contents/MacOS/UnrealTournament",
+              "ucc": "UnrealTournament.app/Contents/MacOS/UCC",
+              "launch_args": [],
+              "code_signature": {
+                "team_id": "PXDZ44MGX8",
+                "bundle_id": "com.oldunreal.unrealtournament"
+              }
+            },
+            {
+              "os": "windows",
+              "arch": ["x86"],
+              "also_runs_on": ["x86_64", "arm64"],
+              "file": {
+                "name": "OldUnreal-UTPatch469e-Windows-x86.zip",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Windows-x86.zip",
+                "size": 106165760,
+                "sha256": "8c94eb7e990f5480b1fb7bcb1bd15c2512da134dbf01bfa16e7f99f0a8a0ee86",
+                "format": "zip"
+              },
+              "executable": "System/UnrealTournament.exe",
+              "ucc": "System/UCC.exe",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["x86_64"],
+              "file": {
+                "name": "OldUnreal-UTPatch469e-Linux-amd64.tar.bz2",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Linux-amd64.tar.bz2",
+                "size": 75316202,
+                "sha256": "08c806aa3721b1970045aa158ad90051329d982e8a9a3661153900e9ccbf6b0c",
+                "format": "tar.bz2"
+              },
+              "executable": "System64/ut-bin-amd64",
+              "ucc": "System64/ucc-bin-amd64",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["arm64"],
+              "file": {
+                "name": "OldUnreal-UTPatch469e-Linux-arm64.tar.bz2",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Linux-arm64.tar.bz2",
+                "size": 74481975,
+                "sha256": "4c3978073b12b049c3ffdeb4d275cfc7a2313650f3eb5b94db06fbfee77c3e3b",
+                "format": "tar.bz2"
+              },
+              "executable": "SystemARM64/ut-bin-arm64",
+              "ucc": "SystemARM64/ucc-bin-arm64",
+              "launch_args": []
+            }
+          ]
+        },
+        {
+          "id": "469f-rc7",
+          "name": "v469f Release Candidate 7",
+          "kind": "release-candidate",
+          "released": "2026-11-26",
+          "release_page": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/tag/v469f-rc7",
+          "tested_on": [],
+          "builds": [
+            {
+              "os": "macos",
+              "arch": ["arm64", "x86_64"],
+              "min_os_version": "10.9",
+              "file": {
+                "name": "OldUnreal-UTPatch469f-macOS.dmg",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469f-rc7/OldUnreal-UTPatch469f-macOS.dmg",
+                "size": 101090901,
+                "sha256": "4c436702bddc82f973c1a7f8b37d52ba4eb773eee594441ce6aa2e94e4bc5d7c",
+                "format": "dmg"
+              },
+              "executable": "UnrealTournament.app/Contents/MacOS/UnrealTournament",
+              "ucc": "UnrealTournament.app/Contents/MacOS/UCC",
+              "launch_args": [],
+              "code_signature": {
+                "team_id": "PXDZ44MGX8",
+                "bundle_id": "com.oldunreal.unrealtournament"
+              }
+            },
+            {
+              "os": "windows",
+              "arch": ["x86_64"],
+              "also_runs_on": ["arm64"],
+              "file": {
+                "name": "OldUnreal-UTPatch469f-Windows-amd64.zip",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469f-rc7/OldUnreal-UTPatch469f-Windows-amd64.zip",
+                "size": 108232989,
+                "sha256": "b32335f3d37091c3e3b994aa3249372403af8fe6a42b952c30a5ac84a3428114",
+                "format": "zip"
+              },
+              "executable": "System/UnrealTournament.exe",
+              "ucc": "System/UCC.exe",
+              "launch_args": []
+            },
+            {
+              "os": "windows",
+              "arch": ["x86"],
+              "file": {
+                "name": "OldUnreal-UTPatch469f-Windows-x86.zip",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469f-rc7/OldUnreal-UTPatch469f-Windows-x86.zip",
+                "size": 111386372,
+                "sha256": "668e09a9bb21ef095e6ed564978ecef4231ac8b6e59a657d25f15586d6a1f8ac",
+                "format": "zip"
+              },
+              "executable": "System/UnrealTournament.exe",
+              "ucc": "System/UCC.exe",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["x86_64"],
+              "file": {
+                "name": "OldUnreal-UTPatch469f-Linux-amd64.tar.bz2",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469f-rc7/OldUnreal-UTPatch469f-Linux-amd64.tar.bz2",
+                "size": 76687971,
+                "sha256": "bcd45160ab25752b33b88f155bf102a6fe6f9c7cff3e60a5c8b71a39848c4499",
+                "format": "tar.bz2"
+              },
+              "executable": "System/ut-bin-amd64",
+              "ucc": "System/ucc-bin-amd64",
+              "launch_args": []
+            },
+            {
+              "os": "linux",
+              "arch": ["arm64"],
+              "file": {
+                "name": "OldUnreal-UTPatch469f-Linux-arm64.tar.bz2",
+                "url": "https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469f-rc7/OldUnreal-UTPatch469f-Linux-arm64.tar.bz2",
+                "size": 75159376,
+                "sha256": "7f999bde52208c1cc807ffd64023ccecd39d5800e09b07b98397ba610a68f7a9",
+                "format": "tar.bz2"
+              },
+              "executable": "System/ut-bin-arm64",
+              "ucc": "System/ucc-bin-arm64",
+              "launch_args": []
+            }
+          ]
+        }
+      ],
+      "data": [
+        {
+          "id": "ut99-goty-cd1",
+          "name": "Unreal Tournament GOTY, disc 1",
+          "role": "base",
+          "file": {
+            "name": "UT_GOTY_CD1.ISO",
+            "size": 649633792,
+            "sha256": "e184984ca88f001c5ddd52035d76cd64e266e26c74975161b5ed72366c74704f",
+            "format": "iso"
+          },
+          "sources": [
+            {
+              "provider": "archive.org",
+              "url": "https://archive.org/download/ut-goty/UT_GOTY_CD1.iso",
+              "page": "https://archive.org/details/ut-goty"
+            }
+          ],
+          "exclude": [
+            "System/UnrealTournament.ini",
+            "System/User.ini",
+            "System/*.bat",
+            "System/*.dll",
+            "System/*.exe",
+            "Autorun.inf",
+            "Setup.exe",
+            "DirectX7",
+            "GameSpy",
+            "Microsoft",
+            "NetGamesUSA.com",
+            "System400",
+            "System/*.ctt",
+            "System/*.det",
+            "System/*.elt",
+            "System/*.est",
+            "System/*.frt",
+            "System/*.int",
+            "System/*.itt",
+            "System/*.nlt",
+            "System/*.ptt",
+            "System/*.rut"
+          ]
+        },
+        {
+          "id": "ut99-bonus-pack-4",
+          "name": "Bonus Pack 4",
+          "role": "optional",
+          "file": {
+            "name": "utbonuspack4-zip.7z",
+            "size": 11268844,
+            "sha256": "5b7a1080724a122a596c226c50d4dc7c2d7636ceaf067e9c12112014a170ffba",
+            "format": "7z"
+          },
+          "sources": [],
+          "exclude": []
+        }
+      ],
+      "install": {
+        "macos": {
+          "install_dirs": ["/Applications", "{home}/Applications"],
+          "data_dir": "{home}/Library/Application Support/Unreal Tournament",
+          "ini_dir": "{data_dir}/System",
+          "cache_dir": "{data_dir}/Cache",
+          "ini_files": { "game": "UnrealTournament.ini", "user": "User.ini" }
+        },
+        "windows": {
+          "install_dirs": ["{local_app_data}/Deck16/Games/UnrealTournament"],
+          "data_dir": "{install_dir}",
+          "ini_dir": "{install_dir}/System",
+          "cache_dir": "{install_dir}/Cache",
+          "ini_files": { "game": "UnrealTournament.ini", "user": "User.ini" }
+        },
+        "linux": {
+          "install_dirs": ["{xdg_data_home}/OldUnreal/UnrealTournament"],
+          "data_dir": "{home}/.utpg",
+          "ini_dir": "{data_dir}/System",
+          "cache_dir": "{data_dir}/Cache",
+          "ini_files": { "game": "UnrealTournament.ini", "user": "User.ini" }
+        }
+      },
+      "defaults": {
+        "macos": {
+          "renderer": "OpenGLDrv.OpenGLRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        },
+        "windows": {
+          "renderer": "OpenGLDrv.OpenGLRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        },
+        "linux": {
+          "renderer": "OpenGLDrv.OpenGLRenderDevice",
+          "language": "int",
+          "fullscreen": true,
+          "resolution": "desktop"
+        }
+      },
+      "languages": [
+        { "code": "int", "name": "English", "verified": true },
+        { "code": "det", "name": "German", "verified": false },
+        { "code": "frt", "name": "French", "verified": false },
+        { "code": "est", "name": "Spanish", "verified": false },
+        { "code": "itt", "name": "Italian", "verified": false },
+        { "code": "rut", "name": "Russian", "verified": false },
+        { "code": "nlt", "name": "Dutch", "verified": false },
+        { "code": "ptt", "name": "Portuguese", "verified": false },
+        { "code": "ctt", "name": "Catalan", "verified": false },
+        { "code": "elt", "name": "Greek", "verified": false }
+      ],
+      "graphics_presets": [
+        { "id": "classic", "name": "Classic", "tested_on": [] },
+        { "id": "enhanced", "name": "Enhanced", "tested_on": [] },
+        { "id": "maximum", "name": "Maximum", "tested_on": [] }
+      ],
+      "images": {}
+    }
+  ]
+}

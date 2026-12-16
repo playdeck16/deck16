@@ -1,0 +1,354 @@
+//! The offline backup of the signing keys: one file, encrypted with a passphrase.
+//!
+//! Layout (`deck16-key-backup-v1`), all binary values base64:
+//!
+//! ```json
+//! {
+//!   "format": "deck16-key-backup-v1",
+//!   "kdf": { "name": "scrypt", "log_n": 17, "r": 8, "p": 1, "salt": "..." },
+//!   "cipher": { "name": "xchacha20poly1305", "nonce": "..." },
+//!   "ciphertext": "..."
+//! }
+//! ```
+//!
+//! The encryption key is `scrypt(passphrase, salt)` with the stated parameters
+//! (32 bytes). The ciphertext is XChaCha20-Poly1305 over a JSON list of keys,
+//! with the format name as associated data. Both are standard algorithms, so
+//! the backup can be read without this program if it ever comes to that.
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use deck16_core::catalog::envelope::decode_hex_32;
+use deck16_core::catalog::{key_id, trusted_catalog_keys};
+use ed25519_dalek::SigningKey;
+use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+use zeroize::Zeroize;
+
+use crate::{hex, keychain};
+
+const FORMAT: &str = "deck16-key-backup-v1";
+const SCRYPT_LOG_N: u8 = 17;
+const SCRYPT_R: u32 = 8;
+const SCRYPT_P: u32 = 1;
+const MIN_PASSPHRASE_CHARS: usize = 12;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackupFile {
+    format: String,
+    kdf: Kdf,
+    cipher: Cipher,
+    ciphertext: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kdf {
+    name: String,
+    log_n: u8,
+    r: u32,
+    p: u32,
+    salt: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cipher {
+    name: String,
+    nonce: String,
+}
+
+/// The decrypted content.
+#[derive(Serialize, Deserialize)]
+struct Contents {
+    keys: Vec<StoredKey>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredKey {
+    name: String,
+    /// Private seed, hex.
+    seed: String,
+    /// Public key, hex. Lets a restore detect a damaged seed.
+    public_key: String,
+}
+
+impl Drop for Contents {
+    fn drop(&mut self) {
+        for key in &mut self.keys {
+            key.seed.zeroize();
+        }
+    }
+}
+
+pub fn write(names: &[String], output: &Path) -> Result<(), String> {
+    if output.exists() {
+        return Err(format!(
+            "{} already exists; choose another file name",
+            output.display()
+        ));
+    }
+    let mut contents = Contents { keys: Vec::new() };
+    for name in names {
+        let key = keychain::load(name)?;
+        contents.keys.push(StoredKey {
+            name: name.clone(),
+            seed: hex(&key.to_bytes()),
+            public_key: hex(&key.verifying_key().to_bytes()),
+        });
+    }
+
+    let mut passphrase = rpassword::prompt_password("Passphrase for the backup: ")
+        .map_err(|e| format!("cannot read the passphrase: {e}"))?;
+    if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
+        passphrase.zeroize();
+        return Err(format!(
+            "the passphrase needs at least {MIN_PASSPHRASE_CHARS} characters"
+        ));
+    }
+    let mut again = rpassword::prompt_password("Repeat the passphrase: ")
+        .map_err(|e| format!("cannot read the passphrase: {e}"))?;
+    let same = passphrase == again;
+    again.zeroize();
+    if !same {
+        passphrase.zeroize();
+        return Err("the two passphrases differ; nothing was written".to_owned());
+    }
+
+    let file = encrypt(&contents, &passphrase);
+    passphrase.zeroize();
+    let file = file?;
+    let mut text = serde_json::to_string_pretty(&file).expect("backup serialises");
+    text.push('\n');
+    fs::write(output, text).map_err(|e| format!("cannot write {}: {e}", output.display()))?;
+
+    println!(
+        "Wrote {} with {} key(s).",
+        output.display(),
+        contents.keys.len()
+    );
+    println!(
+        "Check it with: deck16-sign check-backup --in {}",
+        output.display()
+    );
+    println!("Then move it to an offline medium. Without the passphrase it is useless,");
+    println!("and without the backup a lost Mac means the keys are gone for good.");
+    Ok(())
+}
+
+pub fn check(input: &Path) -> Result<(), String> {
+    let contents = read_and_decrypt(input)?;
+    let trusted = trusted_catalog_keys();
+    println!(
+        "The backup decrypts and contains {} key(s):",
+        contents.keys.len()
+    );
+    for stored in &contents.keys {
+        let key = stored.signing_key()?;
+        let public = key.verifying_key().to_bytes();
+        let known = trusted.iter().any(|k| k.public_key == public);
+        println!(
+            "  {}  key id {}  {}",
+            stored.name,
+            key_id(&public),
+            if known {
+                "trusted by this build"
+            } else {
+                "NOT in this build's list of trusted keys"
+            }
+        );
+    }
+    Ok(())
+}
+
+pub fn restore(input: &Path) -> Result<(), String> {
+    let contents = read_and_decrypt(input)?;
+    for stored in &contents.keys {
+        let key = stored.signing_key()?;
+        if keychain::exists(&stored.name)? {
+            println!("  {}  already in the Keychain, left untouched", stored.name);
+            continue;
+        }
+        keychain::store(&stored.name, &key)?;
+        println!("  {}  restored", stored.name);
+    }
+    Ok(())
+}
+
+impl StoredKey {
+    /// The private key, after checking that it matches the stored public key.
+    fn signing_key(&self) -> Result<SigningKey, String> {
+        let mut seed = decode_hex_32(&self.seed)
+            .ok_or_else(|| format!("key \"{}\" in the backup is damaged", self.name))?;
+        let key = SigningKey::from_bytes(&seed);
+        seed.zeroize();
+        if hex(&key.verifying_key().to_bytes()) != self.public_key {
+            return Err(format!(
+                "key \"{}\" in the backup does not match its public key",
+                self.name
+            ));
+        }
+        Ok(key)
+    }
+}
+
+fn read_and_decrypt(input: &Path) -> Result<Contents, String> {
+    let bytes = fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+    let file: BackupFile = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{} is not a Deck16 key backup: {e}", input.display()))?;
+    let mut passphrase = rpassword::prompt_password("Passphrase of the backup: ")
+        .map_err(|e| format!("cannot read the passphrase: {e}"))?;
+    let contents = decrypt(&file, &passphrase);
+    passphrase.zeroize();
+    contents
+}
+
+fn derive_key(
+    passphrase: &str,
+    salt: &[u8],
+    log_n: u8,
+    r: u32,
+    p: u32,
+) -> Result<[u8; 32], String> {
+    let params = scrypt::Params::new(log_n, r, p, 32)
+        .map_err(|e| format!("invalid scrypt parameters: {e}"))?;
+    let mut key = [0u8; 32];
+    scrypt::scrypt(passphrase.as_bytes(), salt, &params, &mut key)
+        .map_err(|e| format!("key derivation failed: {e}"))?;
+    Ok(key)
+}
+
+fn encrypt(contents: &Contents, passphrase: &str) -> Result<BackupFile, String> {
+    let mut salt = [0u8; 16];
+    let mut nonce = [0u8; 24];
+    OsRng.fill_bytes(&mut salt);
+    OsRng.fill_bytes(&mut nonce);
+
+    let mut key = derive_key(passphrase, &salt, SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P)?;
+    let cipher = XChaCha20Poly1305::new((&key).into());
+    key.zeroize();
+    let mut plaintext = serde_json::to_vec(contents).expect("contents serialise");
+    let ciphertext = cipher.encrypt(
+        XNonce::from_slice(&nonce),
+        Payload {
+            msg: &plaintext,
+            aad: FORMAT.as_bytes(),
+        },
+    );
+    plaintext.zeroize();
+    let ciphertext = ciphertext.map_err(|_| "encryption failed".to_owned())?;
+
+    Ok(BackupFile {
+        format: FORMAT.to_owned(),
+        kdf: Kdf {
+            name: "scrypt".to_owned(),
+            log_n: SCRYPT_LOG_N,
+            r: SCRYPT_R,
+            p: SCRYPT_P,
+            salt: BASE64.encode(salt),
+        },
+        cipher: Cipher {
+            name: "xchacha20poly1305".to_owned(),
+            nonce: BASE64.encode(nonce),
+        },
+        ciphertext: BASE64.encode(ciphertext),
+    })
+}
+
+fn decrypt(file: &BackupFile, passphrase: &str) -> Result<Contents, String> {
+    if file.format != FORMAT {
+        return Err(format!("unknown backup format \"{}\"", file.format));
+    }
+    if file.kdf.name != "scrypt" || file.cipher.name != "xchacha20poly1305" {
+        return Err("the backup uses algorithms this version does not know".to_owned());
+    }
+    // Bounds keep a manipulated file from demanding absurd amounts of memory.
+    if !(10..=20).contains(&file.kdf.log_n) || file.kdf.r != 8 || !(1..=4).contains(&file.kdf.p) {
+        return Err("the backup has implausible key derivation parameters".to_owned());
+    }
+    let damaged = || "the backup file is damaged".to_owned();
+    let salt = BASE64.decode(&file.kdf.salt).map_err(|_| damaged())?;
+    let nonce = BASE64.decode(&file.cipher.nonce).map_err(|_| damaged())?;
+    let ciphertext = BASE64.decode(&file.ciphertext).map_err(|_| damaged())?;
+    if nonce.len() != 24 || salt.len() < 8 {
+        return Err(damaged());
+    }
+
+    let mut key = derive_key(passphrase, &salt, file.kdf.log_n, file.kdf.r, file.kdf.p)?;
+    let cipher = XChaCha20Poly1305::new((&key).into());
+    key.zeroize();
+    let mut plaintext = cipher
+        .decrypt(
+            XNonce::from_slice(&nonce),
+            Payload {
+                msg: &ciphertext,
+                aad: FORMAT.as_bytes(),
+            },
+        )
+        .map_err(|_| "wrong passphrase, or the backup file is damaged".to_owned())?;
+    let contents = serde_json::from_slice(&plaintext).map_err(|_| damaged());
+    plaintext.zeroize();
+    contents
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Contents {
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        Contents {
+            keys: vec![StoredKey {
+                name: "sample".to_owned(),
+                seed: hex(&key.to_bytes()),
+                public_key: hex(&key.verifying_key().to_bytes()),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_backup_round_trips_with_the_right_passphrase_only() {
+        let file = encrypt(&sample(), "correct horse battery").unwrap();
+        let text = serde_json::to_string(&file).unwrap();
+        assert!(
+            !text.contains(&sample().keys[0].seed),
+            "the seed must not appear in clear"
+        );
+
+        let file: BackupFile = serde_json::from_str(&text).unwrap();
+        let contents = decrypt(&file, "correct horse battery").unwrap();
+        assert_eq!(contents.keys.len(), 1);
+        assert_eq!(contents.keys[0].name, "sample");
+        assert_eq!(
+            contents.keys[0].signing_key().unwrap().to_bytes(),
+            [9u8; 32]
+        );
+
+        assert!(decrypt(&file, "wrong passphrase!").is_err());
+    }
+
+    #[test]
+    fn a_changed_backup_is_rejected() {
+        let mut file = encrypt(&sample(), "correct horse battery").unwrap();
+        let mut ciphertext = BASE64.decode(&file.ciphertext).unwrap();
+        ciphertext[5] ^= 1;
+        file.ciphertext = BASE64.encode(ciphertext);
+        assert!(decrypt(&file, "correct horse battery").is_err());
+
+        let mut file = encrypt(&sample(), "correct horse battery").unwrap();
+        file.kdf.log_n = 40;
+        assert!(decrypt(&file, "correct horse battery").is_err());
+    }
+
+    #[test]
+    fn a_seed_that_does_not_match_its_public_key_is_rejected() {
+        let mut contents = sample();
+        contents.keys[0].seed = hex(&[8u8; 32]);
+        assert!(contents.keys[0].signing_key().is_err());
+    }
+}

@@ -1,0 +1,170 @@
+//! Raw FFI declarations for the statically linked libarchive and libunshield.
+//!
+//! Only the small part of each API that Deck16 uses is declared here, written
+//! by hand against the headers of the pinned versions in `third_party/`.
+//! The safe wrappers live in `deck16-core`.
+
+#![allow(non_camel_case_types)]
+
+use std::os::raw::{c_char, c_int, c_void};
+
+// Force the linker to keep the compression libraries that libarchive and
+// unshield call into.
+extern crate bzip2_sys;
+extern crate liblzma_sys;
+extern crate libz_sys;
+
+/// Version of the bundled unshield sources (unshield has no runtime version call).
+pub const UNSHIELD_VERSION: &str = env!("DECK16_UNSHIELD_VERSION");
+
+// ---------------------------------------------------------------------------
+// libarchive
+// ---------------------------------------------------------------------------
+
+/// Opaque `struct archive`.
+#[repr(C)]
+pub struct archive {
+    _private: [u8; 0],
+}
+
+/// Opaque `struct archive_entry`.
+#[repr(C)]
+pub struct archive_entry {
+    _private: [u8; 0],
+}
+
+pub const ARCHIVE_EOF: c_int = 1;
+pub const ARCHIVE_OK: c_int = 0;
+pub const ARCHIVE_RETRY: c_int = -10;
+pub const ARCHIVE_WARN: c_int = -20;
+pub const ARCHIVE_FAILED: c_int = -25;
+pub const ARCHIVE_FATAL: c_int = -30;
+
+/// `__LA_MODE_T`: `unsigned short` on Windows, `mode_t` elsewhere.
+#[cfg(windows)]
+pub type la_mode_t = std::os::raw::c_ushort;
+#[cfg(not(windows))]
+pub type la_mode_t = libc::mode_t;
+
+pub const AE_IFMT: la_mode_t = 0o170000;
+pub const AE_IFREG: la_mode_t = 0o100000;
+pub const AE_IFLNK: la_mode_t = 0o120000;
+pub const AE_IFDIR: la_mode_t = 0o040000;
+
+extern "C" {
+    pub fn archive_version_string() -> *const c_char;
+
+    pub fn archive_read_new() -> *mut archive;
+    // Filters and formats are enabled one by one. `archive_read_support_filter_all`
+    // would fall back to running external programs (bzip2, zstd, ...) for filters
+    // that are not compiled in; Deck16 must never do that.
+    pub fn archive_read_support_filter_gzip(a: *mut archive) -> c_int;
+    pub fn archive_read_support_filter_bzip2(a: *mut archive) -> c_int;
+    pub fn archive_read_support_filter_xz(a: *mut archive) -> c_int;
+    pub fn archive_read_support_format_iso9660(a: *mut archive) -> c_int;
+    pub fn archive_read_support_format_zip(a: *mut archive) -> c_int;
+    pub fn archive_read_support_format_7zip(a: *mut archive) -> c_int;
+    pub fn archive_read_support_format_rar(a: *mut archive) -> c_int;
+    pub fn archive_read_support_format_rar5(a: *mut archive) -> c_int;
+    pub fn archive_read_support_format_tar(a: *mut archive) -> c_int;
+    pub fn archive_read_open_filename(
+        a: *mut archive,
+        filename: *const c_char,
+        block_size: usize,
+    ) -> c_int;
+    #[cfg(windows)]
+    pub fn archive_read_open_filename_w(
+        a: *mut archive,
+        filename: *const u16,
+        block_size: usize,
+    ) -> c_int;
+    pub fn archive_read_next_header(a: *mut archive, entry: *mut *mut archive_entry) -> c_int;
+    pub fn archive_read_data(a: *mut archive, buffer: *mut c_void, size: usize) -> isize;
+    pub fn archive_read_free(a: *mut archive) -> c_int;
+    pub fn archive_error_string(a: *mut archive) -> *const c_char;
+    pub fn archive_format_name(a: *mut archive) -> *const c_char;
+
+    pub fn archive_entry_pathname(entry: *mut archive_entry) -> *const c_char;
+    pub fn archive_entry_pathname_utf8(entry: *mut archive_entry) -> *const c_char;
+    pub fn archive_entry_size(entry: *mut archive_entry) -> i64;
+    pub fn archive_entry_size_is_set(entry: *mut archive_entry) -> c_int;
+    pub fn archive_entry_filetype(entry: *mut archive_entry) -> la_mode_t;
+    pub fn archive_entry_hardlink(entry: *mut archive_entry) -> *const c_char;
+}
+
+// ---------------------------------------------------------------------------
+// libunshield
+// ---------------------------------------------------------------------------
+
+/// Opaque `Unshield` handle.
+#[repr(C)]
+pub struct Unshield {
+    _private: [u8; 0],
+}
+
+pub const UNSHIELD_LOG_LEVEL_LOWEST: c_int = 0;
+pub const UNSHIELD_LOG_LEVEL_ERROR: c_int = 1;
+
+extern "C" {
+    pub fn unshield_set_log_level(level: c_int);
+    pub fn unshield_open(filename: *const c_char) -> *mut Unshield;
+    pub fn unshield_close(unshield: *mut Unshield);
+
+    pub fn unshield_directory_count(unshield: *mut Unshield) -> c_int;
+    pub fn unshield_directory_name(unshield: *mut Unshield, index: c_int) -> *const c_char;
+
+    pub fn unshield_file_count(unshield: *mut Unshield) -> c_int;
+    pub fn unshield_file_name(unshield: *mut Unshield, index: c_int) -> *const c_char;
+    pub fn unshield_file_is_valid(unshield: *mut Unshield, index: c_int) -> bool;
+    pub fn unshield_file_save(
+        unshield: *mut Unshield,
+        index: c_int,
+        filename: *const c_char,
+    ) -> bool;
+    pub fn unshield_file_directory(unshield: *mut Unshield, index: c_int) -> c_int;
+    pub fn unshield_file_size(unshield: *mut Unshield, index: c_int) -> usize;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    #[test]
+    fn libarchive_is_linked_and_reports_its_version() {
+        let version = unsafe { CStr::from_ptr(archive_version_string()) }
+            .to_str()
+            .unwrap();
+        assert!(version.starts_with("libarchive 3."), "got {version}");
+    }
+
+    #[test]
+    fn libarchive_reader_can_be_created() {
+        unsafe {
+            let a = archive_read_new();
+            assert!(!a.is_null());
+            // ARCHIVE_OK (not ARCHIVE_WARN) proves the filter is compiled in and
+            // libarchive will not try to run an external program instead.
+            assert_eq!(archive_read_support_filter_gzip(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_filter_bzip2(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_filter_xz(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_format_iso9660(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_format_zip(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_format_7zip(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_format_rar(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_format_rar5(a), ARCHIVE_OK);
+            assert_eq!(archive_read_support_format_tar(a), ARCHIVE_OK);
+            assert_eq!(archive_read_free(a), ARCHIVE_OK);
+        }
+    }
+
+    #[test]
+    fn unshield_is_linked() {
+        unsafe {
+            unshield_set_log_level(UNSHIELD_LOG_LEVEL_LOWEST);
+            let missing = std::ffi::CString::new("/nonexistent/deck16/data1.cab").unwrap();
+            assert!(unshield_open(missing.as_ptr()).is_null());
+        }
+        assert!(!UNSHIELD_VERSION.is_empty());
+    }
+}

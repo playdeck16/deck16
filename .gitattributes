@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.iso binary
+*.cab binary
+*.hdr binary
+*.zip binary
+*.7z binary
+*.png binary
+*.tar binary
+*.bz2 binary
+*.jpg binary

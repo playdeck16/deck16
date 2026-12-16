@@ -1,0 +1,159 @@
+# NOT YET RUN. This file was written while the repository had no GitHub
+# remote. Treat the first run as a test of this file, not of the code.
+#
+# What runs when:
+#   Linux x64, Linux arm64, Windows x64   on every push to main and every pull request
+#   macOS arm64                           every night (only if something changed),
+#                                         in the merge queue, on a pull request that
+#                                         carries the label "macos-ci", and by hand
+#
+# macOS runners cost ten times the minutes of Linux runners in a private
+# repository, which is why macOS is not built on every push.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  # Decides which systems this run builds on.
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+      - id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          MACOS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos-ci') }}
+        run: |
+          others='{"name":"Linux x64","runner":"ubuntu-24.04"},{"name":"Linux arm64","runner":"ubuntu-24.04-arm"},{"name":"Windows x64","runner":"windows-2022"}'
+          macos='{"name":"macOS arm64","runner":"macos-15"}'
+          case "$EVENT" in
+            schedule)
+              # Nightly: macOS only, and only if something changed since last night.
+              if [ -n "$(git log --since='25 hours ago' --format=%H -1)" ]; then
+                include="$macos"
+              else
+                include=""
+              fi
+              ;;
+            workflow_dispatch | merge_group)
+              include="$others,$macos"
+              ;;
+            pull_request)
+              if [ "$MACOS_LABEL" = "true" ]; then
+                include="$others,$macos"
+              else
+                include="$others"
+              fi
+              ;;
+            *)
+              include="$others"
+              ;;
+          esac
+          echo "matrix={\"include\":[$include]}" >> "$GITHUB_OUTPUT"
+          if [ -n "$include" ]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      # rustup is preinstalled on GitHub's runners and reads rust-toolchain.toml.
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.gitmodules') }}
+
+      - name: Formatting
+        shell: bash
+        run: cargo fmt --all --check
+
+      - name: Lints
+        shell: bash
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # Debug build: includes unpacking the test ISO with libarchive and the
+      # test cabinet with unshield, and accepting the test-signed catalog.
+      - name: Tests (debug build)
+        shell: bash
+        run: cargo test --workspace --locked
+
+      # Release build: the same tests, where the test key must be rejected.
+      - name: Tests (release build)
+        shell: bash
+        run: cargo test --workspace --locked --release
+
+      # The acceptance checks once more, spelled out, with the real binary.
+      - name: Release binary rejects a catalog signed with the test key
+        shell: bash
+        run: |
+          set +e
+          output="$(cargo run --quiet --release --locked -p deck16-cli -- catalog verify testdata/catalog/catalog.test-signed.json 2>&1)"
+          status=$?
+          set -e
+          echo "$output"
+          test "$status" -eq 3
+          echo "$output" | grep -q "error \[test-key-rejected\]"
+
+      - name: Release binary unpacks the test ISO and the test cabinet
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/deck16-unpack"
+          rm -rf "$out"
+          cargo run --quiet --release --locked -p deck16-cli -- version
+          cargo run --quiet --release --locked -p deck16-cli -- extract testdata/archives/deck16-test.iso "$out/iso"
+          cargo run --quiet --release --locked -p deck16-cli -- unshield testdata/iscab/data1.cab "$out/cab"
+
+      - name: License list is complete and current
+        shell: bash
+        run: cargo xtask licenses --check

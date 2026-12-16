@@ -1,0 +1,371 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/deck16/deck16/catalog/schema/catalog.schema.json",
+  "title": "Deck16 game catalog, schema version 1",
+  "description": "Everything Deck16 knows about the games it installs. This schema is strict (no unknown properties) because it checks the catalog we write. The app itself ignores unknown properties so that fields can be added later.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "sequence", "published", "min_app_version", "games"],
+  "properties": {
+    "schema_version": {
+      "description": "Layout version of this document. Apps reject a version they do not know.",
+      "const": 1
+    },
+    "sequence": {
+      "description": "Counts up with every published catalog. Apps reject a lower number than the last one they accepted.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "published": { "$ref": "#/$defs/date" },
+    "min_app_version": {
+      "description": "Oldest Deck16 version that may use this catalog (semantic version).",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+    },
+    "games": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/game" }
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "text": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f]+$" },
+    "url": {
+      "description": "https only, plain host, no user name, password or port.",
+      "type": "string",
+      "pattern": "^https://[A-Za-z0-9.-]+\\.[A-Za-z0-9-]+(/[^\\s]*)?$"
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "fileName": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\\\u0000-\\u001f]+$" },
+    "relativePath": {
+      "description": "Path below the install directory: forward slashes, no '..'.",
+      "type": "string",
+      "pattern": "^(?!.*(^|/)\\.{1,2}(/|$))[^/\\\\:\\u0000-\\u001f]+(/[^/\\\\:\\u0000-\\u001f]+)*$"
+    },
+    "pathTemplate": {
+      "description": "Absolute path or a path starting with a placeholder: {home}, {xdg_data_home}, {local_app_data}, {install_dir}, {data_dir}.",
+      "type": "string",
+      "pattern": "^(/|\\{(home|xdg_data_home|local_app_data|install_dir|data_dir)\\})[^\\\\{}]*$"
+    },
+    "os": { "enum": ["macos", "windows", "linux"] },
+    "arch": { "enum": ["x86_64", "arm64", "x86"] },
+    "archiveFormat": { "enum": ["dmg", "zip", "tar.bz2", "iso", "7z"] },
+    "osList": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/os" }
+    },
+    "game": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "name", "maintainer", "stability", "platforms", "terms", "recommended_version",
+        "versions", "data", "install", "defaults", "languages", "graphics_presets", "images"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/text" },
+        "edition": { "$ref": "#/$defs/text" },
+        "maintainer": { "$ref": "#/$defs/text" },
+        "stability": {
+          "description": "How the patch maintainers classify the patch line themselves. 'testing' is shown with a label and never presented as stable.",
+          "enum": ["stable", "testing"]
+        },
+        "platforms": {
+          "description": "Availability per system. Unsupported systems are shown greyed out with the reason.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["macos", "windows", "linux"],
+          "properties": {
+            "macos": { "$ref": "#/$defs/platformSupport" },
+            "windows": { "$ref": "#/$defs/platformSupport" },
+            "linux": { "$ref": "#/$defs/platformSupport" }
+          }
+        },
+        "terms": {
+          "description": "Terms the user confirms once before the first installation.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "url"],
+          "properties": {
+            "name": { "$ref": "#/$defs/text" },
+            "url": { "$ref": "#/$defs/url" }
+          }
+        },
+        "recommended_version": {
+          "description": "Id of the version Deck16 installs by default. Set by us after testing.",
+          "$ref": "#/$defs/text"
+        },
+        "versions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/version" }
+        },
+        "data": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/dataPackage" }
+        },
+        "install": {
+          "description": "Where the game lives on each system; null where unsupported.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["macos", "windows", "linux"],
+          "properties": {
+            "macos": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/installLayout" }] },
+            "windows": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/installLayout" }] },
+            "linux": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/installLayout" }] }
+          }
+        },
+        "defaults": {
+          "description": "First-start values per system; null where unsupported.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["macos", "windows", "linux"],
+          "properties": {
+            "macos": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/defaults" }] },
+            "windows": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/defaults" }] },
+            "linux": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/defaults" }] }
+          }
+        },
+        "languages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "name", "verified"],
+            "properties": {
+              "code": { "$ref": "#/$defs/text" },
+              "name": { "$ref": "#/$defs/text" },
+              "verified": {
+                "description": "Only verified languages are preselected from the system language.",
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "graphics_presets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "tested_on"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "name": { "$ref": "#/$defs/text" },
+              "tested_on": {
+                "description": "A preset is only offered on the systems listed here.",
+                "$ref": "#/$defs/osList"
+              }
+            }
+          }
+        },
+        "images": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "logo": { "$ref": "#/$defs/image" },
+            "poster": { "$ref": "#/$defs/image" },
+            "hero": { "$ref": "#/$defs/image" },
+            "character": { "$ref": "#/$defs/image" }
+          }
+        }
+      }
+    },
+    "platformSupport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["supported"],
+      "properties": {
+        "supported": { "type": "boolean" },
+        "reason": {
+          "description": "Short key the interface translates, for example 'windows-only'. Required when not supported.",
+          "$ref": "#/$defs/id"
+        }
+      },
+      "if": { "properties": { "supported": { "const": false } } },
+      "then": { "required": ["supported", "reason"] }
+    },
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "released", "release_page", "tested_on", "builds"],
+      "properties": {
+        "id": { "$ref": "#/$defs/text" },
+        "name": { "$ref": "#/$defs/text" },
+        "kind": { "enum": ["final", "release-candidate", "preview"] },
+        "released": { "$ref": "#/$defs/date" },
+        "release_page": { "$ref": "#/$defs/url" },
+        "tested_on": {
+          "description": "Systems on which we installed and started this version ourselves.",
+          "$ref": "#/$defs/osList"
+        },
+        "builds": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/build" }
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "arch", "file", "executable", "launch_args"],
+      "properties": {
+        "os": { "$ref": "#/$defs/os" },
+        "arch": {
+          "description": "Architectures the binaries are built for.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/arch" }
+        },
+        "also_runs_on": {
+          "description": "Architectures the build also runs on through the system's built-in emulation. Used only when no build for the architecture exists.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/arch" }
+        },
+        "min_os_version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){0,2}$" },
+        "file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "url", "size", "sha256", "format"],
+          "properties": {
+            "name": { "$ref": "#/$defs/fileName" },
+            "url": { "$ref": "#/$defs/url" },
+            "size": { "type": "integer", "minimum": 1 },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "format": { "$ref": "#/$defs/archiveFormat" }
+          }
+        },
+        "executable": {
+          "description": "Start file, relative to the install directory.",
+          "$ref": "#/$defs/relativePath"
+        },
+        "ucc": {
+          "description": "The UCC command line tool, relative to the install directory.",
+          "$ref": "#/$defs/relativePath"
+        },
+        "launch_args": { "type": "array", "items": { "type": "string" } },
+        "code_signature": {
+          "description": "macOS: the signature the downloaded app must carry.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["team_id", "bundle_id"],
+          "properties": {
+            "team_id": { "type": "string", "pattern": "^[A-Z0-9]{10}$" },
+            "bundle_id": { "$ref": "#/$defs/text" }
+          }
+        }
+      },
+      "if": { "properties": { "os": { "const": "macos" } } },
+      "then": { "required": ["os", "arch", "file", "executable", "launch_args", "code_signature"] }
+    },
+    "dataPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "role", "file", "sources", "exclude"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/text" },
+        "role": {
+          "description": "'base' is needed before the game can start; 'optional' can be added later.",
+          "enum": ["base", "optional"]
+        },
+        "file": {
+          "description": "What the file must be, wherever it comes from (download or the user's own copy).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "size", "sha256", "format"],
+          "properties": {
+            "name": { "$ref": "#/$defs/fileName" },
+            "size": { "type": "integer", "minimum": 1 },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "format": { "$ref": "#/$defs/archiveFormat" }
+          }
+        },
+        "sources": {
+          "description": "Download locations whose use is publicly permitted. Empty: no such source, the user can still supply the file.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider", "url"],
+            "properties": {
+              "provider": { "$ref": "#/$defs/text" },
+              "url": { "$ref": "#/$defs/url" },
+              "page": { "$ref": "#/$defs/url" }
+            }
+          }
+        },
+        "exclude": {
+          "description": "Paths inside the package that are not installed (glob patterns).",
+          "type": "array",
+          "items": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "installLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["install_dirs", "data_dir", "ini_dir", "cache_dir", "ini_files"],
+      "properties": {
+        "install_dirs": {
+          "description": "Candidate install directories in order of preference; the first one writable without administrator rights is used.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/pathTemplate" }
+        },
+        "data_dir": { "$ref": "#/$defs/pathTemplate" },
+        "ini_dir": { "$ref": "#/$defs/pathTemplate" },
+        "cache_dir": { "$ref": "#/$defs/pathTemplate" },
+        "ini_files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["game", "user"],
+          "properties": {
+            "game": { "$ref": "#/$defs/fileName" },
+            "user": { "$ref": "#/$defs/fileName" }
+          }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["renderer", "language", "fullscreen", "resolution"],
+      "properties": {
+        "renderer": { "$ref": "#/$defs/text" },
+        "language": { "$ref": "#/$defs/text" },
+        "fullscreen": { "type": "boolean" },
+        "resolution": { "type": "string", "pattern": "^(desktop|[1-9][0-9]{0,4}x[1-9][0-9]{0,4})$" }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "sha256", "width", "height", "origin"],
+      "properties": {
+        "url": { "$ref": "#/$defs/url" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "origin": {
+          "description": "Where the image comes from and who holds the rights.",
+          "$ref": "#/$defs/text"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,118 @@
+//! The public keys this build trusts for catalog signatures.
+//!
+//! Two production keys are compiled in so that one can replace the other
+//! without locking out existing installations. Their private halves exist only
+//! in the maintainer's macOS Keychain and an offline backup; they are never in
+//! this repository and never on a build server.
+//!
+//! The test key is different: its private half is public
+//! (`testdata/keys/TEST-ONLY-catalog-signing.key`) so that tests can sign
+//! catalogs. It is only trusted when debug assertions are on. A release build
+//! does not contain the test public key at all and therefore cannot accept a
+//! catalog signed with it.
+
+use sha2::{Digest, Sha256};
+
+/// A public key allowed to sign catalogs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrustedKey {
+    /// Name for messages and logs.
+    pub name: &'static str,
+    /// Raw Ed25519 public key.
+    pub public_key: [u8; 32],
+}
+
+impl TrustedKey {
+    pub fn key_id(&self) -> String {
+        key_id(&self.public_key)
+    }
+}
+
+/// Short identifier of a public key: the first 8 bytes of its SHA-256, in hex.
+/// It only selects which key to check a signature with; trust never rests on it.
+pub fn key_id(public_key: &[u8; 32]) -> String {
+    let digest = Sha256::digest(public_key);
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Production catalog keys.
+///
+/// Empty until the two real key pairs have been created on the maintainer's
+/// Mac with `deck16-sign keygen` (see `docs/signing.md`). With no production
+/// key a release build trusts nothing and rejects every catalog.
+pub const PRODUCTION_CATALOG_KEYS: &[TrustedKey] = &[];
+
+/// Key id of the public test key. Known to every build so that a release build
+/// can say clearly why it refuses a test-signed catalog.
+pub const TEST_CATALOG_KEY_ID: &str = "b0c62dec94936a6d";
+
+/// The test key. Present in debug builds only.
+#[cfg(debug_assertions)]
+pub const TEST_CATALOG_KEY: TrustedKey = TrustedKey {
+    name: "TEST-ONLY",
+    public_key: [
+        216, 22, 162, 32, 114, 195, 72, 16, 50, 108, 69, 26, 106, 47, 224, 43, 1, 140, 239, 223,
+        137, 1, 178, 147, 161, 172, 166, 106, 4, 73, 182, 242,
+    ],
+};
+
+/// Whether this build accepts catalogs signed with the test key.
+pub const fn test_key_trusted() -> bool {
+    cfg!(debug_assertions)
+}
+
+/// All keys this build accepts catalog signatures from.
+pub fn trusted_catalog_keys() -> Vec<TrustedKey> {
+    #[allow(unused_mut)]
+    let mut keys = PRODUCTION_CATALOG_KEYS.to_vec();
+    #[cfg(debug_assertions)]
+    keys.push(TEST_CATALOG_KEY);
+    keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_id_is_16_hex_digits() {
+        let id = key_id(&[7u8; 32]);
+        assert_eq!(id.len(), 16);
+        assert!(id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn production_keys_are_distinct_and_never_the_test_key() {
+        for (i, a) in PRODUCTION_CATALOG_KEYS.iter().enumerate() {
+            assert_ne!(
+                a.key_id(),
+                TEST_CATALOG_KEY_ID,
+                "{} is the test key",
+                a.name
+            );
+            for b in &PRODUCTION_CATALOG_KEYS[i + 1..] {
+                assert_ne!(a.public_key, b.public_key, "duplicate production key");
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn test_key_id_constant_matches_the_test_key() {
+        assert_eq!(TEST_CATALOG_KEY.key_id(), TEST_CATALOG_KEY_ID);
+        assert!(test_key_trusted());
+        assert!(trusted_catalog_keys().contains(&TEST_CATALOG_KEY));
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn release_builds_trust_production_keys_only() {
+        assert!(!test_key_trusted());
+        assert_eq!(trusted_catalog_keys(), PRODUCTION_CATALOG_KEYS.to_vec());
+        assert!(trusted_catalog_keys()
+            .iter()
+            .all(|k| k.key_id() != TEST_CATALOG_KEY_ID));
+    }
+}

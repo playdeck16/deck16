@@ -1,0 +1,26 @@
+{
+  "comment": "Written by testdata/gen/make_fixtures.py. Do not edit by hand.",
+  "files": [
+    {
+      "path": "Help/ReadMe.txt",
+      "size": 41,
+      "sha256": "3d84e988e553b4811e31b8c75985e78a46b9ddb73c543217d8bc915c97ef7087"
+    },
+    {
+      "path": "Maps/DM-Deck16Test.unr",
+      "size": 150000,
+      "sha256": "a8ceef4172d134ab899c859d3e983fb81c243244a68107664c319d58ad9a0c06"
+    },
+    {
+      "path": "System/Deck16Test.ini",
+      "size": 81,
+      "sha256": "a0d4fda9de3bca4f18ef09a2b4a8de2a4703696fe017ec70a51419ac69fc2dad"
+    },
+    {
+      "path": "Textures/Nested/Empty.utx",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "total_bytes": 150122
+}

@@ -1,0 +1,11 @@
+/target/
+**/*.rs.bk
+.DS_Store
+# Signing material never belongs in the repository.
+*.age
+*.key
+!testdata/keys/TEST-ONLY-catalog-signing.key
+/local/
+
+# Material with unclear rights. Local only, never committed.
+/assets/

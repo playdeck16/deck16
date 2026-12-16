@@ -244,6 +244,33 @@ one line what the chosen one is, and behind a small "i" exactly what it
 sets, made from the choices themselves, so it cannot say more than happens.
 The core knows nothing of the levels.
 
+One of the choices is how much a game shows (`Effects` in `style.rs`): as in
+its own files, everything ("Maximum"), or a clear view ("Competitive").
+"Everything" puts every detail the settings files know to its highest value.
+"Clear view" follows what those who play matches today have written down,
+not what seemed sensible, and nothing in it is more than the games' own
+menus and files allow:
+
+| What | Value | Where it is from |
+| --- | --- | --- |
+| UT99: connection speed | 25000, and `MaxClientRate` so the game allows it | InstaGib+ sets 25000 for its players by default (`DesiredNetspeed`, github.com/utspect/InstaGibPlus); eatsleeput.com/d/647 says its servers force it and that pictures per second online are the speed divided by 64 |
+| UT99: mouse smoothing off | `bNoMouseSmoothing=True` | The default since patch 469 (OldUnreal release notes); InstaGib+ carries the same back to older games |
+| UT2004: connection speed | 20000, not lowered by the game (`bDynamicNetSpeed=False`) | Above 10000 the game stops holding online play at 90 pictures a second (miasma.rocks, topics 1477 and 1485); UTComp Omni lets players set 15000 to 25000 (`MutUTComp.uc`, github.com/zenakuten/UTCompOmni); UTOptimizer switches the lowering off |
+| UT2004: pictures per second | 250 online, the most the patch allows | The same Miasma topics; UTOptimizer raises low limits to 240 |
+| UT2004: "Reduce Mouse Lag" off, no V-Sync | `ReduceMouseLag=False` | Measured in miasma.rocks topic 1477; UTOptimizer (github.com/zenakuten/UTOptimizer) |
+| UT2004: no smoothing, no slowing of the mouse | `MouseSmoothingMode=0`, `MouseAccelThreshold=0` | `PlayerInput` in the game's own script does nothing at these values; named in the lists below |
+| UT2004: no weapon bob, no shake on landing | `bWeaponBob=False`, `bLandingShake=False` | "Competition settings" of the Unreal North community (h-townmadness.com, 2014) |
+| UT2004: no decals, coronas, grass, projectors, weather, screen flashes, dynamic lights | the keys of those names | "Ut2004 tweaks" on esreality.com (post 649958); miasma.rocks topic 1477: "set all graphics settings to Lowest or off" |
+
+The last two sources refused to be read by a program, so they are known here
+only from what a search showed of them. For UT99 nothing written was found
+on view bob, decals or a hidden weapon, so "Clear view" leaves them alone
+there. Bright skins, forced models and hit sounds are not in these files at
+all: the servers' own additions (InstaGib+, UTComp) bring them, with menus
+of their own. A value a level set goes back to what the game's own file says
+when the level is left; `User-Remastered.ini` notes the level it was made
+with last, in a section the games do not know and keep.
+
 What cannot be started yet is in `ui/src/data/coming.ts`, with how well each
 title runs today. `docs/emulators.md` has the plan for the console versions.
 

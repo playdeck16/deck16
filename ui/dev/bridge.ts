@@ -59,7 +59,7 @@ const offer = (change: Partial<Offer>): Offer => ({
   hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false,
   tuning: {
     widescreen: true, hd_textures: false, renderer: null, frame_limit: 240, vsync: false,
-    raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true,
+    raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true, effects: "standard",
   },
   ...change,
 });

@@ -61,6 +61,9 @@ export type Style = "original" | "remastered";
 export type Renderer = "metal" | "direct3d11" | "direct3d9" | "vulkan" | "opengl";
 
 /** What the user chose for "Remastered", for one game. */
+/** How much a game shows: as it is, everything, or what matches are played with. */
+export type Effects = "standard" | "full" | "clear";
+
 export interface Tuning {
   widescreen: boolean;
   hd_textures: boolean;
@@ -72,6 +75,7 @@ export interface Tuning {
   headphones: boolean | null;
   music: boolean;
   large_hud: boolean;
+  effects: Effects;
 }
 
 /** What can be chosen for a game here, and what is chosen. */

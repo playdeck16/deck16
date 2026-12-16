@@ -53,6 +53,31 @@ pub enum Renderer {
     Opengl,
 }
 
+/// How much of what a game can show it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effects {
+    /// As in the game's own settings.
+    #[default]
+    Standard,
+    /// Every detail and every effect the game has.
+    Full,
+    /// As those play who play to win: nothing that hides an opponent or
+    /// moves the view by itself, and net and mouse as the servers of today
+    /// expect them.
+    Clear,
+}
+
+impl Effects {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Full => "full",
+            Self::Clear => "clear",
+        }
+    }
+}
+
 /// The choices for "Remastered", for one game.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -74,6 +99,7 @@ pub struct Tuning {
     pub music: bool,
     /// Enlarge menus, HUD and crosshair on fine screens.
     pub large_hud: bool,
+    pub effects: Effects,
 }
 
 impl Default for Tuning {
@@ -89,6 +115,7 @@ impl Default for Tuning {
             headphones: None,
             music: true,
             large_hud: true,
+            effects: Effects::Standard,
         }
     }
 }
@@ -289,6 +316,22 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     for (section, key, value) in &user_values {
         user_text = with_added(&user_text, section, key, value);
     }
+    let own_user_text = screen::read(&own_user).map_or_else(|_| String::new(), |(text, _)| text);
+    let before = value_of(&user_text, NOTE.0, NOTE.1).map(str::to_owned);
+    for look in looks(wish) {
+        let (now, own) = match look.file {
+            File::Game => (&mut text, &own_text),
+            File::User => (&mut user_text, &own_user_text),
+        };
+        let Some(value) = look.value(wish.tuning.effects, before.as_deref(), own) else {
+            continue;
+        };
+        *now = match look.file {
+            File::Game => with_value(now, look.section, look.key, &value),
+            File::User => with_added(now, look.section, look.key, &value),
+        };
+    }
+    user_text = with_added(&user_text, NOTE.0, NOTE.1, wish.tuning.effects.name());
     screen::write(&game, &text, encoding)?;
     screen::write(&user, &user_text, user_encoding)?;
     let name = |path: &Path| {
@@ -302,6 +345,178 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         format!("-INI={}", name(&game)),
         format!("-USERINI={}", name(&user)),
     ])
+}
+
+/// Where the second pair notes which effects it was made with last. The
+/// games keep sections they do not know.
+const NOTE: (&str, &str) = ("Deck16.Style", "Effects");
+
+enum File {
+    Game,
+    User,
+}
+
+/// One thing a game shows or does, and what it is set to.
+struct Look {
+    file: File,
+    section: &'static str,
+    key: &'static str,
+    /// What the game itself starts with, where its files do not say.
+    usual: Option<&'static str>,
+    full: Option<&'static str>,
+    clear: Option<&'static str>,
+}
+
+impl Look {
+    /// What to write, or nothing: then the value stays as it is.
+    fn value(&self, effects: Effects, before: Option<&str>, own: &str) -> Option<String> {
+        let wanted = match effects {
+            Effects::Full => self.full,
+            Effects::Clear => self.clear,
+            Effects::Standard => None,
+        };
+        if let Some(value) = wanted {
+            return Some(value.to_owned());
+        }
+        // Not ours at this level. What another level set goes back to what
+        // the game's own file says; what the user changed in the game since
+        // the level is in use is left alone.
+        let ours = match before {
+            Some("full") => self.full.is_some(),
+            Some("clear") => self.clear.is_some(),
+            _ => false,
+        };
+        let same = before == Some(effects.name());
+        (ours && !same)
+            .then(|| value_of(own, self.section, self.key).or(self.usual))
+            .flatten()
+            .map(str::to_owned)
+    }
+}
+
+/// Everything "Full" and "Clear" set, for one game.
+///
+/// "Clear" follows what is written down by those who play these games in
+/// matches today; `docs/architecture.md` names the sources. Nothing in it
+/// is forbidden on a server: all of it can be set in the games' own menus
+/// or files, and the servers' own rules still apply on top.
+fn looks(wish: &Wish) -> Vec<Look> {
+    use File::{Game, User};
+    let Wish { game, tuning, .. } = *wish;
+    let mut looks = Vec::new();
+    let mut add = |file, section, key, usual, full, clear| {
+        looks.push(Look {
+            file,
+            section,
+            key,
+            usual,
+            full,
+            clear,
+        });
+    };
+    let device = choices(game, wish.os).map(|choices| {
+        tuning
+            .renderer
+            .filter(|chosen| choices.renderers.contains(chosen))
+            .or_else(|| choices.renderers.first().copied())
+            .map_or("D3DDrv.D3DRenderDevice", |renderer| class(game, renderer))
+    });
+    let on = Some("True");
+    let off = Some("False");
+    match game {
+        "ut2004" | "ut2003" | "unreal2" => {
+            for client in CLIENTS {
+                // What lies on the floor, glares, grows or falls: it is
+                // pretty and it hides who stands behind it.
+                for key in ["Decals", "Coronas", "DecoLayers", "Projectors"] {
+                    add(Game, client, key, on, on, off);
+                }
+                add(Game, client, "WeatherEffects", on, on, off);
+                add(Game, client, "ScreenFlashes", on, on, off);
+                add(Game, client, "NoDynamicLights", off, off, on);
+                for key in [
+                    "TextureDetailInterface",
+                    "TextureDetailTerrain",
+                    "TextureDetailWeaponSkin",
+                    "TextureDetailPlayerSkin",
+                    "TextureDetailWorld",
+                    "TextureDetailRenderMap",
+                    "TextureDetailLightmap",
+                ] {
+                    add(Game, client, key, None, Some("UltraHigh"), None);
+                }
+                // Below this many pictures a second the games leave things
+                // out by themselves.
+                add(Game, client, "MinDesiredFrameRate", Some("35"), Some("0"), None);
+                add(Game, client, "DrawDistanceLOD", Some("1.0"), Some("1.0"), None);
+            }
+            let level = "Engine.LevelInfo";
+            add(Game, level, "PhysicsDetailLevel", None, Some("PDL_High"), None);
+            add(Game, level, "MeshLODDetailLevel", None, Some("MDL_Ultra"), None);
+            add(Game, level, "DecalStayScale", None, Some("2.0"), None);
+            add(Game, level, "bLowSoundDetail", off, off, None);
+            if let Some(device) = device {
+                for key in ["DetailTextures", "HighDetailActors", "SuperHighDetailActors"] {
+                    add(Game, device, key, on, on, None);
+                }
+                add(Game, device, "UseTrilinear", on, on, None);
+                add(Game, device, "LevelOfAnisotropy", None, Some("16"), None);
+                if game == "ut2004" {
+                    // Keeps lights of vehicles and the like when the game
+                    // gets slow for a moment.
+                    add(Game, device, "ForceHighestWorldDetail", off, on, None);
+                }
+                // Despite its name it makes the mouse slower on machines
+                // of today.
+                add(Game, device, "ReduceMouseLag", off, None, off);
+            }
+            let player = "Engine.PlayerController";
+            // Else the game asks for less data when it thinks the line bad,
+            // and the pictures per second fall with it.
+            add(User, player, "bDynamicNetSpeed", on, None, off);
+            add(User, player, "bLandingShake", on, None, off);
+            add(User, "Engine.Pawn", "bWeaponBob", on, None, off);
+            add(User, "UnrealGame.UnrealPawn", "bPlayerShadows", None, on, None);
+            let input = "Engine.PlayerInput";
+            add(User, input, "MouseSmoothingMode", Some("1"), None, Some("0"));
+            // Slow movements are made slower below this; at 0 none is.
+            add(User, input, "MouseAccelThreshold", Some("100.000000"), None, Some("0.000000"));
+        }
+        "ut99" | "unreal" => {
+            for client in CLIENTS {
+                add(Game, client, "Decals", on, on, None);
+                add(Game, client, "NoDynamicLights", off, off, None);
+                add(Game, client, "LowDetailTextures", off, off, None);
+                add(Game, client, "MinDesiredFrameRate", Some("30.0"), Some("0.0"), None);
+            }
+            if let Some(device) = device {
+                for key in [
+                    "DetailTextures",
+                    "HighDetailActors",
+                    "Coronas",
+                    "ShinySurfaces",
+                    "VolumetricLighting",
+                    "UseTrilinear",
+                ] {
+                    add(Game, device, key, on, on, None);
+                }
+                add(Game, device, "MaxAnisotropy", None, Some("16"), None);
+                add(Game, device, "UseAA", None, on, None);
+                add(Game, device, "NumAASamples", None, Some("4"), None);
+            }
+            if game == "ut99" {
+                // Servers for matches ask for 25000, and the game allows
+                // no more than this number says.
+                let net = "IpDrv.TcpNetDriver";
+                add(Game, net, "MaxClientRate", Some("20000"), None, Some("25000"));
+                let pawn = "Engine.PlayerPawn";
+                add(User, pawn, "bNoMouseSmoothing", on, None, on);
+                add(User, pawn, "bMaxMouseSmoothing", off, None, off);
+            }
+        }
+        _ => {}
+    }
+    looks
 }
 
 /// `UT2004.ini` becomes `UT2004-Remastered.ini`.
@@ -437,9 +652,13 @@ fn user_values(wish: &Wish) -> Values {
     if let Some(team) = wish.profile.team.filter(|team| *team < 4) {
         values.push(("DefaultPlayer", "team", team.to_string()));
     }
-    if tuning.fast_net {
+    if game == "ut99" && tuning.effects == Effects::Clear {
+        // What the servers for matches set for everybody.
+        values.push(("Engine.Player", "ConfiguredInternetSpeed", "25000".into()));
+    } else if tuning.fast_net {
         // What the games themselves take for a fast line today; most
-        // servers send no more.
+        // servers send no more, and those for matches of UT2004 want
+        // between 15000 and 25000.
         values.push(("Engine.Player", "ConfiguredInternetSpeed", "20000".into()));
     }
     let wide = wish
@@ -644,6 +863,137 @@ mod tests {
         let game = read("UnrealTournament-Remastered.ini");
         assert!(game.contains("Mine=2") && !game.contains(HD_FOLDER));
         assert!(game.contains("FrameRateLimit=240"));
+    }
+
+    #[test]
+    fn a_level_sets_its_effects_and_takes_them_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut place = place(directory.path());
+        let system = directory.path().join("System");
+        place.settings = Some(system.join("UT2004.ini"));
+        let own = "[Engine.Engine]\nRenderDevice=D3D9Drv.D3D9RenderDevice\n[WinDrv.WindowsClient]\nDecals=True\nCoronas=True\nTextureDetailWorld=Normal\n[D3D11Drv.D3D11RenderDevice]\nLevelOfAnisotropy=4\n[Engine.LevelInfo]\nMeshLODDetailLevel=MDL_Medium\n";
+        put(&system.join("UT2004.ini"), own);
+        put(
+            &system.join("User.ini"),
+            "[Engine.Pawn]\nbWeaponBob=True\n[Engine.PlayerController]\nbLandingShake=True\n",
+        );
+        let profile = Profile::default();
+        let start = |effects: Effects| {
+            let tuning = Tuning {
+                effects,
+                ..Tuning::default()
+            };
+            let wish = Wish {
+                game: "ut2004",
+                os: Os::Windows,
+                tuning: &tuning,
+                profile: &profile,
+                screen: None,
+                size: None,
+            };
+            prepare(&place, &wish).unwrap();
+            let read = |name: &str| fs::read_to_string(system.join(name)).unwrap();
+            (read("UT2004-Remastered.ini"), read("User-Remastered.ini"))
+        };
+        let has = |text: &str, lines: &[&str]| {
+            for line in lines {
+                assert!(text.contains(line), "{line} is missing in {text}");
+            }
+        };
+
+        let (game, user) = start(Effects::Clear);
+        has(&game, &["Decals=False\n", "Coronas=False\n", "NoDynamicLights=True\n"]);
+        has(&game, &["TextureDetailWorld=Normal\n", "LevelOfAnisotropy=4\n"]);
+        has(
+            &user,
+            &[
+                "bWeaponBob=False\n",
+                "bLandingShake=False\n",
+                "bDynamicNetSpeed=False\n",
+                "MouseSmoothingMode=0\n",
+                "MouseAccelThreshold=0.000000\n",
+                "ConfiguredInternetSpeed=20000\n",
+                "Effects=clear\n",
+            ],
+        );
+
+        // From one level straight to the other: nothing of the first stays.
+        let (game, user) = start(Effects::Full);
+        has(
+            &game,
+            &[
+                "Decals=True\n",
+                "Coronas=True\n",
+                "NoDynamicLights=False\n",
+                "TextureDetailWorld=UltraHigh\n",
+                "LevelOfAnisotropy=16\n",
+                "MeshLODDetailLevel=MDL_Ultra\n",
+                "ForceHighestWorldDetail=True\n",
+            ],
+        );
+        has(
+            &user,
+            &[
+                "bWeaponBob=True\n",
+                "bLandingShake=True\n",
+                "bDynamicNetSpeed=True\n",
+                "MouseSmoothingMode=1\n",
+                "Effects=full\n",
+            ],
+        );
+
+        // And back to what the game's own files say.
+        let (game, user) = start(Effects::Standard);
+        has(
+            &game,
+            &[
+                "TextureDetailWorld=Normal\n",
+                "LevelOfAnisotropy=4\n",
+                "MeshLODDetailLevel=MDL_Medium\n",
+                "ForceHighestWorldDetail=False\n",
+            ],
+        );
+        has(&user, &["Effects=standard\n"]);
+
+        // What is changed in the game at that level stays.
+        put(
+            &system.join("UT2004-Remastered.ini"),
+            &game.replace("Decals=True", "Decals=False"),
+        );
+        let (game, _) = start(Effects::Standard);
+        has(&game, &["Decals=False\n"]);
+        // The game's own files are as they were.
+        assert_eq!(fs::read_to_string(system.join("UT2004.ini")).unwrap(), own);
+    }
+
+    #[test]
+    fn matches_of_the_first_tournament_get_the_speed_their_servers_set() {
+        let directory = tempfile::tempdir().unwrap();
+        let place = place(directory.path());
+        let system = directory.path().join("System");
+        put(
+            &system.join("UnrealTournament.ini"),
+            "[IpDrv.TcpNetDriver]\nMaxClientRate=20000\n",
+        );
+        put(&system.join("User.ini"), "[Engine.PlayerPawn]\nbNoMouseSmoothing=False\n");
+        let tuning = Tuning {
+            effects: Effects::Clear,
+            ..Tuning::default()
+        };
+        let wish = Wish {
+            game: "ut99",
+            os: Os::Macos,
+            tuning: &tuning,
+            profile: &Profile::default(),
+            screen: None,
+            size: None,
+        };
+        prepare(&place, &wish).unwrap();
+        let read = |name: &str| fs::read_to_string(system.join(name)).unwrap();
+        assert!(read("UnrealTournament-Remastered.ini").contains("MaxClientRate=25000\n"));
+        let user = read("User-Remastered.ini");
+        assert!(user.contains("ConfiguredInternetSpeed=25000\n"), "{user}");
+        assert!(user.contains("bNoMouseSmoothing=True\n"), "{user}");
     }
 
     #[test]

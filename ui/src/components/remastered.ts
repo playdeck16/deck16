@@ -6,7 +6,7 @@
 // starting points for its second pair of settings files.
 
 import type { App } from "../app.ts";
-import type { Offer, Renderer, Tuning } from "../core/types.ts";
+import type { Effects, Offer, Renderer, Tuning } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import type { Game } from "../data/games.ts";
 import type { TextKey } from "../i18n/index.ts";
@@ -24,15 +24,22 @@ const RENDERERS: Record<Renderer, string> = {
 const BALANCED: Tuning = {
   widescreen: true, hd_textures: false, renderer: null, frame_limit: 240, vsync: false,
   raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true,
+  effects: "standard",
 };
+
+const EFFECTS: [Effects, TextKey][] = [
+  ["standard", "style.effectsStandard"],
+  ["full", "style.effectsFull"],
+  ["clear", "style.effectsClear"],
+];
 
 export type Preset = "balanced" | "maximum" | "competitive";
 
 /** Starting points. What sounds best depends on the user's ears and desk. */
 const PRESETS: [Preset, TextKey, Partial<Tuning>][] = [
   ["balanced", "style.balanced", {}],
-  ["maximum", "style.maximum", { hd_textures: true, vsync: true }],
-  ["competitive", "style.competitive", { frame_limit: null, music: false }],
+  ["maximum", "style.maximum", { hd_textures: true, vsync: true, effects: "full" }],
+  ["competitive", "style.competitive", { frame_limit: null, music: false, effects: "clear" }],
 ];
 
 const preset = (change: Partial<Tuning>, now: Tuning): Tuning => ({
@@ -70,6 +77,7 @@ export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
   const drawn = renderers.length > 0;
   return [
     app.text("style.infoOwn"),
+    line("style.effects", app.text(EFFECTS.find(([value]) => value === tuning.effects)![1])),
     line("style.wide", onOff(tuning.widescreen)),
     can.hd_textures && tuning.hd_textures
       ? line("style.hd", hd_ready ? onOff(true) : app.text("style.hdLater"))
@@ -119,6 +127,12 @@ export function openRemastered(app: App, game: Game): void {
         levelChoices(app),
         levelOf(offer()) ?? "",
         (value) => value && change(levelTuning(value, tuning)),
+      ),
+      choose<Effects>(
+        "style.effects", "style.effectsText",
+        EFFECTS.map(([value, label]) => ({ value, label: app.text(label) })),
+        tuning.effects,
+        (effects) => change({ effects }),
       ),
       onOff("style.wide", "style.wideText", tuning.widescreen, (widescreen) => change({ widescreen })),
       choices.hd_textures

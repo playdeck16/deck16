@@ -140,10 +140,19 @@ impl Styles {
     }
 
     pub fn save(&self, data_dir: &Path) -> io::Result<()> {
+        // Two that save at the same moment must not share the file they
+        // write first: the second found it gone and said the disk was full.
+        static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         fs::create_dir_all(data_dir)?;
-        let temporary = data_dir.join("styles.json.tmp");
-        fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(&temporary, data_dir.join(FILE))
+        let name = format!("styles.json.{}-{number}.tmp", std::process::id());
+        let temporary = data_dir.join(name);
+        let written = fs::write(&temporary, serde_json::to_vec_pretty(self)?)
+            .and_then(|()| fs::rename(&temporary, data_dir.join(FILE)));
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        written
     }
 
     pub fn tuning(&self, game: &str) -> Tuning {

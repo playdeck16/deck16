@@ -139,6 +139,9 @@ pub struct Shell {
     looking: Mutex<Option<Cancel>>,
     /// What the user has of a game nobody may offer, until it is installed.
     own: Mutex<BTreeMap<String, Vec<PathBuf>>>,
+    /// One change to the styles at a time: each reads the file, changes one
+    /// thing and writes it again, and the interface sends two at once.
+    styles: Mutex<()>,
 }
 
 impl Shell {
@@ -155,6 +158,7 @@ impl Shell {
             installing: Mutex::default(),
             discs: Mutex::default(),
             dropped: Mutex::default(),
+            styles: Mutex::default(),
             found: Mutex::default(),
             looking: Mutex::default(),
             own: Mutex::default(),
@@ -231,6 +235,8 @@ impl Shell {
     }
 
     fn change_styles(&self, change: impl FnOnce(&mut Styles)) -> Result<(), ErrorInfo> {
+        // A change that broke off left the file whole, so the lock is good.
+        let _one = self.styles.lock().unwrap_or_else(|broken| broken.into_inner());
         let mut styles = Styles::load(&self.data_dir);
         change(&mut styles);
         styles.save(&self.data_dir).map_err(|error| {
@@ -913,6 +919,29 @@ mod tests {
             Cow::Borrowed(bundled_catalog()),
             vec![dir.path().join("art")],
         )
+    }
+
+    #[test]
+    fn changes_to_the_styles_at_the_same_time_all_arrive() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = shell(&dir);
+        let games: Vec<String> = (0..24).map(|number| format!("game{number}")).collect();
+        std::thread::scope(|threads| {
+            for game in &games {
+                let shell = &shell;
+                threads.spawn(move || {
+                    shell.set_tuning(game.clone(), Tuning::default()).unwrap();
+                });
+                threads.spawn(move || {
+                    shell.set_style(game.clone(), Style::Remastered).unwrap();
+                });
+            }
+        });
+        let styles = Styles::load(&dir.path().join("data"));
+        for game in &games {
+            assert_eq!(styles.last.get(game), Some(&Style::Remastered), "{game}");
+            assert!(styles.games.contains_key(game), "{game}");
+        }
     }
 
     #[test]

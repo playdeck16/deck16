@@ -15,8 +15,8 @@ games.
 ```
 ┌────────────────────────────────────────────────────────────┐
 │ Interface (replaceable)                                    │
-│   today:  deck16-cli   (text or JSON on a terminal)        │
-│   later:  the app window (web technology inside Tauri)     │
+│   deck16-cli   (text or JSON on a terminal)                │
+│   the app window (crates/app and ui/, Tauri)               │
 │   knows:  layout, navigation, wording, translations, art   │
 └───────────────▲────────────────────────────┬───────────────┘
                 │ plain data (JSON)          │ commands
@@ -99,20 +99,59 @@ games.
    public interface of the core. Whatever it can do, any other interface can
    do too. With `--json` it prints exactly what the core returned.
 
-## What comes with the app window (build step 1b)
+## The app window
 
-The window will talk to the core through Tauri commands and events. They will
-be thin wrappers around the same functions the command line tool calls, with
-the same data shapes and error codes. The set of commands is the contract:
+`crates/app` is a thin layer: each Tauri command calls the same function of
+the core the command line tool calls, with the same data shapes and error
+codes. `ui/` is the interface. The set of commands is the contract:
 
-* Changing layout, navigation, style or even the whole front-end framework
-  touches only the interface. No command changes, no core test changes.
+| Command | What it does |
+| --- | --- |
+| `start` | Everything the window needs to draw itself: build, catalog, games, settings, names of the pictures |
+| `set_setting` | Changes one setting and returns all of them |
+| `diagnostics_report` | The report behind "Copy diagnostics" |
+| `third_party_licenses` | The list of bundled software |
+| `open_link` | Opens a page **by its name** from `crates/app/links.json` in the browser; the interface cannot open any other address |
+| `report_problem` | Writes a problem of the interface into the log |
+
+* Changing layout, navigation, style or even the whole front-end technology
+  touches only `ui/`. No command changes, no core test changes.
 * Adding a feature adds a command (or a field); existing ones stay as they
   are, so old and new interface code keep working.
+* Long work sends events named after what they are about
+  (`install-progress`), with plain numbers and codes as content.
 
-Inside the interface, the same split is repeated on a smaller scale: one
-layer fetches data from the commands and holds the state, the views only draw
-that state. A new navigation is then a new set of views over the same state.
+Inside `ui/src` the same split is repeated on a smaller scale:
+
+| Folder | What it holds |
+| --- | --- |
+| `core/` | The only place that talks to the app (`bridge.ts`), the state, the settings keys |
+| `design/` | Every colour, size and duration (`tokens.css`) and the basic elements |
+| `components/` | Parts used by several pages: box, pad, dialog, notes |
+| `layouts/` | Navigation. A new one is a new file with the same interface |
+| `views/` | The pages. They draw the state and call actions, nothing else |
+| `motion/` | Movement. Every loop ends at rest, and reduced motion is respected |
+| `i18n/` | One file of texts per language |
+
+`crates/app/tests/interface.rs` compares the six languages with each other
+and with the core's code lists, and refuses foreign addresses and raw HTML
+in the interface.
+
+### Artwork
+
+Deck16 is published without box art, logos and backgrounds. If there are
+pictures in `art/` inside the data directory, or in the resources of the app,
+the core lists them and the window loads them through its own `deck16-art`
+address, which reaches nothing but pictures in those folders. For trying
+things out, `assets/app-art` (never committed) is used by the browser
+preview.
+
+### Safe graphics
+
+Some Linux systems show an empty window because of the graphics driver. The
+app notes when the window opens and when it is ready. If the last start never
+became ready, the next one switches WebKit's accelerated drawing off.
+`DECK16_GRAPHICS=normal` or `safe` overrides the choice.
 
 ## Safety and speed do not depend on the interface
 

@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// One game: its box to play with, and what there is to know and do.
+
+import type { App } from "../app.ts";
+import { createBox, isCase } from "../components/box.ts";
+import { button, segment } from "../components/controls.ts";
+import { createPad } from "../components/pad.ts";
+import { statusText } from "../components/status.ts";
+import { h } from "../design/dom.ts";
+import { BoxMotion } from "../motion/box-motion.ts";
+import { getBored } from "../motion/idle.ts";
+import { clamp } from "../motion/physics.ts";
+import { reducedMotion } from "../motion/reduced.ts";
+import type { View } from "./view.ts";
+
+const SYSTEMS = { macos: "macOS", windows: "Windows", linux: "Linux" } as const;
+
+export function gameView(app: App): View {
+  const scene = h("div", { class: "scene" });
+  const sides = h("div", { class: "box-sides" });
+  const info = h("div", { class: "info" });
+  const element = h(
+    "section",
+    { class: "game", "aria-label": app.text("nav.play") },
+    h("div", { class: "stage" }, scene, sides),
+    info,
+  );
+  let motion: BoxMotion | null = null;
+  let body: HTMLElement | null = null;
+  let turn = 0;
+
+  const boxHeight = () => Math.round(clamp(innerHeight * 0.46, 240, 400));
+
+  const putBox = () => {
+    motion?.destroy();
+    const { game } = app;
+    const edition = app.edition(game);
+    const height = boxHeight();
+    const width = Math.round(height * edition.width);
+    const box = createBox(app, game, height);
+    body = h("div", { class: "body" }, box);
+    const grip = h("div", { class: "float" }, body);
+    const pad = createPad(app, game.look.pad, Math.round(width * 0.8));
+    pad.prepend(h("div", { class: "shadow" }));
+    scene.replaceChildren(grip, pad);
+    motion = new BoxMotion(
+      { box, grip, body, pad: pad.querySelector(".pad-picture"), scene },
+      { x: -6, y: 16 },
+    );
+    sides.replaceChildren(
+      segment(
+        app.text("game.edition"),
+        [
+          { value: "front", label: app.text("box.front"), tip: app.text("box.frontTip") },
+          { value: "spine", label: app.text("box.spine"), tip: app.text("box.spineTip") },
+          { value: "back", label: app.text("box.back"), tip: app.text("box.backTip") },
+        ],
+        "front",
+        (side) => {
+          const angles = { front: 0, spine: isCase(edition) ? 84 : 74, back: 164 };
+          motion?.show(angles[side]);
+        },
+      ),
+    );
+  };
+
+  /** The old box turns away, the new one turns in and settles. */
+  const swapBox = () => {
+    const token = ++turn;
+    if (!body || reducedMotion()) {
+      putBox();
+      return;
+    }
+    body.animate([{ transform: "rotateY(0)" }, { transform: "rotateY(90deg)" }], {
+      duration: 230,
+      easing: "cubic-bezier(.5,0,.9,.6)",
+      fill: "forwards",
+    });
+    scene
+      .querySelector(".pad")
+      ?.animate([{ opacity: 1 }, { opacity: 0.25 }], { duration: 230, fill: "forwards" });
+    setTimeout(() => {
+      if (token !== turn || !element.isConnected) return;
+      putBox();
+      body!.animate(
+        [
+          { transform: "rotateY(-90deg)", easing: "cubic-bezier(.25,.7,.35,1)" },
+          { transform: "rotateY(3.5deg)", offset: 0.62, easing: "ease-in-out" },
+          { transform: "rotateY(-1deg)", offset: 0.84, easing: "ease-in-out" },
+          { transform: "rotateY(0)" },
+        ],
+        { duration: 820 },
+      );
+      scene
+        .querySelector(".pad")
+        ?.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 420, easing: "ease-out" });
+    }, 225);
+  };
+
+  // --------------------------------------------------------------- facts
+
+  const putInfo = () => {
+    const { game } = app;
+    const { i18n } = app.state;
+    const { look, entry, availability } = game;
+    const edition = app.edition(game);
+    const logo = app.picture(look.logo);
+
+    const facts: [string, string][] = [];
+    const notes: string[] = [];
+    const actions: HTMLElement[] = [];
+    if (availability.kind === "available") {
+      const { build } = availability;
+      facts.push(
+        [app.text("game.patch"), build.version_name],
+        [app.text("game.download"), i18n.size(build.size)],
+        [app.text("game.released"), i18n.date(build.released)],
+        [app.text("game.patchedBy"), entry!.maintainer],
+      );
+      actions.push(
+        button({
+          label: app.text("game.install"),
+          icon: "download",
+          kind: "primary",
+          disabled: true,
+        }),
+        h("span", { class: "badge" }, app.text("common.later")),
+      );
+      notes.push(app.text("game.installSoon", { version: build.version_name }));
+      if (build.emulated) notes.push(app.text("game.emulated"));
+      if (!build.tested) notes.push(app.text("game.notTested"));
+    } else {
+      notes.push(
+        availability.kind === "not-in-catalog"
+          ? app.text("game.notInCatalogText")
+          : (i18n.code("reason", availability.reason, ".text") ?? app.text("reason.not-offered.text")),
+      );
+    }
+
+    info.replaceChildren(
+      h("div", { class: "kicker" }, look.year || app.text("nav.games")),
+      logo ? h("img", { class: "logo", src: logo, alt: "", draggable: "false" }) : h("h1", {}, game.name),
+      h("p", { class: "tagline" }, look.tagline ? app.text(look.tagline) : ""),
+      h(
+        "div",
+        { class: "glass card" },
+        h(
+          "p",
+          { class: `status ${availability.kind}` },
+          statusText(app, game),
+          entry?.stability === "testing" && h("span", { class: "badge" }, app.text("game.testing")),
+        ),
+        facts.length > 0 &&
+          h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
+        actions.length > 0 && h("div", { class: "actions" }, ...actions),
+        ...notes.map((note) => h("p", { class: "note" }, note)),
+        entry &&
+          h(
+            "p",
+            { class: "systems", "aria-label": app.text("game.systems") },
+            ...entry.systems.flatMap(({ os, offered }) =>
+              os === "unknown" ? [] : [h("span", { class: offered ? "on" : "" }, SYSTEMS[os])],
+            ),
+          ),
+      ),
+      look.editions.length > 1
+        ? h(
+            "div",
+            { class: "edition" },
+            h(
+              "span",
+              {},
+              `${app.text("game.edition")}: ${app.editionTitle(edition)} · ${app.editionOrigin(edition)}`,
+            ),
+            h(
+              "button",
+              { type: "button", class: "link", on: { click: () => app.go("settings") } },
+              app.text("game.editionChange"),
+            ),
+          )
+        : "",
+      h("p", { class: "disclaimer" }, app.text("about.text")),
+    );
+    if (logo) info.querySelector(".logo")?.setAttribute("alt", game.name);
+  };
+
+  // ---------------------------------------------------------------- life
+
+  const follow = (event: PointerEvent) => motion?.follow(event);
+  let resizeTimer = 0;
+  const resized = () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(putBox, 200);
+  };
+  document.addEventListener("pointermove", follow);
+  addEventListener("resize", resized);
+  const calm = getBored(
+    () => body,
+    () => motion?.resting === true && !document.querySelector("dialog[open]"),
+  );
+  putInfo();
+
+  return {
+    element,
+    shown: putBox,
+    update: (_, changed) => {
+      if (changed.has("game") || changed.has("boxes")) {
+        swapBox();
+        putInfo();
+      }
+    },
+    destroy: () => {
+      document.removeEventListener("pointermove", follow);
+      removeEventListener("resize", resized);
+      clearTimeout(resizeTimer);
+      turn += 1;
+      calm();
+      motion?.destroy();
+    },
+  };
+}

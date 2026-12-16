@@ -1,0 +1,13 @@
+{
+  "identifier": "main",
+  "description": "Everything the app window may do. Only Deck16's own commands; no access to files, the network, the shell or the window system.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-start",
+    "allow-set-setting",
+    "allow-diagnostics-report",
+    "allow-third-party-licenses",
+    "allow-open-link",
+    "allow-report-problem"
+  ]
+}

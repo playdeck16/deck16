@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+
+/* Every colour, font and measure that appears more than once. A different
+   look starts here. */
+
+:root {
+  color-scheme: dark;
+
+  --back: #07090c;
+  --ink: #eef3f6;
+  --soft: #c9d3d9;
+  --mute: #9aa7b0;
+  --dim: #7d8a93;
+  --accent: #46d3ea;
+  --accent-deep: #2fbfd8;
+  --accent-ink: #03161b;
+  --line: rgb(255 255 255 / 0.09);
+  --glass: rgb(14 20 26 / 0.52);
+  --glass-solid: rgb(12 17 22 / 0.92);
+  --glass-blur: saturate(150%) blur(26px);
+
+  --text: Inter, system-ui, sans-serif;
+  --display: "Chakra Petch", Inter, sans-serif;
+
+  --side: clamp(20px, 3vw, 44px);
+
+  --cut: 0px;
+}
+
+/* The cut corners, top left and bottom right. Set --cut where the shape is
+   used. Stands on every element, because a variable made from another one
+   is worked out where it is declared, not where it is used. */
+*,
+::before,
+::after {
+  --cut-shape: polygon(
+    var(--cut) 0,
+    100% 0,
+    100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%,
+    0 100%,
+    0 var(--cut)
+  );
+}

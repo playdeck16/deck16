@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { readPreferences } from "../src/core/preferences.ts";
+import { Store } from "../src/core/store.ts";
+import type { GameOverview, Settings } from "../src/core/types.ts";
+import { listGames, LOOKS } from "../src/data/games.ts";
+import { loadLanguage, pickLanguage } from "../src/i18n/index.ts";
+import {
+  approach, carouselPlace, nearestTurn, nearness, shortestTo, springStep, swipeTarget,
+} from "../src/motion/physics.ts";
+
+const entry = (id: string, changes: Partial<GameOverview> = {}): GameOverview => ({
+  id, name: id, maintainer: "someone", stability: "stable", available: false, systems: [], ...changes,
+});
+const build = {
+  version: "1", version_name: "v1", released: "2025-11-11", size: 98947266, emulated: false, tested: false,
+};
+
+test("the known games are always there, in the order they came out", () => {
+  const games = listGames({ os: "macos", arch: "arm64", games: [] });
+  assert.deepEqual(games.map((game) => game.id), ["unreal", "ut99", "unreal2", "ut2004"]);
+  const years = games.map((game) => Number(game.look.year));
+  assert.deepEqual(years, [...years].sort());
+});
+
+test("a game missing from the catalog is never shown as available", () => {
+  for (const game of listGames({ os: "windows", arch: "x64", games: [] })) {
+    assert.equal(game.availability.kind, "not-in-catalog");
+  }
+});
+
+test("Unreal II is Windows only, even before the catalog says so", () => {
+  for (const os of ["macos", "linux"] as const) {
+    const game = listGames({ os, arch: "x64", games: [] }).find(({ id }) => id === "unreal2")!;
+    assert.deepEqual(game.availability, { kind: "unavailable", reason: "windows-only" });
+  }
+});
+
+test("what the catalog says wins", () => {
+  const games = listGames({
+    os: "macos", arch: "arm64",
+    games: [entry("ut99", { available: true, build }), entry("unreal2", { available: true, build }), entry("new-game")],
+  });
+  const kinds = Object.fromEntries(games.map(({ id, availability }) => [id, availability.kind]));
+  assert.deepEqual(kinds, {
+    unreal: "not-in-catalog", ut99: "available", unreal2: "available", ut2004: "not-in-catalog",
+    "new-game": "unavailable",
+  });
+  assert.equal(games.at(-1)!.look.editions.length, 1);
+});
+
+test("every edition has its own name and fits in the space of a box", () => {
+  for (const [id, look] of Object.entries(LOOKS)) {
+    assert.match(id, /^[a-z0-9]+$/);
+    assert.equal(new Set(look.editions.map((e) => e.id)).size, look.editions.length);
+    for (const edition of look.editions) {
+      assert.match(edition.id, /^[a-z0-9]+$/);
+      assert.ok(edition.width > 0.5 && edition.width < 1 && edition.depth < 0.3);
+    }
+  }
+});
+
+const settings = (stored: Record<string, unknown>): Settings => ({
+  version: 1, language: null, interface: stored,
+});
+
+test("nonsense in the settings falls back to the defaults", () => {
+  const read = readPreferences(
+    settings({ effects: "sparkly", "start-screen": 7, "last-game": null, "box.ut99": {} }), "macos",
+  );
+  assert.deepEqual(read, {
+    language: null, effects: "full", startScreen: "carousel", lastGame: null, boxes: {},
+  });
+});
+
+test("Linux starts with light effects, but a choice counts", () => {
+  assert.equal(readPreferences(settings({}), "linux").effects, "light");
+  assert.equal(readPreferences(settings({ effects: "full" }), "linux").effects, "full");
+  const read = readPreferences(settings({ "box.ut99": "goty" }), "linux");
+  assert.deepEqual(read.boxes, { ut99: "goty" });
+});
+
+test("languages: the first wish with texts wins", () => {
+  assert.equal(pickLanguage([null, "de-AT", "en"]), "de");
+  assert.equal(pickLanguage(["pt-BR", "es_MX"]), "es");
+  assert.equal(pickLanguage(["toString", "__proto__", ""]), "en");
+  assert.equal(pickLanguage([]), "en");
+});
+
+test("texts, sizes and dates in the user's language", async () => {
+  const german = await loadLanguage("de");
+  assert.equal(german.text("about.version", { version: "1.0" }), "Version 1.0");
+  assert.match(german.size(98947266), /^99\sMB$/);
+  assert.match(german.size(5_600_000_000), /^5,6\sGB$/);
+  assert.equal(german.date("2025-11-11"), "11.11.2025");
+  assert.equal(german.date("soon"), "soon");
+  assert.equal(german.code("error", "does-not-exist"), undefined);
+  assert.equal(german.code("reason", "windows-only"), "Nur Windows");
+});
+
+test("the store tells about real changes only", () => {
+  const store = new Store({ a: 1, b: 2 });
+  const told: string[][] = [];
+  const stop = store.subscribe((_, changed) => told.push([...changed]));
+  store.set({ a: 1 });
+  store.set({ a: 2, b: 2 });
+  stop();
+  store.set({ b: 3 });
+  assert.deepEqual(told, [["a"]]);
+  assert.deepEqual(store.state, { a: 2, b: 3 });
+});
+
+test("a box settles on the side it should show", () => {
+  assert.equal(nearestTurn(730, 0), 720);
+  assert.equal(nearestTurn(-200, 164), -196);
+  assert.equal(shortestTo(0, 164), 164);
+  assert.equal(shortestTo(350, 0), 360);
+  const spring = { position: 0, velocity: 0 };
+  let highest = 0;
+  for (let i = 0; i < 240; i++) {
+    springStep(spring, 90, 170, 11.5, 1 / 60);
+    highest = Math.max(highest, spring.position);
+  }
+  assert.ok(Math.abs(spring.position - 90) < 0.05);
+  assert.ok(highest > 92 && highest < 130, `overshoot ${highest}`);
+});
+
+test("following the pointer does not depend on the frame rate", () => {
+  const once = approach(1 / 30);
+  const twice = 1 - (1 - approach(1 / 60)) ** 2;
+  assert.ok(Math.abs(once - twice) < 1e-9);
+  assert.equal(nearness(0, 1.15), 1);
+  assert.equal(nearness(2, 1.15), 0);
+});
+
+test("the carousel is even and a swipe stays inside the row", () => {
+  assert.deepEqual(carouselPlace(0, 240), { x: 0, z: -0, scale: 1 });
+  assert.equal(carouselPlace(-1, 240).x, -carouselPlace(1, 240).x);
+  assert.equal(swipeTarget(1, -320, 0, 312, 3), 2);
+  assert.equal(swipeTarget(1, -60, -2, 312, 3), 2);
+  assert.equal(swipeTarget(0, 900, 5, 312, 3), 0);
+  assert.equal(swipeTarget(3, -900, -5, 312, 3), 3);
+});

@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// All settings, and everything there is to know about the app itself.
+
+import type { App } from "../app.ts";
+import { copyText } from "../components/clipboard.ts";
+import { button, segment } from "../components/controls.ts";
+import { openDialog } from "../components/dialog.ts";
+import { toast } from "../components/toast.ts";
+import { diagnosticsReport, thirdPartyLicenses } from "../core/commands.ts";
+import type { Edition, Game } from "../data/games.ts";
+import { h } from "../design/dom.ts";
+import { wordmark } from "../design/icons.ts";
+import { LANGUAGES, type TextKey } from "../i18n/index.ts";
+import type { View } from "./view.ts";
+
+/**
+ * Required by Epic's Fan Content Policy in exactly these words, so it is
+ * not translated.
+ */
+const EPIC_NOTICE =
+  "Portions of the materials used are trademarks and/or copyrighted works of Epic Games, Inc. " +
+  "All rights reserved by Epic. This material is not official and is not endorsed by Epic.";
+
+/** Who the finished app will talk to. Nothing of this is in use yet. */
+const CONNECTIONS: [string | { text: TextKey }, TextKey][] = [
+  ["Deck16", "connections.catalog"],
+  ["GitHub", "connections.github"],
+  ["Internet Archive", "connections.archive"],
+  ["333networks", "connections.333networks"],
+  ["Unreal Archive", "connections.unrealArchive"],
+  [{ text: "connections.gameServers" }, "connections.gameServersText"],
+  ["OldUnreal", "connections.oldunreal"],
+];
+
+const block = (title: string, ...content: (HTMLElement | null)[]) =>
+  h("section", { class: "block" }, h("h3", {}, title), ...content);
+
+const row = (title: string, text: string, control?: HTMLElement) =>
+  h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
+
+export function settingsView(app: App): View {
+  const boxes = h("div", { class: "glass rows" });
+  const drawBoxes = () => {
+    boxes.replaceChildren(
+      ...app.games
+        .filter((game) => game.look.editions.length > 1)
+        .map((game) =>
+          h(
+            "div",
+            { class: "shelf" },
+            h("b", {}, game.name),
+            h("div", { class: "editions" }, ...game.look.editions.map((e) => editionButton(app, game, e))),
+          ),
+        ),
+    );
+  };
+  drawBoxes();
+
+  return {
+    element: h(
+      "section",
+      { class: "page" },
+      h("h2", {}, app.text("nav.settings")),
+      h("p", { class: "lead" }, app.text("settings.lead")),
+      block(
+        app.text("settings.boxArt"),
+        h("p", { class: "note" }, app.text(app.hasArt ? "settings.boxArtText" : "about.art")),
+        boxes,
+      ),
+      block(app.text("settings.look"), look(app)),
+      block(app.text("about.title"), about(app)),
+      block(app.text("connections.title"), connections(app)),
+    ),
+    update: (_, changed) => {
+      if (changed.has("boxes")) drawBoxes();
+    },
+  };
+}
+
+function editionButton(app: App, game: Game, edition: Edition): HTMLElement {
+  const picture = app.picture(edition.front);
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "edition-choice",
+      "aria-pressed": String(app.edition(game) === edition),
+      tip: app.text("settings.editionTip"),
+      on: { click: () => app.setBox(game.id, edition.id) },
+    },
+    picture
+      ? h("img", { src: picture, alt: "", loading: "lazy", decoding: "async", draggable: "false" })
+      : h("div", { class: "no-picture", style: { background: edition.colour } }),
+    h("b", {}, app.editionTitle(edition)),
+    h("span", {}, app.editionOrigin(edition)),
+  );
+}
+
+function look(app: App): HTMLElement {
+  const { effects, startScreen, language } = app.state;
+  return h(
+    "div",
+    { class: "glass rows" },
+    row(
+      app.text("settings.effects"),
+      app.text("settings.effectsText"),
+      segment(
+        app.text("settings.effects"),
+        [
+          { value: "full", label: app.text("settings.effectsFull"), tip: app.text("settings.effectsFullTip") },
+          { value: "light", label: app.text("settings.effectsLight"), tip: app.text("settings.effectsLightTip") },
+        ],
+        effects,
+        (value) => app.setEffects(value),
+      ),
+    ),
+    row(
+      app.text("settings.start"),
+      app.text("settings.startText"),
+      segment(
+        app.text("settings.start"),
+        [
+          { value: "carousel", label: app.text("settings.startCarousel"), tip: app.text("settings.startCarouselTip") },
+          { value: "last", label: app.text("settings.startLast"), tip: app.text("settings.startLastTip") },
+        ],
+        startScreen,
+        (value) => app.setStartScreen(value),
+      ),
+    ),
+    h(
+      "div",
+      { class: "row wide" },
+      h("div", {}, h("b", {}, app.text("settings.language"))),
+      segment<string>(
+        app.text("settings.language"),
+        [
+          { value: "", label: app.text("settings.languageSystem") },
+          ...LANGUAGES.map(([value, label]) => ({ value, label })),
+        ],
+        language ?? "",
+        (value) => void app.setLanguage(value || null),
+      ),
+    ),
+  );
+}
+
+function about(app: App): HTMLElement {
+  const { build, catalog } = app.start;
+  const { i18n } = app.state;
+  const notes = catalog.notes.map((note) => i18n.code("note", note.code) ?? note.message);
+  return h(
+    "div",
+    { class: "glass rows" },
+    h(
+      "div",
+      { class: "row" },
+      h(
+        "div",
+        {},
+        h("div", { class: "about-name" }, wordmark(20), h("em", {}, app.text("app.unofficial"))),
+        h("span", {}, app.text("about.text")),
+      ),
+      h(
+        "div",
+        { class: "about-version" },
+        h("b", {}, app.text("about.version", { version: build.app_version })),
+        build.accepts_test_key && testBadge(app),
+        h(
+          "span",
+          {},
+          app.text("about.catalog", { number: catalog.sequence, date: i18n.date(catalog.published) }),
+        ),
+      ),
+    ),
+    ...notes.map((note) => h("p", { class: "row note" }, note)),
+    row(
+      app.text("diagnostics.title"),
+      app.text("diagnostics.text"),
+      h(
+        "div",
+        { class: "actions" },
+        button({
+          label: app.text("diagnostics.show"),
+          small: true,
+          onClick: () => void showDiagnostics(app),
+        }),
+        button({
+          label: app.text("diagnostics.copy"),
+          icon: "copy",
+          small: true,
+          onClick: () => void copyDiagnostics(app),
+        }),
+      ),
+    ),
+    row(
+      app.text("about.licenses"),
+      app.text("about.license"),
+      button({
+        label: app.text("about.licensesShow"),
+        small: true,
+        onClick: () => void showLicenses(app),
+      }),
+    ),
+    h(
+      "div",
+      { class: "row" },
+      h("div", {}, h("b", {}, app.text("about.fanContent")), h("span", { lang: "en" }, EPIC_NOTICE)),
+      button({
+        label: app.text("about.fanContentLink"),
+        small: true,
+        onClick: () => void app.openLink("epic-fan-content-policy"),
+      }),
+    ),
+  );
+}
+
+export function testBadge(app: App): HTMLElement {
+  return h("span", { class: "badge test", tip: app.text("app.testBuildTip") }, app.text("app.testBuild"));
+}
+
+function connections(app: App): HTMLElement {
+  return h(
+    "div",
+    { class: "glass connections" },
+    h("p", {}, app.text("connections.text")),
+    h("p", {}, h("b", {}, app.text("connections.none"))),
+    h(
+      "dl",
+      {},
+      ...CONNECTIONS.flatMap(([who, why]) => [
+        h("dt", {}, typeof who === "string" ? who : app.text(who.text)),
+        h("dd", {}, app.text(why)),
+      ]),
+    ),
+  );
+}
+
+// ------------------------------------------------------------- reports
+
+async function report(app: App): Promise<string | null> {
+  try {
+    return JSON.stringify(await diagnosticsReport(), null, 2);
+  } catch (thrown) {
+    toast(app.errorText(thrown));
+    return null;
+  }
+}
+
+async function copyDiagnostics(app: App): Promise<void> {
+  const text = await report(app);
+  if (text === null) return;
+  if (await copyText(text)) toast(app.text("diagnostics.copied"));
+  else openReport(app, text, app.text("diagnostics.copyFailed"));
+}
+
+async function showDiagnostics(app: App): Promise<void> {
+  const text = await report(app);
+  if (text !== null) openReport(app, text, app.text("diagnostics.text"));
+}
+
+function openReport(app: App, text: string, lead: string): void {
+  openDialog(
+    app,
+    app.text("diagnostics.title"),
+    h("p", { class: "lead" }, lead),
+    h("pre", { class: "long-text", tabindex: "0" }, text),
+    button({
+      label: app.text("diagnostics.copy"),
+      icon: "copy",
+      small: true,
+      onClick: () =>
+        void copyText(text).then((copied) =>
+          toast(app.text(copied ? "diagnostics.copied" : "diagnostics.copyFailed")),
+        ),
+    }),
+  );
+}
+
+async function showLicenses(app: App): Promise<void> {
+  try {
+    const text = await thirdPartyLicenses();
+    openDialog(
+      app,
+      app.text("about.licenses"),
+      h("pre", { class: "long-text", tabindex: "0" }, text),
+    );
+  } catch (thrown) {
+    toast(app.errorText(thrown));
+  }
+}

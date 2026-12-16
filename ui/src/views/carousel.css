@@ -1,0 +1,284 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+
+.carousel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: center;
+  justify-items: center;
+  padding-top: 3.5vh;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+/* ------------------- the word mark; hovering swaps it for the symbol */
+
+.brand {
+  position: absolute;
+  left: 32px;
+  top: 26px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  height: 46px;
+  padding: 4px 10px 4px 0;
+}
+
+.brand .wordmark {
+  transition:
+    transform 0.7s cubic-bezier(0.34, 1.42, 0.5, 1) 0.06s,
+    opacity 0.45s ease 0.06s;
+}
+
+.brand .symbol {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  opacity: 0;
+  transform: translateX(30px) scale(0.55) rotate(-10deg);
+  transition:
+    transform 0.3s ease-in,
+    opacity 0.22s ease;
+}
+
+.brand:hover .wordmark {
+  transform: translateX(-34px);
+  opacity: 0;
+  transition:
+    transform 0.5s cubic-bezier(0.5, 0, 0.2, 1),
+    opacity 0.3s ease 0.08s;
+}
+
+.brand:hover .symbol {
+  opacity: 1;
+  transform: none;
+  transition:
+    transform 0.62s cubic-bezier(0.3, 1.5, 0.5, 1) 0.14s,
+    opacity 0.3s ease 0.14s;
+}
+
+/* ---------------------------------------------------------------- texts */
+
+.carousel-title {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: clamp(70px, 15vh, 150px);
+  margin-bottom: 1vh;
+}
+
+.carousel-title > * {
+  animation: appear 0.5s ease;
+}
+
+.carousel-title img {
+  width: auto;
+  max-width: min(720px, 60vw);
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 18px rgb(0 0 0 / 0.6));
+}
+
+.carousel-title h1 {
+  margin: 0;
+  font: 700 clamp(34px, 5vw, 64px) / 1 var(--display);
+  text-align: center;
+}
+
+.carousel-info {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0 max(26px, 4.2vh);
+}
+
+.carousel-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.carousel-row .btn {
+  height: 46px;
+}
+
+.carousel-meta {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: #dbe3e7;
+}
+
+.carousel-info small {
+  font-size: 12px;
+  color: #a5b1b8;
+}
+
+.carousel-arrow {
+  --cut: 8px;
+  position: absolute;
+  top: 44%;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 64px;
+  color: rgb(255 255 255 / 0.7);
+  background: rgb(10 14 18 / 0.45);
+  clip-path: var(--cut-shape);
+  transition:
+    opacity 0.3s,
+    background 0.2s;
+}
+
+.carousel-arrow.left {
+  left: 28px;
+}
+
+.carousel-arrow.right {
+  right: 28px;
+}
+
+.carousel-arrow:hover {
+  color: #fff;
+  background: rgb(20 28 34 / 0.7);
+}
+
+.carousel-arrow:disabled {
+  opacity: 0.2;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------- the row of boxes */
+
+.carousel-stage {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  perspective: 2600px;
+  transform-style: preserve-3d;
+}
+
+.carousel-stage.dragged {
+  cursor: grabbing;
+}
+
+.item {
+  position: absolute;
+  transform-style: preserve-3d;
+  cursor: pointer;
+  transition: transform 0.95s cubic-bezier(0.22, 0.75, 0.2, 1);
+}
+
+.item:focus-visible {
+  outline: none;
+}
+
+.item:focus-visible .front {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.dragged .item {
+  transition: none;
+}
+
+.sway {
+  position: relative;
+  transform-style: preserve-3d;
+  animation: sway-little 7.5s ease-in-out var(--sway-delay, 0s) infinite;
+}
+
+.item.on .sway {
+  animation: sway 6.5s ease-in-out infinite;
+}
+
+/* Some air around the box can be grabbed as well. */
+.item.on .sway::before {
+  content: "";
+  position: absolute;
+  inset: -30px -60px;
+  cursor: grab;
+}
+
+.item.on .sway:active::before {
+  cursor: grabbing;
+}
+
+@keyframes sway {
+  50% {
+    transform: translateY(-12px);
+  }
+}
+
+@keyframes sway-little {
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.item .box {
+  transform: rotateX(-5deg);
+}
+
+.item.on .box {
+  cursor: grab;
+}
+
+.item:not(.on) .box {
+  transition: transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.item .face {
+  transition: filter 0.6s ease;
+}
+
+.item:not(.on) .face {
+  filter: brightness(0.62);
+}
+
+/* The pad travels with its box. It stands behind it in space, so the box
+   always covers the light, also while it turns. */
+.item .pad {
+  position: absolute;
+  left: 50%;
+  top: var(--pad-top);
+  width: var(--pad-width);
+  transform: translateX(calc(-50% + var(--pad-shift, 0px)))
+    translateZ(calc(var(--pad-width) * -0.42)) scale(0.95);
+}
+
+.item .pad-picture {
+  transition: filter 0.7s ease;
+}
+
+.item:not(.on) .pad-picture {
+  filter: brightness(0.6);
+}
+
+/* Only the pad in front is lit; the others rest completely. */
+.item .glow,
+.item .sparks.near {
+  transition: opacity 0.7s ease;
+}
+
+.item:not(.on) .glow,
+.item:not(.on) .sparks.near {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.7s ease,
+    visibility 0s 0.7s;
+}
+
+.item:not(.on) .pad * {
+  animation-play-state: paused;
+}

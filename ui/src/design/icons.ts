@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import paths from "./logo-paths.json" with { type: "json" };
+import { svg } from "./dom.ts";
+
+type Shape = [tag: string, attributes: Record<string, string | number>];
+
+const line = (d: string, width = 1.6): Shape => [
+  "path",
+  { d, stroke: "currentColor", "stroke-width": width, fill: "none" },
+];
+const area = (d: string): Shape => ["path", { d, fill: "currentColor" }];
+
+const ICONS = {
+  play: [area("M5 3.5 17 10 5 16.5 7.5 10z")],
+  download: [
+    line("M10 2.5v8.5"),
+    line("M5.5 8.5 10 13l4.5-4.5"),
+    line("M3 13.5v3.5h14v-3.5"),
+  ],
+  tune: [line("M3 5h14M3 10h14M3 15h14", 1.4), area("M11 3h3v4h-3zM5 8h3v4H5zM12 13h3v4h-3z")],
+  ok: [line("M4 10.5 8 14.5 16 6", 2.2)],
+  heart: [area("M10 17 3.2 10.2A4 4 0 0 1 10 5a4 4 0 0 1 6.8 5.2z")],
+  globe: [line("M4 3h9l4 4v10H4z", 1.5), line("M7 8h7M7 11h7M7 14h4", 1.5)],
+  close: [line("M5 5l10 10M15 5 5 15", 1.8)],
+  copy: [line("M7 7h10v10H7z", 1.5), line("M13 7V3H3v10h4", 1.5)],
+  left: [line("M12.5 4 6.5 10l6 6", 2)],
+  right: [line("M7.5 4l6 6-6 6", 2)],
+} satisfies Record<string, Shape[]>;
+
+export type IconName = keyof typeof ICONS;
+
+export function icon(name: IconName, size = 18): SVGElement {
+  return svg(
+    "svg",
+    { class: "i", viewBox: "0 0 20 20", width: size, height: size, "aria-hidden": "true" },
+    ...ICONS[name].map(([tag, attributes]) => svg(tag, attributes)),
+  );
+}
+
+/** The symbol: the cut form with a D and the raised 16. */
+export function symbol(size: number): SVGElement {
+  return svg(
+    "svg",
+    { class: "symbol", viewBox: "0 0 40 40", width: size, height: size, "aria-hidden": "true" },
+    svg("path", { d: paths.form, class: "sy-form" }),
+    svg("path", { d: paths.letter, class: "sy-letter" }),
+    svg("path", { d: paths.number, class: "sy-number" }),
+  );
+}
+
+/** The word mark: DECK in white, 16 in the accent colour. */
+export function wordmark(height: number): SVGElement {
+  return svg(
+    "svg",
+    {
+      class: "wordmark",
+      viewBox: "0 20 212 52",
+      width: Math.round((height * 212) / 52),
+      height,
+      "aria-hidden": "true",
+    },
+    svg("path", { d: paths.deck, class: "wm-deck" }),
+    svg("path", { d: paths.sixteen, class: "wm-sixteen" }),
+  );
+}

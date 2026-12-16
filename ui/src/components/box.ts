@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// A box with six sides. Works with every mix of scans, and without any.
+
+import type { App } from "../app.ts";
+import type { Edition, Game } from "../data/games.ts";
+import { css, h } from "../design/dom.ts";
+
+/** DVD cases are thin; their scans are the paper inlay under plastic. */
+export const isCase = (edition: Edition): boolean => edition.depth < 0.1;
+
+const INLAY = "linear-gradient(#0b0c0e,#15171a)";
+
+export function createBox(app: App, game: Game, height: number): HTMLElement {
+  const edition = app.edition(game);
+  const thin = isCase(edition);
+  const name = app.editionTitle(edition);
+
+  const side = (kind: string, picture: string | null, ...children: HTMLElement[]) => {
+    const face = h("div", { class: `face ${kind}${thin && picture ? " inlay" : ""}` }, ...children);
+    if (picture) {
+      face.style.backgroundImage = `url("${picture}")${thin ? `,${INLAY}` : ""}`;
+    }
+    return face;
+  };
+
+  const picture = app.picture(edition.front);
+  const front = picture
+    ? side("front", picture)
+    : side(
+        "front plain",
+        null,
+        h("b", {}, game.name),
+        h("span", {}, edition.year || game.look.year),
+      );
+
+  const backPicture = app.picture(edition.back);
+  const back = backPicture
+    ? side(`back${edition.backWhole ? " whole" : ""}`, backPicture)
+    : side(
+        "back plain",
+        null,
+        h("b", {}, app.text("box.noBack")),
+        h("span", {}, app.text("box.noBackText")),
+      );
+
+  const spine = app.picture(edition.spine);
+  const edge = (kind: string) => {
+    if (spine) return side(`edge ${kind}`, spine);
+    const logo = app.picture(edition.logo);
+    return side(
+      `edge made ${kind}`,
+      null,
+      h(
+        "div",
+        { class: "edge-print" },
+        logo ? h("img", { src: logo, alt: "", draggable: "false" }) : h("span", {}, name),
+      ),
+    );
+  };
+
+  const box = h(
+    "div",
+    { class: `box ${thin ? "case" : "carton"}`, "aria-hidden": "true" },
+    front,
+    back,
+    edge("left"),
+    // A case opens on the right: bare plastic, with a notch for the thumb.
+    thin ? side("edge right plastic", null) : edge("right"),
+    side(`lid top${thin ? " plastic" : ""}`, null),
+    side(`lid bottom${thin ? " plastic" : ""}`, null),
+  );
+  css(box, {
+    "--w": `${Math.round(height * edition.width)}px`,
+    "--h": `${height}px`,
+    "--d": `${Math.round(height * edition.depth)}px`,
+    "--box-colour": edition.colour,
+  });
+  return box;
+}

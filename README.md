@@ -6,8 +6,7 @@ A launcher for the classic Unreal games that the [OldUnreal](https://www.oldunre
 community keeps alive: it installs the game, applies the community patch and
 starts it, on macOS, Windows and Linux.
 
-**Status: early development.** This repository currently holds the core
-library and a command line tool. There is no app window yet.
+**Status: early development.** The app window is there. Installing games comes next.
 
 > On Windows and Linux not yet tested on real machines.
 
@@ -20,6 +19,8 @@ Tournament are trademarks of Epic Games, Inc.
 | --- | --- |
 | `crates/core` | The core library: signed catalog, games per machine, settings, log, data directories, unpacking. No user interface. |
 | `crates/cli` | `deck16-cli`, the core on the command line. Used for testing on every system. |
+| `crates/app` | The app window (Tauri): a thin layer between the core and the interface. |
+| `ui/` | The interface inside the window: TypeScript, styles and the texts in six languages. |
 | `crates/sign` | `deck16-sign`, the maintainer's tool that signs catalogs. Not shipped. |
 | `crates/archive-sys` | Builds libarchive and unshield from source and links them statically. |
 | `catalog/` | The game catalog (`catalog.json`), its JSON schema and every signed release (`signed/`). |
@@ -45,6 +46,25 @@ If you cloned without `--recurse-submodules`:
 ```bash
 git submodule update --init --recursive
 ```
+
+The app window also needs Node.js 22 or newer:
+
+```bash
+(cd ui && npm ci)
+
+# The interface alone in a browser, with recorded data
+(cd ui && npm run preview-browser)
+
+# The app, rebuilt while you edit
+(cd crates/app && ../../ui/node_modules/.bin/tauri dev)
+
+# A disk image for macOS (Apple and Intel processors)
+scripts/build-dmg.sh
+```
+
+Deck16 comes without box art, logos or backgrounds, because they belong to
+others. The interface is complete without them. See "Artwork" in
+`docs/architecture.md`.
 
 ## Trying it
 
@@ -85,7 +105,8 @@ scripts/acceptance.sh
 
 Deck16 is free software under the GNU General Public License, version 3
 (`LICENSE`). The software it bundles is listed with its licenses in
-`licenses/THIRD-PARTY.txt`, which `cargo xtask licenses` regenerates.
+`licenses/THIRD-PARTY.txt` (command line tool) and
+`licenses/THIRD-PARTY-APP.txt` (app), which `cargo xtask licenses` regenerates.
 Every source file names the license in its first lines
 (`SPDX-License-Identifier: GPL-3.0-only`); `cargo xtask headers --check`
 makes sure of it.

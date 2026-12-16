@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Declares the app's commands, so that each one needs an explicit
+//! permission in `capabilities/main.json`, and runs the usual Tauri steps.
+
+use std::path::Path;
+
+const COMMANDS: &[&str] = &[
+    "start",
+    "set_setting",
+    "diagnostics_report",
+    "third_party_licenses",
+    "open_link",
+    "report_problem",
+];
+
+/// Where the finished interface is expected (`build.frontendDist`).
+const INTERFACE: &str = "../../ui/dist";
+
+fn main() {
+    // Tauri wants the interface at compile time. A fresh checkout does not
+    // have it yet; with this stand-in, checks and tests work all the same.
+    let page = Path::new(INTERFACE).join("index.html");
+    if !page.exists() {
+        std::fs::create_dir_all(INTERFACE).expect("cannot create ui/dist");
+        std::fs::write(
+            &page,
+            "<!doctype html><title>Run npm run build in ui/ first</title>",
+        )
+        .expect("cannot write the stand-in page");
+    }
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    tauri_build::try_build(attributes).expect("the Tauri build step failed");
+}

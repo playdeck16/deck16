@@ -1,0 +1,75 @@
+{
+  "build": {
+    "app_id": "io.github.playdeck16.Deck16",
+    "app_version": "0.1.0",
+    "os": "macos",
+    "arch": "arm64",
+    "profile": "debug",
+    "accepts_test_key": true,
+    "trusted_keys": [
+      {
+        "name": "catalog-2026-a",
+        "key_id": "4d51001c050b0491"
+      },
+      {
+        "name": "catalog-2026-b",
+        "key_id": "027a8c2e5be1da39"
+      },
+      {
+        "name": "TEST-ONLY",
+        "key_id": "b0c62dec94936a6d"
+      }
+    ],
+    "schema_version": 1,
+    "libarchive": "libarchive 3.8.11",
+    "unshield": "1.6.2"
+  },
+  "catalog": {
+    "source": "bundled",
+    "sequence": 1,
+    "published": "2026-12-16",
+    "signed_by": "catalog-2026-a",
+    "key_id": "4d51001c050b0491",
+    "last_accepted_sequence": 0,
+    "older_than_accepted": false,
+    "notes": []
+  },
+  "machine": {
+    "os": "macos",
+    "arch": "arm64",
+    "games": [
+      {
+        "id": "ut99",
+        "name": "Unreal Tournament",
+        "edition": "Game of the Year Edition",
+        "maintainer": "OldUnreal",
+        "stability": "stable",
+        "available": true,
+        "build": {
+          "version": "469e",
+          "version_name": "v469e",
+          "released": "2025-11-11",
+          "file": "OldUnreal-UTPatch469e-macOS.dmg",
+          "size": 98947266,
+          "emulated": false,
+          "tested": false,
+          "min_os_version": "10.9"
+        },
+        "systems": [
+          {
+            "os": "macos",
+            "offered": true
+          },
+          {
+            "os": "windows",
+            "offered": true
+          },
+          {
+            "os": "linux",
+            "offered": true
+          }
+        ]
+      }
+    ]
+  }
+}

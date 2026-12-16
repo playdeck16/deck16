@@ -1,0 +1,236 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--back);
+  color: var(--ink);
+  font: 15px/1.5 var(--text);
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Inside the shape: most buttons are cut, and an outer line would be too. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+pre {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+svg {
+  flex: none;
+}
+
+.sy-form,
+.wm-sixteen {
+  fill: var(--accent);
+}
+
+.sy-letter,
+.sy-number {
+  fill: #0b1014;
+}
+
+.sy-letter {
+  stroke: #0b1014;
+  stroke-width: 0.84;
+  stroke-linejoin: round;
+}
+
+.wm-deck {
+  fill: #fff;
+}
+
+.app {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------- screens */
+
+.screen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  animation: appear 0.45s ease;
+}
+
+.screen.leaving {
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  animation: none;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ------------------------------------------------------------ backdrop */
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #05070a;
+}
+
+.backdrop i {
+  position: absolute;
+  inset: -4%;
+  background: center 35% / cover;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+
+.backdrop i.on {
+  opacity: 1;
+}
+
+/* Darkness over the picture, more where there is a lot to read. */
+.backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgb(5 7 10);
+  opacity: 0.38;
+  transition: opacity 0.6s ease;
+}
+
+.backdrop[data-mood="carousel"]::before {
+  opacity: 0.5;
+}
+
+.backdrop[data-mood="page"]::before {
+  opacity: 0.64;
+}
+
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(4 6 9 / 0.88) 0%,
+      rgb(4 6 9 / 0.74) 4%,
+      rgb(4 6 9 / 0.52) 9%,
+      rgb(4 6 9 / 0.3) 14%,
+      rgb(4 6 9 / 0.13) 19%,
+      rgb(4 6 9 / 0.04) 23%,
+      rgb(4 6 9 / 0) 27%,
+      rgb(4 6 9 / 0) 66%,
+      rgb(4 6 9 / 0.05) 71%,
+      rgb(4 6 9 / 0.16) 77%,
+      rgb(4 6 9 / 0.36) 84%,
+      rgb(4 6 9 / 0.6) 91%,
+      rgb(4 6 9 / 0.82) 96%,
+      rgb(4 6 9 / 0.92) 100%
+    ),
+    radial-gradient(
+      75% 70% at 40% 50%,
+      rgb(4 6 9 / 0) 55%,
+      rgb(4 6 9 / 0.18) 80%,
+      rgb(4 6 9 / 0.42) 100%
+    );
+}
+
+/* ------------------------------------------------------------- failure */
+
+.failure {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 18px;
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 40px;
+}
+
+.failure h1 {
+  margin: 12px 0 0;
+  font: 600 34px/1.1 var(--display);
+}
+
+.failure p {
+  margin: 0;
+  color: var(--soft);
+}
+
+.failure details {
+  width: 100%;
+  color: var(--mute);
+  font-size: 13px;
+}
+
+.failure pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------- less or no movement */
+
+/* Only what moves without end; a screen that is fading in gets there. */
+.hidden-window .carousel-stage *,
+.hidden-window .scene * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition-property: opacity !important;
+  }
+}

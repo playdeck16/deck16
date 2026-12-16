@@ -119,6 +119,17 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.gitmodules') }}
 
+      # The app window: system libraries on Linux, the interface everywhere.
+      - name: Libraries for the app window (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev
+
+      - name: Interface
+        shell: bash
+        working-directory: ui
+        run: npm ci && npm test && npm run build
+
       - name: Formatting
         shell: bash
         run: cargo fmt --all --check

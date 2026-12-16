@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { defineConfig, type Plugin } from "vite";
+
+/**
+ * Node (which runs the tests) insists on `with { type: "json" }`, while the
+ * development server answers such imports with a script. The finished build
+ * is not affected.
+ */
+const jsonImports: Plugin = {
+  name: "json-imports",
+  apply: "serve",
+  enforce: "pre",
+  transform: (code, id) =>
+    id.endsWith(".ts") ? code.replaceAll(/,?\s*(\{ )?with:? \{ type: "json" \}( \})?/g, "") : null,
+};
+
+const recordedCore: Plugin = {
+  name: "recorded-core",
+  enforce: "pre",
+  resolveId: (source) =>
+    source.endsWith("/bridge.ts") && !source.includes("dev/")
+      ? new URL("./dev/bridge.ts", import.meta.url).pathname
+      : null,
+};
+
+export default defineConfig(({ command, mode }) => {
+  // `npm run preview-browser` shows the interface in a normal browser, with
+  // recorded answers of the core instead of the app (see dev/bridge.ts).
+  const inBrowser = command === "serve" && mode === "browser";
+  return {
+    // Relative addresses, so that the same build works under every scheme the
+    // different web views use for the app's own pages.
+    base: "./",
+    clearScreen: false,
+    server: { port: 5173, strictPort: true, host: "localhost" },
+    plugins: [jsonImports, ...(inBrowser ? [recordedCore] : [])],
+    publicDir: inBrowser ? "../assets/app-art" : false,
+    build: {
+      // WebKit of macOS 13, and what WebView2 and current WebKitGTK understand.
+      target: ["safari16", "chrome120"],
+      // Nothing inlined as data: addresses; the content rules forbid them.
+      assetsInlineLimit: 0,
+      modulePreload: { polyfill: false },
+      sourcemap: false,
+    },
+  };
+});

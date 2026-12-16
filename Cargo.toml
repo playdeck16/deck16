@@ -2,14 +2,14 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/archive-sys", "crates/core", "crates/cli", "crates/sign", "xtask"]
+members = ["crates/archive-sys", "crates/core", "crates/cli", "crates/app", "crates/sign", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "GPL-3.0-only"
-repository = "https://github.com/deck16/deck16"
+repository = "https://github.com/playdeck16/deck16"
 publish = false
 
 [workspace.dependencies]

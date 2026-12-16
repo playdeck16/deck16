@@ -84,7 +84,7 @@ fn version_reports_the_build() {
     assert!(output.status.success());
     let info = json(&output);
     assert_eq!(info["app_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(info["app_id"], "io.github.deck16.Deck16");
+    assert_eq!(info["app_id"], "io.github.playdeck16.Deck16");
     assert_eq!(
         info["profile"],
         if DEBUG_BUILD { "debug" } else { "release" }

@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Starts the interface: asks the core for everything once, then puts the
+// window together and keeps it in step with the state.
+
+import "./design/fonts.css";
+import "./design/tokens.css";
+import "./design/base.css";
+import "./design/controls.css";
+import "./design/box.css";
+import "./design/pad.css";
+import "./layouts/rail.css";
+import "./views/carousel.css";
+import "./views/game.css";
+import "./views/pages.css";
+
+import { App, type Page, type State } from "./app.ts";
+import { backdrop } from "./components/backdrop.ts";
+import { installTips } from "./components/tips.ts";
+import { toast } from "./components/toast.ts";
+import * as commands from "./core/commands.ts";
+import { css, h } from "./design/dom.ts";
+import { wordmark } from "./design/icons.ts";
+import { loadLanguage, pickLanguage, type Translator } from "./i18n/index.ts";
+import { type Layout, railLayout } from "./layouts/rail.ts";
+import { carousel } from "./views/carousel.ts";
+import { gameView } from "./views/game.ts";
+import { settingsView } from "./views/settings.ts";
+import { mods, servers, vault } from "./views/soon.ts";
+import type { MakeView, View } from "./views/view.ts";
+
+const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
+  play: gameView,
+  servers,
+  mods,
+  vault,
+  settings: settingsView,
+};
+
+/** How long a screen fades out; the same as in base.css. */
+const FADE = 450;
+
+class Window {
+  readonly #app: App;
+  readonly #root: HTMLElement;
+  readonly #backdrop: View;
+  #layout: Layout | null = null;
+  #carousel: View | null = null;
+  #page: { name: Page; view: View } | null = null;
+
+  constructor(app: App) {
+    this.#app = app;
+    this.#backdrop = backdrop(app);
+    this.#root = h("div", { class: "app" }, this.#backdrop.element);
+    this.#applyEffects();
+    document.body.append(this.#root);
+    this.#show();
+    app.store.subscribe((state, changed) => this.#changed(state, changed));
+  }
+
+  #changed(state: Readonly<State>, changed: ReadonlySet<keyof State>): void {
+    if (changed.has("effects")) this.#applyEffects();
+    if (changed.has("i18n")) {
+      // New words everywhere: build everything anew.
+      document.documentElement.lang = state.i18n.language;
+      const scrolled = this.#layout?.content.firstElementChild?.scrollTop ?? 0;
+      this.#drop(false);
+      this.#show();
+      const page = this.#layout?.content.firstElementChild;
+      if (page) page.scrollTop = scrolled;
+    }
+    for (const view of [this.#backdrop, this.#layout, this.#carousel, this.#page?.view]) {
+      view?.update?.(state, changed);
+    }
+    if (changed.has("page")) this.#show();
+  }
+
+  #applyEffects(): void {
+    this.#root.classList.toggle("light-effects", this.#app.state.effects === "light");
+  }
+
+  #show(): void {
+    const { page } = this.#app.state;
+    if (page === "carousel") {
+      if (this.#carousel) return;
+      this.#drop(true);
+      this.#carousel = carousel(this.#app);
+      this.#root.append(this.#carousel.element);
+      this.#carousel.shown?.();
+      return;
+    }
+    if (!this.#layout) {
+      this.#drop(true);
+      this.#layout = railLayout(this.#app);
+      this.#root.append(this.#layout.element);
+      this.#layout.shown?.();
+    }
+    if (this.#page?.name === page) return;
+    this.#page?.view.destroy?.();
+    const view = PAGES[page](this.#app);
+    this.#page = { name: page, view };
+    this.#layout.content.replaceChildren(view.element);
+    view.shown?.();
+  }
+
+  /** Takes out whatever covers the window now. */
+  #drop(fade: boolean): void {
+    this.#page?.view.destroy?.();
+    for (const screen of [this.#layout, this.#carousel]) {
+      if (!screen) continue;
+      screen.destroy?.();
+      if (fade) {
+        screen.element.classList.add("leaving");
+        screen.element.inert = true;
+        setTimeout(() => screen.element.remove(), FADE);
+      } else {
+        screen.element.remove();
+      }
+    }
+    this.#layout = null;
+    this.#carousel = null;
+    this.#page = null;
+  }
+}
+
+/** Anything that goes wrong in here ends up in the app's own log. */
+function reportProblems(): void {
+  addEventListener("error", (event) => {
+    const where = `${event.filename.split("/").pop()}:${event.lineno}`;
+    commands.reportProblem(`${event.message} (${where})`).catch(() => {});
+  });
+  addEventListener("unhandledrejection", (event) => {
+    commands.reportProblem(commands.asErrorInfo(event.reason).message).catch(() => {});
+  });
+}
+
+/** The window is out of sight: nothing has to move. */
+function restWhileHidden(): void {
+  const update = () => document.documentElement.classList.toggle("hidden-window", document.hidden);
+  document.addEventListener("visibilitychange", update);
+  update();
+}
+
+/** A desktop app, not a web page: no browser menu, no dragging of pictures. */
+function feelNative(): void {
+  addEventListener("contextmenu", (event) => {
+    const selected = getSelection()?.isCollapsed === false;
+    if (!selected && !(event.target as Element).closest("pre")) event.preventDefault();
+  });
+  addEventListener("dragstart", (event) => event.preventDefault());
+  addEventListener("dragover", (event) => event.preventDefault());
+  addEventListener("drop", (event) => event.preventDefault());
+}
+
+function showFailure(i18n: Translator, thrown: unknown): void {
+  const error = commands.asErrorInfo(thrown);
+  document.body.append(
+    h(
+      "div",
+      { class: "failure" },
+      wordmark(26),
+      h("h1", {}, i18n.text("failure.title")),
+      h("p", {}, i18n.code("error", error.code) ?? i18n.text("error.unknown")),
+      h(
+        "details",
+        {},
+        h("summary", {}, i18n.text("failure.details")),
+        h("pre", {}, [error.code, error.message, ...(error.details ?? [])].join("\n")),
+      ),
+      h(
+        "button",
+        { type: "button", class: "btn secondary", on: { click: () => location.reload() } },
+        h("span", {}, i18n.text("common.retry")),
+      ),
+    ),
+  );
+}
+
+async function main(): Promise<void> {
+  reportProblems();
+  restWhileHidden();
+  feelNative();
+  let start;
+  try {
+    start = await commands.start();
+  } catch (thrown) {
+    showFailure(await loadLanguage(pickLanguage(navigator.languages)), thrown);
+    return;
+  }
+  const i18n = await loadLanguage(pickLanguage([start.settings.language, ...navigator.languages]));
+  document.documentElement.lang = i18n.language;
+  const app = new App(start, i18n);
+  // Pictures that patterns in the style sheets need.
+  for (const name of ["mist", "grain"]) {
+    const address = app.picture(`${name}.webp`);
+    if (address) css(document.documentElement, { [`--${name}`]: `url("${address}")` });
+  }
+  installTips();
+  new Window(app);
+
+  const problem = start.settings_problem;
+  if (problem) toast(i18n.code("error", problem.code) ?? problem.message);
+}
+
+void main();

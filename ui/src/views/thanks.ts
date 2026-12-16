@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// The people and projects behind all this, with links to their own pages.
+
+import type { App } from "../app.ts";
+import { button } from "../components/controls.ts";
+import { openDialog } from "../components/dialog.ts";
+import { h } from "../design/dom.ts";
+
+/** `link` is a name from crates/app/links.json. `gives`: they take donations. */
+const PROJECTS = [
+  { link: "oldunreal", mark: "OU", name: "OldUnreal", gives: true },
+  { link: "333networks", mark: "33", name: "333networks", gives: true },
+  { link: "internet-archive", mark: "IA", name: "Internet Archive", gives: true },
+  { link: "unreal-archive", mark: "UA", name: "Unreal Archive", gives: false },
+  { link: "launchbox", mark: "LB", name: "LaunchBox Games Database", gives: false },
+  { link: "epic", mark: "EP", name: "Epic Games", gives: false },
+] as const;
+
+export function openThanks(app: App): void {
+  openDialog(
+    app,
+    app.text("thanks.title"),
+    h("p", { class: "lead" }, app.text("thanks.lead")),
+    h(
+      "ul",
+      { class: "projects" },
+      ...PROJECTS.map(({ link, mark, name, gives }) =>
+        h(
+          "li",
+          {},
+          h("div", { class: "mark", "aria-hidden": "true" }, mark),
+          h("div", {}, h("b", {}, name), h("span", {}, app.text(`thanks.${link}`))),
+          button({
+            label: app.text(gives ? "thanks.love" : "thanks.thank"),
+            kind: gives ? "primary" : "secondary",
+            small: true,
+            ...(gives && { icon: "heart" as const }),
+            onClick: () => void app.openLink(link),
+          }),
+        ),
+      ),
+    ),
+    h("p", { class: "note" }, app.text("thanks.foot")),
+  );
+}

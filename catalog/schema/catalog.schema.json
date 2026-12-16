@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/deck16/deck16/catalog/schema/catalog.schema.json",
+  "$id": "https://github.com/playdeck16/deck16/catalog/schema/catalog.schema.json",
   "title": "Deck16 game catalog, schema version 1",
   "description": "Everything Deck16 knows about the games it installs. This schema is strict (no unknown properties) because it checks the catalog we write. The app itself ignores unknown properties so that fields can be added later.",
   "type": "object",

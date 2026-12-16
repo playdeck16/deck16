@@ -1,0 +1,370 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+
+/* The platform and its light. Only transform and opacity move. */
+
+.pad {
+  position: relative;
+  pointer-events: none;
+}
+
+.pad-picture {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pad-foot {
+  fill: #080b0e;
+}
+
+.pad-top {
+  fill: #1b2329;
+  stroke: rgb(220 235 240 / 0.35);
+}
+
+.pad-groove {
+  fill: #0b1013;
+}
+
+.pad-ring {
+  fill: rgba(var(--light), 0.35);
+  stroke: rgba(var(--light), 0.95);
+  stroke-width: 2;
+}
+
+.glow {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* The ring of light, seen at an angle. */
+.ring {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--centre) * 100%);
+  width: calc(var(--ring) * 200%);
+  aspect-ratio: 5 / 1;
+  transform: translate(-50%, -50%);
+}
+
+.ring i {
+  position: absolute;
+}
+
+.ring .pulse {
+  inset: -60% -30%;
+  background: radial-gradient(
+    closest-side,
+    rgba(var(--light), 0.5),
+    rgba(var(--light), 0.16) 50%,
+    rgba(var(--light), 0)
+  );
+  animation: pulse 3.4s ease-in-out infinite;
+}
+
+.ring .sweep {
+  left: -10%;
+  top: 50%;
+  width: 120%;
+  aspect-ratio: 1;
+  transform: translateY(-50%) scaleY(0.2);
+  background: conic-gradient(
+    rgba(var(--light), 0) 0deg,
+    rgba(var(--light), 0) 250deg,
+    rgb(255 250 235 / 0.95) 340deg,
+    rgba(var(--light), 0) 360deg
+  );
+  -webkit-mask-image: radial-gradient(closest-side, transparent 70%, #000 78%, #000 86%, transparent 94%);
+  mask-image: radial-gradient(closest-side, transparent 70%, #000 78%, #000 86%, transparent 94%);
+  animation: turn 11s linear infinite;
+}
+
+.ring .dashes {
+  left: 17%;
+  top: 50%;
+  width: 66%;
+  aspect-ratio: 1;
+  transform: translateY(-50%) scaleY(0.2);
+  background: repeating-conic-gradient(
+    rgb(255 246 226 / 0.9) 0 7deg,
+    rgba(var(--light), 0) 7deg 22deg
+  );
+  -webkit-mask-image: radial-gradient(closest-side, transparent 80%, #000 84%, #000 93%, transparent 97%);
+  mask-image: radial-gradient(closest-side, transparent 80%, #000 84%, #000 93%, transparent 97%);
+  opacity: 0.5;
+  animation: turn 24s linear infinite;
+}
+
+.ring .dashes.inner {
+  left: 30%;
+  width: 40%;
+  opacity: 0.32;
+  background: repeating-conic-gradient(
+    rgba(var(--light), 0.95) 0 3deg,
+    rgba(var(--light), 0) 3deg 12deg
+  );
+  animation-duration: 17s;
+  animation-direction: reverse;
+}
+
+.lamps {
+  position: absolute;
+  inset: 0;
+}
+
+.lamps i {
+  position: absolute;
+  width: calc(var(--light-width) * 0.07);
+  aspect-ratio: 2 / 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 252 236),
+    rgba(var(--light), 0.75) 40%,
+    rgba(var(--light), 0)
+  );
+  opacity: 0;
+  animation: breathe 6.5s ease-in-out infinite;
+}
+
+.lamps i.big {
+  width: calc(var(--light-width) * 0.1);
+}
+
+/* The column of light rises out of the ring and fades upwards. */
+.beam {
+  --column: radial-gradient(
+    50% 100% at 50% 100%,
+    #000 0%,
+    #000 22%,
+    rgb(0 0 0 / 0.7) 45%,
+    rgb(0 0 0 / 0.3) 72%,
+    transparent 100%
+  );
+  --foot: linear-gradient(0deg, transparent 0%, rgb(0 0 0 / 0.6) 5%, #000 12%);
+  position: absolute;
+  left: calc(50% - var(--ring) * 210%);
+  bottom: calc(100% - var(--centre) * 100% - var(--ring) * 14% / var(--ratio));
+  width: calc(var(--ring) * 420%);
+  height: calc(var(--light-width) * 3);
+  -webkit-mask-image: var(--column), var(--foot);
+  -webkit-mask-composite: source-in;
+  mask-image: var(--column), var(--foot);
+  mask-composite: intersect;
+  background: radial-gradient(
+    50% 100% at 50% 100%,
+    rgb(255 246 226 / 0.8),
+    rgba(var(--light), 0.62) 24%,
+    rgba(var(--light), 0.3) 55%,
+    rgba(var(--light), 0.08) 82%,
+    rgba(var(--light), 0) 100%
+  );
+  overflow: hidden;
+  animation: flicker 5.5s ease-in-out infinite;
+}
+
+.beam::before {
+  content: "";
+  position: absolute;
+  inset: 6% 28% 0;
+  background: radial-gradient(
+    50% 100% at 50% 100%,
+    rgb(255 250 236 / 0.55),
+    rgba(var(--light), 0.22) 40%,
+    rgba(var(--light), 0.06) 75%,
+    transparent 100%
+  );
+}
+
+.haze {
+  position: absolute;
+  inset: 0 0 -400px;
+  background: var(--mist, none) 0 0 / 200px 200px;
+  opacity: 0.09;
+  animation: rise 16s linear infinite;
+}
+
+/* Sharp sparks and a few soft ones out of focus, behind and in front. */
+.sparks {
+  position: absolute;
+  left: calc(50% - var(--ring) * 160%);
+  bottom: calc(100% - var(--centre) * 100%);
+  width: calc(var(--ring) * 320%);
+  height: calc(var(--light-width) * 2);
+}
+
+.sparks.near {
+  z-index: 5;
+  opacity: 0.8;
+}
+
+.sparks i {
+  position: absolute;
+  left: var(--x);
+  bottom: 0;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgb(255 252 240) 0,
+    rgba(var(--light), 0.75) 35%,
+    rgba(var(--light), 0) 70%
+  );
+  opacity: 0;
+  animation: spark var(--time) linear var(--delay) infinite;
+}
+
+.sparks i.soft {
+  background: radial-gradient(
+    circle,
+    rgb(255 248 232 / 0.55) 0,
+    rgba(var(--light), 0.25) 45%,
+    rgba(var(--light), 0) 72%
+  );
+}
+
+.mist {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 22%;
+  height: 150%;
+  overflow: hidden;
+  opacity: 0.24;
+  filter: sepia(1) saturate(1.8) hue-rotate(var(--hue));
+  -webkit-mask-image: radial-gradient(48% 42% at 50% 72%, #000 20%, transparent 72%);
+  mask-image: radial-gradient(48% 42% at 50% 72%, #000 20%, transparent 72%);
+}
+
+.mist i {
+  position: absolute;
+  inset: 0 0 -300px -300px;
+  background: var(--mist, none) 0 0 / 300px 300px;
+  animation: drift 46s linear infinite;
+}
+
+.mist i + i {
+  inset: 0 0 -420px -420px;
+  background-size: 420px 420px;
+  opacity: 0.6;
+  animation: drift-far 70s linear infinite reverse;
+}
+
+.shadow {
+  position: absolute;
+  left: 50%;
+  top: 26%;
+  z-index: 2;
+  width: 50%;
+  height: 26%;
+  transform: translateX(-50%);
+  background: radial-gradient(50% 50% at 50% 50%, rgb(0 0 0 / 0.75), rgb(0 0 0 / 0) 70%);
+  animation: shadow 6.5s ease-in-out infinite;
+}
+
+.light-effects .mist,
+.light-effects .haze,
+.light-effects .sparks i.soft {
+  display: none;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes turn {
+  from {
+    transform: translateY(-50%) scaleY(0.2) rotate(0deg);
+  }
+  to {
+    transform: translateY(-50%) scaleY(0.2) rotate(360deg);
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.03;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+
+@keyframes flicker {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes rise {
+  to {
+    transform: translate3d(0, -400px, 0);
+  }
+}
+
+@keyframes spark {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.5);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--shine);
+  }
+  60% {
+    opacity: calc(var(--shine) * 0.8);
+  }
+  100% {
+    transform: translate3d(var(--drift), calc(var(--light-width) * -1.7), 0) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes drift {
+  to {
+    transform: translate3d(300px, -300px, 0);
+  }
+}
+
+@keyframes drift-far {
+  to {
+    transform: translate3d(420px, -420px, 0);
+  }
+}
+
+@keyframes shadow {
+  0%,
+  100% {
+    transform: translateX(-50%) scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translateX(-50%) scale(0.86);
+    opacity: 0.7;
+  }
+}
+
+/* Nothing floats up in front of people who asked for less movement. */
+@media (prefers-reduced-motion: reduce) {
+  .sparks,
+  .mist {
+    display: none;
+  }
+}

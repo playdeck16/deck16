@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn build_info_matches_the_profile() {
         let info = build_info();
-        assert_eq!(info.app_id, "io.github.deck16.Deck16");
+        assert_eq!(info.app_id, "io.github.playdeck16.Deck16");
         assert_eq!(info.accepts_test_key, cfg!(debug_assertions));
         assert_eq!(
             info.trusted_keys

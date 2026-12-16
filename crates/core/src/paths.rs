@@ -235,13 +235,13 @@ mod tests {
             ("FLATPAK_ID", crate::APP_ID),
             (
                 "XDG_DATA_HOME",
-                "/home/xan/.var/app/io.github.deck16.Deck16/data",
+                "/home/xan/.var/app/io.github.playdeck16.Deck16/data",
             ),
         ]);
         let dir = data_dir_for(Os::Linux, &env).unwrap();
         assert_eq!(
             dir.path,
-            Path::new("/home/xan/.var/app/io.github.deck16.Deck16/data/deck16")
+            Path::new("/home/xan/.var/app/io.github.playdeck16.Deck16/data/deck16")
         );
         assert_eq!(dir.kind, DataDirKind::LinuxFlatpak);
     }
@@ -252,7 +252,7 @@ mod tests {
         let dir = data_dir_for(Os::Linux, &env).unwrap();
         assert_eq!(
             dir.path,
-            Path::new("/home/xan/.var/app/io.github.deck16.Deck16/data/deck16")
+            Path::new("/home/xan/.var/app/io.github.playdeck16.Deck16/data/deck16")
         );
         assert_eq!(dir.kind, DataDirKind::LinuxFlatpak);
     }

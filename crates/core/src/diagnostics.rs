@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use crate::api::{build_info, BuildInfo, ErrorInfo};
 use crate::catalog::{
-    overview_for_this_machine, CatalogSource, CatalogStore, GameOverview, StartNote,
+    overview_for_this_machine, CatalogSource, CatalogStore, GameOverview, StartCatalog, StartNote,
 };
 use crate::log::{hide_home, home_directory, utc_timestamp, Log, LogEntry};
 use crate::settings::{self, Settings};
@@ -34,6 +34,21 @@ pub struct CatalogStatus {
     pub last_accepted_sequence: Option<u64>,
     pub older_than_accepted: bool,
     pub notes: Vec<StartNote>,
+}
+
+impl From<StartCatalog> for CatalogStatus {
+    fn from(start: StartCatalog) -> Self {
+        CatalogStatus {
+            source: start.source,
+            sequence: start.verified.catalog.sequence,
+            published: start.verified.catalog.published,
+            signed_by: start.verified.signed_by,
+            key_id: start.verified.key_id,
+            last_accepted_sequence: start.last_accepted_sequence,
+            older_than_accepted: start.older_than_accepted,
+            notes: start.notes,
+        }
+    }
 }
 
 /// A part of the report: either the value or the reason it is missing.
@@ -72,23 +87,10 @@ pub fn diagnostics(data_directory: &Path, bundled_catalog: &[u8]) -> Diagnostics
     let (catalog, games) = match CatalogStore::new(data_directory).look(bundled_catalog) {
         Ok(start) => {
             let games = overview_for_this_machine(&start.verified.catalog).games;
-            let status = CatalogStatus {
-                source: start.source,
-                sequence: start.verified.catalog.sequence,
-                published: start.verified.catalog.published.clone(),
-                signed_by: start.verified.signed_by,
-                key_id: start.verified.key_id.clone(),
-                last_accepted_sequence: start.last_accepted_sequence,
-                older_than_accepted: start.older_than_accepted,
-                notes: start
-                    .notes
-                    .into_iter()
-                    .map(|mut note| {
-                        note.message = hide(&note.message);
-                        note
-                    })
-                    .collect(),
-            };
+            let mut status = CatalogStatus::from(start);
+            for note in &mut status.notes {
+                note.message = hide(&note.message);
+            }
             (Part::Ok(status), games)
         }
         Err(error) => (Part::Error(hide_error(ErrorInfo::from(&error))), Vec::new()),

@@ -2,11 +2,14 @@
 
 //! Repository maintenance tasks.
 //!
-//! `cargo xtask licenses` writes `licenses/THIRD-PARTY.txt`: every piece of
-//! foreign software that ends up in a Deck16 binary, with its license text.
-//! `cargo xtask licenses --check` fails if the committed file is out of date
+//! `cargo xtask licenses` writes one list for each program we give to people:
+//! `licenses/THIRD-PARTY.txt` for the command line tool and
+//! `licenses/THIRD-PARTY-APP.txt` for the app. Each names every piece of
+//! foreign software inside, with its license text.
+//! `cargo xtask licenses --check` fails if a committed list is out of date
 //! or if a dependency has a license that is not on the allow list. CI runs
-//! the check, so a new dependency cannot slip in unnoticed.
+//! the check, so a new dependency cannot slip in unnoticed. The list of the
+//! app needs the npm packages (`npm ci` in `ui/`).
 //!
 //! `cargo xtask headers --check` fails if a source file does not name its
 //! license in its first lines (`SPDX-License-Identifier: GPL-3.0-only`).
@@ -18,11 +21,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-/// The package whose dependencies are shipped to users.
-const SHIPPED_PACKAGE: &str = "deck16-cli";
+/// A program we give to people.
+struct Shipped {
+    /// The package whose dependencies end up in it.
+    package: &'static str,
+    /// Where its list is written, relative to the repository root.
+    output: &'static str,
+    /// Whether it contains the interface with its npm packages and fonts.
+    interface: bool,
+}
 
-/// Where the list is written, relative to the repository root.
-const OUTPUT: &str = "licenses/THIRD-PARTY.txt";
+const SHIPPED: &[Shipped] = &[
+    Shipped {
+        package: "deck16-cli",
+        output: "licenses/THIRD-PARTY.txt",
+        interface: false,
+    },
+    Shipped {
+        package: "deck16-app",
+        output: "licenses/THIRD-PARTY-APP.txt",
+        interface: true,
+    },
+];
 
 /// Licenses that may be combined with GPL-3.0-only code in one binary.
 /// Adding one here is a deliberate decision, not a formality.
@@ -37,6 +57,10 @@ const ALLOWED_LICENSES: &[&str] = &[
     "ISC",
     "MIT",
     "MIT-0",
+    // Weak copyleft per file; section 3.3 allows the combination with the GPL.
+    "MPL-2.0",
+    // Fonts. Bundling them with any software is allowed, selling them alone is not.
+    "OFL-1.1",
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "Unlicense",
@@ -127,7 +151,7 @@ fn cargo_metadata(root: &Path) -> Result<Metadata, String> {
 
 /// Every package the shipped binary links, on any supported system:
 /// the normal (not build, not dev) dependencies, followed transitively.
-fn shipped_packages(metadata: &Metadata) -> Result<Vec<&Package>, String> {
+fn shipped_packages<'a>(metadata: &'a Metadata, shipped: &str) -> Result<Vec<&'a Package>, String> {
     let by_id: BTreeMap<&str, &Package> = metadata
         .packages
         .iter()
@@ -142,8 +166,8 @@ fn shipped_packages(metadata: &Metadata) -> Result<Vec<&Package>, String> {
     let start = metadata
         .packages
         .iter()
-        .find(|p| p.name == SHIPPED_PACKAGE)
-        .ok_or_else(|| format!("package {SHIPPED_PACKAGE} not found"))?;
+        .find(|p| p.name == shipped)
+        .ok_or_else(|| format!("package {shipped} not found"))?;
 
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut queue = vec![start.id.as_str()];
@@ -292,18 +316,6 @@ fn crate_component(package: &Package) -> Result<Component, String> {
         .manifest_path
         .parent()
         .ok_or("a manifest has no directory")?;
-    let mut names: Vec<String> = fs::read_dir(directory)
-        .map_err(|e| format!("cannot list {}: {e}", directory.display()))?
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().is_file())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_license_file(name))
-        .collect();
-    names.sort();
-    let mut texts = Vec::new();
-    for name in names {
-        texts.push((name.clone(), read_text(&directory.join(&name))?));
-    }
     Ok(Component {
         name: package.name.clone(),
         version: package.version.clone(),
@@ -312,8 +324,81 @@ fn crate_component(package: &Package) -> Result<Component, String> {
             .repository
             .clone()
             .unwrap_or_else(|| "https://crates.io/crates/".to_owned() + &package.name),
-        texts,
+        texts: license_texts(directory)?,
     })
+}
+
+/// Every license file directly inside a package.
+fn license_texts(directory: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .map_err(|e| format!("cannot list {}: {e}", directory.display()))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_license_file(name))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| Ok((name.clone(), read_text(&directory.join(&name))?)))
+        .collect()
+}
+
+// ------------------------------------------------------------- npm packages
+
+#[derive(Deserialize)]
+struct NpmLock {
+    packages: BTreeMap<String, NpmEntry>,
+}
+
+#[derive(Deserialize)]
+struct NpmEntry {
+    version: Option<String>,
+    license: Option<String>,
+    /// Only needed to build: Vite, TypeScript and what they need.
+    #[serde(default)]
+    dev: bool,
+    /// Never reaches the app: an optional part for another system.
+    #[serde(default)]
+    optional: bool,
+}
+
+/// The npm packages that end up in the interface, fonts included, as the
+/// lock file has them: everything that is not only there for building.
+fn npm_components(root: &Path) -> Result<Vec<Component>, String> {
+    let lock = root.join("ui/package-lock.json");
+    let text =
+        fs::read_to_string(&lock).map_err(|e| format!("cannot read {}: {e}", lock.display()))?;
+    let lock: NpmLock =
+        serde_json::from_str(&text).map_err(|e| format!("cannot read the npm lock file: {e}"))?;
+    let mut components = Vec::new();
+    for (place, entry) in &lock.packages {
+        // The entry without a name is the interface itself.
+        if place.is_empty() || entry.dev || entry.optional {
+            continue;
+        }
+        let name = place.rsplit("node_modules/").next().unwrap_or(place);
+        let version = entry.version.clone().unwrap_or_default();
+        let license = entry
+            .license
+            .clone()
+            .ok_or_else(|| format!("{name} {version} declares no license"))?;
+        check_expression(&license).map_err(|e| format!("{name} {version}: {e}"))?;
+        let directory = root.join("ui").join(place);
+        if !directory.is_dir() {
+            return Err(format!(
+                "the npm package {name} is not installed. Run `npm ci` in ui/ first."
+            ));
+        }
+        components.push(Component {
+            name: format!("{name} (npm)"),
+            version,
+            license,
+            origin: format!("https://www.npmjs.com/package/{name}"),
+            texts: license_texts(&directory)?,
+        });
+    }
+    Ok(components)
 }
 
 /// The directory of a crate from the registry, to reach the C sources it bundles.
@@ -510,9 +595,25 @@ fn render(components: &[Component]) -> String {
 fn licenses(check: bool) -> Result<(), String> {
     let root = repo_root();
     let metadata = cargo_metadata(&root)?;
-    let packages = shipped_packages(&metadata)?;
+    for shipped in SHIPPED {
+        license_list(&root, &metadata, shipped, check)?;
+    }
+    Ok(())
+}
 
-    let mut components = bundled_components(&root, &packages)?;
+fn license_list(
+    root: &Path,
+    metadata: &Metadata,
+    shipped: &Shipped,
+    check: bool,
+) -> Result<(), String> {
+    let output = shipped.output;
+    let packages = shipped_packages(metadata, shipped.package)?;
+
+    let mut components = bundled_components(root, &packages)?;
+    if shipped.interface {
+        components.extend(npm_components(root)?);
+    }
     for package in &packages {
         components.push(crate_component(package)?);
     }
@@ -529,21 +630,21 @@ fn licenses(check: bool) -> Result<(), String> {
     }
 
     let rendered = render(&components);
-    let target = root.join(OUTPUT);
+    let target = root.join(output);
     if check {
         let committed = fs::read_to_string(&target)
             .map_err(|e| format!("cannot read {}: {e}", target.display()))?;
         if normalize(&committed) != normalize(&rendered) {
             return Err(format!(
-                "{OUTPUT} is out of date. Run `cargo xtask licenses` and commit the result."
+                "{output} is out of date. Run `cargo xtask licenses` and commit the result."
             ));
         }
-        println!("{OUTPUT} is up to date ({} components).", components.len());
+        println!("{output} is up to date ({} components).", components.len());
     } else {
         fs::create_dir_all(target.parent().expect("the output has a directory"))
             .and_then(|()| fs::write(&target, &rendered))
             .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        println!("Wrote {OUTPUT} ({} components).", components.len());
+        println!("Wrote {output} ({} components).", components.len());
     }
     Ok(())
 }
@@ -564,6 +665,11 @@ const NOT_OUR_SOURCES: &[&str] = &[
     // Private material of the maintainer, never committed.
     "assets",
     "local",
+    // Installed npm packages, the built interface and files Tauri writes.
+    "ui/node_modules",
+    "ui/dist",
+    "crates/app/gen",
+    "crates/app/permissions/autogenerated",
     // Binary test fixtures.
     "testdata/archives",
     "testdata/iscab",
@@ -592,10 +698,13 @@ fn header_rule(relative: &str) -> HeaderRule {
         _ => {}
     }
     match extension {
-        "rs" | "py" | "sh" | "toml" | "yml" | "yaml" | "md" | "h" | "c" => HeaderRule::Required,
+        "rs" | "py" | "sh" | "toml" | "yml" | "yaml" | "md" | "h" | "c" | "ts" | "css" | "html"
+        | "swift" => HeaderRule::Required,
         // JSON has no comments; the test key file is read as raw hex, and the
         // test key backup is JSON that must stay byte for byte what it is.
         "json" | "key" | "backup" => HeaderRule::Exempt,
+        // The app's icons, drawn by scripts/make-icons.swift.
+        "png" | "ico" | "icns" => HeaderRule::Exempt,
         _ => HeaderRule::Unknown,
     }
 }
@@ -678,6 +787,10 @@ mod tests {
             "README.md",
             ".gitignore",
             "crates/archive-sys/shim/openssl/evp.h",
+            "ui/src/main.ts",
+            "ui/src/design/tokens.css",
+            "ui/index.html",
+            "scripts/make-icons.swift",
         ] {
             assert_eq!(header_rule(name), HeaderRule::Required, "{name}");
         }

@@ -12,6 +12,7 @@
 //!   cabinets with unshield.
 //! * [`settings`], [`log`], [`diagnostics`]: what the app remembers, what it
 //!   writes down, and a report of its own state.
+//! * [`art`]: pictures for an interface, read from a folder by name.
 //! * [`api`]: the shapes in which results and errors leave the core.
 //!
 //! # The core knows nothing about the interface
@@ -44,6 +45,7 @@ macro_rules! stable_codes {
 }
 
 pub mod api;
+pub mod art;
 pub mod catalog;
 pub mod diagnostics;
 pub mod extract;
@@ -54,10 +56,10 @@ pub mod settings;
 
 /// The identifier of the app wherever a system wants one in reverse domain
 /// form: the Flatpak application id, the macOS bundle identifier, the
-/// identifier of the app window. It follows the project's home on GitHub and
+/// identifier of the app window. It names the project and no person, and
 /// is not changed once a release is out, because systems file the app's data
 /// and permissions under it.
-pub const APP_ID: &str = "io.github.deck16.Deck16";
+pub const APP_ID: &str = "io.github.playdeck16.Deck16";
 
 /// Version of this build of Deck16. Catalogs name the minimum version they need.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

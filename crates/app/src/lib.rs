@@ -14,13 +14,14 @@
 
 mod game_window;
 mod graphics;
+mod pick;
 mod session;
 mod shell;
 mod window_mode;
 mod window_place;
 
 pub use session::GameEnd;
-pub use shell::{links, Shell, Start, ERROR_CODES};
+pub use shell::{links, Shell, Start, StylesView, ERROR_CODES};
 
 use deck16_core::api::ErrorInfo;
 use deck16_core::art::ART_DIR_NAME;
@@ -33,6 +34,7 @@ use deck16_core::play::Installed;
 use deck16_core::screen::Screen;
 use deck16_core::servers::{Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
+use deck16_core::style::{Profile, Style, Tuning};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -147,37 +149,34 @@ fn install_plan(shell: State<'_, Shell>, game: String) -> Result<Plan, ErrorInfo
 /// Asks for the image of an original disc. `prompt` is shown above the choice.
 #[tauri::command(async)]
 fn choose_disc(
+    window: WebviewWindow,
     shell: State<'_, Shell>,
     game: String,
     prompt: String,
 ) -> Result<Option<String>, ErrorInfo> {
-    shell.choose_disc(&game, || pick_disc_image(&prompt))
+    shell.choose_disc(&game, || {
+        Ok(pick::discs(&window, &prompt)?.into_iter().next())
+    })
 }
 
-/// The system's own window for choosing a file. `None` if it was cancelled.
-fn pick_disc_image(prompt: &str) -> std::io::Result<Option<std::path::PathBuf>> {
-    if !cfg!(target_os = "macos") {
-        return Err(std::io::ErrorKind::Unsupported.into());
-    }
-    // The text goes in as an argument and never becomes part of the script.
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args([
-            "-e",
-            "on run argv",
-            "-e",
-            "activate",
-            "-e",
-            "POSIX path of (choose file with prompt (item 1 of argv) of type {\"iso\", \"public.iso-image\"})",
-            "-e",
-            "end run",
-            "--",
-        ])
-        .arg(prompt)
-        .stdin(std::process::Stdio::null())
-        .output()?;
-    let path = String::from_utf8_lossy(&output.stdout);
-    let path = path.strip_suffix('\n').unwrap_or(&path);
-    Ok((output.status.success() && !path.is_empty()).then(|| path.into()))
+/// Lets the user choose the images of their own discs, or the setup on one,
+/// or an archive with the game. `install` then uses them. Answers with false
+/// if nothing was chosen.
+#[tauri::command(async)]
+fn choose_own(
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    game: String,
+    prompt: String,
+) -> Result<bool, ErrorInfo> {
+    shell.choose_own(&game, || pick::own(&window, &prompt))
+}
+
+/// The same with what was last dropped onto the window. Answers with the game
+/// it is for, if that is known.
+#[tauri::command]
+fn take_dropped(shell: State<'_, Shell>, in_view: Option<String>) -> Option<String> {
+    shell.take_dropped(in_view)
 }
 
 /// Answers when the game is installed; `progress` hears about the way there.
@@ -186,7 +185,7 @@ async fn install(
     app: tauri::AppHandle,
     game: String,
     progress: Channel<Progress>,
-) -> Result<Installed, ErrorInfo> {
+) -> Result<Option<Installed>, ErrorInfo> {
     let work = tauri::async_runtime::spawn_blocking(move || {
         let mut last = None::<(Instant, Progress)>;
         app.state::<Shell>().install(&game, &mut |now| {
@@ -212,6 +211,26 @@ async fn install(
 }
 
 #[tauri::command(async)]
+fn styles(shell: State<'_, Shell>) -> Result<StylesView, ErrorInfo> {
+    shell.styles()
+}
+
+#[tauri::command(async)]
+fn set_style(shell: State<'_, Shell>, game: String, style: Style) -> Result<(), ErrorInfo> {
+    shell.set_style(game, style)
+}
+
+#[tauri::command(async)]
+fn set_tuning(shell: State<'_, Shell>, game: String, tuning: Tuning) -> Result<(), ErrorInfo> {
+    shell.set_tuning(game, tuning)
+}
+
+#[tauri::command(async)]
+fn set_profile(shell: State<'_, Shell>, profile: Profile) -> Result<(), ErrorInfo> {
+    shell.set_profile(profile)
+}
+
+#[tauri::command(async)]
 fn cancel_install(shell: State<'_, Shell>, game: String) {
     shell.cancel_install(&game);
 }
@@ -224,8 +243,13 @@ fn play(
     server: Option<String>,
     watch: bool,
     screen: Option<Screen>,
+    style: Option<Style>,
 ) -> Result<(), ErrorInfo> {
-    shell.play(&game, server.as_deref(), watch, screen)?;
+    let size = app
+        .get_webview_window(WINDOW)
+        .and_then(|window| window.current_monitor().ok().flatten())
+        .map(|monitor| (monitor.size().width, monitor.size().height));
+    shell.play(&game, server.as_deref(), watch, screen, style, size)?;
     listen_for_keys(&app, true);
     #[cfg(target_os = "macos")]
     if let Some(window) = app.get_webview_window(WINDOW) {
@@ -377,6 +401,12 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         art_folders.push(resources.join(ART_DIR_NAME));
     }
     app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));
+    // A setup from last time has ended by now. Large folders take a while.
+    std::thread::spawn(|| {
+        for game in ["unreal2", "ut2003"] {
+            deck16_core::install::own::tidy(game);
+        }
+    });
 
     // Development only: opens the window with a page, such as "servers".
     let page = match std::env::var("DECK16_OPEN_PAGE") {
@@ -463,8 +493,14 @@ pub fn run() {
             installed_games,
             install_plan,
             choose_disc,
+            choose_own,
+            take_dropped,
             install,
             cancel_install,
+            styles,
+            set_style,
+            set_tuning,
+            set_profile,
             play,
             wait_for_game,
             return_to_game,

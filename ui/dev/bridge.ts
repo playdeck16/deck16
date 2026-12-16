@@ -6,7 +6,7 @@
 // ?os=linux, ?test, ?no-art, ?own-disc, ?fail, ?damaged, ?lang=pl, ?installed=ut99,ut2004
 // and #servers or another page at the end.
 
-import type { GameEnd, Settings, Start } from "../src/core/types.ts";
+import type { GameEnd, Offer, Settings, Start, Style, Styles, Tuning } from "../src/core/types.ts";
 import * as servers from "./servers.ts";
 import recorded from "./start.json" with { type: "json" };
 
@@ -25,6 +25,25 @@ const wait = (time: number) => new Promise((done) => setTimeout(done, time));
 const stopped = new Set<string>();
 const added: string[] = [];
 let running: Promise<GameEnd> | null = null;
+
+const offer = (change: Partial<Offer>): Offer => ({
+  renderers: ["direct3d11", "direct3d9", "opengl"],
+  hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false,
+  tuning: {
+    widescreen: true, hd_textures: false, renderer: null, frame_limit: 240, vsync: false,
+    raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true,
+  },
+  ...change,
+});
+const styles: Styles = {
+  profile: { name: null, team: null },
+  last: { ut99: "remastered" },
+  games: {
+    ut2004: offer({}),
+    ut99: offer({ hd_textures: true, hd_ready: wishes.has("hd") }),
+    unreal: offer({ hd_textures: true }),
+  },
+};
 
 export async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   console.info("call", command, args);
@@ -99,6 +118,18 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       } as T;
     case "choose_disc":
       return "UT2004.ISO" as T;
+    case "choose_own":
+      return true as T;
+    case "take_dropped":
+      return null as T;
+    case "styles":
+      return styles as T;
+    case "set_style":
+      styles.last[game] = args["style"] as Style;
+      return undefined as T;
+    case "set_tuning":
+      styles.games[game]!.tuning = args["tuning"] as Tuning;
+      return undefined as T;
     case "cancel_install":
       stopped.add(game);
       return undefined as T;

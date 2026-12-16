@@ -21,6 +21,7 @@ use crate::catalog::{
     trusted_catalog_keys, AcceptError, CatalogError, StartError, StartNoteKind, UnavailableReason,
     SCHEMA_VERSION,
 };
+use crate::disc::DiscError;
 use crate::extract::{ExtractError, SkipReason};
 use crate::install::InstallError;
 use crate::log::LogError;
@@ -145,6 +146,16 @@ impl From<&InstallError> for ErrorInfo {
     }
 }
 
+impl From<&DiscError> for ErrorInfo {
+    fn from(error: &DiscError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
 impl From<&PlayError> for ErrorInfo {
     fn from(error: &PlayError) -> Self {
         ErrorInfo {
@@ -200,7 +211,7 @@ pub fn code_lists() -> CodeLists {
 }
 
 /// The code lists of every error type that becomes an [`ErrorInfo`].
-const ERROR_CODE_LISTS: [&[&str]; 11] = [
+const ERROR_CODE_LISTS: [&[&str]; 12] = [
     CatalogError::CODES,
     StateError::CODES,
     StartError::CODES,
@@ -209,6 +220,7 @@ const ERROR_CODE_LISTS: [&[&str]; 11] = [
     SettingsError::CODES,
     LogError::CODES,
     InstallError::CODES,
+    DiscError::CODES,
     PlayError::CODES,
     ServerError::CODES,
     WebError::CODES,

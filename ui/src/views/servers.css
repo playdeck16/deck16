@@ -353,9 +353,8 @@
 }
 
 .server-details .btn {
-  height: 42px;
-  gap: 9px;
-  padding: 0 17px 0 14px;
+  height: 40px;
+  padding: 0 16px;
   font-size: 14px;
 }
 

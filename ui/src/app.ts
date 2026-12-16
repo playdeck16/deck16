@@ -9,20 +9,23 @@ import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
 import { type Install, type Installs, nextInLine, without } from "./core/queue.ts";
 import { Store } from "./core/store.ts";
-import type { Installed, Start } from "./core/types.ts";
+import type { Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
+import { COMING_GAMES } from "./data/coming.ts";
 import { type Edition, type Game, listGames } from "./data/games.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
 import { askScreen } from "./components/screen.ts";
 import { toast } from "./components/toast.ts";
 
-/** The pages of the window. The carousel covers everything else. */
-export type Page = "carousel" | "play" | "servers" | "mods" | "vault" | "settings";
+/** The pages of the window. The carousels cover everything else. */
+export type Page = "carousel" | "more" | "play" | "servers" | "mods" | "vault" | "settings";
 
 export interface State extends Preferences {
   page: Page;
   /** The id of the chosen game. */
   game: string;
+  /** The id of the title in front among those that are still to come. */
+  coming: string;
   i18n: Translator;
   /** The games found on this computer, by id. */
   installed: Readonly<Record<string, Installed>>;
@@ -30,6 +33,8 @@ export interface State extends Preferences {
   playing: string | null;
   /** The installations that are running or waiting, and how far they are. */
   installing: Installs;
+  /** "Original" and "Remastered", for the games that have both. */
+  styles: Styles;
   /** The full server a free place is wanted on. */
   wanted: Wanted | null;
   /** Deck16 itself covers the whole screen. */
@@ -41,7 +46,7 @@ const TOO_SHORT = 15;
 
 const MAX_FRIENDS = 100;
 
-const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "vault", "settings"];
+const PAGES: readonly string[] = ["carousel", "more", "play", "servers", "mods", "vault", "settings"];
 
 export class App {
   readonly start: Start;
@@ -65,10 +70,12 @@ export class App {
       ...preferences,
       page: PAGES.includes(asked) ? (asked as Page) : direct ? "play" : "carousel",
       game: (direct ? last : first).id,
+      coming: COMING_GAMES[0]!.id,
       i18n,
       installed: {},
       playing: null,
       installing: {},
+      styles: { profile: { name: null, team: null }, last: {}, games: {} },
       wanted: null,
       fullscreen: false,
     });
@@ -93,6 +100,10 @@ export class App {
 
   get game(): Game {
     return this.games.find((game) => game.id === this.state.game) ?? this.games[0]!;
+  }
+
+  get coming(): Game {
+    return COMING_GAMES.find((game) => game.id === this.state.coming) ?? COMING_GAMES[0]!;
   }
 
   nameOf(id: string): string {
@@ -194,7 +205,7 @@ export class App {
     this.#waiting = true;
     this.store.set({ playing: game });
     try {
-      await commands.play(game, server, watch, screen);
+      await commands.play(game, server, watch, screen, this.styleOf(game));
       toast(this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
       if (end && !end.clean && end.seconds < TOO_SHORT) {
@@ -206,6 +217,68 @@ export class App {
     this.#waiting = false;
     this.store.set({ playing: null });
     await this.refreshInstalled();
+  }
+
+  /** How a game is played next. */
+  styleOf(game: string): Style {
+    const { last, games } = this.state.styles;
+    return games[game] ? (last[game] ?? "original") : "original";
+  }
+
+  setStyle(game: string, style: Style): void {
+    const { styles } = this.state;
+    this.store.set({ styles: { ...styles, last: { ...styles.last, [game]: style } } });
+    void this.#keep(commands.setStyle(game, style));
+  }
+
+  setTuning(game: string, tuning: Tuning): void {
+    const { styles } = this.state;
+    const offer = { ...styles.games[game]!, tuning };
+    this.store.set({ styles: { ...styles, games: { ...styles.games, [game]: offer } } });
+    void this.#keep(commands.setTuning(game, tuning));
+  }
+
+  setProfile(profile: Profile): void {
+    this.store.set({ styles: { ...this.state.styles, profile } });
+    void this.#keep(commands.setProfile(profile));
+  }
+
+  async refreshStyles(): Promise<void> {
+    const styles = await commands.styles();
+    if (JSON.stringify(styles) !== JSON.stringify(this.state.styles)) this.store.set({ styles });
+  }
+
+  async #keep(saved: Promise<void>): Promise<void> {
+    try {
+      await saved;
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+  }
+
+  /** Installs a game from the user's own discs or archive, chosen now. */
+  async installOwn(game: string): Promise<void> {
+    if (this.state.installing[game]) return;
+    try {
+      const prompt = this.text("disc.prompt", { game: this.nameOf(game) });
+      if (await commands.chooseOwn(game, prompt)) this.install(game);
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+  }
+
+  /** Something was dropped onto the window, wherever the user is in it. */
+  async dropped(): Promise<void> {
+    const { game, state } = this;
+    const textures = Boolean(state.installed[game.id] && state.styles.games[game.id]?.hd_textures);
+    const inView = state.page === "play" && (game.look.ownDisc || textures) ? game.id : null;
+    const found = await commands.takeDropped(inView);
+    if (!found) return toast(this.text("disc.unknown"));
+    this.choose(found, "play");
+    if (textures && found === game.id) return this.install(found);
+    if (this.start.build.os !== "windows") return toast(this.text("error.disc-not-possible"));
+    if (state.installed[found]) return toast(this.text("error.already-installed"));
+    this.install(found);
   }
 
   /** Puts a game in line for installing. It begins as soon as there is room. */
@@ -225,9 +298,12 @@ export class App {
 
   /** Installs a game and keeps `installing` up to date on the way. */
   async #install(game: string): Promise<void> {
+    const textures = Boolean(this.state.installed[game]);
     try {
-      await commands.install(game, (progress) => this.#installing(game, progress));
-      toast(this.text("install.done", { game: this.nameOf(game) }));
+      const done = await commands.install(game, (progress) => this.#installing(game, progress));
+      const text = textures ? "style.hdDone" : done ? "install.done" : "disc.started";
+      toast(this.text(text, { game: this.nameOf(game) }));
+      if (textures) await this.refreshStyles();
     } catch (thrown) {
       toast(this.errorText(thrown));
     }

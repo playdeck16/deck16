@@ -10,6 +10,7 @@
 //! * [`paths`]: where Deck16 keeps its own data on each system.
 //! * [`extract`]: unpacking archives with libarchive and InstallShield
 //!   cabinets with unshield.
+//! * [`disc`]: games that the setup on their own disc installs.
 //! * [`settings`], [`log`], [`diagnostics`]: what the app remembers, what it
 //!   writes down, and a report of its own state.
 //! * [`art`]: pictures for an interface, read from a folder by name.
@@ -48,6 +49,7 @@ pub mod api;
 pub mod art;
 pub mod catalog;
 pub mod diagnostics;
+pub mod disc;
 pub mod extract;
 pub mod install;
 pub mod log;
@@ -57,6 +59,7 @@ pub mod play;
 pub mod screen;
 pub mod servers;
 pub mod settings;
+pub mod style;
 pub mod web;
 #[cfg(windows)]
 mod windows;

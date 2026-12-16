@@ -61,19 +61,7 @@ pub fn prepare(place: &Place, screen: Screen) -> io::Result<()> {
         })?;
         (defaults, true)
     };
-    if fs::metadata(&source)?.len() > MAX_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the settings file is far too large",
-        ));
-    }
-    let before = fs::read(&source)?;
-    let (text, encoding) = decode(&before).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the settings file cannot be read",
-        )
-    })?;
+    let (text, encoding) = read(&source)?;
     let mut after = text.clone();
     for section in SECTIONS {
         let full = match screen {
@@ -91,15 +79,29 @@ pub fn prepare(place: &Place, screen: Screen) -> io::Result<()> {
         return Ok(());
     }
     let target = if fresh { file } else { &source };
+    write(target, &after, encoding)
+}
+
+/// Reads a settings file of a game.
+pub(crate) fn read(path: &Path) -> io::Result<(String, Encoding)> {
+    let refused = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
+    if fs::metadata(path)?.len() > MAX_BYTES {
+        return Err(refused("the settings file is far too large"));
+    }
+    decode(&fs::read(path)?).ok_or_else(|| refused("the settings file cannot be read"))
+}
+
+/// Writes a settings file in one go: it is there as a whole or not at all.
+pub(crate) fn write(target: &Path, text: &str, encoding: Encoding) -> io::Result<()> {
     if let Some(directory) = target.parent() {
         fs::create_dir_all(directory)?;
     }
     let mut name = target.file_name().unwrap_or_default().to_owned();
     name.push(".deck16-tmp");
     let temporary = target.with_file_name(name);
-    let written = fs::write(&temporary, encode(&after, encoding)).and_then(|()| {
-        if !fresh {
-            fs::set_permissions(&temporary, fs::metadata(target)?.permissions())?;
+    let written = fs::write(&temporary, encode(text, encoding)).and_then(|()| {
+        if let Ok(old) = fs::metadata(target) {
+            fs::set_permissions(&temporary, old.permissions())?;
         }
         fs::rename(&temporary, target)
     });
@@ -111,7 +113,7 @@ pub fn prepare(place: &Place, screen: Screen) -> io::Result<()> {
 
 /// The defaults the game makes its settings file from: `Default.ini` next
 /// to `UT2004.ini`, `DefaultOSX.ini` next to `UnrealOSX.ini`.
-fn defaults(place: &Place, file: &Path) -> Option<PathBuf> {
+pub(crate) fn defaults(place: &Place, file: &Path) -> Option<PathBuf> {
     let program = place.executable.file_stem()?.to_str()?;
     let rest = file.file_name()?.to_str()?.strip_prefix(program)?;
     let name = format!("Default{rest}");
@@ -126,7 +128,7 @@ fn defaults(place: &Place, file: &Path) -> Option<PathBuf> {
 }
 
 #[derive(Clone, Copy)]
-enum Encoding {
+pub(crate) enum Encoding {
     /// One byte for each character, whatever the code page.
     Bytes,
     Utf16Le,
@@ -161,9 +163,21 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     }
 }
 
+/// The first value of a key in one section.
+pub(crate) fn value_of<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let header = format!("[{section}]");
+    text.lines()
+        .skip_while(|line| !line.trim().eq_ignore_ascii_case(&header))
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim())
+}
+
 /// The text with one value set in one section. A section that is not there
 /// is not added.
-fn with_value(text: &str, section: &str, key: &str, value: &str) -> String {
+pub(crate) fn with_value(text: &str, section: &str, key: &str, value: &str) -> String {
     let header = format!("[{section}]");
     let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
     let Some(start) = lines

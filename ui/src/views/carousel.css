@@ -77,7 +77,7 @@
   max-width: min(720px, 60vw);
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 6px 18px rgb(0 0 0 / 0.6));
+  filter: drop-shadow(0 4px 12px rgb(0 0 0 / 0.6));
 }
 
 .carousel-title h1 {
@@ -100,10 +100,6 @@
   display: flex;
   align-items: center;
   gap: 18px;
-}
-
-.carousel-row .btn {
-  height: 46px;
 }
 
 .carousel-meta {
@@ -281,4 +277,132 @@
 
 .item:not(.on) .pad * {
   animation-play-state: paused;
+}
+
+/* ------------------------------------------------ the titles to come */
+
+.more-button {
+  position: absolute;
+  right: 28px;
+  bottom: max(26px, 4.2vh);
+  z-index: 31;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 10px 12px;
+  font: 600 13px/1 var(--display);
+  letter-spacing: 0.04em;
+  color: var(--soft);
+  transition: color 0.2s;
+}
+
+.more-button .i {
+  color: var(--accent);
+  transition: transform 0.25s ease;
+}
+
+.more-button:hover {
+  color: #fff;
+}
+
+.more-button:hover .i {
+  transform: translateX(4px);
+}
+
+.more-back {
+  position: absolute;
+  right: 28px;
+  top: calc(30px + var(--title, 0px) * 0.6);
+  z-index: 31;
+}
+
+.more .carousel-title {
+  height: clamp(56px, 12vh, 120px);
+}
+
+.more-info {
+  width: min(820px, 100% - 56px);
+  gap: 10px;
+  padding-bottom: max(14px, 2.2vh);
+}
+
+.more-info small {
+  text-align: center;
+}
+
+.coming {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 20px 15px;
+}
+
+.coming p {
+  margin: 0;
+}
+
+.coming-kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font: 600 13px/1.2 var(--display);
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.coming-text {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.coming-systems {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.coming-systems li {
+  --state: var(--dim);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 8px 11px 9px;
+  background: rgb(255 255 255 / 0.05);
+  border-left: 2px solid var(--state);
+}
+
+.coming-systems .good {
+  --state: #6fdc8c;
+}
+
+.coming-systems .partly {
+  --state: #f2c14e;
+}
+
+.coming-systems b {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.coming-systems span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--state);
+}
+
+.coming-systems .open span,
+.coming-systems .none span {
+  color: var(--mute);
+}
+
+.coming-systems small {
+  grid-column: 1 / -1;
+  text-align: left;
 }

@@ -85,6 +85,7 @@ extern "C" {
     pub fn archive_read_next_header(a: *mut archive, entry: *mut *mut archive_entry) -> c_int;
     pub fn archive_read_data(a: *mut archive, buffer: *mut c_void, size: usize) -> isize;
     pub fn archive_read_free(a: *mut archive) -> c_int;
+    pub fn archive_filter_bytes(a: *mut archive, filter: c_int) -> i64;
     pub fn archive_error_string(a: *mut archive) -> *const c_char;
     pub fn archive_format_name(a: *mut archive) -> *const c_char;
 

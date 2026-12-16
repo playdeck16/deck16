@@ -4,18 +4,108 @@
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::Registry::{
+    RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
+};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+/// Text as Windows wants it, with a zero at the end.
+fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
+    text.as_ref().encode_wide().chain([0]).collect()
+}
+
+/// Where the setup of a game from Epic's discs noted that it put the game.
+pub fn noted_folder(game: &str) -> Option<PathBuf> {
+    let key = wide(format!(
+        "SOFTWARE\\Unreal Technology\\Installed Apps\\{game}"
+    ));
+    let name = wide("Folder");
+    [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
+        .into_iter()
+        .find_map(|root| {
+            let mut folder = [0u16; 1024];
+            let mut size = std::mem::size_of_val(&folder) as u32;
+            // SAFETY: both names end with a zero, and `size` is the size of
+            // `folder` in bytes. The old setups are 32-bit programs.
+            let result = unsafe {
+                RegGetValueW(
+                    root,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY,
+                    std::ptr::null_mut(),
+                    folder.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            let length = folder.iter().position(|c| *c == 0)?;
+            (result == 0 && length > 0)
+                .then(|| PathBuf::from(String::from_utf16_lossy(&folder[..length])))
+        })
+}
+
+/// Puts the image of a disc into Windows and answers with its drive. An
+/// image that is in already stays where it is.
+pub fn insert_disc(image: &Path) -> Option<PathBuf> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // The path goes in as a variable and never becomes part of the script.
+    const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+        $image = Get-DiskImage -ImagePath $env:DECK16_DISC; \
+        if (-not $image.Attached) { $image = Mount-DiskImage -ImagePath $env:DECK16_DISC -PassThru }; \
+        for ($i = 0; $i -lt 40; $i++) { \
+            $letter = ($image | Get-Volume -ErrorAction SilentlyContinue).DriveLetter; \
+            if ($letter) { [Console]::Out.Write($letter); exit 0 }; \
+            Start-Sleep -Milliseconds 250 }; \
+        exit 1";
+    let system = std::env::var_os("SystemRoot")?;
+    let shell = Path::new(&system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let output = Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("DECK16_DISC", image)
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let letter = char::from(*output.stdout.first()?);
+    (output.status.success() && letter.is_ascii_alphabetic())
+        .then(|| PathBuf::from(format!("{letter}:\\")))
+}
+
+/// Opens a program as a double click would, so that Windows asks for the
+/// rights an old setup needs.
+pub fn open_program(program: &Path) -> bool {
+    let Some(folder) = program.parent() else {
+        return false;
+    };
+    let (program, folder) = (wide(program), wide(folder));
+    // SAFETY: both texts end with a zero; everything else may be left out.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            program.as_ptr(),
+            std::ptr::null(),
+            folder.as_ptr(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Windows answers with a number above 32 if it worked.
+    result as usize > 32
+}
 
 /// Bytes the user may still write on the disk of this directory.
 pub fn free_space(directory: &Path) -> Option<u64> {
-    let mut name: Vec<u16> = directory.as_os_str().encode_wide().collect();
-    name.push(0);
+    let name = wide(directory);
     let mut free = 0u64;
     // SAFETY: `name` ends with a zero, `free` is ours; the other two results
     // may be left out.
@@ -63,6 +153,7 @@ mod tests {
         let program = std::env::current_exe().unwrap();
         assert!(is_running(program.file_name().unwrap()));
         assert!(!is_running(OsStr::new("no such program.exe")));
+        assert_eq!(noted_folder("no such game"), None);
         assert!(free_space(program.parent().unwrap()).unwrap() > 0);
     }
 }

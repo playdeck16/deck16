@@ -4,7 +4,8 @@
 
 import { call, callAndFollow } from "./bridge.ts";
 import type {
-  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, SavedServers, Screen, ServerList, Settings, Start, Visit,
+  Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
+  Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
@@ -66,14 +67,31 @@ export const installPlan = (game: string) => call<InstallPlan>("install_plan", {
 export const chooseDisc = (game: string, prompt: string) =>
   call<string | null>("choose_disc", { game, prompt });
 
-/** Answers when the game is installed. */
+/** Lets the user choose their own discs or archive of a game, for `install`. */
+export const chooseOwn = (game: string, prompt: string) =>
+  call<boolean>("choose_own", { game, prompt });
+
+/** Takes what was dropped onto the window and answers with its game. */
+export const takeDropped = (inView: string | null) =>
+  call<string | null>("take_dropped", { inView });
+
+/** Answers when the game is installed, or with null when its own setup is open. */
 export const install = (game: string, onProgress: (progress: InstallProgress) => void) =>
-  callAndFollow<Installed, InstallProgress>("install", { game }, onProgress);
+  callAndFollow<Installed | null, InstallProgress>("install", { game }, onProgress);
 
 export const cancelInstall = (game: string) => call<void>("cancel_install", { game });
 
-export const play = (game: string, server: string | null, watch: boolean, screen: Screen | null) =>
-  call<void>("play", { game, server, watch, screen });
+export const styles = () => call<Styles>("styles");
+
+export const setStyle = (game: string, style: Style) => call<void>("set_style", { game, style });
+
+export const setTuning = (game: string, tuning: Tuning) => call<void>("set_tuning", { game, tuning });
+
+export const setProfile = (profile: Profile) => call<void>("set_profile", { profile });
+
+export const play = (
+  game: string, server: string | null, watch: boolean, screen: Screen | null, style: Style,
+) => call<void>("play", { game, server, watch, screen, style });
 
 /** Answers when the game Deck16 started has ended. */
 export const waitForGame = () => call<GameEnd | null>("wait_for_game");

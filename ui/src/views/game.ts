@@ -3,16 +3,19 @@
 // One game: its box to play with, and what there is to know and do.
 
 import type { App } from "../app.ts";
+import { archiveHint } from "../components/archive-hint.ts";
 import { createBox, isCase } from "../components/box.ts";
 import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
 import { button, segment } from "../components/controls.ts";
+import { openRemastered } from "../components/remastered.ts";
 import { createPad } from "../components/pad.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
+import type { Style } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
-import { systemMark } from "../design/icons.ts";
+import { icon, systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import { preparePads, turnPad } from "../motion/pad-turn.ts";
 import { getBored } from "../motion/idle.ts";
@@ -138,7 +141,7 @@ export function gameView(app: App): View {
     const logo = app.picture(look.logo);
 
     const facts: [string, string][] = [];
-    const notes: string[] = [];
+    const notes: (string | HTMLElement)[] = [];
     const actions: HTMLElement[] = [];
     const installed = app.state.installed[game.id];
     const running = app.state.playing === game.id;
@@ -173,6 +176,7 @@ export function gameView(app: App): View {
           disabled: !app.canPlay(game.id),
           onClick: () => void app.play(game.id),
         }),
+        ...(app.state.styles.games[game.id] ? styleChoice() : []),
       );
       notes.push(
         app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
@@ -207,11 +211,37 @@ export function gameView(app: App): View {
       );
       if (build.emulated) notes.push(app.text("game.emulated"));
       if (!build.tested) notes.push(app.text("game.notTested"));
+    } else if (availability.kind === "not-in-catalog" && look.ownDisc) {
+      const { link } = look.ownDisc;
+      actions.push(
+        button({
+          label: app.text("disc.install"),
+          icon: "download",
+          kind: "primary",
+          onClick: () => void app.installOwn(game.id),
+        }),
+      );
+      notes.push(
+        app.text("disc.text"),
+        h(
+          "span",
+          {},
+          `${app.text("disc.patch")} `,
+          h(
+            "button",
+            { type: "button", class: "link", on: { click: () => void app.openLink(link) } },
+            app.text("disc.patchLink"),
+          ),
+        ),
+        archiveHint(app),
+      );
     } else {
       notes.push(
         availability.kind === "not-in-catalog"
-          ? app.text(look.windowsOnly ? "game.bringYourOwn" : "game.notInCatalogText")
-          : (i18n.code("reason", availability.reason, ".text") ?? app.text("reason.not-offered.text")),
+          ? app.text("game.notInCatalogText")
+          : look.windowsOnlyText && availability.reason === "windows-only"
+            ? app.text(look.windowsOnlyText)
+            : (i18n.code("reason", availability.reason, ".text") ?? app.text("reason.not-offered.text")),
       );
     }
 
@@ -226,7 +256,6 @@ export function gameView(app: App): View {
           "p",
           { class: `status ${installed ? "available" : availability.kind}` },
           statusText(app, game),
-          entry?.stability === "testing" && h("span", { class: "badge" }, app.text("game.testing")),
         ),
         facts.length > 0 &&
           h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
@@ -261,6 +290,39 @@ export function gameView(app: App): View {
       h("p", { class: "disclaimer" }, app.text("about.text")),
     );
     if (logo) info.querySelector(".logo")?.setAttribute("alt", game.name);
+  };
+
+  /** The two ways to play, and what there is to choose for the second. */
+  const styleChoice = (): HTMLElement[] => {
+    const { game } = app;
+    const { tuning, hd_ready } = app.state.styles.games[game.id]!;
+    const style = app.styleOf(game.id);
+    const choice = segment<Style>(
+      app.text("style.label"),
+      [
+        { value: "original", label: app.text("style.original"), tip: app.text("style.originalTip") },
+        { value: "remastered", label: app.text("style.remastered"), tip: app.text("style.remasteredTip") },
+      ],
+      style,
+      (value) => app.setStyle(game.id, value),
+    );
+    if (style === "original") return [choice];
+    const hd = hd_ready && h(
+      "button",
+      {
+        type: "button",
+        class: "toggle",
+        tip: app.text("style.hdText"),
+        "aria-pressed": String(tuning.hd_textures),
+        on: { click: () => app.setTuning(game.id, { ...tuning, hd_textures: !tuning.hd_textures }) },
+      },
+      icon("ok", 12),
+      h("span", {}, app.text("style.hd")),
+    );
+    const tune = button({
+      label: app.text("style.tune"), icon: "tune", small: true, onClick: () => openRemastered(app, game),
+    });
+    return hd ? [choice, hd, tune] : [choice, tune];
   };
 
   /** How much is going on online, from the list that is there anyway. */
@@ -298,14 +360,14 @@ export function gameView(app: App): View {
     element,
     shown: () => {
       putBox();
-      if (!reducedMotion()) preparePads(app);
+      if (!reducedMotion()) preparePads(app.games.map(({ look }) => look.pad.picture));
     },
     update: (_, changed) => {
       if (changed.has("game") || changed.has("boxes")) {
         swapBox();
         putInfo();
         void putOnline();
-      } else if (changed.has("installed") || changed.has("playing")) putInfo();
+      } else if (changed.has("installed") || changed.has("playing") || changed.has("styles")) putInfo();
       else if (changed.has("installing")) {
         // Built anew only when it begins or ends, not with every step.
         if (installState() !== shownInstall) putInfo();

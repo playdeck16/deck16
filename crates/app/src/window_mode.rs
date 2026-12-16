@@ -8,11 +8,12 @@
 //! camera black. Deck16 covers the screen instead and tells the interface
 //! how much of the top the camera takes.
 
+use crate::Shell;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
-use tauri::{Manager, Runtime, WebviewWindow, WindowEvent};
+use tauri::{DragDropEvent, Manager, Runtime, WebviewWindow, WindowEvent};
 
 /// What the interface has to know about its window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
@@ -31,6 +32,8 @@ pub enum News {
     Window(WindowState),
     /// The user pressed the keys for leaving the game.
     AskToLeave,
+    /// The user dropped files onto the window.
+    FilesDropped,
 }
 
 #[derive(Default)]
@@ -96,6 +99,10 @@ pub fn set_up<R: Runtime>(window: &WebviewWindow<R>) {
     mac::take_over_fullscreen(window);
     let followed = window.clone();
     window.on_window_event(move |event| {
+        if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+            followed.state::<Shell>().note_dropped(paths.clone());
+            followed.state::<Mode>().send(News::FilesDropped);
+        }
         if matches!(
             event,
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }

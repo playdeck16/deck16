@@ -188,7 +188,7 @@ function serverPage(app: App, game: string) {
         },
       },
       icon("ok", 12),
-      app.text(label),
+      h("span", {}, app.text(label)),
     );
     return element;
   };

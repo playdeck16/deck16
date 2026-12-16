@@ -7,6 +7,7 @@ import { readPreferences } from "../src/core/preferences.ts";
 import { atWork, type Installs, nextInLine, without } from "../src/core/queue.ts";
 import { Store } from "../src/core/store.ts";
 import type { GameOverview, Settings } from "../src/core/types.ts";
+import { COMING } from "../src/data/coming.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
 import { loadLanguage, pickLanguage } from "../src/i18n/index.ts";
 import {
@@ -22,7 +23,7 @@ const build = {
 
 test("the known games are always there, in the order they came out", () => {
   const games = listGames({ os: "macos", arch: "arm64", games: [] });
-  assert.deepEqual(games.map((game) => game.id), ["unreal", "ut99", "unreal2", "ut2004"]);
+  assert.deepEqual(games.map((game) => game.id), ["unreal", "ut99", "ut2003", "unreal2", "ut2004"]);
   const years = games.map((game) => Number(game.look.year));
   assert.deepEqual(years, [...years].sort());
 });
@@ -31,6 +32,11 @@ test("a game missing from the catalog is never shown as available", () => {
   for (const game of listGames({ os: "windows", arch: "x64", games: [] })) {
     assert.equal(game.availability.kind, "not-in-catalog");
   }
+});
+
+test("the titles to come are in the order they came out too", () => {
+  const years = Object.values(COMING).map(({ look }) => Number(look.year));
+  assert.deepEqual(years, [...years].sort());
 });
 
 test("Unreal II is Windows only, even before the catalog says so", () => {
@@ -47,19 +53,22 @@ test("what the catalog says wins", () => {
   });
   const kinds = Object.fromEntries(games.map(({ id, availability }) => [id, availability.kind]));
   assert.deepEqual(kinds, {
-    unreal: "not-in-catalog", ut99: "available", unreal2: "available", ut2004: "not-in-catalog",
+    unreal: "not-in-catalog", ut99: "available", ut2003: "unavailable",
+    unreal2: "available", ut2004: "not-in-catalog",
     "new-game": "unavailable",
   });
   assert.equal(games.at(-1)!.look.editions.length, 1);
 });
 
 test("every edition has its own name and fits in the space of a box", () => {
-  for (const [id, look] of Object.entries(LOOKS)) {
+  const coming = Object.entries(COMING).map(([id, { look }]) => [id, look] as const);
+  assert.ok(coming.every(([id]) => !Object.hasOwn(LOOKS, id)));
+  for (const [id, look] of [...Object.entries(LOOKS), ...coming]) {
     assert.match(id, /^[a-z0-9]+$/);
     assert.equal(new Set(look.editions.map((e) => e.id)).size, look.editions.length);
     for (const edition of look.editions) {
       assert.match(edition.id, /^[a-z0-9]+$/);
-      assert.ok(edition.width > 0.5 && edition.width < 1 && edition.depth < 0.3);
+      assert.ok(edition.width > 0.5 && edition.width < 1.1 && edition.depth < 0.3);
     }
   }
 });

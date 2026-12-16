@@ -38,14 +38,17 @@
 /* ------------------------------------------------------------- buttons */
 
 .btn {
-  --cut: 14px;
+  --cut: 12px;
   position: relative;
   isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  height: 52px;
-  padding: 0 26px 0 22px;
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 20px;
+  /* With this height the letters stand on a whole pixel. */
+  font-size: 16px;
   font-weight: 600;
   white-space: nowrap;
   clip-path: var(--cut-shape);
@@ -53,10 +56,30 @@
 
 .btn.small {
   --cut: 10px;
-  height: 40px;
-  padding: 0 16px;
+  height: 36px;
+  padding: 0 14px;
   font-size: 14px;
-  gap: 9px;
+  gap: 7px;
+}
+
+/* An icon has less weight than the text, so it may stand further out. */
+.btn > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-left: -3px;
+}
+
+/* From the top of the capitals to the line they stand on: so the letters are
+   in the middle, not the invisible room above and below them. */
+.btn > span,
+.toggle > span,
+.thanks-button > span,
+.language-button > span,
+.more-button > span,
+.segment button,
+.sections button {
+  text-box: trim-both cap alphabetic;
 }
 
 .btn.primary {
@@ -345,4 +368,71 @@
 .note {
   font-size: 13px;
   color: #c3cdd3;
+}
+
+/* ------------------------------------------------ choices for Remastered */
+
+.style-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 24px;
+  align-items: center;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+
+.style-row b {
+  font-weight: 600;
+}
+
+.style-row > div > span {
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #a9b5bd;
+}
+
+.style-expert {
+  border-top: 1px solid var(--line);
+}
+
+.style-expert summary {
+  padding: 15px 0;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.style-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.style-name {
+  width: 160px;
+  height: 38px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: rgb(8 11 14 / 0.58);
+  border: 1px solid rgb(255 255 255 / 0.16);
+}
+
+/* A narrow window has no room for long rows beside the text. */
+@media (max-width: 1000px) {
+  .style-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .style-row .segment,
+  .style-row .btn {
+    justify-self: start;
+  }
+
+  .style-controls {
+    justify-content: flex-start;
+  }
 }

@@ -155,23 +155,50 @@ fn places_beyond_the_catalog(game: &str, os: Os, env: Env) -> Vec<Place> {
                 })
             })
             .collect(),
-        ("unreal2", Os::Windows) => folders_with_unreal2(env)
-            .into_iter()
-            .map(|install_dir| Place {
-                executable: install_dir.join("System").join("Unreal2.exe"),
-                settings: Some(install_dir.join("System").join("Unreal2.ini")),
-                data_dir: install_dir.clone(),
-                install_dir,
-            })
-            .collect(),
+        (_, Os::Windows) => own_program(game).map_or_else(Vec::new, |name| own_copies(name, env)),
         _ => Vec::new(),
     }
 }
 
-/// Where Unreal II is on a Windows machine. There is nothing to download for
-/// it, so every copy is the user's own, from a disc, GOG or Steam, and each
-/// of them names its folder differently. The program tells them apart.
-fn folders_with_unreal2(env: Env) -> Vec<PathBuf> {
+/// The program of a game that nobody may offer for download.
+pub(crate) fn own_program(game: &str) -> Option<&'static str> {
+    match game {
+        "unreal2" => Some("Unreal2"),
+        "ut2003" => Some("UT2003"),
+        _ => None,
+    }
+}
+
+/// Where Deck16 itself puts such a game, beside all others.
+pub(crate) fn own_place(game: &str, env: Env) -> Option<PathBuf> {
+    let games = fill("{local_app_data}/Deck16/Games", None, None, env)?;
+    Some(games.join(own_program(game)?))
+}
+
+/// Where a game is on a Windows machine that nobody may offer for download.
+/// Every copy is the user's own, from a disc, GOG or Steam, and each of them
+/// names its folder differently. The program tells them apart.
+fn own_copies(program: &str, env: Env) -> Vec<Place> {
+    let executable = |folder: &Path| folder.join("System").join(format!("{program}.exe"));
+    #[cfg(windows)]
+    let noted = crate::windows::noted_folder(program);
+    #[cfg(not(windows))]
+    let noted = None;
+    noted
+        .into_iter()
+        .chain(folders_in_usual_places(env))
+        .filter(|folder| executable(folder).is_file())
+        .map(|install_dir| Place {
+            executable: executable(&install_dir),
+            settings: Some(install_dir.join("System").join(format!("{program}.ini"))),
+            data_dir: install_dir.clone(),
+            install_dir,
+        })
+        .collect()
+}
+
+/// Every folder in the places where games are usually installed.
+fn folders_in_usual_places(env: Env) -> impl Iterator<Item = PathBuf> {
     const STEAM: &str = "steamapps/common";
     let mut parents: Vec<PathBuf> = Vec::new();
     for name in ["ProgramFiles(x86)", "ProgramFiles"] {
@@ -194,12 +221,11 @@ fn folders_with_unreal2(env: Env) -> Vec<PathBuf> {
         }
         parents.push(root);
     }
+    parents.extend(fill("{local_app_data}/Deck16/Games", None, None, env));
     parents
-        .iter()
+        .into_iter()
         .filter_map(|parent| fs::read_dir(parent).ok())
         .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
-        .filter(|folder| folder.join("System").join("Unreal2.exe").is_file())
-        .collect()
 }
 
 /// A game on this machine.
@@ -225,7 +251,7 @@ pub fn find(catalog: &Catalog, game: &str) -> Option<Installed> {
 /// Every known game found on this machine.
 pub fn find_all(catalog: &Catalog) -> Vec<Installed> {
     let mut games: Vec<&str> = catalog.games.iter().map(|game| game.id.as_str()).collect();
-    for game in ["ut2004", "unreal2"] {
+    for game in ["ut2004", "unreal2", "ut2003"] {
         if !games.contains(&game) {
             games.push(game);
         }
@@ -266,8 +292,12 @@ pub(crate) fn has_maps(place: &Place) -> bool {
     ]
     .into_iter()
     .flatten()
-    .filter_map(|directory| fs::read_dir(directory.join("Maps")).ok())
-    .any(|maps| {
+    .any(|directory| maps_in(&directory.join("Maps")))
+}
+
+/// Whether a folder has more than a few maps.
+pub(crate) fn maps_in(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|maps| {
         maps.flatten()
             .filter(|entry| {
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -333,8 +363,13 @@ fn is_running(executable: &Path) -> bool {
 }
 
 /// Starts a game, and takes it to a server if there is one. The game goes on
-/// when Deck16 is closed; waiting for its end is up to the caller.
-pub fn start(installed: &Installed, visitor: Option<Visitor>) -> Result<Child, PlayError> {
+/// when Deck16 is closed; waiting for its end is up to the caller. `more` are
+/// further arguments, such as those of [`crate::style::prepare`].
+pub fn start(
+    installed: &Installed,
+    visitor: Option<Visitor>,
+    more: &[String],
+) -> Result<Child, PlayError> {
     let Installed { game, place, .. } = installed;
     if !installed.complete {
         return Err(PlayError::NoData(game.clone()));
@@ -350,6 +385,7 @@ pub fn start(installed: &Installed, visitor: Option<Visitor>) -> Result<Child, P
         command.arg(address(game, visitor));
     }
     command
+        .args(more)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -444,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn unreal2_is_found_under_any_name() {
+    fn own_copies_are_found_under_any_name() {
         let disk = tempfile::tempdir().unwrap();
         let root = disk.path().to_owned();
         let env = move |name: &str| match name {
@@ -452,7 +488,8 @@ mod tests {
             "SystemDrive" => Some(root.clone().into_os_string()),
             _ => None,
         };
-        let find = || find_on(&catalog(), "unreal2", Os::Windows, Arch::X86_64, &env);
+        let look = |game| find_on(&catalog(), game, Os::Windows, Arch::X86_64, &env);
+        let find = || look("unreal2");
         assert_eq!(find(), None);
         let folder = disk
             .path()
@@ -465,6 +502,12 @@ mod tests {
         let found = find().unwrap();
         assert!(found.complete);
         assert_eq!(found.place.install_dir, folder);
+
+        // The one is not taken for the other.
+        assert_eq!(look("ut2003"), None);
+        let folder = disk.path().join("UT2003");
+        put(&folder.join("System/UT2003.exe"), "program");
+        assert_eq!(look("ut2003").unwrap().place.install_dir, folder);
     }
 
     #[test]
@@ -522,7 +565,7 @@ mod tests {
             },
         };
         assert_eq!(
-            start(&installed, None).unwrap_err().code(),
+            start(&installed, None, &[]).unwrap_err().code(),
             "game-data-missing"
         );
         installed.complete = true;
@@ -530,12 +573,15 @@ mod tests {
             server: "1.2.3.4:5".parse().unwrap(),
             watch: false,
         };
-        start(&installed, Some(visitor)).unwrap().wait().unwrap();
+        start(&installed, Some(visitor), &[])
+            .unwrap()
+            .wait()
+            .unwrap();
         let said = fs::read_to_string(dir.path().join("said")).unwrap();
         assert_eq!(said, "1.2.3.4:5 System\n");
         installed.place.executable = dir.path().join("missing");
         assert_eq!(
-            start(&installed, None).unwrap_err().code(),
+            start(&installed, None, &[]).unwrap_err().code(),
             "game-not-started"
         );
     }

@@ -10,14 +10,18 @@ use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
 use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
+use deck16_core::disc::DiscError;
+use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::log::{Level, Log};
+use deck16_core::platform::Os;
 use deck16_core::play::{self, Installed, PlayError, Visitor};
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{
     listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
 };
 use deck16_core::settings::{self, Settings};
+use deck16_core::style::{self, Offer, Profile, Style, Styles, Tuning, Wish};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -33,7 +37,12 @@ use crate::session::{GameEnd, Session};
 const LINKS: &str = include_str!("../links.json");
 
 /// Codes of the errors that come from this shell and not from the core.
-pub const ERROR_CODES: [&str; 3] = ["install-running", "link-not-opened", "unknown-link"];
+pub const ERROR_CODES: [&str; 4] = [
+    "install-running",
+    "link-not-opened",
+    "style-not-ready",
+    "unknown-link",
+];
 
 /// Problems the interface may write into the log per run. A loop in the
 /// interface must not flush everything else out of the log.
@@ -57,6 +66,15 @@ pub struct Start {
     pub installs: bool,
 }
 
+/// Everything about "Original" and "Remastered", in one answer.
+#[derive(Debug, Serialize)]
+pub struct StylesView {
+    pub profile: Profile,
+    /// How each game was started last.
+    pub last: BTreeMap<String, Style>,
+    pub games: BTreeMap<&'static str, Offer>,
+}
+
 pub struct Shell {
     data_dir: PathBuf,
     built_in_catalog: Cow<'static, [u8]>,
@@ -72,6 +90,10 @@ pub struct Shell {
     /// The images of original discs the user chose, by game. Only their
     /// names go to the interface.
     discs: Mutex<BTreeMap<String, PathBuf>>,
+    /// What the user dropped onto the window last.
+    dropped: Mutex<Vec<PathBuf>>,
+    /// What the user has of a game nobody may offer, until it is installed.
+    own: Mutex<BTreeMap<String, Vec<PathBuf>>>,
 }
 
 impl Shell {
@@ -87,6 +109,8 @@ impl Shell {
             session: Arc::default(),
             installing: Mutex::default(),
             discs: Mutex::default(),
+            dropped: Mutex::default(),
+            own: Mutex::default(),
             catalog: OnceLock::new(),
             data_dir,
             built_in_catalog,
@@ -124,6 +148,67 @@ impl Shell {
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<Settings, ErrorInfo> {
         settings::set(&self.data_dir, key, value)
             .map_err(|error| self.logged("setting-not-saved", ErrorInfo::from(&error)))
+    }
+
+    // ---------------------------------------------------------------- styles
+
+    /// The two ways to play, for every game that has them here.
+    pub fn styles(&self) -> Result<StylesView, ErrorInfo> {
+        let styles = Styles::load(&self.data_dir);
+        let found = play::find_all(self.catalog()?);
+        let games = ["unreal", "ut99", "ut2003", "unreal2", "ut2004"]
+            .into_iter()
+            .filter_map(|game| {
+                let choices = style::choices(game, Os::current())?;
+                let place = found.iter().find(|installed| installed.game == game);
+                let offer = Offer {
+                    choices,
+                    tuning: styles.tuning(game),
+                    hd_ready: place.is_some_and(|game| style::has_hd_textures(&game.place)),
+                };
+                Some((game, offer))
+            })
+            .collect();
+        Ok(StylesView {
+            profile: styles.profile,
+            last: styles.last,
+            games,
+        })
+    }
+
+    fn keep_styles(&self, styles: &Styles) {
+        if let Err(error) = styles.save(&self.data_dir) {
+            self.write(Level::Warning, "styles-not-saved", &error.to_string());
+        }
+    }
+
+    fn change_styles(&self, change: impl FnOnce(&mut Styles)) -> Result<(), ErrorInfo> {
+        let mut styles = Styles::load(&self.data_dir);
+        change(&mut styles);
+        styles.save(&self.data_dir).map_err(|error| {
+            let error = ErrorInfo {
+                code: "settings-not-writable",
+                message: format!("the styles cannot be written: {error}"),
+                details: Vec::new(),
+            };
+            self.logged("styles-not-saved", error)
+        })
+    }
+
+    pub fn set_style(&self, game: String, style: Style) -> Result<(), ErrorInfo> {
+        self.change_styles(|styles| {
+            styles.last.insert(game, style);
+        })
+    }
+
+    pub fn set_tuning(&self, game: String, tuning: Tuning) -> Result<(), ErrorInfo> {
+        self.change_styles(|styles| {
+            styles.games.insert(game, tuning);
+        })
+    }
+
+    pub fn set_profile(&self, profile: Profile) -> Result<(), ErrorInfo> {
+        self.change_styles(|styles| styles.profile = profile)
     }
 
     // --------------------------------------------------------------- servers
@@ -239,13 +324,52 @@ impl Shell {
         Ok(Some(name))
     }
 
+    /// Keeps what `choose` answers with, the user's own discs or archives of
+    /// a game, for `install`. False if there are none.
+    pub fn choose_own(
+        &self,
+        game: &str,
+        choose: impl FnOnce() -> Result<Vec<PathBuf>, std::io::Error>,
+    ) -> Result<bool, ErrorInfo> {
+        let chosen = choose().map_err(|_| {
+            let error = DiscError::NotPossible(game.to_owned());
+            self.logged("setup-not-started", ErrorInfo::from(&error))
+        })?;
+        let any = !chosen.is_empty();
+        if any {
+            self.keep_own(game, chosen);
+        }
+        Ok(any)
+    }
+
+    fn keep_own(&self, game: &str, files: Vec<PathBuf>) {
+        self.own
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(game.to_owned(), files);
+    }
+
+    /// Takes what was last dropped onto the window for a game: the one the
+    /// files are named after, or else the one in view.
+    pub fn take_dropped(&self, in_view: Option<String>) -> Option<String> {
+        let files = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(|e| e.into_inner()));
+        let named = own::recognize(&files).map(str::to_owned);
+        let game = named.or(in_view).filter(|_| !files.is_empty())?;
+        self.keep_own(&game, files);
+        Some(game)
+    }
+
+    pub(crate) fn note_dropped(&self, files: Vec<PathBuf>) {
+        *self.dropped.lock().unwrap_or_else(|e| e.into_inner()) = files;
+    }
+
     /// Installs a game and reports on the way. Others may be running, but
     /// not of the same game; how many at once is up to the interface.
     pub fn install(
         &self,
         game: &str,
         tell: &mut dyn FnMut(Progress),
-    ) -> Result<Installed, ErrorInfo> {
+    ) -> Result<Option<Installed>, ErrorInfo> {
         let catalog = self.catalog()?;
         let cancel = Cancel::default();
         {
@@ -266,21 +390,56 @@ impl Shell {
             .unwrap_or_else(|e| e.into_inner())
             .get(game)
             .cloned();
-        let result = install::install(
-            catalog,
-            game,
-            disc.as_deref(),
-            &self.data_dir,
-            &cancel,
-            tell,
-        );
+        let own_files = self
+            .own
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(game);
+        let patched = play::find(catalog, game).filter(|_| {
+            style::choices(game, Os::current()).is_some_and(|choices| choices.hd_textures)
+        });
+        let result = match own_files {
+            // The game is there already, so this can only be textures for it.
+            Some(files) if patched.is_some() => {
+                let folder = patched.as_ref().map(|game| style::hd_folder(&game.place));
+                own::bring_textures(&folder.unwrap_or_default(), &files, &cancel, tell).map(|()| {
+                    let mut styles = Styles::load(&self.data_dir);
+                    let mut tuning = styles.tuning(game);
+                    tuning.hd_textures = true;
+                    styles.games.insert(game.to_owned(), tuning);
+                    styles.last.insert(game.to_owned(), Style::Remastered);
+                    self.keep_styles(&styles);
+                    patched
+                })
+            }
+            Some(files) => own::bring(game, &files, &cancel, tell).map(|brought| {
+                // The setup goes on by itself; the game is found later.
+                (brought == Brought::Game)
+                    .then(|| play::find(catalog, game))
+                    .flatten()
+            }),
+            None => install::install(
+                catalog,
+                game,
+                disc.as_deref(),
+                &self.data_dir,
+                &cancel,
+                tell,
+            )
+            .map(Some),
+        };
         self.installing
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(game);
         match result {
             Ok(installed) => {
-                self.write(Level::Info, "install-done", game);
+                let what = if installed.is_some() {
+                    "install-done"
+                } else {
+                    "setup-started"
+                };
+                self.write(Level::Info, what, game);
                 Ok(installed)
             }
             Err(error @ InstallError::Cancelled) => {
@@ -308,6 +467,8 @@ impl Shell {
         server: Option<&str>,
         watch: bool,
         screen: Option<Screen>,
+        style: Option<Style>,
+        size: Option<(u32, u32)>,
     ) -> Result<(), ErrorInfo> {
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
         let installed = play::find(self.catalog()?, game)
@@ -317,7 +478,32 @@ impl Shell {
             .transpose()?
             .map(|server| Visitor { server, watch });
         let screen = screen.or_else(|| settings::load_at_start(&self.data_dir).settings.screen);
-        if let Some(screen) = screen.filter(|_| installed.complete && !installed.running) {
+        let ready = installed.complete && !installed.running;
+        let mut styles = Styles::load(&self.data_dir);
+        let style = style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default());
+        let remastered =
+            style == Style::Remastered && ready && style::choices(game, Os::current()).is_some();
+        let mut more = Vec::new();
+        if remastered {
+            let wish = Wish {
+                game,
+                os: Os::current(),
+                tuning: &styles.tuning(game),
+                profile: &styles.profile,
+                screen,
+                size,
+            };
+            more = style::prepare(&installed.place, &wish).map_err(|error| {
+                self.logged(
+                    "game-not-started",
+                    ErrorInfo {
+                        code: "style-not-ready",
+                        message: format!("the settings for Remastered cannot be written: {error}"),
+                        details: Vec::new(),
+                    },
+                )
+            })?;
+        } else if let Some(screen) = screen.filter(|_| ready) {
             // Better the wrong size than no game.
             if let Err(error) = screen::prepare(&installed.place, screen) {
                 self.write(
@@ -327,13 +513,17 @@ impl Shell {
                 );
             }
         }
-        let child = play::start(&installed, visitor).map_err(refused)?;
+        let child = play::start(&installed, visitor, &more).map_err(refused)?;
+        if styles.last.insert(game.to_owned(), style) != Some(style) {
+            self.keep_styles(&styles);
+        }
         self.write(
             Level::Info,
             "game-started",
             &format!(
-                "{game} {}{}",
+                "{game} {}{}{}",
                 installed.version.as_deref().unwrap_or("?"),
+                if remastered { " remastered" } else { "" },
                 server.map_or(String::new(), |address| format!(" at {address}"))
             ),
         );
@@ -557,10 +747,28 @@ mod tests {
         );
         assert!(shell.saved_servers("ut2004").unwrap().favourites.is_empty());
         assert_eq!(
-            code(shell.play("doom", None, false, None)),
+            code(shell.play("doom", None, false, None, None, None)),
             "game-not-installed"
         );
         assert!(shell.wait_for_game().is_none());
+    }
+
+    #[test]
+    fn a_setup_starts_only_for_games_that_need_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = shell(&dir);
+        assert!(!shell.choose_own("ut2003", || Ok(Vec::new())).unwrap());
+        assert_eq!(shell.take_dropped(Some("ut2003".into())), None);
+        shell.note_dropped(vec!["a.rar".into()]);
+        assert_eq!(shell.take_dropped(None), None);
+        shell.note_dropped(vec!["Unreal 2.rar".into()]);
+        // The name of the file counts more than the page.
+        let game = shell.take_dropped(Some("ut2003".into()));
+        assert_eq!(game.as_deref(), Some("unreal2"));
+        let error = shell.install("unreal2", &mut |_| ()).unwrap_err();
+        if !cfg!(windows) {
+            assert_eq!(error.code, "disc-not-possible");
+        }
     }
 
     #[test]

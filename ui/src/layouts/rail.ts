@@ -7,6 +7,7 @@
 
 import type { App, Page } from "../app.ts";
 import { setFullscreen } from "../core/commands.ts";
+import type { Game } from "../data/games.ts";
 import { h } from "../design/dom.ts";
 import { icon, symbol } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
@@ -19,7 +20,7 @@ export interface Layout extends View {
   readonly content: HTMLElement;
 }
 
-const SECTIONS: [Exclude<Page, "carousel">, TextKey, TextKey][] = [
+const SECTIONS: [Exclude<Page, "carousel" | "more">, TextKey, TextKey][] = [
   ["play", "nav.play", "nav.playTip"],
   ["servers", "nav.servers", "nav.serversTip"],
   ["mods", "nav.mods", "nav.modsTip"],
@@ -34,6 +35,12 @@ export function railLayout(app: App): Layout {
 
   // ---------------------------------------------------------------- games
   const covers = h("nav", { class: "covers", "aria-label": app.text("nav.games") });
+  // A box leads to its game. Only the servers stay, to look at those of the
+  // other games too; a second click on the same box leaves them as well.
+  const pick = (game: Game) => {
+    const stay = app.state.page === "servers" && game !== app.game;
+    app.choose(game.id, stay ? undefined : "play");
+  };
   const drawCovers = () => {
     covers.replaceChildren(
       ...app.games.map((game) => {
@@ -48,7 +55,7 @@ export function railLayout(app: App): Layout {
             "aria-label": game.name,
             "aria-current": game === app.game ? "true" : undefined,
             tip: game.name,
-            on: { click: () => app.choose(game.id, app.state.page === "settings" ? "play" : undefined) },
+            on: { click: () => pick(game) },
           },
           picture ? null : h("span", { class: "cover-name", "aria-hidden": "true" }, game.name),
         );
@@ -129,7 +136,7 @@ export function railLayout(app: App): Layout {
       on: { click: () => toggleMenu(Boolean(menu.hidden)) },
     },
     icon("globe", 15),
-    app.state.i18n.language.toUpperCase(),
+    h("span", {}, app.state.i18n.language.toUpperCase()),
   );
   const language = h("div", { class: "language" }, languageButton, menu);
   document.addEventListener(

@@ -21,6 +21,8 @@ mod folder;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg_attr(not(windows), allow(dead_code))]
+pub mod own;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod take;
 pub mod uz;
 
@@ -32,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::catalog::{Catalog, DataPackage, DataRole, DiscInstaller, Game};
+use crate::disc::DiscError;
 use crate::extract::ExtractError;
 use crate::play::{self, Installed, Place};
 use crate::web::{self, WebError};
@@ -75,6 +78,10 @@ pub enum InstallError {
     Extract(#[from] ExtractError),
     #[error(transparent)]
     Web(#[from] WebError),
+    #[error(transparent)]
+    Disc(#[from] DiscError),
+    #[error("there are no textures in {0}")]
+    NoTextures(PathBuf),
 }
 
 impl InstallError {
@@ -94,6 +101,7 @@ impl InstallError {
         "wrong-program-signature",
         "map-damaged",
         "install-not-written",
+        "archive-without-textures",
     ];
 
     /// Stable identifier of the failure.
@@ -114,6 +122,8 @@ impl InstallError {
             InstallError::Write { .. } => "install-not-written",
             InstallError::Extract(error) => error.code(),
             InstallError::Web(error) => error.code(),
+            InstallError::Disc(error) => error.code(),
+            InstallError::NoTextures(_) => "archive-without-textures",
         }
     }
 }

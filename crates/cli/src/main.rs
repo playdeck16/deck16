@@ -35,6 +35,7 @@ use deck16_core::play::{self, Installed, PlayError, Visitor};
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{Answer, SavedServers, ServerBook, ServerError, Visit};
 use deck16_core::settings::{self, Settings};
+use deck16_core::style::{self, Style, Styles, Wish};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -159,6 +160,12 @@ enum Command {
         /// How to open it: fullscreen or window (default: the setting "screen")
         #[arg(long, value_name = "HOW", value_parser = parse_screen)]
         screen: Option<Screen>,
+        /// How to play it: original or remastered (default: as last time)
+        #[arg(long, value_name = "STYLE", value_parser = parse_style)]
+        style: Option<Style>,
+        /// The size of the screen in pixels, for the view of remastered
+        #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size)]
+        size: Option<(u32, u32)>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -372,8 +379,17 @@ fn main() -> ExitCode {
             server,
             watch,
             screen,
+            style,
+            size,
             json,
-        } => play_command(&app, &game, server.as_deref(), watch, screen, json),
+        } => {
+            let opening = Opening {
+                screen,
+                style,
+                size,
+            };
+            play_command(&app, &game, server.as_deref(), watch, opening, json)
+        }
         Command::Servers { command } => servers_command(&app, command),
         Command::Settings { command } => settings_command(&app, command),
         Command::Log { command } => log_command(&app, command),
@@ -1265,12 +1281,30 @@ fn parse_screen(text: &str) -> Result<Screen, String> {
         .map_err(|()| "use fullscreen or window".to_owned())
 }
 
+fn parse_style(text: &str) -> Result<Style, String> {
+    text.parse()
+        .map_err(|()| "use original or remastered".to_owned())
+}
+
+fn parse_size(text: &str) -> Result<(u32, u32), String> {
+    text.split_once('x')
+        .and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)))
+        .ok_or_else(|| "write it like 1920x1080".to_owned())
+}
+
+/// How a game is to be opened, as far as the command line says.
+struct Opening {
+    screen: Option<Screen>,
+    style: Option<Style>,
+    size: Option<(u32, u32)>,
+}
+
 fn play_command(
     app: &App,
     game: &str,
     server: Option<&str>,
     watch: bool,
-    screen: Option<Screen>,
+    opening: Opening,
     json: bool,
 ) -> u8 {
     #[derive(Serialize)]
@@ -1293,16 +1327,39 @@ fn play_command(
                 Some(Visitor { server, watch })
             }
         };
-        let screen = screen.or_else(|| {
+        let Opening { style, size, .. } = opening;
+        let screen = opening.screen.or_else(|| {
             let directory = app.data_dir().ok()?;
             settings::load_at_start(&directory).settings.screen
         });
-        if let Some(screen) = screen.filter(|_| installed.complete && !installed.running) {
+        let ready = installed.complete && !installed.running;
+        let styles = app
+            .data_dir()
+            .map(|directory| Styles::load(&directory))
+            .unwrap_or_default();
+        let style = style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default());
+        let mut more = Vec::new();
+        if style == Style::Remastered && ready {
+            let wish = Wish {
+                game,
+                os: Os::current(),
+                tuning: &styles.tuning(game),
+                profile: &styles.profile,
+                screen,
+                size,
+            };
+            more = style::prepare(&installed.place, &wish).map_err(|error| ErrorInfo {
+                code: "style-not-ready",
+                message: format!("the settings for Remastered cannot be written: {error}"),
+                details: Vec::new(),
+            })?;
+        } else if let Some(screen) = screen.filter(|_| ready) {
             if let Err(error) = screen::prepare(&installed.place, screen) {
                 eprintln!("The screen mode could not be set: {error}");
             }
         }
-        let child = play::start(&installed, visitor).map_err(|error| ErrorInfo::from(&error))?;
+        let child =
+            play::start(&installed, visitor, &more).map_err(|error| ErrorInfo::from(&error))?;
         Ok(Started {
             game: game.to_owned(),
             process: child.id(),

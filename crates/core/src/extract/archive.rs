@@ -145,6 +145,17 @@ pub fn extract_archive(
     dest: &Path,
     limits: &ExtractLimits,
 ) -> Result<ExtractReport, ExtractError> {
+    extract_archive_watched(archive, dest, limits, &mut |_| true)
+}
+
+/// The same, and `watch` hears how much of the archive has been read. If it
+/// answers with false, the work ends with an error.
+pub fn extract_archive_watched(
+    archive: &Path,
+    dest: &Path,
+    limits: &ExtractLimits,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<ExtractReport, ExtractError> {
     let reader = Reader::open(archive)?;
     prepare_destination(dest)?;
 
@@ -216,7 +227,14 @@ pub fn extract_archive(
                 reason,
             })?;
         let target = dest.join(relative);
-        let written = write_entry(&reader, &target, &mut buffer, limits, &mut total_bytes);
+        let written = write_entry(
+            &reader,
+            &target,
+            &mut buffer,
+            limits,
+            &mut total_bytes,
+            watch,
+        );
         match written {
             Ok((size, sha256)) => report.files.push(ExtractedFile {
                 path: display,
@@ -262,6 +280,7 @@ fn write_entry(
     buffer: &mut [u8],
     limits: &ExtractLimits,
     total_bytes: &mut u64,
+    watch: &mut dyn FnMut(u64) -> bool,
 ) -> Result<(u64, String), ExtractError> {
     let write_error = |source: io::Error| ExtractError::Write {
         path: target.to_owned(),
@@ -307,6 +326,11 @@ fn write_entry(
         file.write_all(chunk).map_err(write_error)?;
         hasher.update(chunk);
         size += chunk.len() as u64;
+        // SAFETY: the reader is open. Filter -1 is the file itself.
+        let done = unsafe { sys::archive_filter_bytes(reader.0, -1) };
+        if !watch(done.max(0) as u64) {
+            return Err(ExtractError::Read("stopped".to_owned()));
+        }
     }
     file.flush().map_err(write_error)?;
     Ok((size, hex(&hasher.finalize())))

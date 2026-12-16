@@ -172,7 +172,33 @@ installation leaves nothing behind but the downloads, which are continued
 next time. This follows OldUnreal's own instructions: on macOS the program
 must carry their signature, and of the disc only maps, music, sounds and
 textures are used; on Windows the patch is laid over the disc's folders.
-Linux is still missing. Unreal II is never fetched, only found and started.
+Linux is still missing.
+
+Unreal II and UT2003 may not be offered by anyone, so they are never fetched.
+On Windows `crates/core/src/disc.rs` inserts the user's own images (all discs
+at once, because the setup asks for the others later) and starts the setup of
+the disc, which does the rest as it did back then. Windows asks for consent.
+`play.rs` finds the game afterwards, through the note the setup leaves in the
+registry or in the usual folders. Files can be chosen or dropped onto the
+window; the interface never sees their paths. `install/own.rs` unpacks RAR,
+ZIP and 7Z archives into a folder of Deck16 first. If the whole game is in
+there, it goes to `Deck16/Games` in the local application data and can be
+started at once; otherwise the discs in it are used as above.
+
+### Original and Remastered
+
+`crates/core/src/style.rs` gives a game a second pair of settings files
+(`UT2004-Remastered.ini`, `User-Remastered.ini`), made from its own the first
+time, and starts it with `-INI=` and `-USERINI=`. "Original" starts it without
+them, so neither can spoil the other. The user's choices and the player are
+in `styles.json` in the data directory and are written into the second pair
+before each start; everything else in it belongs to the game. Better textures
+come from an archive the user drops onto the page of the game. They go to
+`TexturesHD` beside the game's `Textures`, and only the second pair looks
+there first.
+
+What cannot be started yet is in `ui/src/data/coming.ts`, with how well each
+title runs today. `docs/emulators.md` has the plan for the console versions.
 
 To try it without touching the games of the machine, a debug build takes a
 throwaway home: `HOME=<directory> DECK16_ONLY_HOME=1 deck16-cli install ut99`.

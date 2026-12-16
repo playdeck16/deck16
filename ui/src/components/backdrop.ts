@@ -16,9 +16,9 @@ export function backdrop(app: App): View {
 
   const draw = () => {
     const { page } = app.state;
-    element.dataset["mood"] = page === "carousel" || page === "play" ? page : "page";
+    element.dataset["mood"] = page === "play" ? page : page === "carousel" || page === "more" ? "carousel" : "page";
     // The game view shows the sharper version, all others the soft one.
-    const name = app.game.look.backdrop;
+    const name = (page === "more" ? app.coming : app.game).look.backdrop;
     const picture =
       app.picture(page === "play" ? `bgb/${name}.jpg` : `bgs/${name}.jpg`) ??
       app.picture(`bgb/${name}.jpg`);
@@ -41,7 +41,7 @@ export function backdrop(app: App): View {
   return {
     element,
     update: (_, changed) => {
-      if (changed.has("page") || changed.has("game")) draw();
+      if (changed.has("page") || changed.has("game") || changed.has("coming")) draw();
     },
   };
 }

@@ -54,6 +54,10 @@ export interface Look {
   logo?: string;
   backdrop?: string;
   windowsOnly?: boolean;
+  /** Why, if there is more to it than that. */
+  windowsOnlyText?: TextKey;
+  /** Nobody may offer it: its own disc installs it. The link has the patch. */
+  ownDisc?: { link: string };
   editions: [Edition, ...Edition[]];
   pad: Pad;
 }
@@ -136,6 +140,33 @@ export const LOOKS: Record<string, Look> = {
       ],
     },
   },
+  ut2003: {
+    name: "Unreal Tournament 2003",
+    year: "2002",
+    tagline: "tagline.ut2003",
+    logo: "logo/ut2003.webp",
+    backdrop: "ut2003",
+    windowsOnly: true,
+    windowsOnlyText: "game.ut2003Elsewhere",
+    ownDisc: { link: "ut2003-patch" },
+    editions: [
+      {
+        id: "eu", title: { text: "edition.original" }, year: "2002", region: "region.europe",
+        front: "box/ut2003-f.jpg", back: "box/ut2003-b.jpg",
+        logo: "logo/ut2003.webp", width: 0.709, depth: 0.075, colour: "#14161c",
+      },
+    ],
+    pad: {
+      picture: "pad-ut2003.webp", centre: 0.3586, ring: 0.155, ratio: 0.283,
+      shape: [8, 0.368, 0.45, 0.071],
+      light: "120,190,255", hue: "165deg",
+      lamps: [
+        [0.779, 0.645, 1], [0.5, 0.727, 1], [0.221, 0.645, 1], [0.819, 0.452, 0],
+        [0.632, 0.584, 0], [0.368, 0.584, 0], [0.181, 0.452, 0], [0.181, 0.265, 0],
+        [0.368, 0.134, 0], [0.632, 0.134, 0], [0.819, 0.265, 0],
+      ],
+    },
+  },
   unreal2: {
     name: "Unreal II",
     year: "2003",
@@ -143,6 +174,7 @@ export const LOOKS: Record<string, Look> = {
     logo: "logo/unreal2.webp",
     backdrop: "unreal2",
     windowsOnly: true,
+    ownDisc: { link: "unreal2-patch" },
     editions: [
       {
         id: "eu", title: "The Awakening", year: "2003", region: "region.europe",

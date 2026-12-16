@@ -17,6 +17,7 @@ import "./views/servers.css";
 
 import { App, type Page, type State } from "./app.ts";
 import { backdrop } from "./components/backdrop.ts";
+import { preparePictures } from "./components/pictures.ts";
 import { installTips } from "./components/tips.ts";
 import { askToLeave } from "./components/leave.ts";
 import { toast } from "./components/toast.ts";
@@ -26,13 +27,17 @@ import { wordmark } from "./design/icons.ts";
 import { loadLanguage, pickLanguage, type Translator } from "./i18n/index.ts";
 import { type Layout, railLayout } from "./layouts/rail.ts";
 import { carousel } from "./views/carousel.ts";
+import { more } from "./views/more.ts";
 import { gameView } from "./views/game.ts";
 import { settingsView } from "./views/settings.ts";
 import { serversView } from "./views/servers.ts";
 import { mods, vault } from "./views/soon.ts";
 import type { MakeView, View } from "./views/view.ts";
 
-const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
+/** These cover the whole window. */
+const SHELVES: Record<"carousel" | "more", MakeView> = { carousel, more };
+
+const PAGES: Record<Exclude<Page, "carousel" | "more">, MakeView> = {
   play: gameView,
   servers: serversView,
   mods,
@@ -48,7 +53,7 @@ class Window {
   readonly #root: HTMLElement;
   readonly #backdrop: View;
   #layout: Layout | null = null;
-  #carousel: View | null = null;
+  #shelf: { name: Page; view: View } | null = null;
   #page: { name: Page; view: View } | null = null;
 
   constructor(app: App) {
@@ -72,7 +77,7 @@ class Window {
       const page = this.#layout?.content.firstElementChild;
       if (page) page.scrollTop = scrolled;
     }
-    for (const view of [this.#backdrop, this.#layout, this.#carousel, this.#page?.view]) {
+    for (const view of [this.#backdrop, this.#layout, this.#shelf?.view, this.#page?.view]) {
       view?.update?.(state, changed);
     }
     if (changed.has("page")) this.#show();
@@ -84,12 +89,13 @@ class Window {
 
   #show(): void {
     const { page } = this.#app.state;
-    if (page === "carousel") {
-      if (this.#carousel) return;
+    if (page === "carousel" || page === "more") {
+      if (this.#shelf?.name === page) return;
       this.#drop(true);
-      this.#carousel = carousel(this.#app);
-      this.#root.append(this.#carousel.element);
-      this.#carousel.shown?.();
+      const view = SHELVES[page](this.#app);
+      this.#shelf = { name: page, view };
+      this.#root.append(view.element);
+      view.shown?.();
       return;
     }
     if (!this.#layout) {
@@ -109,7 +115,7 @@ class Window {
   /** Takes out whatever covers the window now. */
   #drop(fade: boolean): void {
     this.#page?.view.destroy?.();
-    for (const screen of [this.#layout, this.#carousel]) {
+    for (const screen of [this.#layout, this.#shelf?.view]) {
       if (!screen) continue;
       screen.destroy?.();
       if (fade) {
@@ -121,7 +127,7 @@ class Window {
       }
     }
     this.#layout = null;
-    this.#carousel = null;
+    this.#shelf = null;
     this.#page = null;
   }
 }
@@ -154,7 +160,7 @@ function watchGames(app: App): void {
   const look = () => {
     if (Date.now() - last < 3000) return;
     last = Date.now();
-    app.refreshInstalled().catch((thrown: unknown) => {
+    Promise.all([app.refreshInstalled(), app.refreshStyles()]).catch((thrown: unknown) => {
       commands.reportProblem(commands.asErrorInfo(thrown).message).catch(() => {});
     });
   };
@@ -169,6 +175,10 @@ function followWindow(app: App): void {
     .followWindow((news) => {
       if (news.kind === "ask-to-leave") {
         askToLeave(app);
+        return;
+      }
+      if (news.kind === "files-dropped") {
+        void app.dropped();
         return;
       }
       css(root, { "--notch": `${news.notch}px`, "--title": `${news.title}px` });
@@ -249,6 +259,7 @@ async function main(): Promise<void> {
   }
   installTips();
   restWhileHidden(app);
+  await preparePictures(app);
   new Window(app);
   followWindow(app);
   watchGames(app);

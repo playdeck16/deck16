@@ -55,6 +55,49 @@ export interface GameOverview {
 /** How a game opens. */
 export type Screen = "fullscreen" | "window";
 
+/** The two ways to play a game: as it came, or made for today. */
+export type Style = "original" | "remastered";
+
+export type Renderer = "metal" | "direct3d11" | "direct3d9" | "vulkan" | "opengl";
+
+/** What the user chose for "Remastered", for one game. */
+export interface Tuning {
+  widescreen: boolean;
+  hd_textures: boolean;
+  renderer: Renderer | null;
+  frame_limit: number | null;
+  vsync: boolean;
+  raw_mouse: boolean;
+  fast_net: boolean;
+  headphones: boolean | null;
+  music: boolean;
+  large_hud: boolean;
+}
+
+/** What can be chosen for a game here, and what is chosen. */
+export interface Offer {
+  renderers: Renderer[];
+  hd_textures: boolean;
+  frame_limit: boolean;
+  headphones: boolean;
+  raw_mouse: boolean;
+  large_hud: boolean;
+  tuning: Tuning;
+  hd_ready: boolean;
+}
+
+export interface Profile {
+  name: string | null;
+  team: number | null;
+}
+
+export interface Styles {
+  profile: Profile;
+  /** How each game was started last. */
+  last: Record<string, Style>;
+  games: Record<string, Offer>;
+}
+
 export interface Settings {
   version: number;
   language: string | null;
@@ -170,7 +213,7 @@ export interface WindowState {
 }
 
 /** What the app says without being asked. */
-export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" };
+export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "files-dropped" };
 
 export interface GameEnd {
   game: string;

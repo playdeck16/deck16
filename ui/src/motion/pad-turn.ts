@@ -5,7 +5,7 @@
 // with straight or round edges and sloping sides. Every point of the turned
 // solid is looked up in the picture. Unturned, that gives the picture itself.
 
-import type { App } from "../app.ts";
+import { padSource } from "../components/pictures.ts";
 import type { Pad } from "../data/games.ts";
 import { h } from "../design/dom.ts";
 
@@ -99,7 +99,6 @@ interface Stage {
 
 /** One canvas for all platforms; only one of them turns at a time. */
 let stage: Stage | null | undefined;
-const pictures = new Map<string, HTMLImageElement>();
 const textures = new Map<string, WebGLTexture>();
 let stop = () => {};
 
@@ -143,8 +142,8 @@ function texture(gl: WebGLRenderingContext, name: string): boolean {
     gl.bindTexture(gl.TEXTURE_2D, known);
     return true;
   }
-  const picture = pictures.get(name);
-  const made = picture?.complete && picture.naturalWidth > 0 ? gl.createTexture() : null;
+  const picture = padSource(name);
+  const made = picture ? gl.createTexture() : null;
   if (!made) return false;
   gl.bindTexture(gl.TEXTURE_2D, made);
   try {
@@ -160,17 +159,10 @@ function texture(gl: WebGLRenderingContext, name: string): boolean {
   return true;
 }
 
-/** Loads the pictures, so that the first turn does not have to wait. */
-export function preparePads(app: App): void {
-  for (const { look } of app.games) {
-    const { picture } = look.pad;
-    const address = app.picture(picture);
-    if (!picture || !address || pictures.has(picture)) continue;
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.src = address;
-    pictures.set(picture, image);
-  }
+/** Gets the graphics card ready, so that the first turn does not stutter. */
+export function preparePads(names: readonly (string | undefined)[]): void {
+  stage ??= setStage();
+  for (const name of names) if (stage && name) texture(stage.gl, name);
 }
 
 /** How far the box is turned right now, in radians. */
@@ -195,7 +187,7 @@ function pushLight(element: HTMLElement, radians: number): void {
 export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement): void {
   stop();
   if (!element) return;
-  const picture = element.querySelector<HTMLElement>("img.pad-picture");
+  const picture = element.querySelector<HTMLElement>("canvas.pad-picture");
   const { shape } = pad;
   let drawn: Stage | null = null;
   if (picture && shape && pad.picture) {

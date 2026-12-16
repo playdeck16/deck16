@@ -6,6 +6,7 @@
 import type { App } from "../app.ts";
 import type { Pad } from "../data/games.ts";
 import { css, h, svg } from "../design/dom.ts";
+import { padPicture } from "./pictures.ts";
 
 /** Repeatable "random" numbers: the same sparks every time. */
 function* numbers(seed: number): Generator<number, never> {
@@ -70,13 +71,10 @@ function drawnPad(pad: Pad): SVGElement {
  * `sparkles` is off for the resting copy in a list.
  */
 export function createPad(app: App, pad: Pad, width: number): HTMLElement {
-  const picture = app.picture(pad.picture);
   const element = h(
     "div",
     { class: "pad", "aria-hidden": "true" },
-    picture
-      ? h("img", { class: "pad-picture", src: picture, alt: "", draggable: "false" })
-      : drawnPad(pad),
+    padPicture(app, pad.picture) ?? drawnPad(pad),
     h(
       "div",
       { class: "glow" },

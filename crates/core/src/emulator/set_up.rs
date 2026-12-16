@@ -22,6 +22,7 @@ use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::platform::{Arch, Os};
 use crate::play::{launch, PlayError};
 use crate::screen::{with_value, Screen};
+use crate::versions;
 
 /// Where the places of the user's files are kept.
 pub const FILE_NAME: &str = "consoles.json";
@@ -219,7 +220,7 @@ impl Consoles {
         if emulator.needs.iter().any(|file| self.file(*file).is_none()) {
             return Err(PlayError::NoData(title.to_owned()));
         }
-        let program = program_dir(emulator, data_dir).join(&build.program);
+        let program = program_in_use(emulator, build, data_dir);
         let data = saves_dir(emulator, data_dir);
         self.write_settings(emulator, &data, &program)
             .map_err(|source| PlayError::CannotStart {
@@ -570,9 +571,47 @@ fn saves_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
         .join(format!("{}-data", emulator.id))
 }
 
+/// The program games are started with: the version this Deck16 wants, the
+/// one before it while that has not been fetched, or the one the user went
+/// back to.
+fn program_in_use(emulator: &Emulator, build: &Build, data_dir: &Path) -> PathBuf {
+    let wanted = program_dir(emulator, data_dir);
+    if wanted.join(&build.program).is_file() {
+        // Also the ones that were there before versions were kept.
+        let version = emulator.version_here();
+        versions::note(data_dir, &emulator.id, version, &wanted, &build.program);
+    }
+    match versions::place(data_dir, &emulator.id, emulator.version_here()) {
+        Some((folder, program)) => folder.join(program),
+        None => wanted.join(&build.program),
+    }
+}
+
+/// The emulators for this machine, as the list wants them.
+pub(crate) fn components(data_dir: &Path) -> Vec<versions::Component> {
+    let here = |emulator: &'static Emulator| {
+        let build = emulator.build(Os::current(), Arch::current())?;
+        Some(versions::Component {
+            id: emulator.id.clone(),
+            name: emulator.name.clone(),
+            newest: emulator.version_here().to_owned(),
+            folder: program_dir(emulator, data_dir),
+            program: build.program.clone(),
+        })
+    };
+    super::emulators().iter().filter_map(here).collect()
+}
+
+/// Fetches the version of an emulator that the list wants.
+pub(crate) fn update(id: &str, data_dir: &Path, cancel: &Cancel) -> Result<(), InstallError> {
+    let not_possible = || InstallError::NotPossible(id.to_owned());
+    let emulator = Emulator::by_id(id).ok_or_else(not_possible)?;
+    fetch_emulator(emulator, data_dir, cancel, &mut |_| {})
+}
+
 fn is_ready(emulator: &Emulator, build: &Build, data_dir: &Path) -> bool {
     let saves = saves_dir(emulator, data_dir);
-    let program = program_dir(emulator, data_dir).join(&build.program);
+    let program = program_in_use(emulator, build, data_dir);
     let home = rpcs3_home(Os::current(), &saves, &program);
     program.is_file()
         && emulator
@@ -663,6 +702,16 @@ pub fn set_up(
 ) -> Result<(), InstallError> {
     let not_possible = || InstallError::NotPossible(title.to_owned());
     let emulator = Emulator::for_title(title).ok_or_else(not_possible)?;
+    fetch_emulator(emulator, data_dir, cancel, tell)
+}
+
+fn fetch_emulator(
+    emulator: &Emulator,
+    data_dir: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<(), InstallError> {
+    let not_possible = || InstallError::NotPossible(emulator.id.clone());
     let build = emulator
         .build(Os::current(), Arch::current())
         .ok_or_else(not_possible)?;
@@ -722,6 +771,9 @@ pub fn set_up(
         fs::rename(&content, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(file);
     }
+    // From here on it is the one that runs, and the one before it stays.
+    let version = emulator.version_here();
+    versions::note(data_dir, &emulator.id, version, &target, &build.program);
     if let Some(firmware) = &emulator.firmware {
         let program = target.join(&build.program);
         let home = rpcs3_home(Os::current(), &saves, &program);
@@ -861,6 +913,105 @@ mod tests {
         assert_eq!(described["file"]["filename"], "/games/a \"b\", c.iso");
         assert_eq!(arguments[1], Path::new("/d").join("xemu.toml"));
         assert_eq!(arguments[2], "-full-screen");
+    }
+
+    #[test]
+    fn the_version_before_runs_until_the_new_one_is_there_and_again_on_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let emulator = xbox();
+        let Some(build) = emulator.build(Os::current(), Arch::current()) else {
+            return;
+        };
+        let program = |folder: &Path| {
+            build
+                .program
+                .split('/')
+                .fold(folder.to_owned(), |at, part| at.join(part))
+        };
+        let put = |folder: &Path| {
+            let program = program(folder);
+            fs::create_dir_all(program.parent().unwrap()).unwrap();
+            fs::write(program, "x").unwrap();
+        };
+        // An older Deck16 put its version there.
+        let older = data.join(DIR_NAME).join("xemu-0.1");
+        put(&older);
+        versions::note(data, &emulator.id, "0.1", &older, &build.program);
+        assert_eq!(program_in_use(emulator, build, data), program(&older));
+        assert!(versions::states(data)[0].waiting);
+        // Nothing newer has been here yet, so there is nothing to go back from.
+        assert!(versions::go_back(data, "xemu").is_err());
+        // This one fetches its own: that one runs, the older one stays.
+        let newer = program_dir(emulator, data);
+        put(&newer);
+        assert_eq!(program_in_use(emulator, build, data), program(&newer));
+        let state = versions::states(data).remove(0);
+        assert_eq!(
+            (state.id.as_str(), state.back, state.waiting),
+            ("xemu", false, false)
+        );
+        assert_eq!(state.previous.as_deref(), Some("0.1"));
+        assert_eq!(versions::go_back(data, "xemu").as_deref(), Ok("0.1"));
+        assert_eq!(program_in_use(emulator, build, data), program(&older));
+        let state = versions::states(data).remove(0);
+        assert_eq!((state.version.as_str(), state.back), ("0.1", true));
+        assert_eq!(state.previous.as_deref(), Some(emulator.version_here()));
+        versions::go_forward(data, "xemu").unwrap();
+        assert_eq!(program_in_use(emulator, build, data), program(&newer));
+        // Without a version before there is no way back.
+        fs::remove_dir_all(&older).unwrap();
+        let no_way = versions::VersionError::NoPrevious("xemu".into());
+        assert_eq!(versions::go_back(data, "xemu"), Err(no_way));
+        assert_eq!(
+            versions::go_back(data, "nothing").unwrap_err().code(),
+            "component-unknown"
+        );
+    }
+
+    #[test]
+    fn a_game_that_falls_over_with_a_new_version_gets_the_way_back_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let emulator = xbox();
+        let Some(build) = emulator.build(Os::current(), Arch::current()) else {
+            return;
+        };
+        let put = |folder: &Path| {
+            let program = build
+                .program
+                .split('/')
+                .fold(folder.to_owned(), |at, part| at.join(part));
+            fs::create_dir_all(program.parent().unwrap()).unwrap();
+            fs::write(program, "x").unwrap();
+        };
+        let newer = program_dir(emulator, data);
+        put(&newer);
+        // Nothing to go back to: nothing to offer.
+        assert_eq!(versions::after_game(data, "uc", false, 3), None);
+        let older = data.join(DIR_NAME).join("xemu-0.1");
+        put(&older);
+        versions::note(data, &emulator.id, "0.1", &older, &build.program);
+        versions::note(
+            data,
+            &emulator.id,
+            emulator.version_here(),
+            &newer,
+            &build.program,
+        );
+        let offer = versions::after_game(data, "uc", false, 3).unwrap();
+        assert_eq!((offer.id.as_str(), offer.to.as_str()), ("xemu", "0.1"));
+        assert_eq!(offer.from, emulator.version_here());
+        // A short game that ended well proves nothing and offers nothing.
+        assert_eq!(versions::after_game(data, "uc", true, 3), None);
+        assert!(versions::after_game(data, "uc", false, 3).is_some());
+        // Once a game ran for a while the version has shown that it works.
+        assert_eq!(
+            versions::after_game(data, "uc", true, versions::PROVED_AFTER),
+            None
+        );
+        assert_eq!(versions::after_game(data, "uc", false, 3), None);
+        assert_eq!(versions::after_game(data, "ut99", false, 3), None);
     }
 
     #[test]

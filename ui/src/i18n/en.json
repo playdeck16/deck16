@@ -538,5 +538,21 @@
   "remove.notOurs": "Deck16 did not install this game. Deck16 only removes what it installed itself and leaves everything else alone.",
   "error.not-installed-by-deck16": "Deck16 did not install this game and leaves it alone.",
   "error.remove-while-running": "The game is still running. Close it first.",
-  "error.remove-failed": "The game could not be removed completely."
+  "error.remove-failed": "The game could not be removed completely.",
+  "versions.title": "Kept up to date",
+  "versions.text": "Deck16 keeps emulators and Wine up to date by itself. The version before stays on the disk. If something runs worse than before, one click here takes you back.",
+  "versions.none": "Nothing here yet. As soon as you set up a game with Wine or an emulator, it shows up here.",
+  "versions.inUse": "Version {version}",
+  "versions.waiting": "Version {version}. The new one, {newest}, is being fetched.",
+  "versions.wentBack": "Version {version}. You went back from {newest}.",
+  "versions.back": "Back to {version}",
+  "versions.forward": "Use {version} again",
+  "versions.done": "{name} now runs with version {version}.",
+  "versions.offerTitle": "{game} crashed",
+  "versions.offerText": "{name} only recently moved to version {from}. The version before, {to}, is still there. Do you want to go back?",
+  "versions.offerNote": "You can turn this round in the settings at any time. When the next version comes, Deck16 tries it by itself.",
+  "versions.offerKeep": "Leave it",
+  "error.component-unknown": "Deck16 does not keep such a program up to date.",
+  "error.no-previous-version": "The version before is no longer on the disk.",
+  "error.choice-not-kept": "The choice could not be saved. Is the disk full?"
 }

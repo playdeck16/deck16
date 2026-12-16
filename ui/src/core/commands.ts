@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
-  Answer, Brought, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
+  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
   Extra, Find, Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
@@ -75,6 +75,13 @@ export const removalPlan = (game: string) => call<RemovalPlan>("removal_plan", {
 /** Takes a game off the machine; answers with the bytes that became free. */
 export const removeGame = (game: string, keepSettings: boolean) =>
   call<number>("remove_game", { game, keepSettings });
+
+/** The emulators and Wines on this machine, with the version that runs. */
+export const components = () => call<ComponentState[]>("components");
+
+/** Goes back to the version before the newest one, or forward again. */
+export const chooseVersion = (id: string, back: boolean) =>
+  call<ComponentState[]>("choose_version", { id, back });
 
 export const chooseOwn = (prompt: string) => call<boolean>("choose_own", { prompt });
 

@@ -17,6 +17,7 @@ import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
 import { showFinds } from "./components/finds.ts";
 import { askScreen } from "./components/screen.ts";
+import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
 
 /** The pages of the window. The carousels cover everything else. */
@@ -239,7 +240,9 @@ export class App {
       await commands.play(game, server, watch, screen, this.styleOf(game), extra);
       toast(this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
-      if (end && !end.clean && end.seconds < TOO_SHORT) {
+      if (end?.back) {
+        offerWayBack(this, name, end.back);
+      } else if (end && !end.clean && end.seconds < TOO_SHORT) {
         toast(this.text("game.endedAtOnce", { game: name }));
       }
     } catch (thrown) {

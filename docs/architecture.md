@@ -119,7 +119,8 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `consoles`, `choose_console` | The console titles that can be played here with what is missing, and choosing files for one, which then count as dropped |
 | `look_dropped`, `bring_dropped`, `cancel_dropped` | What is in the files dropped onto the window, whatever they are packed in, and putting the chosen ones where they belong |
 | `removal_plan`, `remove_game` | What taking a game off the machine would remove, and doing it, with or without its settings. Only for games Deck16 installed itself, see `crates/core/src/remove.rs` |
-| `wait_for_game` | Answers when the game that was started has ended |
+| `components`, `choose_version` | The emulators and Wines on this machine with the version that runs, and going back to the version before the newest one or forward again, see `crates/core/src/versions.rs` |
+| `wait_for_game` | Answers when the game that was started has ended. If it fell over with a program that was just brought up to date and the version before is still there, the answer offers the way back |
 | `return_to_game`, `end_game` | Back to the running game, or out of it |
 | `follow_window` | Takes a channel for news: fullscreen, the height the camera takes, and "Shift+Escape was pressed" |
 | `set_fullscreen`, `drag_window` | The window itself |
@@ -295,6 +296,35 @@ Some Linux systems show an empty window because of the graphics driver. The
 app notes when the window opens and when it is ready. If the last start never
 became ready, the next one switches WebKit's accelerated drawing off.
 `DECK16_GRAPHICS=normal` or `safe` overrides the choice.
+
+## Versions of what Deck16 fetches, and the way back
+
+Emulators and Wine come in versions, and which ones is fixed in the program
+(`emulators.json`, `wine.rs`). A newer Deck16 can therefore want a newer
+emulator than the one on the disk. `crates/core/src/versions.rs` keeps that
+in order:
+
+- Every version has a folder of its own, so a new one never overwrites the
+  one before. The newest and the one before stay, anything older goes.
+  `versions.json` in the data folder says which ones are there.
+- A little after its start the app fetches what it wants newer than it is on
+  the disk (`Shell::update_components`). Until that is done, games run with
+  the version that is there.
+- The user can go back to the version before, in the settings or when
+  Deck16 offers it: a game that falls over with a version no game has run
+  with for a minute yet, while the one before is still there, ends with that
+  offer (`versions::after_game`). Going back holds for the version it was
+  decided about; the next one is tried again by itself.
+- DXMT is part of the Wine it is laid into. One of its files also lies in
+  the Windows folder of the game and has to match, so it is laid there again
+  whenever another version of that Wine runs the game (`wine::fit`).
+- Settings and saves of an emulator are apart from its program and shared by
+  its versions. RPCS3 on Windows keeps everything beside its program, so a
+  new version fetches the system software again there.
+
+Not part of this yet: the patches of OldUnreal, which replace files of the
+game itself, and a list of versions that comes over the net. That needs a
+signed list like the catalog, and is the next step.
 
 ## Safety and speed do not depend on the interface
 

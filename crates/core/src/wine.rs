@@ -22,11 +22,18 @@ use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::paths::data_dir_for;
 use crate::platform::Os;
 use crate::play::{self, Env};
+use crate::versions;
 
 const VERSION: &str = "11.0";
 
 /// A Wine that is fetched, and what that file must be.
 struct Build {
+    /// The name under which its versions are kept.
+    id: &'static str,
+    name: &'static str,
+    /// With the version of what was added to it. Each has a folder of its
+    /// own, so the one before can stay.
+    version: &'static str,
     /// Its folder beside the Windows folders.
     folder: &'static str,
     file: (u64, &'static str, &'static str),
@@ -38,6 +45,9 @@ struct Build {
 
 /// For the games that draw with Direct3D 9 or older, which Wine does itself.
 const PLAIN: Build = Build {
+    id: "wine",
+    name: "Wine",
+    version: VERSION,
     folder: "wine-11.0",
     file: (
         185_303_032,
@@ -53,6 +63,9 @@ const PLAIN: Build = Build {
 /// window. The one built from the sources CodeWeavers publish does, and
 /// DXMT's makers name it.
 const METAL: Build = Build {
+    id: "wine-metal",
+    name: "Wine + DXMT",
+    version: "24.0.7 + DXMT 0.81",
     folder: "wine-metal-24.0.7",
     file: (
         172_348_356,
@@ -189,8 +202,75 @@ pub(crate) fn tidy(env: Env) {
     for wine in [&PLAIN, &METAL] {
         if !games.iter().any(|game| std::ptr::eq(build_of(game), wine)) {
             let _ = fs::remove_dir_all(root.join(wine.folder));
+            // The one before it has nobody left to go back for either.
+            if let Some(data_dir) = root.parent() {
+                versions::forget(data_dir, wine.id);
+            }
         }
     }
+}
+
+/// The Wine a Windows folder is run with: its folder and the program in it.
+/// That is the version this Deck16 wants, the one before it while that has
+/// not been fetched, or the one the user went back to.
+fn place(root: &Path, build: &Build) -> (PathBuf, String) {
+    let wanted = root.join(build.folder);
+    let Some(data_dir) = root.parent() else {
+        return (wanted, build.program.to_owned());
+    };
+    if is_whole(&wanted, build) {
+        // Also the ones that were there before versions were kept.
+        versions::note(data_dir, build.id, build.version, &wanted, build.program);
+    }
+    versions::place(data_dir, build.id, build.version).unwrap_or((wanted, build.program.to_owned()))
+}
+
+fn is_whole(folder: &Path, build: &Build) -> bool {
+    folder.join(build.program).is_file()
+        && (build.libraries.is_none() || folder.join(LIBRARIES).is_dir())
+        && (!std::ptr::eq(build, &METAL) || folder.join(DXMT_READY).is_file())
+}
+
+/// The Wines games on this Mac run with, as this Deck16 wants them.
+pub(crate) fn components(data_dir: &Path) -> Vec<versions::Component> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    let root = data_dir.join(DIR_NAME);
+    let component = |build: &Build| versions::Component {
+        id: build.id.to_owned(),
+        name: build.name.to_owned(),
+        newest: build.version.to_owned(),
+        folder: root.join(build.folder),
+        program: build.program.to_owned(),
+    };
+    [&PLAIN, &METAL].into_iter().map(component).collect()
+}
+
+/// The name under which the versions of the Wine for a game are kept.
+pub(crate) fn component_of(game: &str) -> Option<String> {
+    runs(game).then(|| build(game).id.to_owned())
+}
+
+/// Fetches the Wine this Deck16 wants, for games that have an older one.
+pub(crate) fn update(id: &str, cancel: &Cancel) -> Result<(), InstallError> {
+    let not_possible = || InstallError::NotPossible(id.to_owned());
+    let build = [&PLAIN, &METAL].into_iter().find(|build| build.id == id);
+    let build = build.ok_or_else(not_possible)?;
+    let root = root(&play::environment).ok_or(InstallError::NoPlace)?;
+    let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
+    let target = root.join(build.folder);
+    let there = target.join(build.program).is_file()
+        && (build.libraries.is_none() || target.join(LIBRARIES).is_dir());
+    if !there {
+        fetch_wine(build, &target, &downloads, cancel, &mut |_| {})?;
+    }
+    if std::ptr::eq(build, &METAL) && !target.join(DXMT_READY).is_file() {
+        add_metal(&target, &downloads, cancel)?;
+    }
+    let data_dir = root.parent().ok_or(InstallError::NoPlace)?;
+    versions::note(data_dir, build.id, build.version, &target, build.program);
+    Ok(())
 }
 
 /// Whether a program needs Wine: it is in one of our Windows folders.
@@ -201,6 +281,7 @@ pub(crate) fn needed(program: &Path) -> bool {
 /// How a program in one of our Windows folders is started.
 pub(crate) fn command(program: &Path) -> Option<Command> {
     let prefix = prefix_of(program)?;
+    fit(prefix);
     set_sharp(prefix, true);
     let mut command = wine(prefix);
     command.arg(program);
@@ -228,7 +309,8 @@ pub(crate) fn setup_command(game: &str, setup: &Path, env: Env) -> Option<Comman
 fn wine(prefix: &Path) -> Command {
     let root = prefix.parent().unwrap_or(prefix);
     let build = build_of(prefix);
-    let mut command = Command::new(root.join(build.folder).join(build.program));
+    let (folder, program) = place(root, build);
+    let mut command = Command::new(folder.join(program));
     let home = prefix.join("home");
     command
         .env("WINEPREFIX", prefix)
@@ -238,7 +320,7 @@ fn wine(prefix: &Path) -> Command {
         .env("WINEDEBUG", "-all")
         .env("MVK_CONFIG_LOG_LEVEL", "0");
     if build.libraries.is_some() {
-        let mut places = root.join(build.folder).join(LIBRARIES).into_os_string();
+        let mut places = folder.join(LIBRARIES).into_os_string();
         places.push(":/usr/lib");
         command.env("DYLD_FALLBACK_LIBRARY_PATH", places);
     }
@@ -303,49 +385,7 @@ pub fn set_up(
     }
     let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
     if !whole {
-        let file = fetch(build.file, &downloads, Step::LoadWine, cancel, &mut |now| {
-            tell(Progress {
-                overall: now.overall * 3 / 10,
-                ..now
-            });
-        })?;
-        let libraries = match build.libraries {
-            Some((wanted, folder)) => {
-                let file = fetch(wanted, &downloads, Step::LoadWine, cancel, &mut |now| {
-                    tell(Progress {
-                        overall: 300 + now.overall * 2 / 10,
-                        ..now
-                    });
-                })?;
-                Some((file, folder))
-            }
-            None => None,
-        };
-        tell(at(Step::Unpack, 520));
-        let scratch = Scratch::beside(&target, "wine")?;
-        // With the system's own tool: there are links among the libraries,
-        // which Deck16 never makes from an archive. These files are known.
-        unpack(&file, &scratch.0, None, cancel)?;
-        if !scratch.0.join(build.program).is_file() {
-            return Err(InstallError::WrongFile("github.com".to_owned()));
-        }
-        if let Some((file, folder)) = &libraries {
-            unpack(file, &scratch.0, Some(folder), cancel)?;
-            let to = scratch.0.join(LIBRARIES);
-            fs::rename(scratch.0.join(folder), &to).map_err(write_error(&to))?;
-            // What was around the libraries, now empty.
-            if let Some(around) = Path::new(folder).components().next() {
-                let _ = fs::remove_dir_all(scratch.0.join(around));
-            }
-        }
-        if target.symlink_metadata().is_ok() {
-            fs::remove_dir_all(&target).map_err(write_error(&target))?;
-        }
-        fs::rename(&scratch.0, &target).map_err(write_error(&target))?;
-        let _ = fs::remove_file(file);
-        if let Some((file, _)) = libraries {
-            let _ = fs::remove_file(file);
-        }
+        fetch_wine(build, &target, &downloads, cancel, tell)?;
     }
     tell(at(Step::SetUpWine, 620));
     let home = prefix.join("home");
@@ -365,42 +405,126 @@ pub fn set_up(
     }
     if metal {
         tell(at(Step::SetUpWine, 800));
-        add_metal(&target, &prefix, &downloads, cancel)?;
+        if !complete(&target) {
+            add_metal(&target, &downloads, cancel)?;
+        }
+    }
+    // From here on it is the one that runs, and the one before it stays.
+    let data_dir = root.parent().ok_or(InstallError::NoPlace)?;
+    versions::note(data_dir, build.id, build.version, &target, build.program);
+    if metal && !fit(&prefix) {
+        return Err(InstallError::WrongFile("github.com".to_owned()));
     }
     tell(at(Step::SetUpWine, 1000));
     Ok(())
 }
 
-/// Puts DXMT where its makers say: its files take the place of Wine's own
-/// Direct3D 11 in this Wine, which no other game uses, and one of them goes
-/// into the Windows folder of the game as well.
-fn add_metal(
-    wine: &Path,
-    prefix: &Path,
+/// Fetches a Wine and unpacks it into its folder.
+fn fetch_wine(
+    build: &Build,
+    target: &Path,
     downloads: &Path,
     cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
+    {
+        let file = fetch(build.file, downloads, Step::LoadWine, cancel, &mut |now| {
+            tell(Progress {
+                overall: now.overall * 3 / 10,
+                ..now
+            });
+        })?;
+        let libraries = match build.libraries {
+            Some((wanted, folder)) => {
+                let file = fetch(wanted, downloads, Step::LoadWine, cancel, &mut |now| {
+                    tell(Progress {
+                        overall: 300 + now.overall * 2 / 10,
+                        ..now
+                    });
+                })?;
+                Some((file, folder))
+            }
+            None => None,
+        };
+        tell(at(Step::Unpack, 520));
+        let scratch = Scratch::beside(target, "wine")?;
+        // With the system's own tool: there are links among the libraries,
+        // which Deck16 never makes from an archive. These files are known.
+        unpack(&file, &scratch.0, None, cancel)?;
+        if !scratch.0.join(build.program).is_file() {
+            return Err(InstallError::WrongFile("github.com".to_owned()));
+        }
+        if let Some((file, folder)) = &libraries {
+            unpack(file, &scratch.0, Some(folder), cancel)?;
+            let to = scratch.0.join(LIBRARIES);
+            fs::rename(scratch.0.join(folder), &to).map_err(write_error(&to))?;
+            // What was around the libraries, now empty.
+            if let Some(around) = Path::new(folder).components().next() {
+                let _ = fs::remove_dir_all(scratch.0.join(around));
+            }
+        }
+        if target.symlink_metadata().is_ok() {
+            fs::remove_dir_all(target).map_err(write_error(target))?;
+        }
+        fs::rename(&scratch.0, target).map_err(write_error(target))?;
+        let _ = fs::remove_file(file);
+        if let Some((file, _)) = libraries {
+            let _ = fs::remove_file(file);
+        }
+    }
+    Ok(())
+}
+
+/// Where the parts of Wine lie that it loads by name.
+fn libraries_of(wine: &Path, program: &str) -> Option<PathBuf> {
+    let program = program
+        .split('/')
+        .fold(wine.to_owned(), |at, part| at.join(part));
+    Some(program.parent()?.parent()?.join("lib/wine"))
+}
+
+/// One file of DXMT has to lie in the Windows folder of the game too, and
+/// it has to be the one of the Wine that runs the game. So it is laid there
+/// again whenever another version of that Wine is used. `false`: it is not
+/// to be found.
+fn fit(prefix: &Path) -> bool {
+    let build = build_of(prefix);
+    if !std::ptr::eq(build, &METAL) || !prefix.join(READY).is_file() {
+        return true;
+    }
+    let (wine, program) = place(prefix.parent().unwrap_or(prefix), build);
+    let wanted = fs::read(wine.join(DXMT_READY)).unwrap_or_default();
+    let mark = prefix.join(DXMT_READY);
+    if !wanted.is_empty() && fs::read(&mark).is_ok_and(|there| there == wanted) {
+        return true;
+    }
+    let Some(libraries) = libraries_of(&wine, &program) else {
+        return false;
+    };
+    let from = libraries.join("x86_64-windows/winemetal.dll");
+    let to = prefix.join(DRIVE).join("windows/system32/winemetal.dll");
+    if !from.is_file() {
+        return false;
+    }
+    // Not over the old file: it may be a link.
+    let _ = fs::remove_file(&to);
+    fs::copy(&from, &to).is_ok() && fs::write(mark, wanted).is_ok()
+}
+
+/// Puts DXMT where its makers say: its files take the place of Wine's own
+/// Direct3D 11 in this Wine, which no other game uses. The one of them that
+/// goes into the Windows folder of the game as well is laid by [`fit`].
+fn add_metal(wine: &Path, downloads: &Path, cancel: &Cancel) -> Result<(), InstallError> {
     let file = fetch(DXMT, downloads, Step::LoadWine, cancel, &mut |_| {})?;
     let scratch = Scratch::beside(&wine.join("dxmt"), "dxmt")?;
     unpack(&file, &scratch.0, None, cancel)?;
     let from = scratch.0.join(DXMT_VERSION);
-    let libraries = wine
-        .join(METAL.program)
-        .parent()
-        .and_then(Path::parent)
-        .map(|wine| wine.join("lib/wine"))
-        .ok_or(InstallError::NoPlace)?;
+    let libraries = libraries_of(wine, METAL.program).ok_or(InstallError::NoPlace)?;
     let windows = from.join("x86_64-windows");
-    let mut copies = vec![
-        (
-            from.join("x86_64-unix/winemetal.so"),
-            libraries.join("x86_64-unix/winemetal.so"),
-        ),
-        (
-            windows.join("winemetal.dll"),
-            prefix.join(DRIVE).join("windows/system32/winemetal.dll"),
-        ),
-    ];
+    let mut copies = vec![(
+        from.join("x86_64-unix/winemetal.so"),
+        libraries.join("x86_64-unix/winemetal.so"),
+    )];
     for name in ["winemetal.dll", "d3d11.dll", "dxgi.dll", "d3d10core.dll"] {
         copies.push((
             windows.join(name),
@@ -415,10 +539,8 @@ fn add_metal(
         let _ = fs::remove_file(&to);
         fs::copy(&from, &to).map_err(write_error(&to))?;
     }
-    for folder in [wine, prefix] {
-        let ready = folder.join(DXMT_READY);
-        fs::write(&ready, DXMT_VERSION).map_err(write_error(&ready))?;
-    }
+    let ready = wine.join(DXMT_READY);
+    fs::write(&ready, DXMT_VERSION).map_err(write_error(&ready))?;
     let _ = fs::remove_file(file);
     Ok(())
 }

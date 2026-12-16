@@ -7,6 +7,7 @@ import { copyText } from "../components/clipboard.ts";
 import { button, segment } from "../components/controls.ts";
 import { openDialog } from "../components/dialog.ts";
 import { toast } from "../components/toast.ts";
+import { versionRows } from "../components/versions.ts";
 import { diagnosticsReport, thirdPartyLicenses } from "../core/commands.ts";
 import type { Edition, Game } from "../data/games.ts";
 import { h } from "../design/dom.ts";
@@ -79,6 +80,7 @@ export function settingsView(app: App): View {
         boxes,
       ),
       block(app.text("settings.look"), look(app)),
+      block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
       block(app.text("about.title"), about(app)),
       block(app.text("connections.title"), connections(app)),
     ),

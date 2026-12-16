@@ -149,6 +149,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The emulators and Wines on this machine, and the version each runs in
+    Versions {
+        /// Use the version before the newest one of this program
+        #[arg(long, value_name = "ID", conflicts_with_all = ["forward", "update"])]
+        back: Option<String>,
+        /// Use the newest version of this program again
+        #[arg(long, value_name = "ID", conflicts_with = "update")]
+        forward: Option<String>,
+        /// Fetch what this Deck16 wants newer than it is on the disk
+        #[arg(long)]
+        update: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Take a game off this machine again. Only what Deck16 installed itself
     Remove {
         /// Its id, for example `ut99`
@@ -428,6 +443,12 @@ fn main() -> ExitCode {
             plan,
             json,
         } => remove_command(&app, &game, keep_settings, plan, json),
+        Command::Versions {
+            back,
+            forward,
+            update,
+            json,
+        } => versions_command(&app, back, forward, update, json),
         Command::Drop {
             files,
             for_game,
@@ -1319,6 +1340,55 @@ fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json:
     );
     report(result.map_err(|e| ErrorInfo::from(&e)), json, |installed| {
         println!("installed: {}", installed.place.executable.display());
+    })
+}
+
+fn versions_command(
+    app: &App,
+    back: Option<String>,
+    forward: Option<String>,
+    update: bool,
+    json: bool,
+) -> u8 {
+    use deck16_core::versions;
+    let work = || -> Result<Vec<versions::State>, ErrorInfo> {
+        let data_dir = app.data_dir()?;
+        let refused = |error: versions::VersionError| ErrorInfo::from(&error);
+        if let Some(id) = &back {
+            versions::go_back(&data_dir, id).map_err(refused)?;
+        }
+        if let Some(id) = &forward {
+            versions::go_forward(&data_dir, id).map_err(refused)?;
+        }
+        if update {
+            for (name, result) in versions::update(&data_dir, &Cancel::default()) {
+                match result {
+                    Ok(()) => eprintln!("fetched: {name}"),
+                    Err(error) => eprintln!("not fetched: {name}: {error}"),
+                }
+            }
+        }
+        Ok(versions::states(&data_dir))
+    };
+    report(work(), json, |states| {
+        for state in states {
+            let mut notes = Vec::new();
+            if state.back {
+                notes.push(format!("went back from {}", state.newest));
+            } else if let Some(previous) = &state.previous {
+                notes.push(format!("{previous} is kept"));
+            }
+            if state.waiting {
+                notes.push(format!("{} not fetched yet", state.newest));
+            }
+            println!(
+                "{:<12} {:<16} {:<24} {}",
+                state.id,
+                state.name,
+                state.version,
+                notes.join(", ")
+            );
+        }
     })
 }
 

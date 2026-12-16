@@ -7,7 +7,7 @@
 // ?brought=ps2,uc, ?drop (as if files had been dropped)
 // and #servers or another page at the end.
 
-import type { ConsoleTitle, GameEnd, Offer, Settings, Start, Style, Styles, Tuning } from "../src/core/types.ts";
+import type { ComponentState, ConsoleTitle, GameEnd, Offer, Settings, Start, Style, Styles, Tuning } from "../src/core/types.ts";
 import * as servers from "./servers.ts";
 import recorded from "./start.json" with { type: "json" };
 
@@ -44,6 +44,13 @@ const consoles = (): ConsoleTitle[] => {
     title("ut3x360", "Xenia", []),
   ];
 };
+
+/** What Deck16 keeps up to date: one with a way back, one being fetched. */
+const components: ComponentState[] = [
+  { id: "xenia", name: "Xenia", version: "2.3.5-build-12326", newest: "2.3.5-build-12326", previous: "2.3.4-build-12100", back: false, waiting: false },
+  { id: "rpcs3", name: "RPCS3", version: "0.0.43-20500", newest: "0.0.44-20772", back: false, waiting: true },
+  { id: "wine", name: "Wine", version: "11.0", newest: "11.0", back: false, waiting: false },
+];
 
 const offer = (change: Partial<Offer>): Offer => ({
   renderers: ["direct3d11", "direct3d9", "opengl"],
@@ -149,6 +156,16 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     case "remove_game":
       await wait(1200);
       return (args?.["keepSettings"] ? 5_912_000_000 : 5_934_000_000) as T;
+    case "components":
+      return components as T;
+    case "choose_version": {
+      await wait(300);
+      const one = components.find((component) => component.id === args?.["id"]);
+      if (!one?.previous) throw { code: "no-previous-version", message: "", details: [] };
+      [one.version, one.previous] = [one.previous, one.version];
+      one.back = Boolean(args?.["back"]);
+      return components as T;
+    }
     case "choose_own":
       return true as T;
     case "consoles":
@@ -205,7 +222,12 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return undefined as T;
     case "play":
       if (args["server"]) servers.joined(game, args["server"] as string);
-      running = wait(6000).then(() => ({ game, seconds: 6, clean: true }));
+      // ?crash: the game falls over with an emulator that has just been updated.
+      running = wait(6000).then(() =>
+        wishes.has("crash")
+          ? { game, seconds: 6, clean: false, back: { id: "xenia", name: "Xenia", from: "2.3.5-build-12326", to: "2.3.4-build-12100" } }
+          : { game, seconds: 6, clean: true },
+      );
       return undefined as T;
     case "wait_for_game":
       return (await running) as T;

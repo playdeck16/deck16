@@ -13,6 +13,7 @@
 pub mod recognise;
 pub(crate) mod set_up;
 
+pub(crate) use set_up::{components, update};
 pub use set_up::{set_up, Consoles, Taken, TitleState, DIR_NAME, FILE_NAME};
 
 use serde::Deserialize;
@@ -90,6 +91,11 @@ pub struct Emulator {
     pub builds: Vec<Build>,
 }
 
+/// The name under which the versions of the emulator for a title are kept.
+pub(crate) fn component_of(title: &str) -> Option<String> {
+    Emulator::for_title(title).map(|emulator| emulator.id.clone())
+}
+
 static EMULATORS: LazyLock<Vec<Emulator>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("emulators.json")).expect("the list is checked by a test")
 });
@@ -105,6 +111,11 @@ impl Emulator {
         EMULATORS
             .iter()
             .find(|emulator| emulator.console == console)
+    }
+
+    /// The emulator with a name of its own in the list.
+    pub fn by_id(id: &str) -> Option<&'static Emulator> {
+        EMULATORS.iter().find(|emulator| emulator.id == id)
     }
 
     /// The emulator for a title, by the name of its page.

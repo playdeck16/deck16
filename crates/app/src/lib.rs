@@ -210,6 +210,24 @@ fn remove_game(
     shell.remove_game(&game, keep_settings)
 }
 
+/// The emulators and Wines on this machine: which version runs, and whether
+/// the one before it is still there to go back to.
+#[tauri::command(async)]
+fn components(shell: State<'_, Shell>) -> Vec<deck16_core::versions::State> {
+    shell.components()
+}
+
+/// Goes back to the version before the newest one of such a program, or to
+/// the newest one again. Answers like `components`.
+#[tauri::command(async)]
+fn choose_version(
+    shell: State<'_, Shell>,
+    id: String,
+    back: bool,
+) -> Result<Vec<deck16_core::versions::State>, ErrorInfo> {
+    shell.choose_version(&id, back)
+}
+
 /// Puts the chosen finds where they belong; `progress` hears how far that is.
 #[tauri::command]
 async fn bring_dropped(
@@ -493,6 +511,13 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
             deck16_core::install::own::tidy(game);
         }
     });
+    // What this version of Deck16 wants newer than it is on the disk comes
+    // by itself, a little after the window, and the version before stays.
+    let handle = app.handle().clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        handle.state::<Shell>().update_components();
+    });
 
     // Development only: opens the window with a page, such as "servers".
     let page = match std::env::var("DECK16_OPEN_PAGE") {
@@ -582,6 +607,8 @@ pub fn run() {
             choose_own,
             removal_plan,
             remove_game,
+            components,
+            choose_version,
             look_dropped,
             bring_dropped,
             cancel_dropped,

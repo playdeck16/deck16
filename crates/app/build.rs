@@ -25,6 +25,8 @@ const COMMANDS: &[&str] = &[
     "choose_own",
     "removal_plan",
     "remove_game",
+    "components",
+    "choose_version",
     "look_dropped",
     "bring_dropped",
     "cancel_dropped",

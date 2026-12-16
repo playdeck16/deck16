@@ -26,6 +26,7 @@ use deck16_core::servers::{
 };
 use deck16_core::settings::{self, Settings};
 use deck16_core::style::{self, Offer, Profile, Style, Styles, Tuning, Wish};
+use deck16_core::versions;
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -779,11 +780,50 @@ impl Shell {
 
     fn follow(&self, game: &str, child: Child, patience: Duration) {
         let log = Log::in_data_dir(&self.data_dir);
+        let data_dir = self.data_dir.clone();
         Session::begin(&self.session, game, child, patience, move |end| {
             let how = if end.clean { "ended" } else { "failed" };
             let message = format!("{} {how} after {} s", end.game, end.seconds);
             let _ = log.write(Level::Info, "game-ended", &message);
+            end.back = versions::after_game(&data_dir, &end.game, end.clean, end.seconds);
         });
+    }
+
+    /// The programs Deck16 keeps up to date that are on this machine.
+    pub fn components(&self) -> Vec<versions::State> {
+        versions::states(&self.data_dir)
+    }
+
+    /// Uses the version before the newest one of a program, or the newest
+    /// one again. Answers with how things are then.
+    pub fn choose_version(&self, id: &str, back: bool) -> Result<Vec<versions::State>, ErrorInfo> {
+        let done = if back {
+            versions::go_back(&self.data_dir, id).map(drop)
+        } else {
+            versions::go_forward(&self.data_dir, id)
+        };
+        done.map_err(|error| self.logged("version-not-chosen", ErrorInfo::from(&error)))?;
+        let way = if back { "back" } else { "forward" };
+        self.write(Level::Info, "version-chosen", &format!("{id}: {way}"));
+        Ok(self.components())
+    }
+
+    /// Fetches newer versions of what is on this machine in an older one.
+    /// Meant for a thread of its own: it takes as long as the downloads.
+    pub fn update_components(&self) {
+        // Not while a game runs on what would be replaced under it.
+        if self.session.process().is_some() {
+            return;
+        }
+        for (name, result) in versions::update(&self.data_dir, &Cancel::default()) {
+            match result {
+                Ok(()) => self.write(Level::Info, "component-updated", &name),
+                Err(error) => {
+                    let message = format!("{name}: {error}");
+                    self.write(Level::Warning, "component-not-updated", &message);
+                }
+            }
+        }
     }
 
     /// What tells when the game Deck16 started has ended.

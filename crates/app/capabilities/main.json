@@ -22,6 +22,8 @@
     "allow-choose-own",
     "allow-removal-plan",
     "allow-remove-game",
+    "allow-components",
+    "allow-choose-version",
     "allow-look-dropped",
     "allow-bring-dropped",
     "allow-cancel-dropped",

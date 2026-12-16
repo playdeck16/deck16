@@ -538,5 +538,21 @@
   "remove.notOurs": "Tej gry nie zainstalował Deck16. Deck16 usuwa tylko to, co sam zainstalował, a resztę zostawia w spokoju.",
   "error.not-installed-by-deck16": "Tej gry nie zainstalował Deck16, więc jej nie rusza.",
   "error.remove-while-running": "Gra jest jeszcze otwarta. Najpierw ją zamknij.",
-  "error.remove-failed": "Nie udało się usunąć gry w całości."
+  "error.remove-failed": "Nie udało się usunąć gry w całości.",
+  "versions.title": "Zawsze aktualne",
+  "versions.text": "Deck16 sam dba o aktualność emulatorów i Wine. Poprzednia wersja zostaje na dysku. Jeśli coś działa gorzej niż wcześniej, jednym kliknięciem wrócisz tutaj do niej.",
+  "versions.none": "Jeszcze nic tu nie ma. Gdy tylko przygotujesz grę z Wine albo emulatorem, pojawi się tutaj.",
+  "versions.inUse": "Wersja {version}",
+  "versions.waiting": "Wersja {version}. Nowa, {newest}, właśnie się pobiera.",
+  "versions.wentBack": "Wersja {version}. Cofnąłeś się z {newest}.",
+  "versions.back": "Wróć do {version}",
+  "versions.forward": "Znów używaj {version}",
+  "versions.done": "{name} działa teraz w wersji {version}.",
+  "versions.offerTitle": "{game} uległo awarii",
+  "versions.offerText": "{name} od niedawna działa w wersji {from}. Poprzednia, {to}, nadal jest na dysku. Chcesz do niej wrócić?",
+  "versions.offerNote": "W ustawieniach możesz to w każdej chwili odwrócić. Gdy pojawi się kolejna wersja, Deck16 sam ją wypróbuje.",
+  "versions.offerKeep": "Zostaw tak",
+  "error.component-unknown": "Takiego programu Deck16 nie aktualizuje.",
+  "error.no-previous-version": "Poprzedniej wersji nie ma już na dysku.",
+  "error.choice-not-kept": "Nie udało się zapisać wyboru. Czy dysk jest pełny?"
 }

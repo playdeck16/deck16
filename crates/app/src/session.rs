@@ -17,6 +17,10 @@ pub struct GameEnd {
     pub seconds: u64,
     /// The program reported success.
     pub clean: bool,
+    /// It fell over with a program that had just been brought up to date,
+    /// and the version before is still there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back: Option<deck16_core::versions::Offer>,
 }
 
 #[derive(Default)]
@@ -51,7 +55,7 @@ impl Session {
         game: &str,
         child: Child,
         patience: Duration,
-        at_end: impl FnOnce(&GameEnd) + Send + 'static,
+        at_end: impl FnOnce(&mut GameEnd) + Send + 'static,
     ) {
         {
             let mut inner = session.lock();
@@ -75,12 +79,13 @@ impl Session {
                 }
             };
             let clean = clean || session.lock().told_to_end;
-            let end = GameEnd {
+            let mut end = GameEnd {
                 game,
                 seconds: started.elapsed().as_secs(),
                 clean,
+                back: None,
             };
-            at_end(&end);
+            at_end(&mut end);
             let mut inner = session.lock();
             inner.running = false;
             inner.child = None;

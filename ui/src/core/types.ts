@@ -301,6 +301,29 @@ export interface GameEnd {
   game: string;
   seconds: number;
   clean: boolean;
+  /** It fell over with a program that was just brought up to date. */
+  back?: VersionOffer;
+}
+
+/** An emulator or a Wine on this machine, and the version that runs. */
+export interface ComponentState {
+  id: string;
+  name: string;
+  version: string;
+  newest: string;
+  /** The other version on the disk. */
+  previous?: string;
+  /** The user went back from the newest one. */
+  back: boolean;
+  /** The newest one has not been fetched yet. */
+  waiting: boolean;
+}
+
+export interface VersionOffer {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
 }
 
 // ------------------------------------------------------------- installing

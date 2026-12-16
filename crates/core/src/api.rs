@@ -31,6 +31,7 @@ use crate::play::PlayError;
 use crate::remove::RemoveError;
 use crate::servers::ServerError;
 use crate::settings::SettingsError;
+use crate::versions::VersionError;
 use crate::web::WebError;
 
 /// An error in the form every front end receives it.
@@ -177,6 +178,16 @@ impl From<&RemoveError> for ErrorInfo {
     }
 }
 
+impl From<&VersionError> for ErrorInfo {
+    fn from(error: &VersionError) -> Self {
+        ErrorInfo {
+            code: error.code(),
+            message: error.to_string(),
+            details: Vec::new(),
+        }
+    }
+}
+
 impl From<&ServerError> for ErrorInfo {
     fn from(error: &ServerError) -> Self {
         ErrorInfo {
@@ -222,8 +233,9 @@ pub fn code_lists() -> CodeLists {
 }
 
 /// The code lists of every error type that becomes an [`ErrorInfo`].
-const ERROR_CODE_LISTS: [&[&str]; 13] = [
+const ERROR_CODE_LISTS: [&[&str]; 14] = [
     RemoveError::CODES,
+    VersionError::CODES,
     CatalogError::CODES,
     StateError::CODES,
     StartError::CODES,

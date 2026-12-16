@@ -47,6 +47,6 @@ ln -s /Applications "$work/image/Applications"
 mkdir -p target/dmg
 rm -f "target/dmg/$name.dmg"
 hdiutil create -quiet -volname "Deck16" -srcfolder "$work/image" -fs HFS+ \
-    -format UDZO -imagekey zlib-level=9 "target/dmg/$name.dmg"
+    -format ULMO -imagekey zlib-level=9 "target/dmg/$name.dmg"
 hdiutil verify -quiet "target/dmg/$name.dmg"
 echo "target/dmg/$name.dmg"

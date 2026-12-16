@@ -180,12 +180,22 @@
 }
 
 .systems span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--dim);
+}
+
+.systems b {
+  font-weight: inherit;
   text-decoration: line-through;
 }
 
 .systems span.on {
   color: var(--soft);
+}
+
+.systems .on b {
   text-decoration: none;
 }
 

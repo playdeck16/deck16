@@ -9,12 +9,29 @@
 # Windows warns before it runs.
 #
 #   scripts/build-windows.sh
+#   scripts/build-windows.sh --with-local-art
+#
+# The second form puts the pictures from assets/app-art into the installer.
+# Those belong to others: such an installer is for private use only, and its
+# name says so.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 target="x86_64-pc-windows-gnu"
 mkdir -p target/windows
+
+art=()
+suffix=""
+case "${1:-}" in
+    "") ;;
+    --with-local-art)
+        # Relative to crates/app. The files end up beside deck16.exe.
+        art=(--config '{"bundle":{"resources":{"../../assets/app-art/":"art/"}}}')
+        suffix="-PRIVATE"
+        ;;
+    *) echo "usage: scripts/build-windows.sh [--with-local-art]" >&2; exit 2 ;;
+esac
 
 # makensis crashes on macOS without a locale.
 export LANG="${LANG:-en_US.UTF-8}" LC_ALL=en_US.UTF-8
@@ -42,9 +59,9 @@ cat >target/windows/runtime.nsh <<END
 !define DECK16_RUNTIME_SHA256 "$(openssl dgst -sha256 -r "$runtime" | cut -d' ' -f1)"
 END
 
-(cd crates/app && ../../ui/node_modules/.bin/tauri build --target "$target" --bundles nsis -- --locked)
+(cd crates/app && ../../ui/node_modules/.bin/tauri build --target "$target" --bundles nsis ${art[@]+"${art[@]}"} -- --locked)
 
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' ui/package.json)"
-name="target/windows/Deck16-$version-Windows-x64-Setup.exe"
+name="target/windows/Deck16-$version-Windows-x64-Setup$suffix.exe"
 cp "target/$target/release/bundle/nsis/Deck16_${version}_x64-setup.exe" "$name"
 echo "$name"

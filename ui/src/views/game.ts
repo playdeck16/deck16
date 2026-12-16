@@ -12,6 +12,7 @@ import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
+import { systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import { preparePads, turnPad } from "../motion/pad-turn.ts";
 import { getBored } from "../motion/idle.ts";
@@ -237,7 +238,7 @@ export function gameView(app: App): View {
             "p",
             { class: "systems", "aria-label": app.text("game.systems") },
             ...entry.systems.flatMap(({ os, offered }) =>
-              os === "unknown" ? [] : [h("span", { class: offered ? "on" : "" }, SYSTEMS[os])],
+              os === "unknown" ? [] : [h("span", { class: offered ? "on" : "" }, systemMark(os), h("b", {}, SYSTEMS[os]))],
             ),
           ),
       ),

@@ -161,6 +161,13 @@ fn choose_disc(
     })
 }
 
+/// Writes down how long the window for choosing took to be asked for. It
+/// once took seconds, and only the log of a user's own Mac shows that.
+fn note_wait(shell: &Shell) {
+    let waited = format!("asked for after {} ms", pick::last_wait());
+    shell.write(Level::Info, "file-panel", &waited);
+}
+
 /// Lets the user choose the images of their own discs, or the setup on one,
 /// or an archive with the game. They count as dropped then. Answers with
 /// false if nothing was chosen.
@@ -175,6 +182,7 @@ fn choose_own(
         message: format!("the choice of files failed: {error}"),
         details: Vec::new(),
     })?;
+    note_wait(&shell);
     let any = !files.is_empty();
     if any {
         shell.note_dropped(files);
@@ -279,6 +287,7 @@ fn choose_console(
         message: format!("the choice of files failed: {error}"),
         details: Vec::new(),
     })?;
+    note_wait(&shell);
     let any = !files.is_empty();
     if any {
         shell.note_dropped(files);
@@ -545,6 +554,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     let window = builder.build()?;
     window_mode::set_up(&window);
     frame_rate::follow_the_display(&window);
+    pick::warm(&window);
     let fullscreen = window_place::restore(&window, &data_dir);
     window.show()?;
     if fullscreen {

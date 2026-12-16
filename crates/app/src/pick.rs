@@ -18,22 +18,62 @@ pub fn any(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
     mac::choose(window, prompt, &[], true)
 }
 
+/// How long the last window for choosing took to be asked for, counted
+/// from the call: milliseconds, for the log.
+pub fn last_wait() -> u64 {
+    #[cfg(target_os = "macos")]
+    return mac::WAITED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_os = "macos"))]
+    0
+}
+
+/// Gets the window for choosing ready before anyone asks for it, where that
+/// saves a wait.
+pub fn warm(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    mac::warm(window);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 /// The panel of macOS, in the app itself. It used to be asked for through a
 /// script in a process of its own: that took seconds to appear, and the
 /// window stayed free meanwhile, so a second click brought a second panel.
+///
+/// Making a panel takes macOS up to half a second, so one is made soon after
+/// the start and kept. It comes down from the top of the window as a sheet:
+/// a panel of its own took a second or two to appear over a window that
+/// covers the screen.
 #[cfg(target_os = "macos")]
 mod mac {
+    use block2::RcBlock;
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2::{msg_send, sel};
     use std::ffi::{c_char, CStr, CString};
     use std::io;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
     use std::sync::mpsc;
+    use std::time::{Duration, Instant};
     use tauri::WebviewWindow;
 
     /// One panel at a time, whatever asks.
     static OPEN: AtomicBool = AtomicBool::new(false);
+    /// The one panel, kept for good. Only the main thread touches it.
+    static PANEL: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+    pub static WAITED: AtomicU64 = AtomicU64::new(0);
+
+    pub fn warm(window: &WebviewWindow) {
+        let window = window.clone();
+        std::thread::spawn(move || {
+            // After the first pictures: making it holds the main thread.
+            std::thread::sleep(Duration::from_millis(1500));
+            let _ = window.run_on_main_thread(|| {
+                // SAFETY: this is the main thread.
+                unsafe { the_panel() };
+            });
+        });
+    }
 
     /// Waits for the choice. `kinds` are endings of file names; none means
     /// every file. Never call this on the main thread: the panel runs there.
@@ -46,48 +86,106 @@ mod mac {
         if OPEN.swap(true, Ordering::SeqCst) {
             return Ok(Vec::new());
         }
+        let asked = Instant::now();
         let prompt = CString::new(prompt.replace('\0', " ")).unwrap_or_default();
         let (answer, chosen) = mpsc::channel();
-        let asked = window.run_on_main_thread(move || {
-            // SAFETY: this is the main thread, where panels belong.
-            let _ = answer.send(unsafe { ask(&prompt, kinds, many) });
+        let owner = window.clone();
+        let shown = window.run_on_main_thread(move || {
+            let sheet_of = owner
+                .ns_window()
+                .map_or(std::ptr::null_mut(), |window| window.cast());
+            // SAFETY: this is the main thread, where panels belong, and the
+            // window is the living one of Tauri, or none.
+            unsafe { ask(&prompt, kinds, many, sheet_of, asked, answer) };
         });
-        let chosen = match asked {
-            Ok(()) => chosen.recv().map_err(io::Error::other),
+        let chosen = match shown {
+            // The sender is gone without an answer if there was no panel.
+            Ok(()) => Ok(chosen.recv().unwrap_or_default()),
             Err(error) => Err(io::Error::other(error)),
         };
         OPEN.store(false, Ordering::SeqCst);
         chosen
     }
 
+    /// The panel that is kept, made now if there is none yet.
+    ///
     /// # Safety
     /// This must be the main thread.
-    unsafe fn ask(prompt: &CStr, kinds: &[&CStr], many: bool) -> Vec<PathBuf> {
+    unsafe fn the_panel() -> *mut AnyObject {
+        let kept = PANEL.load(Ordering::Relaxed);
+        if !kept.is_null() {
+            return kept;
+        }
+        let Some(panels) = AnyClass::get(c"NSOpenPanel") else {
+            return kept;
+        };
+        // SAFETY: public messages of AppKit. `retain` keeps the panel past
+        // the pool of this turn, for as long as the app runs.
+        unsafe {
+            let panel: *mut AnyObject = msg_send![panels, openPanel];
+            if !panel.is_null() {
+                let _: *mut AnyObject = msg_send![panel, retain];
+                PANEL.store(panel, Ordering::Relaxed);
+            }
+            panel
+        }
+    }
+
+    /// Shows the panel and sends what was chosen when it is closed.
+    ///
+    /// # Safety
+    /// This must be the main thread, and `window` a living `NSWindow` or null.
+    unsafe fn ask(
+        prompt: &CStr,
+        kinds: &[&CStr],
+        many: bool,
+        window: *mut AnyObject,
+        asked: Instant,
+        answer: mpsc::Sender<Vec<PathBuf>>,
+    ) {
         // SAFETY: as promised by the caller; the messages are public ones
         // of AppKit, with the arguments and results they are documented with.
         unsafe {
             let panel = panel(prompt, kinds, many);
             if panel.is_null() {
-                return Vec::new();
+                return;
             }
             // 1 is the answer of the button that opens.
-            let answer: isize = msg_send![panel, runModal];
-            if answer == 1 {
-                chosen(panel)
+            let read = move |answered: isize| {
+                let _ = answer.send(if answered == 1 {
+                    chosen(panel)
+                } else {
+                    Vec::new()
+                });
+            };
+            let has_sheet: *mut AnyObject = if window.is_null() {
+                window
             } else {
-                Vec::new()
+                msg_send![window, attachedSheet]
+            };
+            let waited = || WAITED.store(asked.elapsed().as_millis() as u64, Ordering::Relaxed);
+            if window.is_null() || !has_sheet.is_null() {
+                waited();
+                let answered: isize = msg_send![panel, runModal];
+                read(answered);
+            } else {
+                let block = RcBlock::new(read);
+                let _: () = msg_send![
+                    panel,
+                    beginSheetModalForWindow: window,
+                    completionHandler: &*block
+                ];
+                waited();
             }
         }
     }
 
-    /// The panel, set up and not yet shown. What it hands out belongs to the
-    /// pool of the main thread's turn.
+    /// The panel, set up for this choice and not yet shown.
     ///
     /// # Safety
     /// This must be the main thread.
     unsafe fn panel(prompt: &CStr, kinds: &[&CStr], many: bool) -> *mut AnyObject {
-        let (Some(panels), Some(texts), Some(lists)) = (
-            AnyClass::get(c"NSOpenPanel"),
+        let (Some(texts), Some(lists)) = (
             AnyClass::get(c"NSString"),
             AnyClass::get(c"NSMutableArray"),
         ) else {
@@ -99,7 +197,7 @@ mod mac {
             let text = |of: &CStr| -> *mut AnyObject {
                 msg_send![texts, stringWithUTF8String: of.as_ptr()]
             };
-            let panel: *mut AnyObject = msg_send![panels, openPanel];
+            let panel = the_panel();
             if panel.is_null() {
                 return panel;
             }
@@ -111,17 +209,22 @@ mod mac {
             if !message.is_null() {
                 let _: () = msg_send![panel, setMessage: message];
             }
-            if !kinds.is_empty() && panels.instance_method(sel!(setAllowedFileTypes:)).is_some() {
-                let endings: *mut AnyObject = msg_send![lists, array];
+            // The panel is the same every time: no kinds means all again.
+            let knows_kinds: bool =
+                msg_send![panel, respondsToSelector: sel!(setAllowedFileTypes:)];
+            if knows_kinds {
+                let endings: *mut AnyObject = if kinds.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    msg_send![lists, array]
+                };
                 for kind in kinds {
                     let ending = text(kind);
                     if !endings.is_null() && !ending.is_null() {
                         let _: () = msg_send![endings, addObject: ending];
                     }
                 }
-                if !endings.is_null() {
-                    let _: () = msg_send![panel, setAllowedFileTypes: endings];
-                }
+                let _: () = msg_send![panel, setAllowedFileTypes: endings];
             }
             panel
         }

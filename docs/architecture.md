@@ -289,8 +289,11 @@ whole Windows folder; Wine goes with the last such game.
 The interface asks which way, shows the folders and how much becomes free,
 and can be left without anything happening.
 
-To try it without touching the games of the machine, a debug build takes a
+To try it without touching the games of the machine, Deck16 takes a
 throwaway home: `HOME=<directory> DECK16_ONLY_HOME=1 deck16-cli install ut99`.
+`scripts/fresh-test-app.sh` makes a second app for the Mac out of a disk
+image that starts this way: its own name and identifier, its own home, and
+nothing in it yet. It is for trying the first start, again and again.
 
 ### Artwork
 

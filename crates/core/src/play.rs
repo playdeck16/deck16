@@ -102,8 +102,10 @@ fn fill(
 /// Every place the catalog allows for a game on this system, best first.
 pub fn places(game: &Game, os: Os, arch: Arch, env: Env) -> Vec<Place> {
     let mut places = all_places(game, os, arch, env);
-    // Development only: keep the machine's real copies out of a test.
-    if cfg!(debug_assertions) && env("DECK16_ONLY_HOME").is_some() {
+    // For a test as if freshly installed: with a throwaway home, the copies
+    // of the machine outside of it stay out of sight and out of reach. It
+    // can only take places away, so every build may listen to it.
+    if env("DECK16_ONLY_HOME").is_some() {
         if let Some(home) = env("HOME") {
             places.retain(|place| place.install_dir.starts_with(&home));
         }

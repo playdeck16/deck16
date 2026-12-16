@@ -1,0 +1,15 @@
+{
+  "format": "deck16-key-backup-v1",
+  "kdf": {
+    "name": "scrypt",
+    "log_n": 17,
+    "r": 8,
+    "p": 1,
+    "salt": "fldVpNz3jexXmu5hMHjcDA=="
+  },
+  "cipher": {
+    "name": "xchacha20poly1305",
+    "nonce": "y/Ffj3hDxXGZWcNJ8f3zCo5Gk2Wr1n9X"
+  },
+  "ciphertext": "5aMr8sbBWfIIZwset/fdehnKXR4Z5mPFpj2o9qaYx26HaXdBdTeGCiGkIsPaIkY0cALnJhCc2YRKLvxLfNCQq78SC1Njh8SCaIJ6pOQ3SBGh1bpQsSv52XMix154yQx1IYZMVLcErxfMJ6GWWW9Tgmw0jzwCaNUtGXYoWDLhQbSw+YWwuXXAOC3aD1ZvqHDVZsaP/BpcU7JG4+erPgEO+MkRkU6TE8ymDQxy2DDOqflAxMNeZRkwDGqXjLKghx59TkTY3tY3krS/Vl+HtuSxcMuX427jU+6kzOtO9WVMgtrbVA=="
+}

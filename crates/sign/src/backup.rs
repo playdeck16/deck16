@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The offline backup of the signing keys: one file, encrypted with a passphrase.
+//! The backup of the signing keys: one file, encrypted with a passphrase, to
+//! be kept away from the Mac.
 //!
 //! Layout (`deck16-key-backup-v1`), all binary values base64:
 //!
@@ -29,7 +30,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{hex, keychain};
 
@@ -143,27 +144,43 @@ fn refuse_existing(output: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_contents(contents: &Contents, output: &Path) -> Result<(), String> {
-    let mut passphrase = rpassword::prompt_password("Passphrase for the backup: ")
-        .map_err(|e| format!("cannot read the passphrase: {e}"))?;
+/// Asks twice for a passphrase that is about to protect a file.
+fn ask_new_passphrase(first: &str, second: &str) -> Result<Zeroizing<String>, String> {
+    let passphrase = Zeroizing::new(
+        rpassword::prompt_password(first)
+            .map_err(|e| format!("cannot read the passphrase: {e}"))?,
+    );
     if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
-        passphrase.zeroize();
         return Err(format!(
             "the passphrase needs at least {MIN_PASSPHRASE_CHARS} characters"
         ));
     }
-    let mut again = rpassword::prompt_password("Repeat the passphrase: ")
-        .map_err(|e| format!("cannot read the passphrase: {e}"))?;
-    let same = passphrase == again;
-    again.zeroize();
-    if !same {
-        passphrase.zeroize();
+    let again = Zeroizing::new(
+        rpassword::prompt_password(second)
+            .map_err(|e| format!("cannot read the passphrase: {e}"))?,
+    );
+    if *passphrase != *again {
         return Err("the two passphrases differ; nothing was written".to_owned());
     }
+    Ok(passphrase)
+}
 
-    let file = encrypt(contents, &passphrase);
-    passphrase.zeroize();
-    let file = file?;
+fn write_contents(contents: &Contents, output: &Path) -> Result<(), String> {
+    let passphrase = ask_new_passphrase("Passphrase for the backup: ", "Repeat the passphrase: ")?;
+    let file = encrypt(contents, &passphrase)?;
+    write_file(&file, contents.keys.len(), output)?;
+    println!(
+        "Check it with: deck16-sign check-backup --in {}",
+        output.display()
+    );
+    println!("Keep it away from this Mac, on a stick. Whoever gets the file still needs");
+    println!("the passphrase, so the passphrase is never kept with it. Without the backup");
+    println!("a lost Mac means the keys are gone for good.");
+    Ok(())
+}
+
+/// Writes a new file and never replaces one, even one that appeared meanwhile.
+fn write_file(file: &BackupFile, keys: usize, output: &Path) -> Result<(), String> {
     let mut text = serde_json::to_string_pretty(&file).expect("backup serialises");
     text.push('\n');
     // Never replace an existing file, even one that appeared meanwhile.
@@ -175,17 +192,38 @@ fn write_contents(contents: &Contents, output: &Path) -> Result<(), String> {
     std::io::Write::write_all(&mut handle, text.as_bytes())
         .map_err(|e| format!("cannot write {}: {e}", output.display()))?;
 
-    println!(
-        "Wrote {} with {} key(s).",
-        output.display(),
-        contents.keys.len()
+    println!("Wrote {} with {keys} key(s).", output.display());
+    Ok(())
+}
+
+/// Writes the keys of one backup into a new file under a new passphrase.
+/// The old file stays as it is; the private keys exist only in memory.
+pub fn change_passphrase(input: &Path, output: &Path) -> Result<(), String> {
+    refuse_existing(output)?;
+    let file = read_file(input)?;
+    let current = Zeroizing::new(
+        rpassword::prompt_password("Current passphrase of the backup: ")
+            .map_err(|e| format!("cannot read the passphrase: {e}"))?,
     );
+    // Wrong passphrase: stop before asking for a new one.
+    let contents = decrypt(&file, &current)?;
+    let new = ask_new_passphrase("New passphrase: ", "Repeat the new passphrase: ")?;
+    if *new == *current {
+        return Err("the new passphrase is the old one; nothing was written".to_owned());
+    }
+    let new_file = encrypt(&contents, &new)?;
+    write_file(&new_file, contents.keys.len(), output)?;
     println!(
         "Check it with: deck16-sign check-backup --in {}",
         output.display()
     );
-    println!("Then move it to an offline medium. Without the passphrase it is useless,");
-    println!("and without the backup a lost Mac means the keys are gone for good.");
+    println!(
+        "{} is untouched. Every copy of it, a printed page included, still opens",
+        input.display()
+    );
+    println!("with the old passphrase: destroy those copies once the new file is checked,");
+    println!("and print a new page if there was one. Deleting a file on a stick does not");
+    println!("wipe it, so the old passphrase keeps mattering for that stick.");
     Ok(())
 }
 
@@ -273,10 +311,14 @@ impl StoredKey {
     }
 }
 
-fn read_and_decrypt(input: &Path) -> Result<Contents, String> {
+fn read_file(input: &Path) -> Result<BackupFile, String> {
     let bytes = fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
-    let file: BackupFile = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("{} is not a Deck16 key backup: {e}", input.display()))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{} is not a Deck16 key backup: {e}", input.display()))
+}
+
+fn read_and_decrypt(input: &Path) -> Result<Contents, String> {
+    let file = read_file(input)?;
     let mut passphrase = rpassword::prompt_password("Passphrase of the backup: ")
         .map_err(|e| format!("cannot read the passphrase: {e}"))?;
     let contents = decrypt(&file, &passphrase);
@@ -438,6 +480,13 @@ mod tests {
         assert!(read.keys[0].offline_only);
         let error = refuse_offline_keys(&read).unwrap_err();
         assert!(error.contains("offline key"), "{error}");
+
+        // The marker survives a change of passphrase.
+        let moved = encrypt(&read, "a different passphrase").unwrap();
+        assert!(decrypt(&moved, "correct horse battery").is_err());
+        let read = decrypt(&moved, "a different passphrase").unwrap();
+        assert!(read.keys[0].offline_only);
+        assert_eq!(read.keys[0].signing_key().unwrap().to_bytes(), [9u8; 32]);
 
         // An ordinary backup has no marker and may be restored.
         let file = encrypt(&sample(), "correct horse battery").unwrap();

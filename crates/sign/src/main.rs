@@ -10,8 +10,15 @@
 //!   that only ever exists in an encrypted backup file. Private keys are never
 //!   printed.
 //! * `sign` checks a catalog and wraps it in a signed envelope.
-//! * `backup`, `check-backup` and `restore` handle the offline backup, a file
-//!   encrypted with a passphrase.
+//! * `backup`, `check-backup`, `change-passphrase` and `restore` handle the
+//!   backup, a file encrypted with a passphrase that is kept away from the
+//!   Mac. "Offline" in the command names means exactly that: not on the Mac.
+//!   How safe the file is then depends on where it is kept and on the
+//!   passphrase.
+//!
+//! A Keychain key that some program may read without the maintainer being
+//! asked is not used for anything: `sign`, `backup` and `public` stop with
+//! an error and write nothing until the key's access list is empty again.
 //!
 //! See `docs/signing.md` for the procedure.
 
@@ -116,6 +123,16 @@ enum Command {
         #[arg(long = "in")]
         input: PathBuf,
     },
+    /// Write the keys of a backup into a new file under a new passphrase.
+    /// The old file is left as it is.
+    ChangePassphrase {
+        /// The existing backup.
+        #[arg(long = "in")]
+        input: PathBuf,
+        /// The new backup file to write. It must not exist yet.
+        #[arg(long = "out")]
+        output: PathBuf,
+    },
     /// Put the keys from a backup into the Keychain.
     Restore {
         #[arg(long = "in")]
@@ -168,6 +185,7 @@ fn run(cli: Cli) -> Result<(), String> {
         } => sign(input, output, keys, offline_keys, test_key, previous, first),
         Command::Backup { names, output } => backup::write(&names, &output),
         Command::CheckBackup { input } => backup::check(&input),
+        Command::ChangePassphrase { input, output } => backup::change_passphrase(&input, &output),
         Command::Restore { input } => backup::restore(&input),
     }
 }
@@ -205,24 +223,26 @@ fn keygen(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn access(name: &str) -> Result<(), String> {
-    match keychain::silent_access(name)? {
-        keychain::SilentAccess::Nobody => {}
-        keychain::SilentAccess::Applications(count) => {
-            return Err(format!(
-                "key \"{name}\": {count} program(s) can read it WITHOUT asking you. \
-                 Someone chose \"Always Allow\" in the macOS dialog. Open Keychain Access, \
-                 find the item \"{} {name}\", and remove every program under Access Control.",
-                keychain::SERVICE
-            ))
-        }
-        keychain::SilentAccess::Everybody => {
-            return Err(format!(
-                "key \"{name}\": EVERY program can read it without asking. \
-                 Treat the key as exposed and replace it (docs/signing.md)."
-            ))
-        }
+/// What is wrong with a key's access list, if anything.
+fn access_list_problem(name: &str, access: keychain::SilentAccess) -> Result<(), String> {
+    match access {
+        keychain::SilentAccess::Nobody => Ok(()),
+        keychain::SilentAccess::Applications(count) => Err(format!(
+            "key \"{name}\": {count} program(s) can read it WITHOUT asking you. \
+             Someone chose \"Always Allow\" in the macOS dialog. Open Keychain Access, \
+             find the item \"{} {name}\", open Access Control and remove every program \
+             from the list. Then check with: deck16-sign access --name {name}",
+            keychain::SERVICE
+        )),
+        keychain::SilentAccess::Everybody => Err(format!(
+            "key \"{name}\": EVERY program can read it without asking. \
+             Treat the key as exposed and replace it (docs/signing.md)."
+        )),
     }
+}
+
+fn access(name: &str) -> Result<(), String> {
+    access_list_problem(name, keychain::silent_access(name)?)?;
     if keychain::this_program_reads_silently(name)? {
         return Err(format!(
             "key \"{name}\": the access list is empty, yet this program could read the key \
@@ -234,26 +254,29 @@ fn access(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads a key (macOS asks first) and then makes sure the answer in that
-/// dialog was not "Always Allow".
+/// Reads a key for use (macOS asks first), but only a key that no program
+/// can read silently, before the dialog and after it.
+///
+/// A warning is not enough here: "Always Allow" is one click away in that
+/// dialog, and a key that is then used anyway stays readable without the
+/// maintainer for good. So the caller gets no key, and writes nothing, until
+/// the access list is empty again.
 pub(crate) fn load_from_keychain(name: &str) -> Result<SigningKey, String> {
+    const NOTHING_DONE: &str = "Nothing was signed or written.";
+
+    // Before: do not even ask for a key that is already open.
+    let before = keychain::silent_access(name)
+        .map_err(|e| format!("cannot check the access list of key \"{name}\": {e}"))?;
+    access_list_problem(name, before).map_err(|e| format!("{e}\n{NOTHING_DONE}"))?;
+
     let key = keychain::load(name)?;
-    match keychain::silent_access(name) {
-        Ok(keychain::SilentAccess::Nobody) => {}
-        Ok(_) => {
-            eprintln!();
-            eprintln!("WARNING: key \"{name}\" can now be read by a program without asking you.");
-            eprintln!("This happens when \"Always Allow\" is chosen in the macOS dialog.");
-            eprintln!("Undo it now: open Keychain Access, find the item");
-            eprintln!(
-                "\"{} {name}\", open Access Control and remove every program from the list.",
-                keychain::SERVICE
-            );
-            eprintln!("Then check with: deck16-sign access --name {name}");
-            eprintln!();
-        }
-        Err(e) => eprintln!("WARNING: cannot check the access list of key \"{name}\": {e}"),
-    }
+
+    // After: the answer in the dialog must not have been "Always Allow".
+    // The key that was just read is dropped without being used.
+    let after = keychain::silent_access(name).map_err(|e| {
+        format!("cannot check the access list of key \"{name}\": {e}\n{NOTHING_DONE}")
+    })?;
+    access_list_problem(name, after).map_err(|e| format!("{e}\n{NOTHING_DONE}"))?;
     Ok(key)
 }
 
@@ -372,4 +395,43 @@ fn sign(
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_empty_access_list_is_accepted() {
+        use keychain::SilentAccess;
+        assert!(access_list_problem("k", SilentAccess::Nobody).is_ok());
+        let one = access_list_problem("k", SilentAccess::Applications(1)).unwrap_err();
+        assert!(
+            one.contains("WITHOUT asking") && one.contains("Always Allow"),
+            "{one}"
+        );
+        let all = access_list_problem("k", SilentAccess::Everybody).unwrap_err();
+        assert!(all.contains("EVERY program"), "{all}");
+    }
+
+    /// Uses a throwaway item in the real login Keychain, so it only runs on
+    /// request: `cargo test -p deck16-sign -- --ignored`. The item is one
+    /// that trusts its creator, as a key does after "Always Allow". It is
+    /// refused before any attempt to read it, so no dialog appears.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "writes a throwaway item to the login Keychain"]
+    fn a_key_that_a_program_may_read_silently_is_not_used() {
+        let name = format!("selftest-open-{}", std::process::id());
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        keychain::store_with_default_access_for_tests(&name, &key).unwrap();
+        let result = load_from_keychain(&name);
+        keychain::delete(&name).unwrap();
+        let error = match result {
+            Ok(_) => panic!("an open key must not be handed out"),
+            Err(error) => error,
+        };
+        assert!(error.contains("WITHOUT asking"), "{error}");
+        assert!(error.contains("Nothing was signed or written."), "{error}");
+    }
 }

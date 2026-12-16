@@ -29,7 +29,8 @@
 //!
 //! In that dialog the maintainer chooses "Allow", never "Always Allow":
 //! "Always Allow" would put the program on the trusted list. `access` shows
-//! the current state of a key and reports exactly that.
+//! the current state of a key and reports exactly that, and the tool
+//! refuses to use a key in that state (`load_from_keychain` in `main.rs`).
 
 use ed25519_dalek::SigningKey;
 
@@ -533,6 +534,13 @@ pub fn delete(name: &str) -> Result<(), String> {
 /// Who may read the key without the user being asked. Never shows a dialog.
 pub fn silent_access(name: &str) -> Result<SilentAccess, String> {
     imp::silent_access(name)
+}
+
+/// For self-tests only: an item as macOS creates it by default, which the
+/// creating program may read silently, like a key after "Always Allow".
+#[cfg(all(test, target_os = "macos"))]
+pub fn store_with_default_access_for_tests(name: &str, key: &SigningKey) -> Result<(), String> {
+    imp::store_with_default_access(name, key)
 }
 
 /// Whether this very program gets the key without the user being asked.

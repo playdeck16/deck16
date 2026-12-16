@@ -3,10 +3,13 @@
 /target/
 **/*.rs.bk
 .DS_Store
-# Signing material never belongs in the repository.
+# Signing material never belongs in the repository, not even encrypted.
 *.age
 *.key
 !testdata/keys/TEST-ONLY-catalog-signing.key
+*.backup
+!testdata/keys/TEST-ONLY-key.backup
+Papier-Sicherung-*.html
 /local/
 
 # Material with unclear rights. Local only, never committed.

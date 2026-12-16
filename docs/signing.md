@@ -55,8 +55,8 @@ There are two production keys, and they have different jobs.
 
 | | Job | Where the private half lives | Trusted by |
 | --- | --- | --- | --- |
-| Production key **A** | Signs every catalog | The maintainer's Mac, in the login Keychain, behind a macOS dialog on every single use. One encrypted backup on an offline medium. | every build |
-| Production key **B** | Reserve, for the day A is lost or must be replaced | Only encrypted and only offline: a file on a stick and a printed page. It has never been in a Keychain or unencrypted on a disk. | every build |
+| Production key **A** | Signs every catalog | The maintainer's Mac, in the login Keychain, behind a macOS dialog on every single use. One encrypted backup on a stick. | every build |
+| Production key **B** | Reserve, for the day A is lost or must be replaced | Only encrypted and never on the Mac: a file on a stick and a printed page. It has never been in a Keychain or unencrypted on a disk. | every build |
 | Test key | Signs test data | In this repository (`testdata/keys/`), public on purpose | debug builds only |
 
 A catalog normally carries one signature, by key A. The app accepts a catalog
@@ -89,9 +89,12 @@ Rules that are not negotiable:
   reports success: it reads the access list back and it tries to read the new
   key with dialogs switched off, which macOS must refuse. If either check
   fails the key is deleted again.
-* In that macOS dialog choose **Allow**, never **Always Allow**. "Always
-  Allow" would put the program on the trusted list. `deck16-sign` notices
-  this the next time it uses the key and says how to undo it;
+* In that macOS dialog choose **Allow**, never **Always Allow**. (Typing the
+  password and pressing the Return key chooses Allow.) "Always Allow" puts
+  the program on the key's trusted list. `deck16-sign` does not use a key in
+  that state: `sign`, `backup` and `public` check the list before the dialog
+  and again after it, and stop with an error without signing or writing
+  anything. What to do then is under "If Always Allow was chosen" below.
   `deck16-sign access --name <key>` checks at any time, without a dialog.
 * **Debug builds are never given to anyone.** A debug build trusts the test
   key, whose private half is public; whoever runs one accepts catalogs that
@@ -133,11 +136,19 @@ cargo build --release -p deck16-sign && S=target/release/deck16-sign
 
 ### Creating the keys
 
-Needed: about fifteen minutes, one USB stick that will afterwards stay
-offline, a printer, and a passphrase of at least 12 characters (five random
-words are a good choice). The passphrase goes on paper or into a password
-manager, never onto the stick. Below, the stick is mounted as `/Volumes/STICK`;
-the files go into a folder of their own, so the stick may hold other things.
+Needed: about fifteen minutes, one USB stick, a printer you control (not a
+cloud print service), and a passphrase. The passphrase goes on paper or into
+a password manager, never onto the stick. Below, the stick is mounted as
+`/Volumes/STICK`; the files go into a folder of their own.
+
+How good the passphrase has to be depends on the stick. A stick that is used
+for nothing else and stays in a drawer is hard to get at. A stick that also
+carries other files, travels and gets plugged into other computers can be
+lost or copied at any time, and then the passphrase is the only thing between
+the finder and both keys. For the second kind: six words drawn at random (dice and a word list, or a generator),
+not words someone thought of, and never a passphrase that has been on a
+screen, in a chat or in a screenshot. The tool only enforces 12 characters;
+it cannot tell a good passphrase from a bad one.
 
 Key B exists in two places afterwards, both encrypted: on the stick and on a
 printed page (step 10). The page is not optional: without it a single failed
@@ -148,7 +159,15 @@ One passphrase protects both files. That is a deliberate simplification: the
 two files lie on the same stick anyway, and what keeps key B apart from key A
 is that B is never on the Mac, not a second passphrase. Whoever has the stick
 (or the page) *and* the passphrase has the keys, so the three are kept in
-three places.
+three places. The simplification has a price:
+
+* If the passphrase is lost, both backups are lost with it. Key A lives on
+  in the Keychain; key B is gone and has to be replaced.
+* Whoever restores key A on a new Mac types, on that Mac, the passphrase
+  that also opens key B.
+
+To give a file a passphrase of its own, or a better one, see "Changing the
+passphrase" below.
 
 1. Start from a clean checkout and build the tool (command above).
 
@@ -171,7 +190,10 @@ three places.
 
 4. Create key B directly on the stick. It asks for the passphrase (twice).
    The private key goes from memory straight into the encrypted file; it is
-   never in the Keychain and never unencrypted on a disk.
+   never in the Keychain and never unencrypted on a disk. That, and nothing
+   more, is what "offline" means in the tool's command names
+   (`keygen-offline`, `--offline-key`): the key is not on the Mac. It says
+   nothing about where the stick is or who can reach it.
 
    ```bash
    mkdir -p /Volumes/STICK/Deck16-Keys
@@ -182,8 +204,10 @@ three places.
    ```
 
 5. Back up key A onto the same stick. macOS shows its dialog: enter the login
-   password and choose **Allow** (not "Always Allow"). Then the passphrase,
-   twice.
+   password and press Return, which chooses **Allow** (not "Always Allow").
+   Then the passphrase, twice. If "Always Allow" was chosen after all, the
+   tool says so and writes no backup: this key has not been used for
+   anything yet, so delete it (step 2) and start again at step 3.
 
    ```bash
    $S backup --name catalog-2026-a --out /Volumes/STICK/Deck16-Keys/deck16-key-a.backup
@@ -231,7 +255,7 @@ three places.
    passphrase.
 
    ```bash
-   $S sign --first --key catalog-2026-a --in catalog/catalog.json --out local/catalog.signed.json
+   $S sign --first --key catalog-2026-a --in catalog/catalog.json --out catalog/signed/catalog-0001.signed.json
    ```
 
    ```bash
@@ -239,28 +263,44 @@ three places.
    ```
 
    ```bash
-   target/release/deck16-cli catalog verify local/catalog.signed.json
+   target/release/deck16-cli catalog verify catalog/signed/catalog-0001.signed.json
    ```
 
    ```bash
    target/release/deck16-cli catalog verify local/catalog.signed-b.json
    ```
 
-   Both must print "Catalog accepted." and name the key. `local/` is ignored
-   by git. Afterwards `scripts/acceptance.sh` includes the check "release
-   build accepts the production-signed catalog".
+   Both must print "Catalog accepted." and name the key. The file signed by
+   key A is kept and committed: it is catalog number 1 from now on (see
+   "Every catalog release"), and `scripts/acceptance.sh` checks that a
+   release build accepts it. The file signed by key B was only the proof
+   that B works; delete it (`local/` is ignored by git).
 
 10. Make the paper copy of key B. The script turns the encrypted file into
-    one page with a QR code and the same content as text, reads the code
-    back to make sure it matches the file, and writes the page onto the
-    stick, not onto the Mac. Open the page in a browser, print it, close it.
+    one page with a QR code and, as a last resort, the same content as text
+    to type in. It reads the code back from its picture to make sure it
+    matches the file, and writes the page onto the stick, not onto the Mac.
+    Open the page in a browser, print it on a printer you control (no cloud
+    print service: the page would pass through somebody else's server),
+    close it.
 
     ```bash
     scripts/paper-backup.sh /Volumes/STICK/Deck16-Keys/deck16-key-b.backup /Volumes/STICK/Deck16-Keys/Papier-Sicherung-Schluessel-B.html "Key B (catalog-2026-b)"
     ```
 
-    The page says how to turn it back into a file: scan the code or type the
-    text, save it, and `check-backup` tells whether it is right.
+    Then prove that the *paper* can be read, which the script cannot know:
+    take a photo of the printed page, bring it to the Mac, and let
+    `paper-restore.sh` turn it back into a file and compare it with the one
+    on the stick. This needs no passphrase.
+
+    ```bash
+    scripts/paper-restore.sh --photo <the photo> /Volumes/STICK/Deck16-Keys/from-paper.backup /Volumes/STICK/Deck16-Keys/deck16-key-b.backup
+    ```
+
+    It must end with a line starting with `SAME`. Afterwards delete
+    `from-paper.backup` and the photo. The photo is a copy of the encrypted
+    key: a phone that uploads its photos puts it into that cloud, so use a
+    camera that does not, or delete it there as well.
 
 11. Eject the stick. Keep the stick, the printed page and the passphrase in
     three different places.
@@ -284,24 +324,79 @@ decrypted without this program if necessary.
 
 ### Every catalog release
 
+Every catalog that key A or B has signed is kept in `catalog/signed/`, named
+after its sequence number, whether it was published or not. A signed catalog
+is public by nature, and the next one has to build on it.
+
+Sequence number 1 is taken: `catalog/signed/catalog-0001.signed.json` was
+signed with key A during the dress rehearsal on 2026-12-16. It was never
+published, but it is valid, so **the first published catalog is number 2**.
+Signing another number 1 would create two different valid catalogs with the
+same number. A test (`signed_catalogs_form_one_history`) holds this together:
+it fails when `catalog/catalog.json` is changed without raising `sequence`.
+
 1. Edit `catalog/catalog.json`. Raise `sequence` by one and set `published`.
-2. Sign with key A. macOS asks; choose **Allow**.
+2. Sign with key A. macOS asks; choose **Allow**. `NNNN` is the new sequence
+   number with leading zeros.
 
    ```bash
-   $S sign --key catalog-2026-a --previous <the last published envelope> --in catalog/catalog.json --out local/catalog.signed.json
+   $S sign --key catalog-2026-a --previous <the newest file in catalog/signed/> --in catalog/catalog.json --out catalog/signed/catalog-NNNN.signed.json
    ```
 
    `--previous` is required: the tool refuses to sign a catalog whose
-   sequence number is not higher than the one published before, because apps
-   would reject it. Only the very first catalog is signed with `--first`
-   instead. The tool also refuses a catalog that breaks a consistency rule.
+   sequence number is not higher than the one before, because apps would
+   reject it. (`--first` exists for a sequence number 1 and is of no use any
+   more.) The tool also refuses a catalog that breaks a consistency rule.
 3. Check with a release build, exactly as users' apps will:
 
    ```bash
-   target/release/deck16-cli catalog verify local/catalog.signed.json
+   target/release/deck16-cli catalog verify catalog/signed/catalog-NNNN.signed.json
    ```
 
-4. Publish the signed file.
+4. Commit the signed file together with the catalog, then publish it.
+
+### If Always Allow was chosen
+
+The tool then refuses to use the key (see the rules above). Nothing was
+signed or written. Take the program off the key's list again:
+
+1. Open the app "Keychain Access" (German: "Schlüsselbundverwaltung"),
+   keychain "login", and find the item
+   `Deck16 catalog signing key catalog-2026-a`.
+2. Open it, go to "Access Control", remove every program from the list and
+   save. macOS asks for the login password.
+3. Check, without a dialog:
+
+   ```bash
+   $S access --name catalog-2026-a
+   ```
+
+While a program was on the list, anything running under the maintainer's
+account could have started that exact program to export the key. If that
+cannot be ruled out, treat key A as stolen.
+
+### Changing the passphrase
+
+`change-passphrase` writes the keys of a backup into a new file under a new
+passphrase. The private keys exist only in memory while it runs; the old file
+is not touched.
+
+```bash
+$S change-passphrase --in /Volumes/STICK/Deck16-Keys/deck16-key-b.backup --out /Volumes/STICK/Deck16-Keys/deck16-key-b.new.backup
+```
+
+```bash
+$S check-backup --in /Volumes/STICK/Deck16-Keys/deck16-key-b.new.backup
+```
+
+Then delete the old file, give the new one the old name, and for key B print
+a new page (step 10 above) and destroy the old page.
+
+What this does not do: every copy of the old file still opens with the old
+passphrase. That includes the old printed page, and the old file on the
+stick even after it was deleted, because deleting does not wipe. If the old
+passphrase may be known to someone who could also have got a copy of the old
+file, changing the passphrase is not enough: replace the key.
 
 ### If key A is lost or stolen
 
@@ -309,7 +404,7 @@ decrypted without this program if necessary.
    as the page describes). Sign the next catalog with key B:
 
    ```bash
-   $S sign --offline-key /Volumes/STICK/Deck16-Keys/deck16-key-b.backup --previous <the last published envelope> --in catalog/catalog.json --out local/catalog.signed.json
+   $S sign --offline-key /Volumes/STICK/Deck16-Keys/deck16-key-b.backup --previous <the newest file in catalog/signed/> --in catalog/catalog.json --out catalog/signed/catalog-NNNN.signed.json
    ```
 
 2. If A was only lost and its backup exists, put it back with

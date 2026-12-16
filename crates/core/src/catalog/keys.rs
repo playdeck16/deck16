@@ -7,10 +7,11 @@
 //!
 //! * key **A** signs every catalog. Its private half lives in the
 //!   maintainer's macOS Keychain, readable only after a confirmation in the
-//!   macOS dialog, plus an encrypted offline backup.
-//! * key **B** is the reserve. Its private half has never been anywhere but
-//!   in an encrypted file on an offline medium. It is used only if A is lost
-//!   or has to be replaced.
+//!   macOS dialog, plus an encrypted backup on a stick.
+//! * key **B** is the reserve. Its private half has never been in a Keychain
+//!   or unencrypted on a disk: it exists only encrypted, as a file on a stick
+//!   and as a printed page. It is used only if A is lost or has to be
+//!   replaced.
 //!
 //! Neither private half is ever in this repository or on a build server.
 //! `docs/signing.md` describes the procedure.

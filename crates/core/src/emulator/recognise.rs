@@ -95,7 +95,7 @@ fn look(path: &Path) -> io::Result<Option<Found>> {
     if let Some((program, volume)) = playstation2_names(&mut file)? {
         let title = matches!(
             program.replace(['_', '.', '-'], "").as_str(),
-            "SLUS20034" | "SLES50045"
+            "SLUS20034" | "SLES50074"
         ) || volume.to_ascii_uppercase().contains("UNREAL");
         let name = if volume.is_empty() { program } else { volume };
         return Ok(Some(named(

@@ -42,7 +42,22 @@ set_text CFBundleDisplayName "$name"
 /usr/libexec/PlistBuddy -c "Add :LSEnvironment:DECK16_ONLY_HOME string 1" "$plist"
 mkdir -p "$home"
 
-# The seal covers what was changed.
+# macOS hands that environment to an app it starts. A game installed beside
+# the user's own would be the worst this script could do, so the app does
+# not rely on it: what starts is a few lines that set the home themselves.
+program="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist")"
+starter="$app/Contents/MacOS/$program-fresh"
+{
+    echo '#!/bin/bash'
+    printf 'export HOME=%q DECK16_ONLY_HOME=1\n' "$home"
+    printf 'exec "$(dirname "$0")"/%q "$@"\n' "$program"
+} > "$starter"
+chmod +x "$starter"
+set_text CFBundleExecutable "$program-fresh"
+
+# The seal covers what was changed. The program itself was sealed as the
+# one the app starts, which it no longer is: it gets a seal of its own first.
+codesign --force --sign - --options runtime "$app/Contents/MacOS/$program"
 codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict "$app"
 echo "$app"

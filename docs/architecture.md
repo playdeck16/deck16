@@ -135,6 +135,10 @@ codes. `ui/` is the interface. The set of commands is the contract:
   The window may not listen to any other events.
 * On a Mac, Deck16 never uses the system's own fullscreen. From there a game
   cannot get to fullscreen itself (`crates/app/src/window_mode.rs`).
+* On a Mac the page draws as often as the display shows a picture, 120 times
+  a second on the displays that can. The web view would hold it at 60; the
+  switch for that is not public, so `crates/app/src/frame_rate.rs` asks for
+  it first and leaves everything as it is where it is missing.
 
 Inside `ui/src` the same split is repeated on a smaller scale:
 
@@ -145,7 +149,7 @@ Inside `ui/src` the same split is repeated on a smaller scale:
 | `components/` | Parts used by several pages: box, pad, dialog, notes |
 | `layouts/` | Navigation. A new one is a new file with the same interface |
 | `views/` | The pages. They draw the state and call actions, nothing else |
-| `motion/` | Movement. Every loop ends at rest, and reduced motion is respected |
+| `motion/` | Movement. Every loop ends at rest, except the sparks in the light of the one pad that is lit, and reduced motion is respected |
 | `i18n/` | One file of texts per language |
 
 `crates/app/tests/interface.rs` compares the six languages with each other

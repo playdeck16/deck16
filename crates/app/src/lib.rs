@@ -12,6 +12,7 @@
 //! may call only the commands below (`capabilities/main.json`) and opens
 //! other websites only in the user's browser and only from a fixed list.
 
+mod frame_rate;
 mod game_window;
 mod graphics;
 mod pick;
@@ -543,6 +544,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         .hidden_title(true);
     let window = builder.build()?;
     window_mode::set_up(&window);
+    frame_rate::follow_the_display(&window);
     let fullscreen = window_place::restore(&window, &data_dir);
     window.show()?;
     if fullscreen {

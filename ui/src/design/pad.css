@@ -64,6 +64,36 @@
   z-index: 2;
 }
 
+/* The light comes on in parts (see components/pad.ts): first each part gets
+   its place in the picture, one part per frame, and only then it fades in.
+   All of it in one frame holds up whatever else moves at that moment. */
+.pad .glow,
+.pad .sparks.near {
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+
+.pad.lit .glow {
+  opacity: 1;
+}
+
+.pad.lit .sparks.near {
+  opacity: 0.8;
+}
+
+/* What is not switched on rests completely. */
+.pad:not(.part-1) :is(.ring, .lamps),
+.pad:not(.part-2) .beam,
+.pad:not(.part-3) :is(.sparks, .mist) {
+  visibility: hidden;
+}
+
+.pad:not(.part-1) :is(.ring, .lamps) *,
+.pad:not(.part-2) :is(.beam, .haze),
+.pad:not(.part-3) .mist * {
+  animation-play-state: paused;
+}
+
 /* The ring of light, seen at an angle. */
 .ring {
   position: absolute;
@@ -212,7 +242,8 @@
   animation: rise 16s linear infinite;
 }
 
-/* Sharp sparks and a few soft ones out of focus, behind and in front. */
+/* Sharp sparks and a few soft ones out of focus, behind and in front.
+   Each layer is one picture, drawn by motion/sparks.ts. */
 .sparks {
   position: absolute;
   left: calc(50% - var(--ring) * 160%);
@@ -223,33 +254,6 @@
 
 .sparks.near {
   z-index: 5;
-  opacity: 0.8;
-}
-
-.sparks i {
-  position: absolute;
-  left: var(--x);
-  bottom: 0;
-  width: var(--size);
-  height: var(--size);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    rgb(255 252 240) 0,
-    rgba(var(--light), 0.75) 35%,
-    rgba(var(--light), 0) 70%
-  );
-  opacity: 0;
-  animation: spark var(--time) linear var(--delay) infinite;
-}
-
-.sparks i.soft {
-  background: radial-gradient(
-    circle,
-    rgb(255 248 232 / 0.55) 0,
-    rgba(var(--light), 0.25) 45%,
-    rgba(var(--light), 0) 72%
-  );
 }
 
 .mist {
@@ -292,8 +296,7 @@
 }
 
 .light-effects .mist,
-.light-effects .haze,
-.light-effects .sparks i.soft {
+.light-effects .haze {
   display: none;
 }
 
@@ -341,23 +344,6 @@
 @keyframes rise {
   to {
     transform: translate3d(0, -400px, 0);
-  }
-}
-
-@keyframes spark {
-  0% {
-    transform: translate3d(0, 0, 0) scale(0.5);
-    opacity: 0;
-  }
-  10% {
-    opacity: var(--shine);
-  }
-  60% {
-    opacity: calc(var(--shine) * 0.8);
-  }
-  100% {
-    transform: translate3d(var(--drift), calc(var(--light-width) * -1.7), 0) scale(1);
-    opacity: 0;
   }
 }
 

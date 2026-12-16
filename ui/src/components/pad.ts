@@ -6,33 +6,8 @@
 import type { App } from "../app.ts";
 import type { Pad } from "../data/games.ts";
 import { css, h, svg } from "../design/dom.ts";
+import { createSparks, type Sparks } from "../motion/sparks.ts";
 import { padPicture } from "./pictures.ts";
-
-/** Repeatable "random" numbers: the same sparks every time. */
-function* numbers(seed: number): Generator<number, never> {
-  for (let value = seed; ; ) {
-    value = (value * 9301 + 49297) % 233280;
-    yield value / 233280;
-  }
-}
-
-function sparks(count: number, seed: number): HTMLElement[] {
-  const source = numbers(seed);
-  const next = () => source.next().value;
-  return Array.from({ length: count }, (_, i) => {
-    const soft = i % 4 === 3;
-    const spark = h("i", { class: soft ? "soft" : "" });
-    css(spark, {
-      "--x": `${(10 + next() * 80).toFixed(1)}%`,
-      "--size": `${(soft ? 7 + next() * 7 : 2.4 + next() * 2.8).toFixed(1)}px`,
-      "--time": `${(soft ? 9 + next() * 6 : 4.5 + next() * 4.5).toFixed(1)}s`,
-      "--delay": `${(-next() * 12).toFixed(1)}s`,
-      "--drift": `${((next() - 0.5) * (soft ? 60 : 36)).toFixed(0)}px`,
-      "--shine": (soft ? 0.4 + next() * 0.25 : 0.75 + next() * 0.25).toFixed(2),
-    });
-    return spark;
-  });
-}
 
 function lamps(pad: Pad): HTMLElement[] {
   return pad.lamps.map(([x, y, big], i) => {
@@ -66,11 +41,40 @@ function drawnPad(pad: Pad): SVGElement {
   );
 }
 
+/** The parts of the light, in the order they come on (see pad.css). */
+const PARTS = ["part-1", "part-2", "part-3"] as const;
+
+/** The sparks of each pad, to let them rise and rest with its light. */
+const sparksOf = new WeakMap<HTMLElement, Sparks>();
+
 /**
+ * Switches the light of a pad on: a part per frame, then all of it fades
+ * in. Returns the function that stops it halfway.
+ */
+export function light(pad: HTMLElement): () => void {
+  let part = 0;
+  let frame = requestAnimationFrame(function next() {
+    const name = PARTS[part++];
+    pad.classList.add(name ?? "lit");
+    if (!name) sparksOf.get(pad)?.start();
+    frame = name ? requestAnimationFrame(next) : 0;
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
+/** Switches the light off, and lets all of it rest. */
+export function dark(pad: HTMLElement): void {
+  pad.classList.remove("lit", ...PARTS);
+  sparksOf.get(pad)?.stop();
+}
+
+/**
+ * A pad is dark until `light` switches it on.
+ *
  * `width` is the width of the light, about four fifths of the box width.
- * `sparkles` is off for the resting copy in a list.
  */
 export function createPad(app: App, pad: Pad, width: number): HTMLElement {
+  const sparks = createSparks(pad.light, width);
   const element = h(
     "div",
     { class: "pad", "aria-hidden": "true" },
@@ -88,11 +92,12 @@ export function createPad(app: App, pad: Pad, width: number): HTMLElement {
       ),
       h("div", { class: "lamps" }, ...lamps(pad)),
       h("div", { class: "beam" }, h("i", { class: "haze" })),
-      h("div", { class: "sparks" }, ...sparks(50, 7)),
+      sparks.far,
       h("div", { class: "mist" }, h("i"), h("i")),
     ),
-    h("div", { class: "sparks near" }, ...sparks(22, 23)),
+    sparks.near,
   );
+  sparksOf.set(element, sparks);
   css(element, {
     "--light-width": `${width}px`,
     "--light": pad.light,

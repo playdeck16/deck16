@@ -10,6 +10,11 @@
 # tabs of 40 more where the user has it on. So everything that has to be
 # read ends 432 points below the top of the picture, and what follows is
 # only more of its dark ground.
+#
+# The Finder writes the name of an icon in black on any picture, and on
+# older systems in white when the Mac is set to dark. So the picture has a
+# plate where each name comes to stand, 147 points below its top, in a
+# tone both colours can be read on. Whoever moves an icon moves its plate.
 
 format = "ULMO"
 filesystem = "HFS+"

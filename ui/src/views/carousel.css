@@ -256,6 +256,14 @@
   opacity: 0;
 }
 
+/* How far a pad at the side is shifted. Changes with every step of the row
+   and is not handed down to the many parts of the light. */
+@property --pad-shift {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* The pad travels with its box. It stands behind it in space, so the box
    always covers the light, also while it turns. */
 .item .pad {
@@ -276,23 +284,12 @@
   opacity: 0.6;
 }
 
-/* Only the pad in front is lit; the others rest completely. */
-.item .glow,
-.item .sparks.near {
-  transition: opacity 0.7s ease;
-}
-
-.item:not(.on) .glow,
-.item:not(.on) .sparks.near {
+/* Only the pad in front is lit. The light of the one that leaves fades at
+   once; it is switched off for good when the row has come to rest, and only
+   then the next one comes on (see components/shelf.ts). */
+.item:not(.on) .pad .glow,
+.item:not(.on) .pad .sparks.near {
   opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity 0.7s ease,
-    visibility 0s 0.7s;
-}
-
-.item:not(.on) .pad * {
-  animation-play-state: paused;
 }
 
 /* ------------------------------------------ the systems of a game */

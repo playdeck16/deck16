@@ -5,7 +5,7 @@
 
 import type { App } from "../app.ts";
 import { createBox } from "./box.ts";
-import { createPad } from "./pad.ts";
+import { createPad, dark, light } from "./pad.ts";
 import { css, h } from "../design/dom.ts";
 import { icon, symbol, wordmark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
@@ -81,6 +81,22 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
 
   let turned = false;
   let movesUntil = 0;
+  let lightTimer = 0;
+  let stopLight = () => {};
+
+  /**
+   * The light changes pads when the row has almost arrived: switching it
+   * takes the machine a few frames, which the start of the move would lose.
+   */
+  const lightFront = (after: number) => {
+    clearTimeout(lightTimer);
+    stopLight();
+    lightTimer = window.setTimeout(() => {
+      items.forEach(({ pad }, i) => i !== index && dark(pad));
+      const front = items[index];
+      if (front) stopLight = light(front.pad);
+    }, after);
+  };
   const enter = () =>
     options.onOpen(games[index]!, () => {
       turned = !turned;
@@ -130,17 +146,20 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
     });
     stage.replaceChildren(...items.map((item) => item.element));
     arrange();
+    lightFront(0);
   };
 
   /** Puts the row so that position `middle` (may be a fraction) is in front. */
   const place = (middle: number) => {
     const width = Math.round(height * 0.8);
     const edge = stage.clientWidth / 2 + height * 0.6;
-    items.forEach(({ element: item }, i) => {
+    items.forEach(({ element: item, pad }, i) => {
       const { x, z, scale } = carouselPlace(i - middle, width);
       item.style.transform = `translateX(${x.toFixed(1)}px) translateZ(${z.toFixed(1)}px) scale(${scale.toFixed(3)})`;
       // Far pads are seen from the middle, so they seem to shift outwards.
-      item.style.setProperty("--pad-shift", `${((x * 0.42 * height) / (2600 - z)).toFixed(1)}px`);
+      // Set on the pad alone and not handed down (see carousel.css): what
+      // every spark of the light inherits is worked out anew for each one.
+      pad.style.setProperty("--pad-shift", `${((x * 0.42 * height) / (2600 - z)).toFixed(1)}px`);
       // What is outside the window is not drawn, but still travels along.
       item.classList.toggle("far", (Math.abs(x) * 2600) / (2600 - z) > edge);
       item.style.zIndex = String(10 - Math.round(Math.abs(i - middle)));
@@ -152,6 +171,7 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
   const arrange = () => {
     place(index);
     movesUntil = performance.now() + 900;
+    lightFront(700);
     motion?.destroy();
     motion = null;
     turned = false;
@@ -356,6 +376,8 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
       listeners.abort();
       observer.disconnect();
       clearTimeout(resizeTimer);
+      clearTimeout(lightTimer);
+      stopLight();
       cancelAnimationFrame(hover);
       motion?.destroy();
     },

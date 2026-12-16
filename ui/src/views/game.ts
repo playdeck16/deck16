@@ -10,7 +10,7 @@ import { returnToGame } from "../core/commands.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
 import { openRemastered } from "../components/remastered.ts";
-import { createPad } from "../components/pad.ts";
+import { createPad, light } from "../components/pad.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
 import type { ConsoleTitle, Style, SystemFile } from "../core/types.ts";
@@ -95,8 +95,14 @@ export function gameView(app: App): View {
 
   const boxHeight = () => Math.round(clamp(innerHeight * 0.46, 240, 400));
 
-  const putBox = () => {
+  let lightTimer = 0;
+  let stopLight = () => {};
+
+  /** `lightAfter`: when the box turns in, its light waits for it. */
+  const putBox = (lightAfter = 0) => {
     motion?.destroy();
+    clearTimeout(lightTimer);
+    stopLight();
     const { game } = app;
     const edition = app.edition(game);
     const height = boxHeight();
@@ -108,6 +114,9 @@ export function gameView(app: App): View {
     const pad = createPad(app, game.look.pad, Math.round(width * 0.8));
     pad.prepend(h("div", { class: "shadow" }));
     scene.replaceChildren(grip, pad);
+    lightTimer = window.setTimeout(() => {
+      stopLight = light(pad);
+    }, lightAfter);
     motion = new BoxMotion(
       { box, grip, body, pad: pad.querySelector(".pad-picture"), scene },
       { x: -6, y: 16 },
@@ -147,7 +156,7 @@ export function gameView(app: App): View {
     turnPad(scene.querySelector<HTMLElement>(".pad"), shownPad, body);
     setTimeout(() => {
       if (token !== turn || !element.isConnected) return;
-      putBox();
+      putBox(520);
       body!.animate(
         [
           { transform: "rotateY(-90deg)", easing: "cubic-bezier(.25,.7,.35,1)" },
@@ -581,6 +590,8 @@ export function gameView(app: App): View {
       clearTimeout(resizeTimer);
       turn += 1;
       calm();
+      clearTimeout(lightTimer);
+      stopLight();
       motion?.destroy();
     },
   };

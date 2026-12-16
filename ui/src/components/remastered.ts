@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The window with everything that can be chosen for "Remastered". What is
-// clicked applies at once, from the next start of the game.
+// The levels a game can be played at, and the window with everything that
+// can be chosen beyond them. What is clicked applies at once, from the next
+// start of the game. "Original" is the game untouched; the other levels are
+// starting points for its second pair of settings files.
 
 import type { App } from "../app.ts";
 import type { Offer, Renderer, Tuning } from "../core/types.ts";
@@ -24,16 +26,63 @@ const BALANCED: Tuning = {
   raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true,
 };
 
+export type Preset = "balanced" | "maximum" | "competitive";
+
 /** Starting points. What sounds best depends on the user's ears and desk. */
-const PRESETS: [string, TextKey, Partial<Tuning>][] = [
+const PRESETS: [Preset, TextKey, Partial<Tuning>][] = [
   ["balanced", "style.balanced", {}],
-  ["pretty", "style.pretty", { hd_textures: true, vsync: true }],
-  ["contest", "style.contest", { frame_limit: null, music: false }],
+  ["maximum", "style.maximum", { hd_textures: true, vsync: true }],
+  ["competitive", "style.competitive", { frame_limit: null, music: false }],
 ];
 
 const preset = (change: Partial<Tuning>, now: Tuning): Tuning => ({
   ...BALANCED, headphones: now.headphones, ...change,
 });
+
+/** The names of the levels, for a row of buttons. */
+export const levelChoices = (app: App): Choice<Preset>[] =>
+  PRESETS.map(([value, label]) => ({ value, label: app.text(label) }));
+
+/** What a level sets, with the user's own choice for the sound kept. */
+export const levelTuning = (level: Preset, now: Tuning): Tuning =>
+  preset(PRESETS.find(([id]) => id === level)![2], now);
+
+/** The level these choices are, or none: then they are the user's own. */
+export function levelOf({ tuning, hd_ready }: Offer): Preset | null {
+  // Textures that are not there make no difference between two levels.
+  const same = (change: Partial<Tuning>) => {
+    const wanted = preset(change, tuning);
+    return (Object.keys(wanted) as (keyof Tuning)[]).every(
+      (key) => (key === "hd_textures" && !hd_ready) || wanted[key] === tuning[key],
+    );
+  };
+  return PRESETS.find(([, , change]) => same(change))?.[0] ?? null;
+}
+
+/**
+ * What exactly a game is started with, a line for each thing: only what
+ * can be chosen for this game on this system.
+ */
+export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
+  const { hd_ready, renderers, ...can } = offer;
+  const onOff = (on: boolean) => app.text(on ? "style.on" : "style.off");
+  const line = (title: TextKey, value: string) => `${app.text(title)}: ${value}`;
+  const drawn = renderers.length > 0;
+  return [
+    app.text("style.infoOwn"),
+    line("style.wide", onOff(tuning.widescreen)),
+    can.hd_textures && tuning.hd_textures
+      ? line("style.hd", hd_ready ? onOff(true) : app.text("style.hdLater"))
+      : "",
+    drawn ? line("style.renderer", tuning.renderer ? RENDERERS[tuning.renderer] : app.text("style.auto")) : "",
+    can.frame_limit ? line("style.limit", String(tuning.frame_limit ?? app.text("style.noLimit"))) : "",
+    drawn ? line("style.vsync", onOff(tuning.vsync)) : "",
+    can.raw_mouse ? line("style.mouse", onOff(tuning.raw_mouse)) : "",
+    line("style.net", onOff(tuning.fast_net)),
+    can.large_hud ? line("style.hud", onOff(tuning.large_hud)) : "",
+    line("style.music", onOff(tuning.music)),
+  ].filter(Boolean);
+}
 
 const LIMITS = [60, 120, 144, 240];
 
@@ -64,19 +113,12 @@ export function openRemastered(app: App, game: Game): void {
 
   const draw = () => {
     const { tuning, hd_ready, ...choices } = offer();
-    // Textures that are not there make no difference between two presets.
-    const same = (change: Partial<Tuning>) => {
-      const wanted = preset(change, tuning);
-      return (Object.keys(wanted) as (keyof Tuning)[]).every(
-        (key) => (key === "hd_textures" && !hd_ready) || wanted[key] === tuning[key],
-      );
-    };
     rows.replaceChildren(
-      choose(
+      choose<Preset | "">(
         "style.preset", "style.presetText",
-        PRESETS.map(([value, label]) => ({ value, label: app.text(label) })),
-        PRESETS.find(([, , change]) => same(change))?.[0] ?? "",
-        (value) => change(preset(PRESETS.find(([id]) => id === value)![2], tuning)),
+        levelChoices(app),
+        levelOf(offer()) ?? "",
+        (value) => value && change(levelTuning(value, tuning)),
       ),
       onOff("style.wide", "style.wideText", tuning.widescreen, (widescreen) => change({ widescreen })),
       choices.hd_textures

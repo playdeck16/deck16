@@ -237,6 +237,13 @@ come from an archive the user drops onto the page of the game. They go to
 `TexturesHD` beside the game's `Textures`, and only the second pair looks
 there first.
 
+The interface calls this four levels: "Original", and "Balanced", "Maximum"
+and "Competitive", which are three starting points for the choices of the
+second pair (`ui/src/components/remastered.ts`). Below the levels it says in
+one line what the chosen one is, and behind a small "i" exactly what it
+sets, made from the choices themselves, so it cannot say more than happens.
+The core knows nothing of the levels.
+
 What cannot be started yet is in `ui/src/data/coming.ts`, with how well each
 title runs today. `docs/emulators.md` has the plan for the console versions.
 

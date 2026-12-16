@@ -9,11 +9,13 @@ import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
-import { openRemastered } from "../components/remastered.ts";
+import {
+  levelChoices, levelOf, levelTuning, openRemastered, type Preset, tuningLines,
+} from "../components/remastered.ts";
 import { createPad, light } from "../components/pad.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
-import type { ConsoleTitle, Style, SystemFile } from "../core/types.ts";
+import type { ConsoleTitle, SystemFile } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
 import { COMING, type Coming, type Level } from "../data/coming.ts";
@@ -201,6 +203,7 @@ export function gameView(app: App): View {
     const facts: [string, string][] = [];
     const notes: (string | HTMLElement)[] = [];
     const actions: HTMLElement[] = [];
+    let levels: HTMLElement | null = null;
     const installed = app.state.installed[game.id];
     const running = app.state.playing === game.id;
     const installing = app.state.installing[game.id];
@@ -250,8 +253,8 @@ export function gameView(app: App): View {
             onClick: () => void app.play(game.id, null, false, extra),
           }),
         ),
-        ...(app.state.styles.games[game.id] ? styleChoice() : []),
       );
+      if (app.state.styles.games[game.id]) levels = styleChoice();
       notes.push(
         title && !running
           ? app.text("console.playText", program)
@@ -430,6 +433,7 @@ export function gameView(app: App): View {
         online,
         ...parts,
         actions.length > 0 && h("div", { class: "actions" }, ...actions),
+        levels,
         ...notes.map((note) => h("p", { class: "note" }, note)),
         entry &&
           h(
@@ -502,37 +506,58 @@ export function gameView(app: App): View {
       ? [button({ label: app.text("game.toServers"), onClick: () => app.go("servers") })]
       : [];
 
-  /** The two ways to play, and what there is to choose for the second. */
-  const styleChoice = (): HTMLElement[] => {
+  /**
+   * The levels to play at: the game untouched, or one of three starting
+   * points. Below them one line on what the chosen one is, and behind the
+   * small "i" exactly what it sets.
+   */
+  const styleChoice = (): HTMLElement => {
     const { game } = app;
-    const { tuning, hd_ready } = app.state.styles.games[game.id]!;
-    const style = app.styleOf(game.id);
-    const choice = segment<Style>(
+    const offer = app.state.styles.games[game.id]!;
+    const { tuning } = offer;
+    const original = app.styleOf(game.id) === "original";
+    const level = original ? "original" : levelOf(offer);
+    const choice = segment<Preset | "original" | "">(
       app.text("style.label"),
-      [
-        { value: "original", label: app.text("style.original"), tip: app.text("style.originalTip") },
-        { value: "remastered", label: app.text("style.remastered"), tip: app.text("style.remasteredTip") },
-      ],
-      style,
-      (value) => app.setStyle(game.id, value),
-    );
-    if (style === "original") return [choice];
-    const hd = hd_ready && h(
-      "button",
-      {
-        type: "button",
-        class: "toggle",
-        tip: app.text("style.hdText"),
-        "aria-pressed": String(tuning.hd_textures),
-        on: { click: () => app.setTuning(game.id, { ...tuning, hd_textures: !tuning.hd_textures }) },
+      [{ value: "original", label: app.text("style.original") }, ...levelChoices(app)],
+      level ?? "",
+      (value) => {
+        if (value === "original" || value === "") {
+          app.setStyle(game.id, "original");
+          return;
+        }
+        app.setTuning(game.id, levelTuning(value, tuning));
+        app.setStyle(game.id, "remastered");
       },
-      icon("ok", 12),
-      h("span", {}, app.text("style.hd")),
     );
-    const tune = button({
-      label: app.text("style.tune"), icon: "tune", small: true, onClick: () => openRemastered(app, game),
-    });
-    return hd ? [choice, hd, tune] : [choice, tune];
+    const texts: Record<Preset | "original", TextKey> = {
+      original: "style.originalText",
+      balanced: "style.balancedText",
+      maximum: offer.hd_textures ? "style.maximumText" : "style.maximumPlain",
+      competitive: "style.competitiveText",
+    };
+    const exactly = original
+      ? app.text("style.originalInfo")
+      : tuningLines(app, offer, tuning).join("\n");
+    return h(
+      "div",
+      { class: "levels" },
+      h(
+        "div",
+        { class: "levels-row" },
+        choice,
+        !original &&
+          button({
+            label: app.text("style.tune"), icon: "tune", small: true, onClick: () => openRemastered(app, game),
+          }),
+      ),
+      h(
+        "p",
+        { class: "level-text" },
+        app.text(level ? texts[level] : "style.customText"),
+        h("span", { class: "level-info", role: "img", tabindex: "0", "aria-label": app.text("style.info"), tip: exactly }, "i"),
+      ),
+    );
   };
 
   /** How much is going on online, from the list that is there anyway. */

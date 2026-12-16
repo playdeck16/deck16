@@ -370,7 +370,55 @@
   color: #c3cdd3;
 }
 
-/* ------------------------------------------------ choices for Remastered */
+/* The hint may have a line for each thing. */
+.tip {
+  white-space: pre-line;
+}
+
+/* --------------------------------------------- the levels to play at */
+
+.levels {
+  display: grid;
+  gap: 8px;
+}
+
+.levels-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.level-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #c3cdd3;
+}
+
+/* The small "i": what exactly the level sets. */
+.level-info {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  font: italic 600 11px/1 Georgia, serif;
+  color: var(--accent);
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  cursor: help;
+}
+
+.level-info:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------- choices beyond the levels */
 
 .style-row {
   display: grid;

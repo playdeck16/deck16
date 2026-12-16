@@ -47,14 +47,31 @@ pub fn key_id(public_key: &[u8; 32]) -> String {
 
 /// Production catalog keys.
 ///
-/// Empty until the maintainer has created the two keys in person (see
-/// "Creating the keys" in `docs/signing.md`). Until then a release build
-/// trusts no key and rejects every catalog, which is the safe state:
-/// `deck16-cli version` says so, and no release is published like that.
+/// Key A signs every catalog and lives in the maintainer's Keychain; key B
+/// is the offline reserve. Both were created by the maintainer in person on
+/// 2026-12-16, following "Creating the keys" in `docs/signing.md`. Were this
+/// list empty, a release build would trust no key and reject every catalog;
+/// `deck16-cli version` shows what a build trusts.
 ///
 /// Each entry is printed ready to paste by `deck16-sign keygen` (key A) and
-/// `deck16-sign keygen-offline` (key B).
-pub const PRODUCTION_CATALOG_KEYS: &[TrustedKey] = &[];
+/// `deck16-sign keygen-offline` (key B). Changing one also means changing
+/// `PINNED_PRODUCTION_KEY_IDS` in the tests below.
+pub const PRODUCTION_CATALOG_KEYS: &[TrustedKey] = &[
+    TrustedKey {
+        name: "catalog-2026-a",
+        public_key: [
+            157, 189, 154, 236, 231, 88, 90, 15, 134, 22, 38, 245, 151, 49, 253, 184, 127, 107, 18,
+            68, 187, 125, 198, 101, 94, 29, 5, 209, 143, 186, 146, 37,
+        ],
+    },
+    TrustedKey {
+        name: "catalog-2026-b",
+        public_key: [
+            252, 142, 227, 217, 15, 164, 237, 203, 127, 144, 123, 95, 121, 191, 149, 67, 133, 242,
+            183, 255, 147, 163, 202, 203, 95, 19, 169, 87, 249, 205, 37, 252,
+        ],
+    },
+];
 
 /// Key id of the public test key. Known to every build so that a release build
 /// can say clearly why it refuses a test-signed catalog.
@@ -117,7 +134,7 @@ mod tests {
     /// change this list as well, so a slip of the hand in the key bytes
     /// above fails here instead of locking every installation out.
     /// Filled in step 8 of "Creating the keys" in `docs/signing.md`.
-    const PINNED_PRODUCTION_KEY_IDS: &[&str] = &[];
+    const PINNED_PRODUCTION_KEY_IDS: &[&str] = &["4d51001c050b0491", "027a8c2e5be1da39"];
 
     #[test]
     fn production_keys_are_the_pinned_ones() {

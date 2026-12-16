@@ -56,7 +56,7 @@ There are two production keys, and they have different jobs.
 | | Job | Where the private half lives | Trusted by |
 | --- | --- | --- | --- |
 | Production key **A** | Signs every catalog | The maintainer's Mac, in the login Keychain, behind a macOS dialog on every single use. One encrypted backup on an offline medium. | every build |
-| Production key **B** | Reserve, for the day A is lost or must be replaced | Only in an encrypted file on an offline medium. It has never been in a Keychain or unencrypted on a disk. | every build |
+| Production key **B** | Reserve, for the day A is lost or must be replaced | Only encrypted and only offline: a file on a stick and a printed page. It has never been in a Keychain or unencrypted on a disk. | every build |
 | Test key | Signs test data | In this repository (`testdata/keys/`), public on purpose | debug builds only |
 
 A catalog normally carries one signature, by key A. The app accepts a catalog
@@ -66,14 +66,15 @@ The production keys in use:
 
 | Name | Key id | Created |
 | --- | --- | --- |
-| (none yet) | | |
+| `catalog-2026-a` (A) | `4d51001c050b0491` | 2026-12-16 |
+| `catalog-2026-b` (B) | `027a8c2e5be1da39` | 2026-12-16 |
 
-The two keys are created by the maintainer in person, following "Creating the
-keys" below. Until that has happened `PRODUCTION_CATALOG_KEYS` is empty, a
-release build trusts no key and refuses every catalog, and no release is
-published. (Two keys that were generated on 2026-12-16 without the maintainer
-present were discarded for that reason; their public halves are no longer in
-the code.)
+The two keys were created by the maintainer in person, following "Creating
+the keys" below, with one stick and a printed page for key B. A build whose
+`PRODUCTION_CATALOG_KEYS` is empty trusts no key and refuses every catalog.
+(Keys from two earlier attempts on the same day were discarded and never
+used: one pair had been generated without the maintainer present, and one
+key A had been put on its own trusted list by a click on "Always Allow".)
 
 Rules that are not negotiable:
 
@@ -132,13 +133,22 @@ cargo build --release -p deck16-sign && S=target/release/deck16-sign
 
 ### Creating the keys
 
-Needed: about fifteen minutes, **two** USB sticks that will afterwards stay
-offline in two different places, and two different passphrases of at least
-12 characters (five or six random words are a good choice). The second stick
-is not optional: key B exists nowhere else, and a single stick that fails
-would take it along. The passphrases go into a password manager or on paper,
-never onto a stick. Below, the sticks are mounted as `/Volumes/STICK` and
-`/Volumes/STICK2`.
+Needed: about fifteen minutes, one USB stick that will afterwards stay
+offline, a printer, and a passphrase of at least 12 characters (five random
+words are a good choice). The passphrase goes on paper or into a password
+manager, never onto the stick. Below, the stick is mounted as `/Volumes/STICK`;
+the files go into a folder of their own, so the stick may hold other things.
+
+Key B exists in two places afterwards, both encrypted: on the stick and on a
+printed page (step 10). The page is not optional: without it a single failed
+stick would take key B along. A second stick kept elsewhere does the same job
+as the page and may be used instead or in addition.
+
+One passphrase protects both files. That is a deliberate simplification: the
+two files lie on the same stick anyway, and what keeps key B apart from key A
+is that B is never on the Mac, not a second passphrase. Whoever has the stick
+(or the page) *and* the passphrase has the keys, so the three are kept in
+three places.
 
 1. Start from a clean checkout and build the tool (command above).
 
@@ -159,30 +169,35 @@ never onto a stick. Below, the sticks are mounted as `/Volumes/STICK` and
    $S keygen --name catalog-2026-a
    ```
 
-4. Create key B directly on the first stick. It asks for the first passphrase
-   (twice). The private key goes from memory straight into the encrypted
-   file; it is never in the Keychain and never unencrypted on a disk.
+4. Create key B directly on the stick. It asks for the passphrase (twice).
+   The private key goes from memory straight into the encrypted file; it is
+   never in the Keychain and never unencrypted on a disk.
 
    ```bash
-   $S keygen-offline --name catalog-2026-b --out /Volumes/STICK/deck16-key-b.backup
+   mkdir -p /Volumes/STICK/Deck16-Keys
    ```
 
-5. Back up key A onto the same stick, with the second passphrase. macOS shows its
-   dialog: enter the login password and choose **Allow** (not "Always Allow").
+   ```bash
+   $S keygen-offline --name catalog-2026-b --out /Volumes/STICK/Deck16-Keys/deck16-key-b.backup
+   ```
+
+5. Back up key A onto the same stick. macOS shows its dialog: enter the login
+   password and choose **Allow** (not "Always Allow"). Then the passphrase,
+   twice.
 
    ```bash
-   $S backup --name catalog-2026-a --out /Volumes/STICK/deck16-key-a.backup
+   $S backup --name catalog-2026-a --out /Volumes/STICK/Deck16-Keys/deck16-key-a.backup
    ```
 
 6. Prove that both files can be read and hold the right keys. Each command
-   asks for its passphrase and changes nothing.
+   asks for the passphrase and changes nothing.
 
    ```bash
-   $S check-backup --in /Volumes/STICK/deck16-key-a.backup
+   $S check-backup --in /Volumes/STICK/Deck16-Keys/deck16-key-a.backup
    ```
 
    ```bash
-   $S check-backup --in /Volumes/STICK/deck16-key-b.backup
+   $S check-backup --in /Volumes/STICK/Deck16-Keys/deck16-key-b.backup
    ```
 
 7. Check that key A still asks every time (this shows no dialog):
@@ -212,7 +227,7 @@ never onto a stick. Below, the sticks are mounted as `/Volumes/STICK` and
 
 9. Dress rehearsal. Sign the catalog once with each key and check both
    results with a release build, exactly as users' apps will. The first
-   command shows the macOS dialog (Allow), the second asks for B's
+   command shows the macOS dialog (Allow), the second asks for the
    passphrase.
 
    ```bash
@@ -220,7 +235,7 @@ never onto a stick. Below, the sticks are mounted as `/Volumes/STICK` and
    ```
 
    ```bash
-   $S sign --first --offline-key /Volumes/STICK/deck16-key-b.backup --in catalog/catalog.json --out local/catalog.signed-b.json
+   $S sign --first --offline-key /Volumes/STICK/Deck16-Keys/deck16-key-b.backup --in catalog/catalog.json --out local/catalog.signed-b.json
    ```
 
    ```bash
@@ -235,26 +250,33 @@ never onto a stick. Below, the sticks are mounted as `/Volumes/STICK` and
    by git. Afterwards `scripts/acceptance.sh` includes the check "release
    build accepts the production-signed catalog".
 
-10. Copy both files to the second stick and check the copies there. Each
-    command asks for its passphrase.
+10. Make the paper copy of key B. The script turns the encrypted file into
+    one page with a QR code and the same content as text, reads the code
+    back to make sure it matches the file, and writes the page onto the
+    stick, not onto the Mac. Open the page in a browser, print it, close it.
 
     ```bash
-    cp /Volumes/STICK/deck16-key-a.backup /Volumes/STICK/deck16-key-b.backup /Volumes/STICK2/
+    scripts/paper-backup.sh /Volumes/STICK/Deck16-Keys/deck16-key-b.backup /Volumes/STICK/Deck16-Keys/Papier-Sicherung-Schluessel-B.html "Key B (catalog-2026-b)"
     ```
 
-    ```bash
-    $S check-backup --in /Volumes/STICK2/deck16-key-a.backup
-    ```
+    The page says how to turn it back into a file: scan the code or type the
+    text, save it, and `check-backup` tells whether it is right.
 
-    ```bash
-    $S check-backup --in /Volumes/STICK2/deck16-key-b.backup
-    ```
-
-11. Eject both sticks and keep them in two different places.
+11. Eject the stick. Keep the stick, the printed page and the passphrase in
+    three different places.
 
 What remains on the Mac afterwards: key A in the Keychain, readable only
 through the macOS dialog. Nothing of key B. `restore` refuses the file of key
 B, so B cannot end up in a Keychain by accident either.
+
+What survives what:
+
+| Lost | Still there | Then |
+| --- | --- | --- |
+| The Mac | A and B on the stick | `restore` A on the new Mac |
+| The stick | A in the Keychain, B on the page | Make a new stick: `backup` A again, turn the page back into a file |
+| The page | A and B on the stick | Print it again (step 10) |
+| The passphrase | A in the Keychain | B is gone. Create a new key B and ship an app version that trusts it |
 
 The backup format (`deck16-key-backup-v1`) is scrypt (N = 2^17, r = 8, p = 1)
 and XChaCha20-Poly1305, described in `crates/sign/src/backup.rs`, so it can be
@@ -283,14 +305,15 @@ decrypted without this program if necessary.
 
 ### If key A is lost or stolen
 
-1. Fetch one of the sticks. Sign the next catalog with key B:
+1. Fetch the stick (if it is gone, turn the printed page back into a file,
+   as the page describes). Sign the next catalog with key B:
 
    ```bash
-   $S sign --offline-key /Volumes/STICK/deck16-key-b.backup --previous <the last published envelope> --in catalog/catalog.json --out local/catalog.signed.json
+   $S sign --offline-key /Volumes/STICK/Deck16-Keys/deck16-key-b.backup --previous <the last published envelope> --in catalog/catalog.json --out local/catalog.signed.json
    ```
 
 2. If A was only lost and its backup exists, put it back with
-   `$S restore --in /Volumes/STICK/deck16-key-a.backup` and carry on.
+   `$S restore --in /Volumes/STICK/Deck16-Keys/deck16-key-a.backup` and carry on.
 3. If A was stolen, or lost for good: delete it (`$S delete ...`), create a
    new key in the Keychain (`keygen`, then `backup`), and ship an app version
    whose key list is B and the new key. From the next key rotation on, the

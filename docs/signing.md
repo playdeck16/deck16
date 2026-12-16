@@ -56,6 +56,13 @@ while catalogs keep verifying with the other one.
 | Production key A and B | Only on the maintainer's Mac in the login Keychain, plus one encrypted offline backup | every build |
 | Test key | In this repository (`testdata/keys/`), public on purpose | debug builds only |
 
+The production keys in use:
+
+| Name | Key id | Created |
+| --- | --- | --- |
+| `catalog-2026-a` | `3f147e1cea147c63` | 2026-12-16 |
+| `catalog-2026-b` | `9f6a63714fe81e03` | 2026-12-16 |
+
 Rules that are not negotiable:
 
 * Production private keys are **never** in the repository, in CI, in an
@@ -72,6 +79,9 @@ Rules that are not negotiable:
 All commands run on the maintainer's Mac, in the repository.
 
 ### Once: create the two keys
+
+(Done for the two keys listed above. The steps are kept here for the day a
+key has to be replaced.)
 
 ```bash
 cargo run --release -p deck16-sign -- keygen --name catalog-2026-a

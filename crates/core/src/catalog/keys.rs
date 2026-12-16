@@ -37,10 +37,26 @@ pub fn key_id(public_key: &[u8; 32]) -> String {
 
 /// Production catalog keys.
 ///
-/// Empty until the two real key pairs have been created on the maintainer's
-/// Mac with `deck16-sign keygen` (see `docs/signing.md`). With no production
-/// key a release build trusts nothing and rejects every catalog.
-pub const PRODUCTION_CATALOG_KEYS: &[TrustedKey] = &[];
+/// Two keys, created on the maintainer's Mac with `deck16-sign keygen`. The
+/// private halves exist only in that Mac's Keychain and in one encrypted
+/// offline backup (see `docs/signing.md`). Every catalog is signed with both;
+/// one valid signature is enough, so that either key can be replaced.
+pub const PRODUCTION_CATALOG_KEYS: &[TrustedKey] = &[
+    TrustedKey {
+        name: "catalog-2026-a",
+        public_key: [
+            19, 81, 200, 67, 162, 66, 163, 8, 191, 43, 93, 198, 90, 108, 96, 73, 237, 210, 243,
+            120, 110, 35, 235, 66, 47, 136, 180, 114, 202, 114, 211, 134,
+        ],
+    },
+    TrustedKey {
+        name: "catalog-2026-b",
+        public_key: [
+            246, 199, 81, 64, 138, 173, 41, 71, 113, 28, 1, 158, 94, 1, 151, 240, 100, 211, 134,
+            243, 166, 116, 124, 37, 33, 88, 111, 201, 54, 71, 126, 163,
+        ],
+    },
+];
 
 /// Key id of the public test key. Known to every build so that a release build
 /// can say clearly why it refuses a test-signed catalog.
@@ -95,6 +111,21 @@ mod tests {
             for b in &PRODUCTION_CATALOG_KEYS[i + 1..] {
                 assert_ne!(a.public_key, b.public_key, "duplicate production key");
             }
+        }
+    }
+
+    #[test]
+    fn there_are_two_usable_production_keys() {
+        let ids: Vec<String> = PRODUCTION_CATALOG_KEYS.iter().map(|k| k.key_id()).collect();
+        // Changing a production key is a deliberate act; this pins the two
+        // that exist so that an accidental edit fails here.
+        assert_eq!(ids, ["3f147e1cea147c63", "9f6a63714fe81e03"]);
+        for key in PRODUCTION_CATALOG_KEYS {
+            assert!(
+                ed25519_dalek::VerifyingKey::from_bytes(&key.public_key).is_ok(),
+                "{} is not a valid Ed25519 public key",
+                key.name
+            );
         }
     }
 

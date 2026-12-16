@@ -19,7 +19,7 @@ pub mod download;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod folder;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod own;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -84,6 +84,8 @@ pub enum InstallError {
     NoTextures(PathBuf),
     #[error("{0} is made for Intel Macs, and Rosetta is not installed")]
     NoRosetta(String),
+    #[error("{0} could not put the system software of the console in place")]
+    NotSetUp(PathBuf),
 }
 
 impl InstallError {
@@ -105,6 +107,7 @@ impl InstallError {
         "install-not-written",
         "archive-without-textures",
         "rosetta-missing",
+        "console-not-set-up",
     ];
 
     /// Stable identifier of the failure.
@@ -128,6 +131,7 @@ impl InstallError {
             InstallError::Disc(error) => error.code(),
             InstallError::NoTextures(_) => "archive-without-textures",
             InstallError::NoRosetta(_) => "rosetta-missing",
+            InstallError::NotSetUp(_) => "console-not-set-up",
         }
     }
 }
@@ -322,6 +326,10 @@ fn can_write_in(directory: &Path) -> bool {
 /// How much of a download is there already.
 fn already_there(downloads: &Path, wanted: &Wanted) -> u64 {
     let length = |name: String| fs::metadata(downloads.join(name)).map_or(0, |file| file.len());
+    // A copy the user has and showed to Deck16 need not be fetched either.
+    if crate::known::own_copy(downloads, wanted.sha256, wanted.size).is_some() {
+        return wanted.size;
+    }
     length(wanted.sha256.to_owned())
         .max(length(format!("{}.part", wanted.sha256)))
         .min(wanted.size)

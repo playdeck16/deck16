@@ -544,6 +544,20 @@
   color: #c3cdd3;
 }
 
+/* What is wrong with a find, and what would be right. */
+.find-note {
+  font-size: 13px;
+  color: #ffc98a;
+  overflow-wrap: anywhere;
+}
+
+.find-rest {
+  margin: 4px 0 0;
+  padding: 0 14px;
+  font-size: 13px;
+  color: var(--mute);
+}
+
 .find-buttons {
   display: flex;
   flex-wrap: wrap;

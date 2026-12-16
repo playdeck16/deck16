@@ -35,10 +35,24 @@ pub(crate) fn host(address: &str) -> String {
         .to_owned()
 }
 
+/// The only hosts a file is fetched from without encryption, because they
+/// offer nothing else: Sony's server for the system software of the
+/// PlayStation 3. What comes from there counts only with the right size and
+/// SHA-256, and it is never sent on to another address.
+pub(crate) const PLAIN_HOSTS: &[&str] = &["dus01.ps3.update.playstation.net"];
+
+fn is_plain(address: &str) -> bool {
+    address.starts_with("http://") && PLAIN_HOSTS.contains(&host(address).as_str())
+}
+
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
+    agent_for(timeout, false)
+}
+
+fn agent_for(timeout: Option<Duration>, plain: bool) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(5)
+        .https_only(!plain)
+        .max_redirects(if plain { 0 } else { 5 })
         .http_status_as_error(false)
         .timeout_global(timeout)
         .timeout_connect(Some(Duration::from_secs(15)))
@@ -88,7 +102,7 @@ pub fn fetch(address: &str, limit: u64) -> Result<Vec<u8>, WebError> {
 /// server sends it from the beginning instead.
 pub fn open(address: &str, from: u64) -> Result<(Box<dyn Read + Send>, bool), WebError> {
     let host = host(address);
-    let mut request = agent(None).get(address);
+    let mut request = agent_for(None, is_plain(address)).get(address);
     if from > 0 {
         request = request.header("Range", format!("bytes={from}-"));
     }
@@ -128,6 +142,17 @@ mod tests {
 
     #[test]
     fn unencrypted_addresses_are_refused() {
+        assert!(is_plain(
+            "http://dus01.ps3.update.playstation.net/update/x.PUP"
+        ));
+        assert!(!is_plain(
+            "http://dus01.ps3.update.playstation.net.example.org/x"
+        ));
+        assert!(!is_plain(
+            "http://example.org/dus01.ps3.update.playstation.net"
+        ));
+        assert!(!is_plain("https://dus01.ps3.update.playstation.net/x"));
+        assert!(open("http://example.org/", 0).is_err());
         let error = fetch("http://example.org/", 10).unwrap_err();
         assert_eq!(error.code(), "web-unreachable");
     }

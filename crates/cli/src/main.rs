@@ -1282,6 +1282,13 @@ fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json:
             eprintln!("{:>3} %  {:?}", progress.overall / 10, progress.step);
         }
     };
+    if let Some(emulator) = deck16_core::emulator::Emulator::for_title(game) {
+        // A title for a console: what is set up is the program that runs it.
+        let done = deck16_core::emulator::set_up(game, &data_dir, &Cancel::default(), &mut tell);
+        return report(done.map_err(|e| ErrorInfo::from(&e)), json, |()| {
+            println!("set up: {} {}", emulator.name, emulator.version_here());
+        });
+    }
     if install::own::fetched(game).is_some() {
         // Not in the catalog: fetched as a whole from those who keep it.
         let started = std::time::SystemTime::now();
@@ -1368,6 +1375,8 @@ fn drop_command(
         added: Vec<(String, u32)>,
         kept: u32,
         nothing: Vec<String>,
+        /// Files that will be used from where they are and not fetched.
+        remembered: u32,
     }
     let work = || -> Result<Dropped, ErrorInfo> {
         let installed = find_installed(app)?;
@@ -1381,6 +1390,7 @@ fn drop_command(
             installed,
             hd_textures,
             data_dir: app.data_dir()?,
+            known: deck16_core::known::all(&catalog_in_use(app)?),
         };
         let files: Vec<PathBuf> = files
             .iter()
@@ -1394,6 +1404,7 @@ fn drop_command(
             added: Vec::new(),
             kept: 0,
             nothing: Vec::new(),
+            remembered: 0,
         };
         if !take {
             return Ok(done);
@@ -1426,6 +1437,7 @@ fn drop_command(
         done.added = brought.added.into_iter().collect();
         done.kept = brought.kept;
         done.nothing = brought.nothing;
+        done.remembered = brought.remembered;
         Ok(done)
     };
     report(work(), json, |done| {
@@ -1440,6 +1452,18 @@ fn drop_command(
                     .as_ref()
                     .map(|target| format!("  -> {}", target.display()))
                     .unwrap_or_default(),
+            );
+            if let Some(note) = &find.note {
+                println!(
+                    "    note: {}",
+                    serde_json::to_string(note).unwrap_or_default()
+                );
+            }
+        }
+        if done.remembered > 0 {
+            println!(
+                "used from where they are, not fetched: {} files",
+                done.remembered
             );
         }
         for game in &done.games {
@@ -1523,6 +1547,18 @@ fn play_command(
         process: u32,
     }
     let start = || {
+        if deck16_core::emulator::Emulator::for_title(game).is_some() {
+            // A title for a console, with the user's own game.
+            let directory = app.data_dir()?;
+            let screen = opening.screen.unwrap_or(Screen::Fullscreen);
+            let child = deck16_core::emulator::Consoles::load(&directory)
+                .play(game, &directory, screen)
+                .map_err(|error| ErrorInfo::from(&error))?;
+            return Ok(Started {
+                game: game.to_owned(),
+                process: child.id(),
+            });
+        }
         let installed = find_installed(app)?
             .into_iter()
             .find(|installed| installed.game == game)

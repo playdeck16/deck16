@@ -210,7 +210,7 @@ export interface Installed {
 // Defined in crates/core/src/emulator.
 
 export type SystemFile = "xbox-boot-rom" | "xbox-bios" | "playstation2-bios" | "dreamcast-bios";
-export type Console = "xbox" | "playstation2" | "dreamcast";
+export type Console = "xbox" | "xbox360" | "playstation2" | "playstation3" | "dreamcast";
 
 /** What one thing among the dropped ones is. Defined in crates/core/src/dropped.rs. */
 export type What =
@@ -221,7 +221,16 @@ export type What =
   | { kind: "system"; file: SystemFile }
   | { kind: "disc" }
   | { kind: "other-game"; console: Console; name: string }
+  | { kind: "download"; part: "patch" | "disc" | "emulator" | "wine" | "online"; of: string }
   | { kind: "unknown" };
+
+/** What is wrong with a find, where Deck16 can tell. */
+export type FindNote =
+  | { kind: "other-version"; wanted: string }
+  | { kind: "changed"; wanted: string }
+  | { kind: "other-system"; systems: ("macos" | "windows" | "linux")[] }
+  | { kind: "from-japan" }
+  | { kind: "crack" };
 
 /** One thing among the dropped ones. */
 /** What removing a game would take away. */
@@ -243,6 +252,7 @@ export interface Find {
   what: What;
   /** Deck16 can do something with it here. */
   usable: boolean;
+  note?: FindNote;
   /** Where it goes. Without one it stays where it is. */
   target?: string;
 }
@@ -256,6 +266,8 @@ export interface Brought {
   added: [string, number][];
   kept: number;
   nothing: string[];
+  /** Files Deck16 will use from where they are and not fetch. */
+  remembered: number;
 }
 
 /** A title for a console and what it needs before it can be played. */
@@ -268,6 +280,8 @@ export interface ConsoleTitle {
   files: [SystemFile, boolean][];
   /** The emulator is set up. */
   ready: boolean;
+  /** Setting up also fetches the console's system software from its maker. */
+  system_software?: boolean;
 }
 
 export type Extra = "napali" | "xmp";

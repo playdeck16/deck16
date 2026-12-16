@@ -67,6 +67,15 @@ pub fn download(
         let _ = fs::remove_file(&done);
     }
     let part = directory.join(format!("{}.part", wanted.sha256));
+    // The user has this file already and said where. It is checked like one
+    // that was fetched, and theirs stays as it is.
+    if let Some(own) = crate::known::own_copy(directory, wanted.sha256, wanted.size) {
+        if fs::copy(&own, &part).is_ok() && is_right(&part, wanted, cancel, progress)? {
+            fs::rename(&part, &done).map_err(write_error(&done))?;
+            return Ok(done);
+        }
+        let _ = fs::remove_file(&part);
+    }
     let mut problem = None;
     for url in &wanted.urls {
         match load(url, &part, wanted.size, cancel, open, progress) {
@@ -345,6 +354,39 @@ mod tests {
             &mut |_, _| {},
         );
         assert_eq!(fs::read(path.unwrap()).unwrap(), TEXT);
+    }
+
+    #[test]
+    fn a_copy_the_user_has_is_used_and_checked_like_any_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("data").join("downloads");
+        let own = dir.path().join("their disc.iso");
+        fs::write(&own, TEXT).unwrap();
+        let sum = sum();
+        crate::known::remember(downloads.parent().unwrap(), &[(sum.clone(), own.clone())]).unwrap();
+        let nothing = |_: &str, _: u64| -> Result<(Box<dyn Read + Send>, bool), web::WebError> {
+            panic!("nothing has to be fetched")
+        };
+        let cancel = Cancel::default();
+        let path = download(&wanted(&sum), &downloads, &cancel, &nothing, &mut |_, _| {});
+        assert_eq!(fs::read(path.unwrap()).unwrap(), TEXT);
+        assert_eq!(fs::read(&own).unwrap(), TEXT);
+
+        // Changed since: the same size, but no longer that file.
+        fs::remove_dir_all(&downloads).unwrap();
+        let mut changed = TEXT.to_vec();
+        changed[0] = b'X';
+        fs::write(&own, &changed).unwrap();
+        let asked = RefCell::new(0);
+        let open = |_: &str, _: u64| {
+            *asked.borrow_mut() += 1;
+            let reader: Box<dyn Read + Send> = Box::new(Cursor::new(TEXT.to_vec()));
+            Ok((reader, false))
+        };
+        let path = download(&wanted(&sum), &downloads, &cancel, &open, &mut |_, _| {});
+        assert_eq!(fs::read(path.unwrap()).unwrap(), TEXT);
+        assert_eq!(*asked.borrow(), 1);
+        assert_eq!(fs::read(&own).unwrap(), changed);
     }
 
     #[test]

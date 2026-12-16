@@ -32,6 +32,7 @@
 
 mod archive;
 mod iscab;
+pub(crate) mod iso;
 mod safe_path;
 
 pub use archive::{

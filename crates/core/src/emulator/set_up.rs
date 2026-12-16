@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 
 use super::recognise::{identify, playstation2_region, Found, SystemFile};
 use super::{emulators, Build, Emulator};
@@ -27,8 +27,10 @@ use crate::screen::{with_value, Screen};
 pub const FILE_NAME: &str = "consoles.json";
 /// The folder with the emulators and everything that belongs to them.
 pub const DIR_NAME: &str = "emulators";
+/// How deep folders in a folder are looked into.
+const MOST_FOLDERS: u8 = 8;
 /// Files looked at in one folder the user drops.
-const MOST_FILES: usize = 2000;
+const MOST_FILES: usize = 20_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Game {
@@ -68,6 +70,9 @@ pub struct TitleState {
     pub files: Vec<(SystemFile, bool)>,
     /// The emulator is set up.
     pub ready: bool,
+    /// Setting up also fetches the console's system software from its maker.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub system_software: bool,
 }
 
 impl TitleState {
@@ -173,7 +178,11 @@ impl Consoles {
                         .games
                         .get(title)
                         .filter(|game| game.path.is_file())
-                        .and_then(|game| game.path.file_name())
+                        .and_then(|game| {
+                            // A game that is a folder is called like it.
+                            let folder = super::recognise::playstation3_folder(&game.path);
+                            folder.unwrap_or(&game.path).file_name()
+                        })
                         .map(|name| name.to_string_lossy().into_owned()),
                     files: emulator
                         .needs
@@ -181,6 +190,7 @@ impl Consoles {
                         .map(|file| (*file, self.file(*file).is_some()))
                         .collect(),
                     ready,
+                    system_software: emulator.firmware.is_some(),
                 })
             })
             .collect()
@@ -295,6 +305,40 @@ impl Consoles {
                 ];
                 let file = root.join("inis").join("PCSX2.ini");
                 change(&file, PCSX2_CONTROLS, &values)
+            }
+            "rpcs3" => {
+                // Asks nothing and looks for nothing new by itself. Without
+                // its own windows around the game it has little to ask anyway.
+                let home = rpcs3_home(Os::current(), data, program);
+                let values = [
+                    ("main_window", "infoBoxEnabledWelcome", "false".to_owned()),
+                    ("main_window", "confirmationBoxExitGame", "false".to_owned()),
+                    ("Meta", "checkUpdateStart", "false".to_owned()),
+                ];
+                change(
+                    &home.join("GuiConfigs").join("CurrentSettings.ini"),
+                    "",
+                    &values,
+                )
+            }
+            "xenia" => {
+                let home = xenia_home(Os::current(), data, program);
+                if cfg!(windows) {
+                    // Keeps everything beside itself with this file there.
+                    let mark = home.join("portable.txt");
+                    if !mark.is_file() {
+                        fs::create_dir_all(&home)?;
+                        fs::write(mark, "")?;
+                    }
+                }
+                // Tells nobody what is being played.
+                let name = if cfg!(target_os = "macos") {
+                    "xenia-edge.config.toml"
+                } else {
+                    "xenia-canary.config.toml"
+                };
+                let values = [("General", "discord", "false".to_owned())];
+                change(&home.join(name), "", &values)
             }
             _ => {
                 // Flycast does not make the folders above its own.
@@ -490,6 +534,7 @@ fn environment(os: Os, data: &Path) -> Vec<(&'static str, OsString)> {
         Os::Linux => vec![
             ("XDG_CONFIG_HOME", data.into()),
             ("XDG_DATA_HOME", data.into()),
+            ("XDG_CACHE_HOME", data.join("cache").into()),
         ],
         _ => Vec::new(),
     };
@@ -515,7 +560,7 @@ fn can_mount() -> bool {
 fn program_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
     data_dir
         .join(DIR_NAME)
-        .join(format!("{}-{}", emulator.id, emulator.version))
+        .join(format!("{}-{}", emulator.id, emulator.version_here()))
 }
 
 /// Settings and saves. They stay when a new version of the emulator comes.
@@ -527,13 +572,86 @@ fn saves_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
 
 fn is_ready(emulator: &Emulator, build: &Build, data_dir: &Path) -> bool {
     let saves = saves_dir(emulator, data_dir);
-    program_dir(emulator, data_dir)
-        .join(&build.program)
-        .is_file()
+    let program = program_dir(emulator, data_dir).join(&build.program);
+    let home = rpcs3_home(Os::current(), &saves, &program);
+    program.is_file()
         && emulator
             .files
             .iter()
             .all(|file| saves.join(&file.name).is_file())
+        && (emulator.firmware.is_none() || firmware_mark(&home).is_file())
+}
+
+/// Where Xenia keeps its settings and saves: in the way of Linux on macOS
+/// too, and beside itself on Windows.
+fn xenia_home(os: Os, data: &Path, program: &Path) -> PathBuf {
+    match os {
+        Os::Macos => data.join(".local/share/Xenia"),
+        Os::Windows => program.parent().unwrap_or(data).to_owned(),
+        _ => data.join("Xenia"),
+    }
+}
+
+/// Where RPCS3 keeps its settings, its saves and the system software. On
+/// Windows that is beside the program, elsewhere in the home it is given.
+fn rpcs3_home(os: Os, data: &Path, program: &Path) -> PathBuf {
+    match os {
+        Os::Macos => data.join("Library/Application Support/rpcs3"),
+        Os::Windows => program.parent().unwrap_or(program).to_owned(),
+        _ => data.join("rpcs3"),
+    }
+}
+
+/// The last file but one that RPCS3 writes of the system software.
+fn firmware_mark(home: &Path) -> PathBuf {
+    home.join("dev_flash/vsh/etc/version.txt")
+}
+
+/// Lets RPCS3 unpack the system software, which only it can do. Without its
+/// windows it asks nothing, takes a few seconds and ends by itself.
+fn install_firmware(
+    program: &Path,
+    data: &Path,
+    file: &Path,
+    cancel: &Cancel,
+) -> Result<(), InstallError> {
+    use std::time::{Duration, Instant};
+    const LONGEST: Duration = Duration::from_secs(300);
+    let home = rpcs3_home(Os::current(), data, program);
+    let mut command = Command::new(program);
+    command.args(["--headless", "--installfw"]).arg(file);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(folder) = program.parent() {
+        command.current_dir(folder);
+    }
+    for (name, value) in environment(Os::current(), data) {
+        command.env(name, value);
+    }
+    let mut child = command.spawn().map_err(write_error(program))?;
+    let started = Instant::now();
+    // How it ends says nothing: this build falls over while leaving, after
+    // all is written. What counts is what is there.
+    let ended = loop {
+        if !matches!(child.try_wait(), Ok(None)) {
+            break true;
+        }
+        if cancel.check().is_err() || started.elapsed() > LONGEST {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    if ended && firmware_mark(&home).is_file() {
+        return Ok(());
+    }
+    // Half of it is worse than none: the next try starts afresh.
+    let _ = fs::remove_dir_all(home.join("dev_flash"));
+    cancel.check()?;
+    Err(InstallError::NotSetUp(program.to_owned()))
 }
 
 /// Fetches and unpacks the emulator for a title, unless it is there already.
@@ -552,7 +670,7 @@ pub fn set_up(
         return Err(InstallError::NoRosetta(emulator.name.clone()));
     }
     let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
-    let mut fetch = |size: u64, sha256: &str, url: &str| {
+    let fetch = |size: u64, sha256: &str, url: &str, tell: &mut dyn FnMut(Progress)| {
         let file = (size, sha256, url);
         fetch(file, &downloads, Step::LoadEmulator, cancel, tell)
     };
@@ -564,7 +682,7 @@ pub fn set_up(
             // May hold saves by now.
             continue;
         }
-        let archive = fetch(file.size, &file.sha256, &file.url)?;
+        let archive = fetch(file.size, &file.sha256, &file.url, tell)?;
         let scratch = Scratch::beside(&target, &file.name)?;
         unpack(&archive, &scratch.0.join("content"), cancel)?;
         let from = scratch.0.join("content").join(&file.name);
@@ -573,7 +691,7 @@ pub fn set_up(
     }
     let target = program_dir(emulator, data_dir);
     if !target.join(&build.program).is_file() {
-        let file = fetch(build.size, &build.sha256, &build.url)?;
+        let file = fetch(build.size, &build.sha256, &build.url, tell)?;
         tell(Progress {
             step: Step::Unpack,
             done: 0,
@@ -586,6 +704,13 @@ pub fn set_up(
         if build.url.ends_with(".AppImage") {
             fs::create_dir_all(&content).map_err(write_error(&content))?;
             fs::copy(&file, &program).map_err(write_error(&program))?;
+        } else if build.url.ends_with(".dmg") {
+            // "X.app" out of "X.app/Contents/MacOS/X".
+            let bundle = build.program.split('/').next().unwrap_or_default();
+            #[cfg(target_os = "macos")]
+            crate::install::macos::copy_from_image(&file, bundle, &content)?;
+            #[cfg(not(target_os = "macos"))]
+            return Err(InstallError::BadImage(bundle.to_owned()));
         } else {
             unpack(&file, &content, cancel)?;
         }
@@ -596,6 +721,25 @@ pub fn set_up(
         }
         fs::rename(&content, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(file);
+    }
+    if let Some(firmware) = &emulator.firmware {
+        let program = target.join(&build.program);
+        let home = rpcs3_home(Os::current(), &saves, &program);
+        if !firmware_mark(&home).is_file() {
+            let file = fetch(firmware.size, &firmware.sha256, &firmware.url, tell)?;
+            tell(Progress {
+                step: Step::Unpack,
+                done: 0,
+                total: 0,
+                overall: 950,
+            });
+            // The questions it would ask are answered before it starts.
+            Consoles::default()
+                .write_settings(emulator, &saves, &program)
+                .map_err(write_error(&saves))?;
+            install_firmware(&program, &saves, &file, cancel)?;
+            let _ = fs::remove_file(file);
+        }
     }
     tell(Progress {
         step: Step::Finish,
@@ -634,9 +778,14 @@ pub(crate) fn with_folders(files: &[PathBuf]) -> Vec<PathBuf> {
         if all.len() >= MOST_FILES {
             break;
         }
+        // What the system hides is nothing the user brought.
+        let hidden = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with('.');
+        if depth > 0 && path.file_name().is_some_and(hidden) {
+            continue;
+        }
         if path.is_file() {
             all.push(path);
-        } else if depth < 3 {
+        } else if depth < MOST_FOLDERS {
             let mut below: Vec<PathBuf> = fs::read_dir(&path)
                 .into_iter()
                 .flatten()

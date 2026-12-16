@@ -40,5 +40,26 @@ the interface says so.
 - Sharpness: Wine's "RetinaMode" is on for games and off for setups, whose
   windows would be tiny otherwise. It only exists as one value for a whole
   Windows folder, which is one more reason for one folder per game.
-- Not tried yet: a real Unreal II or UT2003 disc with its copy protection.
-  The last patches of both games removed the check of the disc.
+- Not tried yet: a real Unreal II disc with its copy protection. Its last
+  patch removed the check of the disc.
+
+## Unreal Tournament 2003: the patch, and what Deck16 never uses
+
+The discs of UT2003 install the game of 2002, whose program looks for its
+disc. Epic's own last patch, 2225 of April 2003, does not ("No CD check!" in
+its list of changes). `crates/core/src/patch.rs` fetches it from the Unreal
+Archive (size and SHA-256 are fixed), unpacks it without running anything
+and lays it over the game before the first start: its files, the lines its
+`Manifest.ini` sets in the settings, and the program last. The program from
+the disc stays beside it as `UT2003_backup.exe`. A patch the user already
+has is recognised in a dropped folder like every file Deck16 fetches.
+
+Discs and archives that went from hand to hand often carry a folder `Crack`
+along. Deck16 never unpacks, installs or starts anything from a folder
+called `Crack`, `NoCD` or the like (`install::own::is_crack`), and a program
+lying beside the images is not put into the game either. In the list of what
+was dropped such files are shown with a note saying so.
+
+Images rebuilt by a program to add such a folder often have a faulty
+description of their volume, and libarchive does not take them for images
+at all. `crates/core/src/extract/iso.rs` reads those itself.

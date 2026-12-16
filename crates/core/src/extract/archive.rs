@@ -12,6 +12,7 @@ use std::os::raw::{c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr;
 
+use super::iso;
 use super::safe_path::{safe_relative_path, UnsafePath};
 use super::{
     hex, prepare_destination, ExtractError, ExtractLimits, ExtractReport, ExtractedFile,
@@ -252,6 +253,30 @@ pub fn list_archive(
     peek: &mut dyn FnMut(&str, u64) -> usize,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<Listed>, ExtractError> {
+    let listed = list_with_library(archive, limits, peek, go_on);
+    if found_nothing(&listed, |files| files.is_empty()) && iso::is_image(archive) {
+        return iso::list(archive, limits, peek, go_on);
+    }
+    listed
+}
+
+/// Whether the library found nothing to read in a file: it did not know
+/// what the file is, or took it for something empty. An image of a disc may
+/// then still be one we can read ourselves, see [`iso`].
+fn found_nothing<T>(result: &Result<T, ExtractError>, is_empty: impl Fn(&T) -> bool) -> bool {
+    match result {
+        Ok(found) => is_empty(found),
+        Err(ExtractError::Read(_) | ExtractError::Open { .. }) => true,
+        Err(_) => false,
+    }
+}
+
+fn list_with_library(
+    archive: &Path,
+    limits: &ExtractLimits,
+    peek: &mut dyn FnMut(&str, u64) -> usize,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Vec<Listed>, ExtractError> {
     let reader = Reader::open(archive)?;
     let mut listed = Vec::new();
     loop {
@@ -343,6 +368,21 @@ pub fn extract_archive_watched(
 /// The same for the files `wanted` says yes to, by their names in the
 /// archive. The others are passed over.
 pub fn extract_some(
+    archive: &Path,
+    dest: &Path,
+    limits: &ExtractLimits,
+    wanted: &mut dyn FnMut(&str) -> bool,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<ExtractReport, ExtractError> {
+    let done = extract_with_library(archive, dest, limits, wanted, watch);
+    let nothing = found_nothing(&done, |report| report.files.is_empty());
+    if nothing && iso::is_image(archive) {
+        return iso::extract(archive, dest, limits, wanted, watch);
+    }
+    done
+}
+
+fn extract_with_library(
     archive: &Path,
     dest: &Path,
     limits: &ExtractLimits,

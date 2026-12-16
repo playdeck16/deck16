@@ -247,6 +247,16 @@ are put into the folders of their game without replacing anything, and games
 for Windows are handed to the installation. `docs/windows-games-on-mac.md`
 says how those run on a Mac.
 
+A whole folder of install files can be dropped as well, for example on a new
+machine. `crates/core/src/known.rs` lists every file Deck16 would otherwise
+fetch (patches, discs, emulators, Wine, with size and SHA-256). A dropped
+file of such a size is hashed, and if it is one of them, its place is written
+to `local-files.json`. The download step then takes the user's file, checks
+it like a fetched one and fetches only if it is gone or changed. Nothing in
+the folder is moved or changed, and its names and its order do not matter. A
+file that has the name of a known one but not its content, or is another
+version of it, or is meant for another system, is shown with a note saying so.
+
 ### Taking a game off again
 
 `crates/core/src/remove.rs` removes a game, and only one that Deck16

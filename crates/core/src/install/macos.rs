@@ -60,6 +60,28 @@ impl Drop for Image {
     }
 }
 
+/// Copies a program out of a disk image that is known to be the right one,
+/// with everything the system keeps about its files.
+pub(crate) fn copy_from_image(file: &Path, bundle: &str, into: &Path) -> Result<(), InstallError> {
+    let mount = Scratch::beside(file, "image")?;
+    let image = Image::attach(file, &mount.0)?;
+    let source = image.at.join(bundle);
+    if !source.is_dir() {
+        return Err(InstallError::BadImage(format!(
+            "there is no {bundle} on it"
+        )));
+    }
+    fs::create_dir_all(into).map_err(write_error(into))?;
+    let target = into.join(bundle);
+    run("/usr/bin/ditto", &[source.as_os_str(), target.as_os_str()]).map_err(|message| {
+        InstallError::Write {
+            path: target.clone(),
+            source: std::io::Error::other(message),
+        }
+    })?;
+    Ok(())
+}
+
 /// Checks that the program is complete, unchanged and signed by the
 /// expected team with a certificate from Apple.
 fn check_signature(app: &Path, expected: &CodeSignature) -> Result<(), InstallError> {

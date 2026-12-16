@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use super::common::{fetch, in_the_way, move_into, write_error};
 use super::{free_space, Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::disc::{self, DiscError};
-use crate::extract::{extract_archive_watched, is_later_volume, volumes, ExtractLimits};
+use crate::extract::{extract_some, is_later_volume, volumes, ExtractLimits};
 use crate::play;
 use crate::wine;
 
@@ -36,6 +36,19 @@ const ARCHIVES: &[&str] = &[
 const IMAGES: &[&str] = &["iso", "img", "bin", "mdf"];
 /// Folders in folders, as deep as an archive may hide the game.
 const DEPTH: usize = 6;
+
+/// Whether something lies in a folder that is there to get round the copy
+/// protection of a game. Discs and archives that went from hand to hand
+/// often carry one along. Deck16 never unpacks, installs or starts anything
+/// from there.
+pub(crate) fn is_crack(path: &str) -> bool {
+    const NAMES: [&str; 10] = [
+        "crack", "cracks", "cracked", "nocd", "no-cd", "no cd", "nodvd", "no-dvd", "keygen",
+        "keygens",
+    ];
+    path.split(['/', '\\'])
+        .any(|part| NAMES.iter().any(|name| part.eq_ignore_ascii_case(name)))
+}
 
 /// The game a file is about, as far as its name tells.
 pub fn recognize(files: &[PathBuf]) -> Option<&'static str> {
@@ -291,7 +304,8 @@ fn unpack_into(
                 .max_total_bytes
                 .max(size(file).saturating_mul(4))
                 .min(LARGEST);
-            let unpacked = extract_archive_watched(&plain, &folder, &limits, &mut watch);
+            let mut ours = |name: &str| !is_crack(name);
+            let unpacked = extract_some(&plain, &folder, &limits, &mut ours, &mut watch);
             cancel.check()?;
             before += size(file);
             let name = file.file_stem().unwrap_or_default().to_string_lossy();
@@ -480,8 +494,9 @@ fn extract_round(
             });
             cancel.check().is_ok()
         };
-        let unpacked =
-            extract_archive_watched(archive, &folder, &ExtractLimits::default(), &mut watch);
+        let limits = ExtractLimits::default();
+        let mut ours = |name: &str| !is_crack(name);
+        let unpacked = extract_some(archive, &folder, &limits, &mut ours, &mut watch);
         cancel.check()?;
         unpacked?;
         before += size(archive);
@@ -616,7 +631,9 @@ fn look(folder: &Path, program: &str, depth: usize, found: &mut Found) {
         }
     }
     if depth > 0 {
-        for path in entries.iter().filter(|path| path.is_dir()) {
+        let ours =
+            |path: &&PathBuf| !is_crack(&path.file_name().unwrap_or_default().to_string_lossy());
+        for path in entries.iter().filter(|path| path.is_dir()).filter(ours) {
             look(path, program, depth - 1, found);
         }
     }
@@ -736,6 +753,31 @@ mod tests {
         look(dir.path(), "UT2003", DEPTH, &mut found);
         assert!(found.images.is_empty());
         assert_eq!(found.archives, [dir.path().join("CD2.rar")]);
+    }
+
+    #[test]
+    fn a_crack_on_a_disc_never_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("UT2003_CD1.iso");
+        fs::write(&image, crate::extract::iso::tests::image(true)).unwrap();
+        let target = dir.path().join("Games/UT2003");
+        let cancel = Cancel::default();
+        let unpacked = unpack("UT2003.exe", &[image], &target, &cancel, &mut |_| {}).unwrap();
+        let discs = discs_in(&target);
+        let setup = disc::entry(&discs, "setup.exe");
+        assert!(setup.is_some());
+        assert_eq!(
+            unpacked,
+            Unpacked::Discs {
+                setup,
+                unread: Vec::new()
+            }
+        );
+        assert_eq!(
+            fs::read(discs.join("System/UT2003.exe")).unwrap(),
+            b"original"
+        );
+        assert!(disc::entry(&discs, "crack").is_none() && !discs.join("Crack").exists());
     }
 
     #[test]

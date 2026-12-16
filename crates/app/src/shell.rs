@@ -14,6 +14,7 @@ use deck16_core::dropped::{self, Find};
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
+use deck16_core::known;
 use deck16_core::log::{Level, Log};
 use deck16_core::online;
 use deck16_core::platform::Os;
@@ -91,6 +92,8 @@ pub struct BroughtView {
     pub kept: u32,
     /// What turned out to be nothing after all.
     pub nothing: Vec<String>,
+    /// Files Deck16 will use from where they are and not fetch.
+    pub remembered: u32,
 }
 
 /// Everything about "Original" and "Remastered", in one answer.
@@ -468,6 +471,7 @@ impl Shell {
             installed,
             hd_textures,
             data_dir: self.data_dir.clone(),
+            known: self.catalog().map(known::all).unwrap_or_default(),
         }
     }
 
@@ -504,6 +508,7 @@ impl Shell {
             added: brought.added.into_iter().collect(),
             kept: brought.kept,
             nothing: brought.nothing,
+            remembered: brought.remembered,
         })
     }
 
@@ -685,7 +690,8 @@ impl Shell {
             let child = Consoles::load(&self.data_dir)
                 .play(game, &self.data_dir, screen)
                 .map_err(refused)?;
-            let message = format!("{game} with {} {}", emulator.name, emulator.version);
+            let version = emulator.version_here();
+            let message = format!("{game} with {} {version}", emulator.name);
             self.write(Level::Info, "game-started", &message);
             self.follow(game, child, PATIENCE_EMULATOR);
             return Ok(());

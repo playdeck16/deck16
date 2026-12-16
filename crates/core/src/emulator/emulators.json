@@ -215,5 +215,144 @@
     "titles": [
       "dc"
     ]
+  },
+  {
+    "id": "rpcs3",
+    "name": "RPCS3",
+    "version": "0.0.44-20772",
+    "licence": "GPL-2.0",
+    "console": "playstation3",
+    "builds": [
+      {
+        "os": "macos",
+        "arch": [
+          "arm64"
+        ],
+        "url": "https://github.com/RPCS3/rpcs3-binaries-mac-arm64/releases/download/build-5a56107830e2331ec1907661adea9be0ec016ac5/rpcs3-v0.0.44-20772-5a561078_macos_aarch64.7z",
+        "size": 35918324,
+        "sha256": "636e915525f83353f014f944bf424ba7c2271cc9d6a0afd6cf1ea48b78e483a7",
+        "program": "RPCS3.app/Contents/MacOS/rpcs3"
+      },
+      {
+        "os": "macos",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/RPCS3/rpcs3-binaries-mac/releases/download/build-5a56107830e2331ec1907661adea9be0ec016ac5/rpcs3-v0.0.44-20772-5a561078_macos.7z",
+        "size": 40317435,
+        "sha256": "bca4588879d8baf0e49efbd014b88dae773b5b96ecc7bab12ce1309105c13c37",
+        "program": "RPCS3.app/Contents/MacOS/rpcs3"
+      },
+      {
+        "os": "windows",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/RPCS3/rpcs3-binaries-win/releases/download/build-5a56107830e2331ec1907661adea9be0ec016ac5/rpcs3-v0.0.44-20772-5a561078_win64_msvc.7z",
+        "size": 36644445,
+        "sha256": "ecfab946d7f37dd28d35374658b454f13685d1d96af950c6a821ed699e5309db",
+        "program": "rpcs3.exe"
+      },
+      {
+        "os": "linux",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/RPCS3/rpcs3-binaries-linux/releases/download/build-5a56107830e2331ec1907661adea9be0ec016ac5/rpcs3-v0.0.44-20772-5a561078_linux64.AppImage",
+        "size": 84011117,
+        "sha256": "ac9b944fb2a3ee8100410792a3331752a4d046d5bae6979061e08dac0895c615",
+        "program": "RPCS3.AppImage"
+      },
+      {
+        "os": "linux",
+        "arch": [
+          "arm64"
+        ],
+        "url": "https://github.com/RPCS3/rpcs3-binaries-linux-arm64/releases/download/build-5a56107830e2331ec1907661adea9be0ec016ac5/rpcs3-v0.0.44-20772-5a561078_linux_aarch64.AppImage",
+        "size": 79921061,
+        "sha256": "ae21bbd3f3de47b31ae270c1fcf5973fe375100d8c095676dbc76a301547a7a7",
+        "program": "RPCS3.AppImage"
+      }
+    ],
+    "files": [],
+    "firmware": {
+      "name": "PS3UPDAT.PUP",
+      "url": "http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP",
+      "size": 206197916,
+      "sha256": "158471fd834f8ea8036136b6aab43cd86c7ba73d79ca30e0af3c0fe0001cf365"
+    },
+    "start": {
+      "before": [
+        "--no-gui"
+      ],
+      "fullscreen": [
+        "--fullscreen"
+      ],
+      "window": [],
+      "game": [
+        "{game}"
+      ]
+    },
+    "needs": [],
+    "titles": [
+      "ut3ps3"
+    ]
+  },
+  {
+    "id": "xenia",
+    "name": "Xenia",
+    "version": "02d2cb5",
+    "licence": "BSD-3-Clause",
+    "console": "xbox360",
+    "builds": [
+      {
+        "os": "macos",
+        "arch": [
+          "arm64"
+        ],
+        "version": "2.3.5-build-12326",
+        "url": "https://github.com/xenios-jp/XeniOS/releases/download/release-v2.3.5-build-12326/xenios_macos_apple_silicon.dmg",
+        "size": 25236760,
+        "sha256": "00bef4d3bdfed25b0b2cbb3ef284a8ee11e61b20fabeb6c04c759d998060797a",
+        "program": "XeniOS.app/Contents/MacOS/XeniOS"
+      },
+      {
+        "os": "windows",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/xenia-canary/xenia-canary-releases/releases/download/02d2cb5/xenia_canary_windows_.zip",
+        "size": 4975811,
+        "sha256": "1adbb2c1c69cbd5fabadb43d03b4c407db3b245de922e11aba699867c68d0796",
+        "program": "xenia_canary.exe"
+      },
+      {
+        "os": "linux",
+        "arch": [
+          "x86_64"
+        ],
+        "url": "https://github.com/xenia-canary/xenia-canary-releases/releases/download/02d2cb5/xenia_canary_linux.tar_.xz",
+        "size": 3462192,
+        "sha256": "5ac3bcd35430dc406cc79cb403dc326341514a5e3c19e118a37386dc46f4e6c1",
+        "program": "build/bin/Linux/Release/xenia_canary"
+      }
+    ],
+    "files": [],
+    "start": {
+      "before": [],
+      "fullscreen": [
+        "--fullscreen=true"
+      ],
+      "window": [
+        "--fullscreen=false"
+      ],
+      "game": [
+        "{game}"
+      ]
+    },
+    "needs": [],
+    "titles": [
+      "ut3x360"
+    ]
   }
 ]

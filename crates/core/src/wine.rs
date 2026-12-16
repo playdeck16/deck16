@@ -82,6 +82,16 @@ const DXMT_VERSION: &str = "v0.81";
 /// Written into a Wine and a Windows folder that have DXMT.
 const DXMT_READY: &str = "deck16-dxmt";
 
+/// Every file that is fetched for Wine, with the name of what it is.
+pub(crate) fn files() -> Vec<(&'static str, (u64, &'static str, &'static str))> {
+    let mut files = vec![("DXMT", DXMT)];
+    for build in [&PLAIN, &METAL] {
+        files.push(("Wine", build.file));
+        files.extend(build.libraries.map(|(file, _)| ("Wine", file)));
+    }
+    files
+}
+
 /// The Wine a game runs with, by the name of its Windows folder.
 fn build(game: &str) -> &'static Build {
     if game == "ut4" {

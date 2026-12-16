@@ -234,6 +234,7 @@ export function gameView(app: App): View {
         }),
       );
       notes.push(app.text("console.setUpText", program));
+      if (title.system_software) notes.push(app.text("console.systemSoftware"));
     } else if (availability.kind === "available") {
       const { build } = availability;
       facts.push(

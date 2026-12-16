@@ -40,6 +40,8 @@ const consoles = (): ConsoleTitle[] => {
     ...["uc", "u2x", "uc2"].map((id) => title(id, "xemu", [...xbox])),
     title("ps2", "PCSX2", ["playstation2-bios"]),
     title("dc", "Flycast", []),
+    { ...title("ut3ps3", "RPCS3", []), system_software: true },
+    title("ut3x360", "Xenia", []),
   ];
 };
 
@@ -169,7 +171,24 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           target: "/Users/you/Library/Application Support/Unreal Tournament" },
         { id: 4, name: "Halo.iso", size: 3_900_000_000, more: 0, usable: false,
           what: { kind: "other-game", console: "xbox", name: "Halo" } },
-        { id: 5, name: "Urlaub 2019.jpg", size: 3_400_000, more: 0, usable: false, what: { kind: "unknown" } },
+        { id: 5, name: "UT2004.ISO", size: 2_995_322_880, more: 0, usable: true,
+          what: { kind: "download", part: "disc", of: "ut2004" } },
+        { id: 6, name: "xemu-0.8.141-macos-universal.zip", size: 21_510_838, more: 0, usable: true,
+          what: { kind: "download", part: "emulator", of: "xemu" } },
+        { id: 7, name: "wine-stable-11.0_1-macos-x64.tar.xz", size: 185_303_032, more: 0, usable: true,
+          what: { kind: "download", part: "wine", of: "Wine" } },
+        { id: 8, name: "scph10000.bin", size: 4_194_304, more: 0, usable: true,
+          what: { kind: "system", file: "playstation2-bios" }, note: { kind: "from-japan" } },
+        { id: 9, name: "OldUnreal-UTPatch469e-Windows-x86.zip", size: 106_165_760, more: 0, usable: false,
+          what: { kind: "download", part: "patch", of: "ut99" }, note: { kind: "other-system", systems: ["windows"] } },
+        { id: 10, name: "OldUnreal-UTPatch469d-macOS.dmg", size: 98_100_000, more: 0, usable: false,
+          what: { kind: "unknown" }, note: { kind: "other-version", wanted: "OldUnreal-UTPatch469e-macOS.dmg" } },
+        { id: 11, name: "UNREAL_GOLD.ISO", size: 512_000_000, more: 0, usable: false,
+          what: { kind: "unknown" }, note: { kind: "changed", wanted: "UNREAL_GOLD.ISO" } },
+        { id: 12, name: "Urlaub 2019.jpg", size: 3_400_000, more: 0, usable: false, what: { kind: "unknown" } },
+        { id: 13, name: "readme.txt", size: 11, more: 0, usable: false, what: { kind: "unknown" } },
+        { id: 14, name: "meta.xml", size: 8008, more: 0, usable: false, what: { kind: "unknown" } },
+        { id: 15, name: "notes.sqlite", size: 48128, more: 0, usable: false, what: { kind: "unknown" } },
       ] as T;
     case "cancel_dropped":
       return undefined as T;
@@ -213,7 +232,7 @@ export async function callAndFollow<T, P>(
       onProgress({ step: "unpack", total: 0, done: 0, overall: part * 50 } as P);
     }
     brought.add("ps2");
-    return { games: [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [] } as T;
+    return { games: [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [], remembered: 3 } as T;
   }
   const game = args["game"] as string;
   stopped.delete(game);

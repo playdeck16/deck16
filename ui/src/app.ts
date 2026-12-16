@@ -309,6 +309,7 @@ export class App {
       toast(this.text("finds.added", { count, game: this.nameOf(game) }));
     }
     if (brought.kept > 0) toast(this.text("finds.kept", { count: brought.kept }));
+    if (brought.remembered > 0) toast(this.text("finds.remembered", { count: brought.remembered }));
     if (brought.nothing.length > 0) {
       toast(this.text("finds.nothing", { names: list.format(brought.nothing) }));
     }

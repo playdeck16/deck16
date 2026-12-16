@@ -14,7 +14,18 @@ import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import type { TextKey } from "../i18n/index.ts";
 
-const CONSOLES = { xbox: "Xbox", playstation2: "PlayStation 2", dreamcast: "Dreamcast" } as const;
+const CONSOLES = {
+  xbox: "Xbox", xbox360: "Xbox 360", playstation2: "PlayStation 2", playstation3: "PlayStation 3", dreamcast: "Dreamcast",
+} as const;
+const SYSTEMS = { macos: "macOS", windows: "Windows", linux: "Linux" } as const;
+/** A file Deck16 would fetch otherwise, by what it is for. */
+const PARTS: Record<string, TextKey> = {
+  patch: "finds.patch",
+  disc: "finds.discFile",
+  emulator: "finds.emulator",
+  wine: "finds.wine",
+  online: "finds.online",
+};
 const SYSTEM: Record<string, TextKey> = {
   "xbox-boot-rom": "console.bootRom",
   "xbox-bios": "console.xboxBios",
@@ -23,7 +34,8 @@ const SYSTEM: Record<string, TextKey> = {
 };
 
 /** What a find is, in the words of the user. */
-function whatText(app: App, { what }: Find): string {
+function whatText(app: App, { what, note }: Find): string {
+  if (what.kind === "unknown" && note) return app.text("finds.notThis");
   switch (what.kind) {
     case "game":
       return app.text(what.sure ? "finds.game" : "finds.gameGuess", { game: app.nameOf(what.game) });
@@ -43,6 +55,10 @@ function whatText(app: App, { what }: Find): string {
       return app.text("finds.disc");
     case "other-game":
       return app.text("finds.otherGame", { name: what.name, console: CONSOLES[what.console] });
+    case "download": {
+      const game = what.part === "emulator" || what.part === "wine" ? what.of : app.nameOf(what.of);
+      return app.text(PARTS[what.part] ?? "finds.unknown", { game });
+    }
     default:
       return app.text("finds.unknown");
   }
@@ -59,7 +75,28 @@ function whereText(app: App, find: Find): string {
     return "";
   }
   if (what.kind === "disc") return app.text("finds.discLater");
+  if (what.kind === "download") return app.text("finds.own");
   return find.target ? app.text("finds.to", { place: find.target }) : app.text("finds.stays");
+}
+
+/** What is wrong with it, and what would be right, where Deck16 can tell. */
+function noteText(app: App, { note }: Find): string {
+  switch (note?.kind) {
+    case "other-version":
+      return app.text("finds.otherVersion", { wanted: note.wanted });
+    case "changed":
+      return app.text("finds.changed", { wanted: note.wanted });
+    case "other-system": {
+      const list = new Intl.ListFormat(app.state.i18n.language, { type: "conjunction" });
+      return app.text("finds.otherSystem", { systems: list.format(note.systems.map((os) => SYSTEMS[os])) });
+    }
+    case "from-japan":
+      return app.text("finds.fromJapan");
+    case "crack":
+      return app.text("finds.crack");
+    default:
+      return "";
+  }
 }
 
 function row(app: App, find: Find, changed: () => void): { element: HTMLElement; box: HTMLInputElement } {
@@ -76,6 +113,7 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
     find.size > 0 ? app.state.i18n.size(find.size) : "",
   ].filter(Boolean);
   const where = whereText(app, find);
+  const note = noteText(app, find);
   const element = h(
     "label",
     { class: `find check${find.usable ? "" : " off"}` },
@@ -86,6 +124,7 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
       h("b", {}, whatText(app, find)),
       h("span", { class: "find-name" }, [find.name, ...from].join(" · ")),
       where ? h("span", { class: "find-where", tip: find.usable && find.target ? find.target : undefined }, where) : null,
+      note ? h("span", { class: "find-note" }, note) : null,
     ),
   );
   return { element, box };
@@ -114,7 +153,14 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
         body.replaceChildren(h("p", { class: "lead" }, app.text("finds.none")));
         return;
       }
-      const rows = finds.map((find) => ({ find, ...row(app, find, () => mark()) }));
+      // What Deck16 can say nothing about is one line, however many they are.
+      const plain = (find: Find) => find.what.kind === "unknown" && !find.note;
+      const rest = finds.filter(plain);
+      const shown = rest.length > 3 ? finds.filter((find) => !plain(find)) : finds;
+      const rows = shown.map((find) => ({ find, ...row(app, find, () => mark()) }));
+      const others = shown.length < finds.length
+        ? h("p", { class: "find-rest" }, app.text("finds.unknownMore", { count: rest.length }))
+        : null;
       const chosen = () => rows.filter(({ box, find }) => find.usable && box.checked).map(({ find }) => find.id);
       const fill = h("div", {});
       const bar = h(
@@ -163,7 +209,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       };
       body.replaceChildren(
         h("p", { class: "lead" }, app.text(usable.length > 0 ? "finds.lead" : "finds.none")),
-        h("div", { class: "find-list" }, ...rows.map(({ element }) => element)),
+        h("div", { class: "find-list" }, ...rows.map(({ element }) => element), others),
         bar,
         problem,
         h("div", { class: "find-buttons" }, usable.length > 0 ? go : null, no),

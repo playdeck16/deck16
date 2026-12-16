@@ -7,7 +7,8 @@
 //! Players run replacements for both, and each game needs one small change
 //! to find them: a file beside the program, or a few lines in its settings.
 //! Deck16 makes that change in the copies it installed itself, and takes
-//! nothing away that was there before.
+//! nothing away that was there before. Unreal Tournament 2003 gets Epic's
+//! last patch on the same occasion, see [`crate::patch`].
 
 use std::fs;
 use std::io;
@@ -22,7 +23,7 @@ use crate::wine;
 
 /// The file of UT3.sk, whose master server took over when OpenSpy ended in
 /// December 2026. The game loads it by its name and then asks UT3.sk.
-const UT3_FILE: (u64, &str, &str) = (
+pub(crate) const UT3_FILE: (u64, &str, &str) = (
     86_528,
     "d9378a7118012c2e5b165e788f87f8e54a08daa78d043986dc3ef36bd439bf9b",
     "https://ut3.sk/assets/dinput8.dll",
@@ -47,7 +48,7 @@ const UT4_SETTINGS: &str = "UnrealTournament/Saved/Config/WindowsNoEditor/Engine
 
 /// Whether a game needs such a change at all.
 pub fn needed(game: &str) -> bool {
-    matches!(game, "ut3" | "ut4")
+    matches!(game, "ut3" | "ut4") || crate::patch::needed(game)
 }
 
 /// Makes a game ask the servers of today. Answers whether anything had to
@@ -60,6 +61,8 @@ pub fn set_up(
 ) -> Result<bool, InstallError> {
     match game {
         "ut3" => set_up_ut3(place, data_directory, cancel),
+        // Its servers are still found. What it needs is Epic's last patch.
+        "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {
             let mut changed = false;
             for file in ut4_settings(place) {

@@ -13,7 +13,11 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "lowercase")]
 pub enum Console {
     Xbox,
+    /// Written without a break, like the PlayStations.
+    #[serde(rename = "xbox360")]
+    Xbox360,
     PlayStation2,
+    PlayStation3,
     Dreamcast,
 }
 
@@ -57,6 +61,10 @@ const XBOX_MARK: &[u8; 20] = b"MICROSOFT*XBOX*MEDIA";
 const XBOX_HEADER: u64 = 32 * SECTOR;
 /// The game behind the film part, on a complete image of the disc.
 const XBOX_GAME_PART: u64 = 0x1830_0000;
+/// The same on the two kinds of disc of the Xbox 360.
+const XBOX_360_GAME_PARTS: [u64; 2] = [0x0fd9_0000, 0x0208_0000];
+/// Unreal Tournament 3, as its program for the Xbox 360 calls itself.
+const UT3_FOR_XBOX_360: u32 = 0x4d57_07db;
 const MEGABYTE: u64 = 1024 * 1024;
 /// Nothing Deck16 reads from a disc is larger.
 const MOST: u64 = 8 * MEGABYTE;
@@ -78,6 +86,12 @@ pub fn identify(path: &Path) -> io::Result<Option<(Found, PathBuf)>> {
     let Some(found) = look(path)? else {
         return Ok(None);
     };
+    if console(&found) == Some(Console::PlayStation3) {
+        // A game of the PlayStation 3 is a folder. What says which game it
+        // is lies beside the folder with the program RPCS3 starts.
+        let program = path.with_file_name("USRDIR").join("EBOOT.BIN");
+        return Ok(program.is_file().then_some((found, program)));
+    }
     if console(&found) == Some(Console::Dreamcast) {
         // A single track. The whole game needs the list beside it.
         let beside = path.parent().and_then(|folder| folder.read_dir().ok());
@@ -131,13 +145,36 @@ pub fn glance_wants(name: &str, size: u64) -> usize {
         ending.as_deref(),
         Some("iso" | "bin" | "img" | "mdf" | "chd" | "cdi" | "raw" | "xiso")
     );
-    if small {
+    if small || is_description(name, size) {
         size as usize
     } else if image {
         MEGABYTE as usize
     } else {
         0
     }
+}
+
+/// The file in which a game of the PlayStation 3 says what it is.
+pub const PS3_DESCRIPTION: &str = "PARAM.SFO";
+
+fn is_description(name: &str, size: u64) -> bool {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    name.eq_ignore_ascii_case(PS3_DESCRIPTION) && size <= 64 * 1024
+}
+
+/// The folder of a game of the PlayStation 3, from its description or from
+/// the program in it: the one with the mark of the disc if it has one.
+pub fn playstation3_folder(file: &Path) -> Option<&Path> {
+    let inner = file.ancestors().find(|folder| {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        name.eq_ignore_ascii_case("PS3_GAME")
+    })?;
+    let outer = inner.parent()?;
+    Some(if outer.join("PS3_DISC.SFB").is_file() {
+        outer
+    } else {
+        inner
+    })
 }
 
 /// What a file is that is still in an archive, from its name, its size and
@@ -169,8 +206,10 @@ fn title_by_name(console: Console, name: &str) -> Option<&'static str> {
         .collect();
     match console {
         Console::Xbox => xbox_title(&plain),
+        Console::Xbox360 => plain.contains("unrealtournament").then_some("ut3x360"),
         Console::Dreamcast => plain.contains("unrealtournament").then_some("dc"),
         Console::PlayStation2 => plain.contains("unrealtournament").then_some("ps2"),
+        Console::PlayStation3 => plain.contains("unrealtournament").then_some("ut3ps3"),
     }
 }
 
@@ -193,7 +232,11 @@ fn look_in(file: &mut dyn Source, size: u64, path: &Path) -> io::Result<Option<F
     if let Some(found) = packed(file, path)? {
         return Ok(Some(found));
     }
-    for begins in [0, XBOX_GAME_PART] {
+    if is_description(&path.to_string_lossy(), size) {
+        return Ok(playstation3(&read_at(file, 0, size)?));
+    }
+    let [second, third] = XBOX_360_GAME_PARTS;
+    for begins in [0, XBOX_GAME_PART, second, third] {
         if read_at(file, begins + XBOX_HEADER, 20)? == XBOX_MARK {
             return xbox(file, begins).map(Some);
         }
@@ -218,6 +261,44 @@ fn look_in(file: &mut dyn Source, size: u64, path: &Path) -> io::Result<Option<F
         )));
     }
     Ok(None)
+}
+
+/// A game of the PlayStation 3, from its description. Saves and add-ons
+/// have one too and are nothing to start.
+fn playstation3(description: &[u8]) -> Option<Found> {
+    if !description.starts_with(b"\0PSF") {
+        return None;
+    }
+    let number = |at: usize, length: usize| {
+        let bytes = description.get(at..at + length)?;
+        Some(
+            bytes
+                .iter()
+                .rev()
+                .fold(0usize, |all, byte| all << 8 | usize::from(*byte)),
+        )
+    };
+    let (keys, values, entries) = (number(8, 4)?, number(12, 4)?, number(16, 4)?);
+    let value = |wanted: &str| {
+        (0..entries.min(64)).find_map(|entry| {
+            let at = 20 + entry * 16;
+            let key = description.get(keys + number(at, 2)?..)?;
+            let key = key.split(|byte| *byte == 0).next()?;
+            let from = values + number(at + 12, 4)?;
+            let value = description.get(from..from + number(at + 4, 4)?)?;
+            (key == wanted.as_bytes()).then(|| text(value))
+        })
+    };
+    // On a disc, or put on the hard disk from one.
+    if !matches!(value("CATEGORY")?.as_str(), "DG" | "HG") {
+        return None;
+    }
+    let id = value("TITLE_ID").unwrap_or_default();
+    let name = value("TITLE").unwrap_or_default();
+    let title = matches!(id.as_str(), "BLES00200" | "BLUS30086")
+        || name.to_ascii_uppercase().contains("UNREAL TOURNAMENT");
+    let name = if name.is_empty() { id } else { name };
+    (!name.is_empty()).then(|| named(Console::PlayStation3, title.then_some("ut3ps3"), name))
 }
 
 fn named(console: Console, title: Option<&'static str>, name: String) -> Found {
@@ -328,7 +409,25 @@ fn packed(file: &mut dyn Source, path: &Path) -> io::Result<Option<Found>> {
 const MOST_ENTRIES: usize = 4096;
 
 fn xbox(file: &mut dyn Source, begins: u64) -> io::Result<Found> {
-    let name = xbox_name(file, begins)?.unwrap_or_default();
+    let name = match xbox_program(file, begins)? {
+        Some(Program::Xbox360(id)) => {
+            // Xenia finds the game on a complete image itself.
+            let console = Console::Xbox360;
+            return Ok(if id == UT3_FOR_XBOX_360 {
+                Found::Game {
+                    title: "ut3x360",
+                    console,
+                    begins: None,
+                }
+            } else {
+                // Four letters and digits say more than nothing at all.
+                let name = format!("{id:08X}");
+                Found::OtherGame { console, name }
+            });
+        }
+        Some(Program::Xbox(name)) => name,
+        None => String::new(),
+    };
     let plain: String = name
         .to_ascii_lowercase()
         .chars()
@@ -358,8 +457,16 @@ fn xbox_title(plain: &str) -> Option<&'static str> {
     }
 }
 
-/// The name the game's program gives itself.
-fn xbox_name(file: &mut dyn Source, begins: u64) -> io::Result<Option<String>> {
+/// What starts a disc of one of the two consoles.
+enum Program {
+    /// With the name it gives itself.
+    Xbox(String),
+    /// With the number of its title.
+    Xbox360(u32),
+}
+
+/// The program of a disc and what it says about itself.
+fn xbox_program(file: &mut dyn Source, begins: u64) -> io::Result<Option<Program>> {
     let header = read_at(file, begins + XBOX_HEADER, 28)?;
     let (Some(sector), Some(size)) = (number(&header, 20), number(&header, 24)) else {
         return Ok(None);
@@ -384,14 +491,37 @@ fn xbox_name(file: &mut dyn Source, begins: u64) -> io::Result<Option<String>> {
         }
         let length = usize::from(entry[13]);
         let name = folder.get(at + 14..at + 14 + length).unwrap_or_default();
-        if !name.eq_ignore_ascii_case(b"default.xbe") {
+        let newer = name.eq_ignore_ascii_case(b"default.xex");
+        if !newer && !name.eq_ignore_ascii_case(b"default.xbe") {
             continue;
         }
         let start = begins + number(entry, 4).unwrap_or(0) * SECTOR;
         let program = read_at(file, start, 64 * 1024)?;
-        return Ok(program_name(&program));
+        return Ok(if newer {
+            title_number(&program).map(Program::Xbox360)
+        } else {
+            program_name(&program).map(Program::Xbox)
+        });
     }
     Ok(None)
+}
+
+/// The number of the title in a program for the Xbox 360. Everything in it
+/// is written with the large end first.
+fn title_number(program: &[u8]) -> Option<u32> {
+    let large = |at: usize| -> Option<usize> {
+        let four = program.get(at..at.checked_add(4)?)?;
+        usize::try_from(u32::from_be_bytes([four[0], four[1], four[2], four[3]])).ok()
+    };
+    if !program.starts_with(b"XEX2") {
+        return None;
+    }
+    // A list of keys and places; this key is "what is run".
+    let run = (0..large(20)?.min(256))
+        .map(|entry| 24 + entry * 8)
+        .find(|at| large(*at) == Some(0x0004_0006))?;
+    let id = large(large(run + 4)?.checked_add(12)?)?;
+    u32::try_from(id).ok()
 }
 
 /// The title in the certificate of an Xbox program.
@@ -509,9 +639,31 @@ pub fn playstation2_region(bios: &Path) -> Option<char> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
+
+    /// The description of a game of the PlayStation 3.
+    pub(crate) fn description(category: &str, id: &str, title: &str) -> Vec<u8> {
+        let entries = [("CATEGORY", category), ("TITLE", title), ("TITLE_ID", id)];
+        let mut index = Vec::new();
+        let (mut keys, mut values) = (Vec::new(), Vec::new());
+        for (key, value) in entries {
+            index.extend((keys.len() as u16).to_le_bytes());
+            index.extend(0x0204u16.to_le_bytes());
+            index.extend((value.len() as u32 + 1).to_le_bytes());
+            index.extend((value.len() as u32 + 4).to_le_bytes());
+            index.extend((values.len() as u32).to_le_bytes());
+            keys.extend(key.bytes().chain([0]));
+            values.extend(value.bytes().chain([0; 4]));
+        }
+        let mut all = b"\0PSF\x01\x01\0\0".to_vec();
+        let from = 20 + index.len() as u32;
+        all.extend(from.to_le_bytes());
+        all.extend((from + keys.len() as u32).to_le_bytes());
+        all.extend((entries.len() as u32).to_le_bytes());
+        [all, index, keys, values].concat()
+    }
 
     fn put(bytes: &mut Vec<u8>, at: usize, part: &[u8]) {
         if bytes.len() < at + part.len() {
@@ -568,6 +720,61 @@ mod tests {
             name: "Halo".into(),
         };
         assert_eq!(look_at("x.iso", &xbox_disc("Halo")), Some(other));
+    }
+
+    /// A disc of the Xbox 360 with the game where a complete image has it.
+    fn xbox_360_disc(begins: usize, id: u32) -> Vec<u8> {
+        let mut disc = Vec::new();
+        let header = begins + XBOX_HEADER as usize;
+        put(&mut disc, header, XBOX_MARK);
+        put(&mut disc, header + 20, &40u32.to_le_bytes());
+        put(&mut disc, header + 24, &2048u32.to_le_bytes());
+        let folder = begins + 40 * 2048;
+        put(&mut disc, folder + 4, &41u32.to_le_bytes());
+        put(&mut disc, folder + 13, b"\x0bdefault.xex");
+        let program = begins + 41 * 2048;
+        put(&mut disc, program, b"XEX2");
+        put(&mut disc, program + 20, &2u32.to_be_bytes());
+        put(&mut disc, program + 24, &0x0001_0100u32.to_be_bytes());
+        put(&mut disc, program + 32, &0x0004_0006u32.to_be_bytes());
+        put(&mut disc, program + 36, &0x100u32.to_be_bytes());
+        put(&mut disc, program + 0x100 + 12, &id.to_be_bytes());
+        disc.resize(begins + 64 * 2048, 0);
+        disc
+    }
+
+    #[test]
+    fn a_disc_of_the_xbox_360_is_known_by_the_number_of_its_title() {
+        let game = Found::Game {
+            title: "ut3x360",
+            console: Console::Xbox360,
+            begins: None,
+        };
+        for begins in [0, XBOX_360_GAME_PARTS[1] as usize] {
+            let disc = xbox_360_disc(begins, UT3_FOR_XBOX_360);
+            assert_eq!(look_at("x.iso", &disc), Some(game.clone()), "{begins}");
+        }
+        let other = Found::OtherGame {
+            console: Console::Xbox360,
+            name: "4D5307E6".into(),
+        };
+        assert_eq!(
+            look_at("x.iso", &xbox_360_disc(0, 0x4d53_07e6)),
+            Some(other)
+        );
+        // A program that ends too early says nothing, and nothing falls over.
+        let mut cut = xbox_360_disc(0, UT3_FOR_XBOX_360);
+        cut.truncate(41 * 2048 + 30);
+        cut.resize(64 * 2048, 0xff);
+        let nameless = Found::OtherGame {
+            console: Console::Xbox,
+            name: String::new(),
+        };
+        assert_eq!(look_at("x.iso", &cut), Some(nameless));
+        assert_eq!(
+            serde_json::to_string(&Console::Xbox360).unwrap(),
+            "\"xbox360\""
+        );
     }
 
     #[test]
@@ -691,6 +898,62 @@ mod tests {
             at("UT.gdi")
         );
         assert_eq!(identify(&at("UT.gdi")).unwrap().unwrap().1, at("UT.gdi"));
+    }
+
+    #[test]
+    fn a_game_of_the_playstation_3_says_itself_what_it_is() {
+        let ours = description("DG", "BLES00200", "Unreal Tournament 3");
+        // Without the program beside it, as when it is still packed.
+        let look_at = |name: &str, bytes: &[u8]| glance(name, bytes.len() as u64, bytes.to_vec());
+        assert_eq!(
+            look_at("PARAM.SFO", &ours),
+            Some(Found::Game {
+                title: "ut3ps3",
+                console: Console::PlayStation3,
+                begins: None
+            })
+        );
+        assert_eq!(
+            glance_wants("X/PS3_GAME/param.sfo", ours.len() as u64),
+            ours.len()
+        );
+        assert_eq!(
+            look_at("param.sfo", &description("HG", "NPUB30000", "Other Game")),
+            Some(Found::OtherGame {
+                console: Console::PlayStation3,
+                name: "Other Game".to_owned()
+            })
+        );
+        // A save has a description too, and so has many another file a name.
+        assert_eq!(
+            look_at(
+                "PARAM.SFO",
+                &description("SD", "BLES00200", "Unreal Tournament 3")
+            ),
+            None
+        );
+        assert_eq!(look_at("PARAM.SFO", b"\0PSF"), None);
+        assert_eq!(look_at("PARAM.SFO", b"nothing of the kind"), None);
+        assert_eq!(look_at("OTHER.SFO", &ours), None);
+
+        // What RPCS3 starts lies beside it, and the folder is the game.
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("My Game");
+        let inner = game.join("PS3_GAME");
+        fs::create_dir_all(inner.join("USRDIR")).unwrap();
+        fs::write(inner.join("PARAM.SFO"), &ours).unwrap();
+        assert_eq!(identify(&inner.join("PARAM.SFO")).unwrap(), None);
+        let program = inner.join("USRDIR").join("EBOOT.BIN");
+        fs::write(&program, b"SCE\0").unwrap();
+        let (found, start) = identify(&inner.join("PARAM.SFO")).unwrap().unwrap();
+        assert_eq!(
+            (console(&found), &start),
+            (Some(Console::PlayStation3), &program)
+        );
+        assert_eq!(playstation3_folder(&program), Some(inner.as_path()));
+        fs::write(game.join("PS3_DISC.SFB"), b".SFB").unwrap();
+        assert_eq!(playstation3_folder(&program), Some(game.as_path()));
+        assert_eq!(playstation3_folder(dir.path()), None);
     }
 
     #[test]

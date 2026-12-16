@@ -32,6 +32,10 @@ pub struct Build {
     pub sha256: String,
     /// The program in it, or the name a file that is the program itself gets.
     pub program: String,
+    /// The release it is from, where another project makes the emulator
+    /// for this system and counts for itself.
+    #[serde(default)]
+    pub version: Option<String>,
     /// Made for Intel Macs. On others the system has to translate it.
     #[serde(default)]
     pub rosetta: bool,
@@ -79,6 +83,10 @@ pub struct Emulator {
     pub needs: Vec<recognise::SystemFile>,
     pub start: Start,
     pub files: Vec<Supplement>,
+    /// The system software of the console, where its maker gives it away
+    /// and the emulator puts it in place itself.
+    #[serde(default)]
+    pub firmware: Option<Supplement>,
     pub builds: Vec<Build>,
 }
 
@@ -104,6 +112,19 @@ impl Emulator {
         EMULATORS
             .iter()
             .find(|emulator| emulator.titles.iter().any(|known| known == title))
+    }
+
+    /// The release a file is from.
+    pub fn version_of<'a>(&'a self, build: &'a Build) -> &'a str {
+        build.version.as_deref().unwrap_or(&self.version)
+    }
+
+    /// The release that runs on this machine.
+    pub fn version_here(&self) -> &str {
+        match self.build(Os::current(), Arch::current()) {
+            Some(build) => self.version_of(build),
+            None => &self.version,
+        }
     }
 
     /// The file for a machine.
@@ -132,7 +153,7 @@ mod tests {
             for build in &emulator.builds {
                 let url = &build.url;
                 assert!(url.contains("/releases/download/"), "{url}");
-                assert!(url.contains(&emulator.version), "{url}");
+                assert!(url.contains(emulator.version_of(build)), "{url}");
                 assert!(build.size > 1_000_000);
                 assert!(!build.arch.is_empty());
             }
@@ -140,14 +161,49 @@ mod tests {
     }
 
     #[test]
+    fn system_software_comes_from_the_maker_of_the_console_only() {
+        let with: Vec<&Emulator> = emulators()
+            .iter()
+            .filter(|emulator| emulator.firmware.is_some())
+            .collect();
+        assert_eq!(with.len(), 1);
+        let firmware = with[0].firmware.as_ref().unwrap();
+        assert_eq!(with[0].console, Console::PlayStation3);
+        // Sony has no encrypted address for it, so what it must be is all
+        // the more fixed.
+        assert!(firmware
+            .url
+            .starts_with("http://dus01.ps3.update.playstation.net/"));
+        assert!(crate::web::PLAIN_HOSTS.contains(&crate::web::host(&firmware.url).as_str()));
+        assert_eq!(firmware.sha256.len(), 64);
+        assert!(firmware.size > 100_000_000);
+    }
+
+    #[test]
     fn each_console_has_one_on_the_usual_machines() {
-        for console in [Console::Xbox, Console::PlayStation2, Console::Dreamcast] {
+        let all = [
+            Console::Xbox,
+            Console::PlayStation2,
+            Console::PlayStation3,
+            Console::Dreamcast,
+        ];
+        for console in all {
             let emulator = Emulator::of(console).unwrap();
             for os in Os::ALL {
                 assert!(emulator.build(os, Arch::X86_64).is_some(), "{console:?}");
             }
             // PCSX2 runs there too, translated by the system.
             assert!(emulator.build(Os::Macos, Arch::Arm64).is_some());
+        }
+        // Nobody makes Xenia for Macs with a processor from Intel, and the
+        // one for the others comes from a project of its own.
+        let xenia = Emulator::of(Console::Xbox360).unwrap();
+        assert!(xenia.build(Os::Macos, Arch::X86_64).is_none());
+        let mac = xenia.build(Os::Macos, Arch::Arm64).unwrap();
+        assert_ne!(xenia.version_of(mac), xenia.version);
+        for os in [Os::Windows, Os::Linux] {
+            let build = xenia.build(os, Arch::X86_64).unwrap();
+            assert_eq!(xenia.version_of(build), xenia.version);
         }
     }
 }

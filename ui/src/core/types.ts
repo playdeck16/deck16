@@ -282,6 +282,8 @@ export interface ConsoleTitle {
   ready: boolean;
   /** Setting up also fetches the console's system software from its maker. */
   system_software?: boolean;
+  /** The key that opens the emulator's own menu while the game runs. */
+  menu_key?: string;
 }
 
 export type Extra = "napali" | "xmp";

@@ -74,6 +74,9 @@ pub struct TitleState {
     /// Setting up also fetches the console's system software from its maker.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub system_software: bool,
+    /// The key that opens the emulator's own menu while the game runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menu_key: Option<&'static str>,
 }
 
 impl TitleState {
@@ -192,6 +195,7 @@ impl Consoles {
                         .collect(),
                     ready,
                     system_software: emulator.firmware.is_some(),
+                    menu_key: emulator.menu_key.as_deref(),
                 })
             })
             .collect()
@@ -257,6 +261,9 @@ impl Consoles {
                 let known = |file| self.file(file).map(Path::to_owned).unwrap_or_default();
                 let values = [
                     ("general", "show_welcome", "false".to_owned()),
+                    // No bar of menus over the game whenever the mouse
+                    // moves. F1 still opens xemu's menu with everything.
+                    ("display.ui", "show_menubar", "false".to_owned()),
                     ("general.updates", "check", "false".to_owned()),
                     (
                         "sys.files",

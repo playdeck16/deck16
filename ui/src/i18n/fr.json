@@ -257,6 +257,7 @@
   "console.systemSoftware": "S’y ajoute le logiciel système de la console, directement depuis Sony. Le premier démarrage prend quelques minutes.",
   "console.playText": "Fonctionne avec {name}, intégré à Deck16. C’est encore expérimental.",
   "console.thanks": "Rendu possible par {name}, un projet libre porté par de nombreux bénévoles.",
+  "console.menuKey": "Aucune barre de menus ne gêne pendant le jeu. La touche {key} ouvre le menu de {name} avec tous ses réglages.",
   "servers.lead": "Voir qui joue et rejoindre la partie.",
   "servers.summary": "{people} joueurs sur {busy} serveurs, {servers} serveurs au total",
   "servers.summaryQuiet": "{servers} serveurs sont en ligne. C’est calme en ce moment.",

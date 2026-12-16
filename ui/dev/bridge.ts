@@ -31,7 +31,7 @@ let running: Promise<GameEnd> | null = null;
 const brought = new Set(wishes.get("brought")?.split(",") ?? []);
 const consoles = (): ConsoleTitle[] => {
   const title = (title: string, emulator: string, files: ConsoleTitle["files"][number][0][]): ConsoleTitle => ({
-    title, emulator, ready: added.includes(title) || wishes.has("ready"),
+    title, emulator, ...(MENU_KEYS[emulator] && { menu_key: MENU_KEYS[emulator] }), ready: added.includes(title) || wishes.has("ready"),
     ...(brought.has(title) && { game: `${title}.iso` }),
     files: files.map((file, i) => [file, brought.has(title) || i > 0]),
   });
@@ -44,6 +44,8 @@ const consoles = (): ConsoleTitle[] => {
     title("ut3x360", "Xenia", []),
   ];
 };
+
+const MENU_KEYS: Record<string, string> = { xemu: "F1", PCSX2: "Esc", Flycast: "Tab" };
 
 /** What Deck16 keeps up to date: one with a way back, one being fetched. */
 const components: ComponentState[] = [

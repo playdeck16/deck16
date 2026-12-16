@@ -198,6 +198,9 @@ export function gameView(app: App): View {
           ? app.text("console.playText", program)
           : app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
+      if (title?.menu_key && !running) {
+        notes.push(app.text("console.menuKey", { name: title.emulator, key: title.menu_key }));
+      }
       if (wine && !running) notes.push(app.text("wine.text"));
       if (look.online && !running) notes.push(onlineNote(look.online));
       if (!running && !title) {

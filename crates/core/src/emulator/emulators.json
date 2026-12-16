@@ -5,6 +5,7 @@
     "version": "0.8.141",
     "licence": "GPL-2.0",
     "console": "xbox",
+    "menu_key": "F1",
     "builds": [
       {
         "os": "macos",
@@ -96,6 +97,7 @@
     "version": "2.8.2",
     "licence": "GPL-3.0",
     "console": "playstation2",
+    "menu_key": "Esc",
     "builds": [
       {
         "os": "macos",
@@ -162,6 +164,7 @@
     "version": "2.7",
     "licence": "GPL-2.0",
     "console": "dreamcast",
+    "menu_key": "Tab",
     "builds": [
       {
         "os": "macos",

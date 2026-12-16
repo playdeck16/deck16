@@ -84,6 +84,13 @@ for the rest. They are read, not copied, until their licence is noted here.
 | Xenia | `HOME` on macOS (it keeps `.local/share/Xenia` there), `XDG_*` on Linux, `portable.txt` beside the program on Windows; `discord = false` in its settings | `--fullscreen=true\|false <game>` | none |
 | Flycast | `HOME` on macOS, `XDG_*` on Linux, its own folder on Windows | `-config window:fullscreen=yes <game>` | none, it has a replacement |
 
+xemu draws a bar of menus over the game whenever the mouse moves. Deck16
+turns it off (`show_menubar = false` under `[display.ui]`), because F1 opens
+xemu's menu with all settings anyway. The other emulators have no such bar
+when started like this. Where one key opens the emulator's own menu during
+the game, `menu_key` in `emulators.json` names it and the page of the game
+says so: F1 for xemu, Esc for PCSX2, Tab for Flycast.
+
 An image of a complete Xbox disc has a film part in front that xemu does not
 know about. It need not be converted: xemu hands the name of the disc on to
 QEMU, which accepts `json:{"driver":"raw","offset":…}` and then reads the

@@ -78,6 +78,9 @@ pub struct Emulator {
     pub version: String,
     pub licence: String,
     pub console: recognise::Console,
+    /// The key that opens its own menu with all settings while a game runs.
+    #[serde(default)]
+    pub menu_key: Option<String>,
     /// The pages of the titles it runs.
     pub titles: Vec<String>,
     /// What the user has to bring besides the game.

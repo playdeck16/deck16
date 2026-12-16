@@ -8,61 +8,154 @@ use tauri::WebviewWindow;
 
 /// Nothing was chosen if the answer is empty.
 #[cfg(target_os = "macos")]
-pub fn discs(_: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
-    // The text goes in as an argument and never becomes part of the script.
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args([
-            "-e",
-            "on run argv",
-            "-e",
-            "activate",
-            "-e",
-            "POSIX path of (choose file with prompt (item 1 of argv) of type {\"iso\", \"public.iso-image\"})",
-            "-e",
-            "end run",
-            "--",
-        ])
-        .arg(prompt)
-        .stdin(std::process::Stdio::null())
-        .output()?;
-    let path = String::from_utf8_lossy(&output.stdout);
-    let path = path.strip_suffix('\n').unwrap_or(&path);
-    let chosen = output.status.success() && !path.is_empty();
-    Ok(chosen.then(|| path.into()).into_iter().collect())
+pub fn discs(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
+    mac::choose(window, prompt, &[c"iso"], false)
 }
 
-/// Any files, several at once.
+/// Any files or folders, several at once.
 #[cfg(target_os = "macos")]
-pub fn any(_: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
-    let script = [
-        "on run argv",
-        "activate",
-        "set chosen to choose file with prompt (item 1 of argv) with multiple selections allowed",
-        "set answer to \"\"",
-        "repeat with one in chosen",
-        "set answer to answer & POSIX path of one & linefeed",
-        "end repeat",
-        "return answer",
-        "end run",
-    ];
-    let mut command = std::process::Command::new("/usr/bin/osascript");
-    for line in script {
-        command.args(["-e", line]);
+pub fn any(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
+    mac::choose(window, prompt, &[], true)
+}
+
+/// The panel of macOS, in the app itself. It used to be asked for through a
+/// script in a process of its own: that took seconds to appear, and the
+/// window stayed free meanwhile, so a second click brought a second panel.
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{msg_send, sel};
+    use std::ffi::{c_char, CStr, CString};
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use tauri::WebviewWindow;
+
+    /// One panel at a time, whatever asks.
+    static OPEN: AtomicBool = AtomicBool::new(false);
+
+    /// Waits for the choice. `kinds` are endings of file names; none means
+    /// every file. Never call this on the main thread: the panel runs there.
+    pub fn choose(
+        window: &WebviewWindow,
+        prompt: &str,
+        kinds: &'static [&'static CStr],
+        many: bool,
+    ) -> io::Result<Vec<PathBuf>> {
+        if OPEN.swap(true, Ordering::SeqCst) {
+            return Ok(Vec::new());
+        }
+        let prompt = CString::new(prompt.replace('\0', " ")).unwrap_or_default();
+        let (answer, chosen) = mpsc::channel();
+        let asked = window.run_on_main_thread(move || {
+            // SAFETY: this is the main thread, where panels belong.
+            let _ = answer.send(unsafe { ask(&prompt, kinds, many) });
+        });
+        let chosen = match asked {
+            Ok(()) => chosen.recv().map_err(io::Error::other),
+            Err(error) => Err(io::Error::other(error)),
+        };
+        OPEN.store(false, Ordering::SeqCst);
+        chosen
     }
-    let output = command
-        .arg("--")
-        .arg(prompt)
-        .stdin(std::process::Stdio::null())
-        .output()?;
-    if !output.status.success() {
-        // That is how it says that nothing was chosen.
-        return Ok(Vec::new());
+
+    /// # Safety
+    /// This must be the main thread.
+    unsafe fn ask(prompt: &CStr, kinds: &[&CStr], many: bool) -> Vec<PathBuf> {
+        // SAFETY: as promised by the caller; the messages are public ones
+        // of AppKit, with the arguments and results they are documented with.
+        unsafe {
+            let panel = panel(prompt, kinds, many);
+            if panel.is_null() {
+                return Vec::new();
+            }
+            // 1 is the answer of the button that opens.
+            let answer: isize = msg_send![panel, runModal];
+            if answer == 1 {
+                chosen(panel)
+            } else {
+                Vec::new()
+            }
+        }
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(PathBuf::from)
-        .collect())
+
+    /// The panel, set up and not yet shown. What it hands out belongs to the
+    /// pool of the main thread's turn.
+    ///
+    /// # Safety
+    /// This must be the main thread.
+    unsafe fn panel(prompt: &CStr, kinds: &[&CStr], many: bool) -> *mut AnyObject {
+        let (Some(panels), Some(texts), Some(lists)) = (
+            AnyClass::get(c"NSOpenPanel"),
+            AnyClass::get(c"NSString"),
+            AnyClass::get(c"NSMutableArray"),
+        ) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: all messages are public ones of AppKit and Foundation, with
+        // the arguments and results they are documented with.
+        unsafe {
+            let text = |of: &CStr| -> *mut AnyObject {
+                msg_send![texts, stringWithUTF8String: of.as_ptr()]
+            };
+            let panel: *mut AnyObject = msg_send![panels, openPanel];
+            if panel.is_null() {
+                return panel;
+            }
+            let _: () = msg_send![panel, setCanChooseFiles: true];
+            let _: () = msg_send![panel, setCanChooseDirectories: many];
+            let _: () = msg_send![panel, setAllowsMultipleSelection: many];
+            let _: () = msg_send![panel, setResolvesAliases: true];
+            let message = text(prompt);
+            if !message.is_null() {
+                let _: () = msg_send![panel, setMessage: message];
+            }
+            if !kinds.is_empty() && panels.instance_method(sel!(setAllowedFileTypes:)).is_some() {
+                let endings: *mut AnyObject = msg_send![lists, array];
+                for kind in kinds {
+                    let ending = text(kind);
+                    if !endings.is_null() && !ending.is_null() {
+                        let _: () = msg_send![endings, addObject: ending];
+                    }
+                }
+                if !endings.is_null() {
+                    let _: () = msg_send![panel, setAllowedFileTypes: endings];
+                }
+            }
+            panel
+        }
+    }
+
+    /// What was chosen in a panel.
+    ///
+    /// # Safety
+    /// `panel` must be a living `NSOpenPanel`, and this the main thread.
+    unsafe fn chosen(panel: *mut AnyObject) -> Vec<PathBuf> {
+        // SAFETY: as above.
+        unsafe {
+            let places: *mut AnyObject = msg_send![panel, URLs];
+            if places.is_null() {
+                return Vec::new();
+            }
+            let count: usize = msg_send![places, count];
+            let mut chosen = Vec::with_capacity(count);
+            for at in 0..count {
+                let place: *mut AnyObject = msg_send![places, objectAtIndex: at];
+                let path: *mut AnyObject = msg_send![place, path];
+                if path.is_null() {
+                    continue;
+                }
+                let name: *const c_char = msg_send![path, UTF8String];
+                if !name.is_null() {
+                    use std::os::unix::ffi::OsStrExt;
+                    let bytes = CStr::from_ptr(name).to_bytes();
+                    chosen.push(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)));
+                }
+            }
+            chosen
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

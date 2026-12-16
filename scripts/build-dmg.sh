@@ -33,6 +33,13 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/image"
 ditto "$built" "$work/image/Deck16.app"
+# The app in the build folder has the same name and identifier as the one in
+# the user's Applications, and no pictures. macOS knows every app it has
+# seen and opened this one now and then in place of the real one. So it
+# goes, and macOS is told to forget it.
+rm -rf "$built"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -u "$PWD/$built" >/dev/null 2>&1 || true
 name="Deck16-$version-macOS"
 if [ -n "$art" ]; then
     ditto "$art" "$work/image/Deck16.app/Contents/Resources/art"

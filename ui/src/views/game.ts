@@ -300,7 +300,7 @@ export function gameView(app: App): View {
             label: app.text("console.choose"),
             icon: "download",
             kind: "primary",
-            onClick: () => void app.chooseConsole(game.id),
+            onClick: () => app.chooseConsole(game.id),
           }),
         );
       }
@@ -382,7 +382,7 @@ export function gameView(app: App): View {
           label: app.text("disc.install"),
           icon: "download",
           kind: "primary",
-          onClick: () => void app.installOwn(game.id),
+          onClick: () => app.installOwn(game.id),
         }),
       );
       notes.push(

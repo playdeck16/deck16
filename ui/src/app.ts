@@ -297,12 +297,26 @@ export class App {
   /** Installs a game from the user's own discs or archive, chosen now. */
   async installOwn(game: string): Promise<void> {
     if (this.state.installing[game]) return;
+    await this.#choose(() => commands.chooseOwn(this.text("disc.prompt", { game: this.nameOf(game) })));
+  }
+
+  /** Whether the system's window for choosing files is open. */
+  #choosing = false;
+
+  /** Opens that window, one at a time, and goes on with what was chosen. */
+  async #choose(ask: () => Promise<boolean>): Promise<void> {
+    if (this.#choosing) return;
+    this.#choosing = true;
+    let any = false;
     try {
-      const prompt = this.text("disc.prompt", { game: this.nameOf(game) });
-      if (await commands.chooseOwn(prompt)) await this.dropped();
+      any = await ask();
     } catch (thrown) {
       toast(this.errorText(thrown));
+    } finally {
+      this.#choosing = false;
     }
+    // The window is closed by now: what follows may take its time.
+    if (any) await this.dropped().catch((thrown) => toast(this.errorText(thrown)));
   }
 
   /** Something was dropped onto the window, wherever the user is in it. */
@@ -329,12 +343,8 @@ export class App {
 
   /** Lets the user choose a game or system files for a console. */
   async chooseConsole(title: string): Promise<void> {
-    try {
-      const any = await commands.chooseConsole(this.text("console.prompt", { game: this.nameOf(title) }));
-      if (any) await this.dropped();
-    } catch (thrown) {
-      toast(this.errorText(thrown));
-    }
+    await this.#choose(() =>
+      commands.chooseConsole(this.text("console.prompt", { game: this.nameOf(title) })));
   }
 
   /** There is something new for a console. If that was all, it goes on. */

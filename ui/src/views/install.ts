@@ -102,7 +102,7 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
         label: app.text(own ? "install.choose" : "install.start"),
         icon: "download",
         kind: "primary",
-        onClick: () => (own ? void choose() : go()),
+        onClick: () => (own ? choose() : go()),
       }),
       button({ label: app.text("install.cancel"), onClick: () => close() }),
     ),

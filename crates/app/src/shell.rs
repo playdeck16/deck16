@@ -15,7 +15,7 @@ use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::platform::Os;
-use deck16_core::play::{self, Installed, PlayError, Visitor};
+use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{
     listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
@@ -73,6 +73,16 @@ pub struct StylesView {
     /// How each game was started last.
     pub last: BTreeMap<String, Style>,
     pub games: BTreeMap<&'static str, Offer>,
+}
+
+/// The ways in which a game can be started.
+#[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+pub struct How {
+    /// Only look on at a server.
+    pub watch: bool,
+    pub screen: Option<Screen>,
+    pub style: Option<Style>,
+    pub extra: Option<Extra>,
 }
 
 pub struct Shell {
@@ -465,14 +475,22 @@ impl Shell {
         &self,
         game: &str,
         server: Option<&str>,
-        watch: bool,
-        screen: Option<Screen>,
-        style: Option<Style>,
+        how: How,
         size: Option<(u32, u32)>,
     ) -> Result<(), ErrorInfo> {
+        let How {
+            watch,
+            screen,
+            style,
+            extra,
+        } = how;
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
-        let installed = play::find(self.catalog()?, game)
+        let mut installed = play::find(self.catalog()?, game)
             .ok_or_else(|| refused(PlayError::NotInstalled(game.to_owned())))?;
+        let mut first = Vec::new();
+        if let Some(extra) = extra {
+            (installed, first) = installed.with_extra(extra).map_err(refused)?;
+        }
         let visitor = server
             .map(|address| self.server_result(self.servers.check(game, address)))
             .transpose()?
@@ -480,7 +498,12 @@ impl Shell {
         let screen = screen.or_else(|| settings::load_at_start(&self.data_dir).settings.screen);
         let ready = installed.complete && !installed.running;
         let mut styles = Styles::load(&self.data_dir);
-        let style = style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default());
+        let style = if extra == Some(Extra::Xmp) {
+            // Its settings are not those of the main game.
+            Style::Original
+        } else {
+            style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default())
+        };
         let remastered =
             style == Style::Remastered && ready && style::choices(game, Os::current()).is_some();
         let mut more = Vec::new();
@@ -513,8 +536,9 @@ impl Shell {
                 );
             }
         }
-        let child = play::start(&installed, visitor, &more).map_err(refused)?;
-        if styles.last.insert(game.to_owned(), style) != Some(style) {
+        first.extend(more);
+        let child = play::start(&installed, visitor, &first).map_err(refused)?;
+        if extra != Some(Extra::Xmp) && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }
         self.write(
@@ -747,7 +771,7 @@ mod tests {
         );
         assert!(shell.saved_servers("ut2004").unwrap().favourites.is_empty());
         assert_eq!(
-            code(shell.play("doom", None, false, None, None, None)),
+            code(shell.play("doom", None, How::default(), None)),
             "game-not-installed"
         );
         assert!(shell.wait_for_game().is_none());

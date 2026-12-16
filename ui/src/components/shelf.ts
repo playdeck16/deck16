@@ -75,6 +75,7 @@ export function shelf(app: App, options: ShelfOptions): View {
   );
 
   let turned = false;
+  let movesUntil = 0;
   const enter = () =>
     options.onOpen(games[index]!, () => {
       turned = !turned;
@@ -129,11 +130,14 @@ export function shelf(app: App, options: ShelfOptions): View {
   /** Puts the row so that position `middle` (may be a fraction) is in front. */
   const place = (middle: number) => {
     const width = Math.round(height * 0.8);
+    const edge = stage.clientWidth / 2 + height * 0.6;
     items.forEach(({ element: item }, i) => {
       const { x, z, scale } = carouselPlace(i - middle, width);
       item.style.transform = `translateX(${x.toFixed(1)}px) translateZ(${z.toFixed(1)}px) scale(${scale.toFixed(3)})`;
       // Far pads are seen from the middle, so they seem to shift outwards.
       item.style.setProperty("--pad-shift", `${((x * 0.42 * height) / (2600 - z)).toFixed(1)}px`);
+      // What is outside the window is not drawn, but still travels along.
+      item.classList.toggle("far", (Math.abs(x) * 2600) / (2600 - z) > edge);
       item.style.zIndex = String(10 - Math.round(Math.abs(i - middle)));
     });
   };
@@ -142,6 +146,7 @@ export function shelf(app: App, options: ShelfOptions): View {
 
   const arrange = () => {
     place(index);
+    movesUntil = performance.now() + 900;
     motion?.destroy();
     motion = null;
     turned = false;
@@ -180,9 +185,15 @@ export function shelf(app: App, options: ShelfOptions): View {
     if (hover) return;
     hover = requestAnimationFrame(() => {
       hover = 0;
+      // While the row moves, it has the machine for itself.
+      if (performance.now() < movesUntil) return;
+      // All questions first: a change in between would make each one slow.
+      const places = items.map(({ element: item, box }, i) =>
+        i === index || item.classList.contains("far") ? null : box.getBoundingClientRect(),
+      );
       items.forEach(({ box }, i) => {
-        if (i === index) return;
-        const at = box.getBoundingClientRect();
+        const at = places[i];
+        if (!at) return;
         const dx = (event.clientX - at.left - at.width / 2) / at.width;
         const dy = (event.clientY - at.top - at.height / 2) / at.height;
         const near = nearness(Math.hypot(dx, dy * 0.8), 1.2);

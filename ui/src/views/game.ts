@@ -15,6 +15,7 @@ import { storedServers } from "../core/commands.ts";
 import type { Style } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
+import { EXTRAS } from "../data/games.ts";
 import { icon, systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import { preparePads, turnPad } from "../motion/pad-turn.ts";
@@ -36,16 +37,7 @@ export function gameView(app: App): View {
     h("div", { class: "stage" }, scene, sides),
     info,
   );
-  const online = h(
-    "p",
-    { class: "online", hidden: true },
-    h("span", {}),
-    h(
-      "button",
-      { type: "button", class: "link", on: { click: () => app.go("servers") } },
-      app.text("game.toServers"),
-    ),
-  );
+  const online = h("p", { class: "online", hidden: true });
   const progress = installProgress(app);
   let motion: BoxMotion | null = null;
   let body: HTMLElement | null = null;
@@ -176,11 +168,35 @@ export function gameView(app: App): View {
           disabled: !app.canPlay(game.id),
           onClick: () => void app.play(game.id),
         }),
+        ...serverButton(),
+        ...(installed.extras ?? []).map((extra) =>
+          button({
+            label: EXTRAS[extra],
+            icon: "play",
+            disabled: !app.canPlay(game.id),
+            onClick: () => void app.play(game.id, null, false, extra),
+          }),
+        ),
         ...(app.state.styles.games[game.id] ? styleChoice() : []),
       );
       notes.push(
         app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
+      if (look.extraLink && !installed.extras?.length) {
+        const { text, link } = look.extraLink;
+        notes.push(
+          h(
+            "span",
+            {},
+            `${app.text(text)} `,
+            h(
+              "button",
+              { type: "button", class: "link", on: { click: () => void app.openLink(link) } },
+              app.text("xmp.link"),
+            ),
+          ),
+        );
+      }
     } else if (availability.kind === "available") {
       const { build } = availability;
       facts.push(
@@ -197,6 +213,7 @@ export function gameView(app: App): View {
           disabled: !app.start.installs,
           onClick: () => void openInstallDialog(app, game),
         }),
+        ...serverButton(),
         ...(app.start.installs ? [] : [h("span", { class: "badge" }, app.text("common.later"))]),
       );
       notes.push(
@@ -292,6 +309,12 @@ export function gameView(app: App): View {
     if (logo) info.querySelector(".logo")?.setAttribute("alt", game.name);
   };
 
+  /** Wherever there is a list of servers, right beside the way to play. */
+  const serverButton = (): HTMLElement[] =>
+    app.start.server_games.includes(app.game.id)
+      ? [button({ label: app.text("game.toServers"), onClick: () => app.go("servers") })]
+      : [];
+
   /** The two ways to play, and what there is to choose for the second. */
   const styleChoice = (): HTMLElement[] => {
     const { game } = app;
@@ -335,7 +358,7 @@ export function gameView(app: App): View {
     const busy = servers.filter(({ players }) => players > 0);
     const people = busy.reduce((sum, { players }) => sum + players, 0);
     if (people < 10) return;
-    online.firstChild!.textContent = app.text("game.online", { people, busy: busy.length });
+    online.textContent = app.text("game.online", { people, busy: busy.length });
     online.hidden = false;
   };
 

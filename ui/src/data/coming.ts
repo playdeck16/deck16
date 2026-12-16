@@ -99,19 +99,6 @@ export const COMING: Record<string, Coming> = {
       pad: LOOKS["unreal2"]!.pad,
     },
   },
-  xmp: {
-    platform: "PC", text: "coming.xmp", ownDisc: true,
-    ways: { macos: noWay, windows: { level: "partly", how: direct }, linux: proton("open") },
-    look: {
-      name: "Unreal II: eXpanded MultiPlayer", year: "2004", logo: "logo/unreal2.webp", backdrop: "xmp",
-      editions: [{
-        id: "se", title: { text: "edition.special" }, year: "2004",
-        front: "box/xmp-f.jpg", logo: "logo/unreal2.webp",
-        width: 0.709, depth: 0.075, colour: "#3a0f06",
-      }],
-      pad: pad("unreal2", "pad-xmp.webp", "120,255,120", "85deg"),
-    },
-  },
   uc2: {
     platform: "Xbox", text: "coming.uc2", ownDisc: true,
     ways: emulated("xemu", "partly", "open", "open"),

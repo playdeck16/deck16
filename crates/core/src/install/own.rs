@@ -3,10 +3,12 @@
 //! Installing a game nobody may offer, from what the user has of it.
 //!
 //! That can be the images of the discs, the setup on one, or an archive with
-//! either of them or with the whole game. An archive is unpacked into a
-//! folder of ours; the user's own file is only read. A game that is complete
-//! just gets its place. Otherwise the setup of the disc is started and does
-//! the rest, see [`crate::disc`].
+//! either of them or with the whole game. All of it is unpacked into a folder
+//! of ours; the user's own files are only read. A game that is complete just
+//! gets its place. Otherwise all discs end up in one folder, so the setup
+//! finds everything without asking for the next disc, and that setup is
+//! started, see [`crate::disc`]. Windows does not have to open any image; it
+//! is only asked to if Deck16 cannot read one itself.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -64,23 +66,40 @@ pub fn bring(
     }
     let program = play::own_program(game).ok_or_else(not_possible)?;
     let target = play::own_place(game, &play::environment).ok_or(InstallError::NoPlace)?;
-    let (brought, files) = unpack(program, files, &target, cancel, tell)?;
-    if brought == Brought::Setup {
-        disc::start_setup(game, &files)?;
+    if let [setup] = files {
+        if has_ending(setup, &["exe"]) {
+            disc::start_setup(game, files)?;
+            return Ok(Brought::Setup);
+        }
     }
-    Ok(brought)
+    let there = disc::find_setup(&discs_in(&target)).is_some();
+    let brought = unpack(program, files, &target, cancel, tell)?;
+    if let Unpacked::Discs { setup, unread, .. } = brought {
+        // A setup that asked for this disc goes on by itself.
+        if !(there && disc::setup_is_open()) {
+            let start: Vec<PathBuf> = setup.into_iter().chain(unread).collect();
+            disc::start_setup(game, &start)?;
+        }
+        return Ok(Brought::Setup);
+    }
+    Ok(Brought::Game)
 }
 
-/// Where the archives go. Stays while the setup reads from it, and is
-/// cleared the next time or when the game is there.
+/// Where everything is unpacked. The discs in it stay while the setup reads
+/// from them, and until the next start in case another one follows.
 fn workshop(target: &Path) -> PathBuf {
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     target.with_file_name(format!(".deck16-{name}"))
 }
 
+/// All discs of a game in one folder.
+fn discs_in(target: &Path) -> PathBuf {
+    workshop(target).join("disc")
+}
+
 /// Removes what was unpacked for a setup that has done its work.
 pub fn tidy(game: &str) {
-    if !cfg!(windows) {
+    if !cfg!(windows) || disc::setup_is_open() {
         return;
     }
     if let Some(target) = play::own_place(game, &play::environment) {
@@ -89,92 +108,260 @@ pub fn tidy(game: &str) {
     }
 }
 
-/// Unpacks archives, and puts the game into `target` if one of them has it
-/// complete. Otherwise the answer has the files for the setup.
+/// What was in the files the user brought.
+#[derive(Debug, PartialEq, Eq)]
+enum Unpacked {
+    /// The whole game, now in its place.
+    Game,
+    Discs {
+        setup: Option<PathBuf>,
+        /// Images only Windows may be able to open.
+        unread: Vec<PathBuf>,
+    },
+}
+
+/// Unpacks everything, and puts the game into `target` if it is complete.
+/// Otherwise the discs end up together in one folder.
 fn unpack(
     program: &str,
     files: &[PathBuf],
     target: &Path,
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
-) -> Result<(Brought, Vec<PathBuf>), InstallError> {
-    let (archives, others): (Vec<PathBuf>, Vec<PathBuf>) = files
+) -> Result<Unpacked, InstallError> {
+    let todo: Vec<PathBuf> = files
         .iter()
+        .filter(|file| has_ending(file, ARCHIVES) || has_ending(file, IMAGES))
         .cloned()
-        .partition(|file| has_ending(file, ARCHIVES));
-    let workshop = workshop(target);
-    if archives.is_empty() {
-        if files.iter().any(|file| is_raw(file)) {
-            clear(&workshop)?;
-        }
-        return Ok((
-            Brought::Setup,
-            plain_images(&first_disc_first(others), &workshop, cancel, tell)?,
-        ));
+        .collect();
+    if todo.is_empty() {
+        return Err(DiscError::NotOpened(files[0].clone()).into());
     }
-    clear(&workshop)?;
-    let done = unpack_into(program, &archives, others, target, &workshop, cancel, tell);
-    if !matches!(done, Ok((Brought::Setup, _))) {
-        let _ = fs::remove_dir_all(&workshop);
+    let work = workshop(target).join("work");
+    clear(&work)?;
+    let done = unpack_into(program, todo, target, &work, cancel, tell);
+    let _ = fs::remove_dir_all(&work);
+    if matches!(done, Ok(Unpacked::Game)) {
+        let _ = fs::remove_dir_all(workshop(target));
     }
     done
 }
 
+/// Archives in archives, and an image with whole sectors in the last one.
+const ROUNDS: u32 = 3;
+
 fn unpack_into(
     program: &str,
-    archives: &[PathBuf],
-    others: Vec<PathBuf>,
+    files: Vec<PathBuf>,
     target: &Path,
-    workshop: &Path,
+    work: &Path,
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
-) -> Result<(Brought, Vec<PathBuf>), InstallError> {
-    let mut todo = archives.to_vec();
-    let mut loose = None;
-    // An archive may hold another one, for example one for each disc.
-    for round in 0..2 {
-        extract_round(round, &todo, workshop, cancel, tell)?;
-        let mut found = Found::default();
-        look(workshop, program, DEPTH, &mut found);
-        if let Some(game) = found.game {
-            // Goes only if it is empty.
-            let _ = fs::remove_dir(target);
-            if target.symlink_metadata().is_ok() {
-                return Err(InstallError::InTheWay(target.to_owned()));
+) -> Result<Unpacked, InstallError> {
+    let asked = files[0].clone();
+    // With the name of the archive it came in: "CD2.rar" may hold "U2.iso".
+    let mut todo: Vec<(PathBuf, String)> = files
+        .into_iter()
+        .map(|file| (file, String::new()))
+        .collect();
+    let mut discs: Vec<Disc> = Vec::new();
+    let mut unread = Vec::new();
+    for round in 0..ROUNDS {
+        let mut next = Vec::new();
+        let size = |path: &PathBuf| fs::metadata(path).map_or(0, |file| file.len());
+        let total: u64 = todo.iter().map(|(file, _)| size(file)).sum();
+        enough_space(work, total)?;
+        let mut before = 0;
+        for (i, (file, outer)) in todo.iter().enumerate() {
+            let folder = work.join(format!("{round}-{i}"));
+            let mut watch = |read: u64| {
+                let done = (before + read).min(total);
+                let part = done as f64 / total.max(1) as f64;
+                tell(Progress {
+                    step: Step::Unpack,
+                    done,
+                    total,
+                    overall: ((f64::from(round) + part) * 330.0) as u32,
+                });
+                cancel.check().is_ok()
+            };
+            let image = has_ending(file, IMAGES);
+            let plain = if is_raw(file) {
+                let plain = folder.with_extension("iso");
+                let mut read = 0;
+                let written = strip_sectors(file, &plain, &mut |bytes| {
+                    read += bytes;
+                    watch(read)
+                });
+                cancel.check()?;
+                written.map_err(write_error(&plain))?;
+                plain
+            } else {
+                file.clone()
+            };
+            let limits = ExtractLimits::default();
+            let unpacked = extract_archive_watched(&plain, &folder, &limits, &mut watch);
+            cancel.check()?;
+            before += size(file);
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            if image {
+                if unpacked.is_ok_and(|report| !report.files.is_empty()) {
+                    discs.push(Disc::new(&[&name, outer], folder));
+                } else {
+                    // Windows can open some that are not for us, but it needs
+                    // the file to stay.
+                    unread.push(file.clone());
+                }
+                continue;
             }
-            fs::rename(&game, target).map_err(write_error(target))?;
-            return Ok((Brought::Game, Vec::new()));
+            unpacked?;
+            let mut found = Found::default();
+            look(&folder, program, DEPTH, &mut found);
+            if let Some(game) = found.game {
+                // Goes only if it is empty.
+                let _ = fs::remove_dir(target);
+                if target.symlink_metadata().is_ok() {
+                    return Err(InstallError::InTheWay(target.to_owned()));
+                }
+                fs::rename(&game, target).map_err(write_error(target))?;
+                return Ok(Unpacked::Game);
+            }
+            let inner = found.images.len() + found.archives.len();
+            if inner == 0 || found.setup.is_some() {
+                discs.extend(disc_folders(&folder).into_iter().map(|folder| {
+                    let own = folder.file_name().unwrap_or_default().to_string_lossy();
+                    Disc::new(&[&own, &name], folder.clone())
+                }));
+            } else {
+                let inner = found.images.into_iter().chain(found.archives);
+                next.extend(inner.map(|file| (file, name.to_string())));
+            }
         }
-        if !found.images.is_empty() {
-            // One disc may be in an archive and another one beside it.
-            found.images.sort();
-            found.images.extend(others);
-            let images = first_disc_first(found.images);
-            let mut images = plain_images(&images, workshop, cancel, tell)?;
-            images.extend(found.setup);
-            return Ok((Brought::Setup, images));
-        }
-        if found.setup.is_some() {
-            loose = found.setup;
+        if next.is_empty() {
             break;
         }
-        if found.archives.is_empty() {
+        todo = next;
+    }
+    // What Windows is to open must not go with the rest.
+    let together = discs_in(target);
+    for image in &mut unread {
+        if image.starts_with(work) {
+            let name = image.file_name().unwrap_or_default().to_owned();
+            let kept = workshop(target).join(name);
+            fs::rename(&*image, &kept).map_err(write_error(&kept))?;
+            *image = kept;
+        }
+    }
+    discs.sort_by_key(|disc| !disc.first);
+    for disc in &discs {
+        if disc.later {
+            if let Some(program) = disc::find_setup(&disc.folder) {
+                fs::remove_file(&program).map_err(write_error(&program))?;
+            }
+        }
+        merge(&disc.folder, &together, disc.first)?;
+    }
+    let setup = disc::find_setup(&together);
+    if setup.is_none() && unread.is_empty() {
+        return Err(DiscError::WithoutSetup(asked).into());
+    }
+    Ok(Unpacked::Discs { setup, unread })
+}
+
+fn enough_space(folder: &Path, total: u64) -> Result<(), InstallError> {
+    if let Some(free) = free_space(folder) {
+        let needed = total + total / 2;
+        if free < needed {
+            return Err(InstallError::NoSpace { needed, free });
+        }
+    }
+    Ok(())
+}
+
+/// The files of one disc.
+struct Disc {
+    folder: PathBuf,
+    /// The one with the setup.
+    first: bool,
+    /// Surely another one. Its setup.exe, if it has one, only starts the game
+    /// or asks for the first disc.
+    later: bool,
+}
+
+impl Disc {
+    /// `names`: its own, then that of what it came in.
+    fn new(names: &[&str], folder: PathBuf) -> Self {
+        // Only the first disc has the table of contents of the cabinets.
+        let first = if disc::entry(&folder, "data1.hdr").is_some() {
+            Some(true)
+        } else {
+            names.iter().find_map(|name| is_first_disc(name))
+        };
+        Self {
+            folder,
+            first: first == Some(true),
+            later: first == Some(false),
+        }
+    }
+}
+
+/// What the name of a disc says. Nothing if it names both or none.
+fn is_first_disc(name: &str) -> Option<bool> {
+    let name: String = name
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    let later = has(&["cd2", "disc2", "disk2", "cd3", "disc3", "disk3"]) || name.ends_with("play");
+    match (has(&["cd1", "disc1", "disk1", "inst"]), later) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// The discs in an archive that has their files and no images: one, or a
+/// folder for each.
+fn disc_folders(folder: &Path) -> Vec<PathBuf> {
+    let mut folder = folder.to_owned();
+    for _ in 0..DEPTH {
+        let Ok(entries) = fs::read_dir(&folder) else {
             break;
+        };
+        let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        match entries.as_slice() {
+            [only] if only.is_dir() => folder = only.clone(),
+            several
+                if several.iter().all(|path| path.is_dir())
+                    && several.iter().any(|path| disc::find_setup(path).is_some()) =>
+            {
+                return entries;
+            }
+            _ => break,
         }
-        found.archives.sort();
-        todo = found.archives;
     }
-    if !others.is_empty() || loose.is_some() {
-        if !others.is_empty() {
-            // The files of a disc, but no disc: the setup has to be shown
-            // where they are when it asks for them.
-            show_folder(workshop);
+    vec![folder]
+}
+
+/// Moves everything into `to`. What is there already stays, unless `replace`.
+fn merge(from: &Path, to: &Path, replace: bool) -> Result<(), InstallError> {
+    fs::create_dir_all(to).map_err(write_error(to))?;
+    for entry in fs::read_dir(from).map_err(write_error(from))?.flatten() {
+        let (path, target) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            merge(&path, &target, replace)?;
+        } else if replace || !target.exists() {
+            if let Err(error) = fs::rename(&path, &target) {
+                // A running setup holds its files. They are the same ones.
+                if !target.exists() {
+                    return Err(write_error(&target)(error));
+                }
+            }
         }
-        let mut discs = plain_images(&first_disc_first(others), workshop, cancel, tell)?;
-        discs.extend(loose);
-        return Ok((Brought::Setup, discs));
     }
-    Err(DiscError::WithoutSetup(archives[0].clone()).into())
+    Ok(())
 }
 
 /// Unpacks all archives of one round, each into a folder of its own.
@@ -187,12 +374,7 @@ fn extract_round(
 ) -> Result<(), InstallError> {
     let size = |path: &PathBuf| fs::metadata(path).map_or(0, |file| file.len());
     let total: u64 = archives.iter().map(size).sum();
-    if let Some(free) = free_space(workshop) {
-        let needed = total + total / 2;
-        if free < needed {
-            return Err(InstallError::NoSpace { needed, free });
-        }
-    }
+    enough_space(workshop, total)?;
     let mut before = 0;
     for (i, archive) in archives.iter().enumerate() {
         let folder = workshop.join(format!("{round}-{i}"));
@@ -277,37 +459,6 @@ fn all_with(folder: &Path, endings: &[&str], depth: usize, found: &mut Vec<PathB
     }
 }
 
-/// The disc with the setup in front. The others may have a program of the
-/// same name, for example one that only starts the game.
-fn first_disc_first(mut discs: Vec<PathBuf>) -> Vec<PathBuf> {
-    discs.sort_by_key(|disc| {
-        let name = disc.file_stem().unwrap_or_default().to_string_lossy();
-        let name: String = name
-            .to_ascii_lowercase()
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect();
-        let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
-        if has(&["inst", "cd1", "disc1", "disk1", "setup"]) {
-            0
-        } else if has(&["play", "cd2", "cd3", "disc2", "disc3", "disk2", "disk3"]) {
-            2
-        } else {
-            1
-        }
-    });
-    discs
-}
-
-fn show_folder(folder: &Path) {
-    if cfg!(windows) {
-        // Only a help. The setup goes on without it.
-        let _ = std::process::Command::new("explorer.exe")
-            .arg(folder)
-            .spawn();
-    }
-}
-
 fn clear(folder: &Path) -> Result<(), InstallError> {
     if folder.symlink_metadata().is_ok() {
         fs::remove_dir_all(folder).map_err(write_error(folder))?;
@@ -340,7 +491,13 @@ fn look(folder: &Path, program: &str, depth: usize, found: &mut Found) {
     let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     entries.sort();
     let program_file = folder.join("System").join(format!("{program}.exe"));
-    if found.game.is_none() && program_file.is_file() && play::maps_in(&folder.join("Maps")) {
+    // A disc may have the program too, but not all that belongs to it.
+    let disc = disc::entry(folder, "autorun.inf").is_some();
+    if found.game.is_none()
+        && !disc
+        && program_file.is_file()
+        && play::maps_in(&folder.join("Maps"))
+    {
         found.game = Some(folder.to_owned());
     }
     for path in entries.iter().filter(|path| path.is_file()) {
@@ -384,39 +541,7 @@ fn is_raw(image: &Path) -> bool {
         && start == SYNC
 }
 
-/// Makes an ISO of every image with whole sectors. All others stay.
-fn plain_images(
-    images: &[PathBuf],
-    workshop: &Path,
-    cancel: &Cancel,
-    tell: &mut dyn FnMut(Progress),
-) -> Result<Vec<PathBuf>, InstallError> {
-    let mut plain = Vec::new();
-    for (i, image) in images.iter().enumerate() {
-        if !is_raw(image) {
-            plain.push(image.clone());
-            continue;
-        }
-        let target = workshop.join(format!("disc-{}.iso", i + 1));
-        let total = fs::metadata(image).map_or(0, |file| file.len());
-        let mut done = 0;
-        let written = strip_sectors(image, &target, &mut |bytes| {
-            done += bytes;
-            tell(Progress {
-                step: Step::Unpack,
-                done,
-                total,
-                overall: 950,
-            });
-            cancel.check().is_ok()
-        });
-        cancel.check()?;
-        written.map_err(write_error(&target))?;
-        plain.push(target);
-    }
-    Ok(plain)
-}
-
+/// Keeps the data of every sector, which makes a plain ISO.
 fn strip_sectors(
     image: &Path,
     target: &Path,
@@ -525,55 +650,84 @@ mod tests {
         }
         raw.extend(vec![7; SECTOR]);
         put(&image, &raw);
-        let iso = dir.path().join("other.iso");
-        put(&iso, b"CD001");
-        let images = [image.clone(), iso.clone()];
-        let plain = plain_images(&images, dir.path(), &Cancel::default(), &mut |_| ()).unwrap();
-        assert_eq!(plain, [dir.path().join("disc-1.iso"), iso]);
-        let bytes = fs::read(&plain[0]).unwrap();
+        assert!(is_raw(&image));
+        let iso = dir.path().join("plain.iso");
+        strip_sectors(&image, &iso, &mut |_| true).unwrap();
+        assert!(!is_raw(&iso));
+        let bytes = fs::read(&iso).unwrap();
         assert_eq!(bytes, [vec![b'a'; DATA], vec![b'b'; DATA]].concat());
-        assert_eq!(fs::read(&image).unwrap(), raw);
+    }
+
+    /// Packs a folder with the tar of the system. Only the one of macOS and
+    /// Windows can make these kinds.
+    fn pack(folder: &Path, archive: &Path, kind: &str) -> bool {
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        std::process::Command::new("tar")
+            .args(["--format", kind, "-cf"])
+            .arg(archive)
+            .arg("-C")
+            .arg(folder)
+            .arg(".")
+            .status()
+            .is_ok_and(|status| status.success())
     }
 
     #[test]
-    fn one_disc_in_an_archive_and_one_beside_it() {
+    fn all_discs_come_together_whatever_they_are_in() {
         let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("Unreal 2 Inst.iso");
-        put(&first, b"CD001");
-        let image = dir.path().join("made/Unreal 2 Play.iso");
-        put(&image, b"CD001");
-        // Large enough for a disc, and packed it is next to nothing.
-        let file = fs::File::options().write(true).open(&image).unwrap();
-        file.set_len(51 * 1024 * 1024).unwrap();
-        put(&dir.path().join("loose/Data/Music.dat"), b"data");
-        let pack = |name: &str, folder: &str| {
-            let archive = dir.path().join(name);
-            let made = std::process::Command::new("tar")
-                .args(["--format", "zip", "-cf"])
-                .arg(&archive)
-                .arg("-C")
-                .arg(dir.path().join(folder))
-                .arg(".")
-                .status();
-            made.is_ok_and(|status| status.success()).then_some(archive)
-        };
-        let (Some(disc), Some(loose)) = (pack("CD2.zip", "made"), pack("CD2b.zip", "loose")) else {
+        let at = |path: &str| dir.path().join(path);
+        put(&at("cd1/Setup.exe"), b"installs");
+        put(&at("cd1/data1.hdr"), b"table");
+        put(&at("cd1/data1.cab"), b"one");
+        put(&at("cd2/setup.exe"), b"only plays");
+        put(&at("cd2/data2.cab"), b"two");
+        // Large enough for a disc.
+        put(&at("cd2/big.dat"), &vec![7; 51 * 1024 * 1024]);
+        let (inst, play) = (at("Unreal 2 Inst.iso"), at("packed/U2.iso"));
+        let rar = at("CD2 Unreal 2 Play.zip");
+        let loose = at("CD2 loose.7z");
+        if !(pack(&at("cd1"), &inst, "iso9660")
+            && pack(&at("cd2"), &play, "iso9660")
+            && pack(&at("packed"), &rar, "zip")
+            && pack(&at("cd2"), &loose, "7zip"))
+        {
             return;
+        }
+        let target = at("Games/Unreal2");
+        let bring =
+            |files: &[PathBuf]| unpack("Unreal2", files, &target, &Cancel::default(), &mut |_| ());
+        let check = |brought: Unpacked| {
+            let Unpacked::Discs { setup, unread } = brought else {
+                panic!("that is no whole game");
+            };
+            assert!(unread.is_empty());
+            assert_eq!(fs::read(setup.unwrap()).unwrap(), b"installs");
+            for (name, text) in [("data1.cab", "one"), ("data2.cab", "two")] {
+                let found = disc::entry(&discs_in(&target), name).expect(name);
+                assert_eq!(fs::read_to_string(found).unwrap(), text);
+            }
+            assert!(!workshop(&target).join("work").exists());
+            fs::remove_dir_all(workshop(&target)).unwrap();
         };
-        let target = dir.path().join("Games/Unreal2");
-        let bring = |files: &[PathBuf]| {
-            unpack("Unreal2", files, &target, &Cancel::default(), &mut |_| ()).unwrap()
-        };
-        // In whatever order they are dropped, the setup comes first.
-        let (brought, discs) = bring(&[disc, first.clone()]);
-        assert_eq!(brought, Brought::Setup);
-        assert_eq!(discs.len(), 2);
-        assert_eq!(discs[0], first);
-        assert!(discs[1].ends_with("Unreal 2 Play.iso") && discs[1].is_file());
-        // Without an image in it, its files stay for the setup to find.
-        let (brought, discs) = bring(&[first.clone(), loose]);
-        assert_eq!((brought, discs), (Brought::Setup, vec![first]));
-        assert!(workshop(&target).join("0-0/Data/Music.dat").is_file());
+        // Together, in any order.
+        check(bring(&[rar.clone(), inst.clone()]).unwrap());
+        check(bring(&[inst.clone(), loose]).unwrap());
+        // One after the other: the first one is remembered.
+        let missing = bring(std::slice::from_ref(&rar)).unwrap_err();
+        assert_eq!(missing.code(), "disc-without-setup");
+        check(bring(std::slice::from_ref(&inst)).unwrap());
+        // An image nobody but Windows may understand is left to it.
+        let odd = at("odd.iso");
+        put(&odd, b"nothing we know");
+        let left = bring(std::slice::from_ref(&odd)).unwrap();
+        let unread = vec![odd];
+        assert_eq!(
+            left,
+            Unpacked::Discs {
+                setup: None,
+                unread
+            }
+        );
     }
 
     #[test]
@@ -634,11 +788,11 @@ mod tests {
         let target = dir.path().join("Games/UT2003");
         let mut steps = 0;
         let files = [archive.clone()];
-        let (brought, rest) = unpack("UT2003", &files, &target, &Cancel::default(), &mut |_| {
+        let brought = unpack("UT2003", &files, &target, &Cancel::default(), &mut |_| {
             steps += 1;
         })
         .unwrap();
-        assert_eq!((brought, rest), (Brought::Game, Vec::new()));
+        assert_eq!(brought, Unpacked::Game);
         assert!(steps > 0);
         assert_eq!(
             fs::read(target.join("System/UT2003.exe")).unwrap(),

@@ -17,7 +17,7 @@ export function createBox(app: App, game: Game, height: number): HTMLElement {
   const name = app.editionTitle(edition);
 
   const side = (kind: string, picture: string | null, ...children: HTMLElement[]) => {
-    const face = h("div", { class: `face ${kind}${thin && picture ? " inlay" : ""}` }, ...children);
+    const face = h("div", { class: `face ${kind}${thin && picture ? " inlay" : ""}` }, ...children, h("i", { class: "shade" }));
     if (picture) {
       face.style.backgroundImage = `url("${picture}")${thin ? `,${INLAY}` : ""}`;
     }
@@ -37,12 +37,7 @@ export function createBox(app: App, game: Game, height: number): HTMLElement {
   const backPicture = app.picture(edition.back);
   const back = backPicture
     ? side(`back${edition.backWhole ? " whole" : ""}`, backPicture)
-    : side(
-        "back plain",
-        null,
-        h("b", {}, app.text("box.noBack")),
-        h("span", {}, app.text("box.noBackText")),
-      );
+    : side("back plain", null);
 
   const spine = app.picture(edition.spine);
   const edge = (kind: string) => {

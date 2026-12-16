@@ -51,6 +51,11 @@ pub fn start_setup(game: &str, chosen: &[PathBuf]) -> Result<(), DiscError> {
             // Every disc goes in first: the setup asks for the others later.
             let mut discs = Vec::new();
             for &image in images {
+                // With the setup at hand an image is only a help.
+                if !programs.is_empty() {
+                    let _ = insert(image);
+                    continue;
+                }
                 if !has_ending(image, &["iso", "img"]) || !image.is_file() {
                     return Err(DiscError::NotOpened(image.clone()));
                 }
@@ -80,7 +85,7 @@ fn has_ending(path: &Path, endings: &[&str]) -> bool {
 }
 
 /// The setup of a disc: what the disc itself starts, or else `Setup.exe`.
-fn find_setup(disc: &Path) -> Option<PathBuf> {
+pub(crate) fn find_setup(disc: &Path) -> Option<PathBuf> {
     entry(disc, "setup.exe").or_else(|| {
         let text = fs::read(entry(disc, "autorun.inf")?).ok()?;
         let text = String::from_utf8_lossy(&text);
@@ -101,7 +106,7 @@ fn find_setup(disc: &Path) -> Option<PathBuf> {
 }
 
 /// A file in a directory, however its name is written.
-fn entry(directory: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn entry(directory: &Path, name: &str) -> Option<PathBuf> {
     fs::read_dir(directory)
         .ok()?
         .flatten()
@@ -112,6 +117,14 @@ fn entry(directory: &Path, name: &str) -> Option<PathBuf> {
 
 #[cfg(windows)]
 use crate::windows::{insert_disc as insert, open_program as run};
+
+/// Whether a setup is at work, perhaps waiting for another disc.
+pub(crate) fn setup_is_open() -> bool {
+    #[cfg(windows)]
+    return crate::windows::is_running("setup.exe".as_ref());
+    #[cfg(not(windows))]
+    false
+}
 
 #[cfg(not(windows))]
 fn insert(_: &Path) -> Option<PathBuf> {

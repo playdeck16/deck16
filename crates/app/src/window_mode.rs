@@ -32,6 +32,9 @@ pub enum News {
     Window(WindowState),
     /// The user pressed the keys for leaving the game.
     AskToLeave,
+    /// The user holds files over the window, and no longer does.
+    FilesOver,
+    FilesGone,
     /// The user dropped files onto the window.
     FilesDropped,
 }
@@ -99,9 +102,19 @@ pub fn set_up<R: Runtime>(window: &WebviewWindow<R>) {
     mac::take_over_fullscreen(window);
     let followed = window.clone();
     window.on_window_event(move |event| {
-        if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-            followed.state::<Shell>().note_dropped(paths.clone());
-            followed.state::<Mode>().send(News::FilesDropped);
+        if let WindowEvent::DragDrop(files) = event {
+            let news = match files {
+                DragDropEvent::Enter { paths, .. } if !paths.is_empty() => Some(News::FilesOver),
+                DragDropEvent::Drop { paths, .. } if !paths.is_empty() => {
+                    followed.state::<Shell>().note_dropped(paths.clone());
+                    Some(News::FilesDropped)
+                }
+                DragDropEvent::Leave | DragDropEvent::Drop { .. } => Some(News::FilesGone),
+                _ => None,
+            };
+            if let Some(news) = news {
+                followed.state::<Mode>().send(news);
+            }
         }
         if matches!(
             event,

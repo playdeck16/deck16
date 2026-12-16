@@ -9,9 +9,9 @@ import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
 import { type Install, type Installs, nextInLine, without } from "./core/queue.ts";
 import { Store } from "./core/store.ts";
-import type { Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
+import type { Extra, Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
 import { COMING_GAMES } from "./data/coming.ts";
-import { type Edition, type Game, listGames } from "./data/games.ts";
+import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
 import { askScreen } from "./components/screen.ts";
@@ -193,9 +193,9 @@ export class App {
   }
 
   /** Starts a game, if wanted on a server, and waits for its end. */
-  async play(game: string, server: string | null = null, watch = false): Promise<void> {
+  async play(game: string, server: string | null = null, watch = false, extra: Extra | null = null): Promise<void> {
     if (!this.canPlay(game)) return;
-    const name = this.nameOf(game);
+    const name = extra ? EXTRAS[extra] : this.nameOf(game);
     // From a full screen straight to a full screen.
     const screen = this.state.fullscreen
       ? "fullscreen"
@@ -205,7 +205,7 @@ export class App {
     this.#waiting = true;
     this.store.set({ playing: game });
     try {
-      await commands.play(game, server, watch, screen, this.styleOf(game));
+      await commands.play(game, server, watch, screen, this.styleOf(game), extra);
       toast(this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
       if (end && !end.clean && end.seconds < TOO_SHORT) {

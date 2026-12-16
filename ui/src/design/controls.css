@@ -436,3 +436,44 @@
     justify-content: flex-start;
   }
 }
+
+/* --------------------------------------------- files held over the window */
+
+.drop-zone {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  padding: 22px;
+  background: rgb(5 8 10 / 0.82);
+  pointer-events: none;
+  animation: drop-zone 0.16s ease-out;
+}
+
+.drop-zone > div {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  border: 2px dashed var(--accent);
+  background: radial-gradient(closest-side, rgb(70 211 234 / 0.16), transparent);
+}
+
+.drop-zone svg {
+  color: var(--accent);
+}
+
+.drop-zone b {
+  font: 600 clamp(30px, 4vw, 46px) / 1.1 var(--display);
+}
+
+.drop-zone span {
+  color: var(--soft);
+}
+
+@keyframes drop-zone {
+  from {
+    opacity: 0;
+  }
+}

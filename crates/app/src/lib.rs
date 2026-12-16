@@ -21,7 +21,7 @@ mod window_mode;
 mod window_place;
 
 pub use session::GameEnd;
-pub use shell::{links, Shell, Start, StylesView, ERROR_CODES};
+pub use shell::{links, How, Shell, Start, StylesView, ERROR_CODES};
 
 use deck16_core::api::ErrorInfo;
 use deck16_core::art::ART_DIR_NAME;
@@ -31,7 +31,6 @@ use deck16_core::install::{Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::paths::data_dir;
 use deck16_core::play::Installed;
-use deck16_core::screen::Screen;
 use deck16_core::servers::{Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
 use deck16_core::style::{Profile, Style, Tuning};
@@ -241,15 +240,13 @@ fn play(
     shell: State<'_, Shell>,
     game: String,
     server: Option<String>,
-    watch: bool,
-    screen: Option<Screen>,
-    style: Option<Style>,
+    how: How,
 ) -> Result<(), ErrorInfo> {
     let size = app
         .get_webview_window(WINDOW)
         .and_then(|window| window.current_monitor().ok().flatten())
         .map(|monitor| (monitor.size().width, monitor.size().height));
-    shell.play(&game, server.as_deref(), watch, screen, style, size)?;
+    shell.play(&game, server.as_deref(), how, size)?;
     listen_for_keys(&app, true);
     #[cfg(target_os = "macos")]
     if let Some(window) = app.get_webview_window(WINDOW) {

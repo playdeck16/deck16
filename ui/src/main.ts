@@ -20,6 +20,7 @@ import { backdrop } from "./components/backdrop.ts";
 import { preparePictures } from "./components/pictures.ts";
 import { installTips } from "./components/tips.ts";
 import { askToLeave } from "./components/leave.ts";
+import { hideDropZone, showDropZone } from "./components/drop-zone.ts";
 import { toast } from "./components/toast.ts";
 import * as commands from "./core/commands.ts";
 import { css, h } from "./design/dom.ts";
@@ -177,7 +178,16 @@ function followWindow(app: App): void {
         askToLeave(app);
         return;
       }
+      if (news.kind === "files-over") {
+        showDropZone(app);
+        return;
+      }
+      if (news.kind === "files-gone") {
+        hideDropZone();
+        return;
+      }
       if (news.kind === "files-dropped") {
+        hideDropZone();
         void app.dropped();
         return;
       }

@@ -175,15 +175,21 @@ textures are used; on Windows the patch is laid over the disc's folders.
 Linux is still missing.
 
 Unreal II and UT2003 may not be offered by anyone, so they are never fetched.
-On Windows `crates/core/src/disc.rs` inserts the user's own images (all discs
-at once, because the setup asks for the others later) and starts the setup of
-the disc, which does the rest as it did back then. Windows asks for consent.
+On Windows `install/own.rs` unpacks what the user has of them: images of the
+discs, or RAR, ZIP and 7Z archives with those images, their files or the whole
+game. A whole game goes to `Deck16/Games` in the local application data and can
+be started at once. Discs come together in one folder, also when they are
+dropped one after the other, so the setup finds everything; `disc.rs` starts
+it, and it does the rest as it did back then. Cabinets of discs nobody has
+checked are never opened by Deck16 itself (see `extract/iscab.rs`). Only an
+image Deck16 cannot read is given to Windows to insert.
 `play.rs` finds the game afterwards, through the note the setup leaves in the
 registry or in the usual folders. Files can be chosen or dropped onto the
-window; the interface never sees their paths. `install/own.rs` unpacks RAR,
-ZIP and 7Z archives into a folder of Deck16 first. If the whole game is in
-there, it goes to `Deck16/Games` in the local application data and can be
-started at once; otherwise the discs in it are used as above.
+window; the interface never sees their paths.
+
+Some games have more than one thing to start (`Extra` in `play.rs`): Unreal
+Gold its second campaign, which is only another first map, and Unreal II the
+multiplayer part XMP, a program of its own that its community hands out.
 
 ### Original and Remastered
 

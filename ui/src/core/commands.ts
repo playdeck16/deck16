@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   Answer, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
-  Settings, Start, Style, Styles, Tuning, Visit,
+  Extra, Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
@@ -91,7 +91,8 @@ export const setProfile = (profile: Profile) => call<void>("set_profile", { prof
 
 export const play = (
   game: string, server: string | null, watch: boolean, screen: Screen | null, style: Style,
-) => call<void>("play", { game, server, watch, screen, style });
+  extra: Extra | null,
+) => call<void>("play", { game, server, how: { watch, screen, style, extra } });
 
 /** Answers when the game Deck16 started has ended. */
 export const waitForGame = () => call<GameEnd | null>("wait_for_game");

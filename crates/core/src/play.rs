@@ -7,7 +7,7 @@
 //! The one thing that is ever changed is in [`crate::screen`], and only if
 //! the user has made that choice.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::fs;
 use std::net::SocketAddrV4;
@@ -228,6 +228,70 @@ fn folders_in_usual_places(env: Env) -> impl Iterator<Item = PathBuf> {
         .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
 }
 
+/// Something that belongs to a game and can be started by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Extra {
+    /// Unreal's second campaign, "Return to Na Pali".
+    NaPali,
+    /// The multiplayer part of Unreal II, a program of its own.
+    Xmp,
+}
+
+const XMP_PROGRAM: &str = "U2XMP";
+/// The map the second campaign begins with. It only comes with Unreal Gold.
+const NA_PALI: &str = "Intro1";
+
+/// Unreal II XMP: in a folder of its own, or in the one of the main game.
+fn xmp(unreal2: &Place, env: Env) -> Option<Place> {
+    let within = |folder: &Path| {
+        let executable = folder.join("System").join(format!("{XMP_PROGRAM}.exe"));
+        executable.is_file().then(|| Place {
+            settings: Some(folder.join("System").join(format!("{XMP_PROGRAM}.ini"))),
+            data_dir: folder.to_owned(),
+            install_dir: folder.to_owned(),
+            executable,
+        })
+    };
+    let main = &unreal2.install_dir;
+    let below = fs::read_dir(main).into_iter().flatten().flatten();
+    std::iter::once(main.clone())
+        .chain(below.map(|entry| entry.path()))
+        .find_map(|folder| within(&folder))
+        .or_else(|| own_copies(XMP_PROGRAM, env).into_iter().next())
+}
+
+fn has_na_pali(place: &Place) -> bool {
+    [&place.data_dir, &place.install_dir].iter().any(|folder| {
+        ["Maps/UPak", "Maps"]
+            .iter()
+            .any(|maps| folder.join(maps).join(format!("{NA_PALI}.unr")).is_file())
+    })
+}
+
+impl Installed {
+    /// The same game, set up to start something that belongs to it, and the
+    /// arguments for that.
+    pub fn with_extra(mut self, extra: Extra) -> Result<(Self, Vec<String>), PlayError> {
+        if !self.extras.contains(&extra) {
+            return Err(PlayError::NotInstalled(self.game));
+        }
+        match extra {
+            Extra::NaPali => Ok((self, vec![format!("{NA_PALI}?Difficulty=1")])),
+            Extra::Xmp => {
+                let Some(place) = xmp(&self.place, &environment) else {
+                    return Err(PlayError::NotInstalled(self.game));
+                };
+                self.version = None;
+                self.complete = true;
+                self.running = is_running(&place.executable);
+                self.place = place;
+                Ok((self, Vec::new()))
+            }
+        }
+    }
+}
+
 /// A game on this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Installed {
@@ -239,6 +303,9 @@ pub struct Installed {
     pub complete: bool,
     /// The game is open right now, whoever started it.
     pub running: bool,
+    /// What else can be started here that belongs to the game.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Extra>,
     #[serde(skip)]
     pub place: Place,
 }
@@ -273,11 +340,23 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
     let place = candidates
         .into_iter()
         .find(|place| place.executable.is_file())?;
+    let mut extras = Vec::new();
+    let mut running = is_running(&place.executable);
+    if game == "unreal" && has_na_pali(&place) {
+        extras.push(Extra::NaPali);
+    }
+    if game == "unreal2" {
+        if let Some(xmp) = xmp(&place, env) {
+            extras.push(Extra::Xmp);
+            running |= is_running(&xmp.executable);
+        }
+    }
     Some(Installed {
         game: game.to_owned(),
         version: app_version(&place.executable),
         complete: has_maps(&place),
-        running: is_running(&place.executable),
+        running,
+        extras,
         place,
     })
 }
@@ -503,6 +582,14 @@ mod tests {
         assert!(found.complete);
         assert_eq!(found.place.install_dir, folder);
 
+        // The multiplayer part in the folder of the game.
+        assert_eq!(found.extras, []);
+        assert!(found.with_extra(Extra::Xmp).is_err());
+        put(&folder.join("XMP/System/U2XMP.exe"), "program");
+        assert_eq!(find().unwrap().extras, [Extra::Xmp]);
+        let place = xmp(&find().unwrap().place, &env).unwrap();
+        assert_eq!(place.install_dir, folder.join("XMP"));
+
         // The one is not taken for the other.
         assert_eq!(look("ut2003"), None);
         let folder = disk.path().join("UT2003");
@@ -557,6 +644,7 @@ mod tests {
             version: None,
             complete: false,
             running: false,
+            extras: Vec::new(),
             place: Place {
                 install_dir: dir.path().into(),
                 data_dir: dir.path().into(),

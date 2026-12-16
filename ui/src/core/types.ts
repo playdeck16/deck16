@@ -202,7 +202,11 @@ export interface Installed {
   /** False if the maps are missing. */
   complete: boolean;
   running: boolean;
+  /** What else can be started that belongs to the game. */
+  extras?: Extra[];
 }
+
+export type Extra = "napali" | "xmp";
 
 export interface WindowState {
   fullscreen: boolean;
@@ -213,7 +217,7 @@ export interface WindowState {
 }
 
 /** What the app says without being asked. */
-export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "files-dropped" };
+export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "files-over" } | { kind: "files-gone" } | { kind: "files-dropped" };
 
 export interface GameEnd {
   game: string;

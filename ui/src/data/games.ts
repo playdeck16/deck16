@@ -5,6 +5,7 @@
 // colours and measures. A game in the catalog that is missing here still
 // shows up, with a plain box.
 
+import type { Extra } from "../core/types.ts";
 import type { TextKey } from "../i18n/index.ts";
 import type { GameBuild, GameOverview, Start } from "../core/types.ts";
 
@@ -58,9 +59,17 @@ export interface Look {
   windowsOnlyText?: TextKey;
   /** Nobody may offer it: its own disc installs it. The link has the patch. */
   ownDisc?: { link: string };
+  /** Something that belongs to it and has to be fetched elsewhere. */
+  extraLink?: { text: TextKey; link: string };
   editions: [Edition, ...Edition[]];
   pad: Pad;
 }
+
+/** Their names are the same in every language. */
+export const EXTRAS: Record<Extra, string> = {
+  napali: "Return to Na Pali",
+  xmp: "Unreal II XMP",
+};
 
 const PLAIN_PAD: Pad = {
   centre: 0.35,
@@ -175,6 +184,7 @@ export const LOOKS: Record<string, Look> = {
     backdrop: "unreal2",
     windowsOnly: true,
     ownDisc: { link: "unreal2-patch" },
+    extraLink: { text: "xmp.text", link: "unreal2-xmp" },
     editions: [
       {
         id: "eu", title: "The Awakening", year: "2003", region: "region.europe",
@@ -188,7 +198,7 @@ export const LOOKS: Record<string, Look> = {
       },
       {
         id: "kr", title: { text: "edition.special" }, year: "2004", region: "region.korea",
-        front: "box/u2-kr-f.jpg",
+        front: "box/u2-kr-f.jpg", back: "box/u2x-b.jpg",
         logo: "logo/unreal2.webp", width: 0.796, depth: 0.2, colour: "#111111",
       },
     ],

@@ -95,6 +95,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     case "installed_games":
       return [...(wishes.get("installed")?.split(",") ?? []), ...added].map((id) => ({
         game: id, version: "469e", complete: true, running: false,
+        extras: id === "unreal" ? ["napali"] : id === "unreal2" && wishes.has("xmp") ? ["xmp"] : [],
       })) as T;
     case "install_plan":
       if (game === "ut2004") {

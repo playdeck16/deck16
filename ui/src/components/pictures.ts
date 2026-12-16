@@ -48,7 +48,7 @@ export async function preparePictures(app: App): Promise<void> {
 }
 
 async function holdBoxes(app: App): Promise<void> {
-  for (const game of app.games) {
+  for (const game of [...app.games, ...COMING_GAMES]) {
     const { front, back, spine } = app.edition(game);
     for (const name of [front, back, spine, game.look.logo]) {
       const address = app.picture(name);

@@ -35,7 +35,10 @@ mod iscab;
 mod safe_path;
 
 pub use archive::{extract_archive, libarchive_version};
-pub use iscab::{extract_installshield_cab, unshield_version, ExpectedFile, VerifiedCabinetSet};
+pub use iscab::{
+    extract_installshield_cab, unshield_version, ExpectedFile, VerifiedCabinetSet,
+    MAX_CABINET_PATH_BYTES,
+};
 pub use safe_path::{safe_relative_path, UnsafePath};
 
 use std::io;

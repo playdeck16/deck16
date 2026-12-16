@@ -184,6 +184,95 @@ fn json_schema_rejects_what_the_rules_reject() {
     }
 }
 
+/// The JSON schema and the rules in the core are two descriptions of the
+/// same thing. For values at the edges they must give the same answer.
+#[test]
+fn schema_and_core_rules_agree_at_the_edges() {
+    let schema: Value = serde_json::from_str(CATALOG_SCHEMA).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let launch = |value: String| -> Change {
+        Box::new(move |v| {
+            v["games"][0]["versions"][0]["builds"][0]["launch_args"] = json!([value.clone()])
+        })
+    };
+    let exclude = |value: String| -> Change {
+        Box::new(move |v| v["games"][0]["data"][0]["exclude"] = json!([value.clone()]))
+    };
+    let cases: Vec<(&str, bool, Change)> = vec![
+        // Lengths count characters, not bytes.
+        ("argument of 256 characters", true, launch("x".repeat(256))),
+        ("argument of 257 characters", false, launch("x".repeat(257))),
+        (
+            "argument of 256 umlauts (512 bytes)",
+            true,
+            launch("ä".repeat(256)),
+        ),
+        ("argument of 257 umlauts", false, launch("ä".repeat(257))),
+        ("pattern of 256 characters", true, exclude("é".repeat(256))),
+        ("pattern of 257 characters", false, exclude("é".repeat(257))),
+        // Control characters include U+007F to U+009F.
+        ("argument with U+007F", false, launch("a\u{7f}b".to_owned())),
+        ("argument with U+0085", false, launch("a\u{85}b".to_owned())),
+        ("argument with U+00A0", true, launch("a\u{a0}b".to_owned())),
+        (
+            "pattern with U+007F",
+            false,
+            exclude("Sys\u{7f}tem".to_owned()),
+        ),
+        (
+            "pattern with U+009F",
+            false,
+            exclude("Sys\u{9f}tem".to_owned()),
+        ),
+        ("pattern with a tab", false, exclude("Sys\ttem".to_owned())),
+        (
+            "pattern with wildcards",
+            true,
+            exclude("System/*.d??".to_owned()),
+        ),
+        (
+            "executable with U+0085",
+            false,
+            Box::new(|v| {
+                v["games"][0]["versions"][0]["builds"][0]["executable"] = json!("Sys\u{85}/ut")
+            }),
+        ),
+        (
+            "file name with U+007F",
+            false,
+            Box::new(|v| v["games"][0]["data"][0]["file"]["name"] = json!("disc\u{7f}.iso")),
+        ),
+        (
+            "file name that is a dot",
+            false,
+            Box::new(|v| v["games"][0]["data"][0]["file"]["name"] = json!("..")),
+        ),
+        (
+            "name of spaces only",
+            false,
+            Box::new(|v| v["games"][0]["name"] = json!("   ")),
+        ),
+        (
+            "name with U+009B",
+            false,
+            Box::new(|v| v["games"][0]["name"] = json!("Unreal\u{9b}Tournament")),
+        ),
+        (
+            "name with an umlaut",
+            true,
+            Box::new(|v| v["games"][0]["name"] = json!("Unreal Tournament für alle")),
+        ),
+    ];
+    for (name, valid, change) in cases {
+        let mut instance = example_value();
+        change(&mut instance);
+        assert_eq!(validator.is_valid(&instance), valid, "schema: {name}");
+        let catalog: Catalog = serde_json::from_value(instance).unwrap();
+        let problems = validate(&catalog);
+        assert_eq!(problems.is_empty(), valid, "core: {name}: {problems:?}");
+    }
+}
+
 #[test]
 fn example_catalog_has_ut99_complete_for_all_three_systems() {
     let catalog: Catalog = serde_json::from_slice(EXAMPLE_CATALOG).unwrap();

@@ -48,7 +48,7 @@ fn main() {
     let bzip2 = dep_library("BZIP2", &["lib"], &["libbz2.a", "bz2.lib"]);
 
     build_libarchive(&libarchive_src, &zlib, &lzma, &bzip2, is_windows, is_msvc);
-    build_unshield(&unshield_src, &out_dir, &zlib, is_msvc);
+    build_unshield(&unshield_src, &out_dir, &zlib, is_windows, is_msvc);
 }
 
 struct DepLibrary {
@@ -187,7 +187,7 @@ fn build_libarchive(
     println!("cargo:include={}", dst.join("include").display());
 }
 
-fn build_unshield(src: &Path, out_dir: &Path, zlib: &DepLibrary, is_msvc: bool) {
+fn build_unshield(src: &Path, out_dir: &Path, zlib: &DepLibrary, is_windows: bool, is_msvc: bool) {
     let lib = src.join("lib");
 
     // unshield includes its generated configuration as "lib/unshield_config.h".
@@ -211,6 +211,13 @@ fn build_unshield(src: &Path, out_dir: &Path, zlib: &DepLibrary, is_msvc: bool) 
         .include(src)
         .include(&lib)
         .include(&zlib.include);
+    if is_windows {
+        // unshield treats the backslash as a path separator only when WIN32
+        // is defined (helper.c). Compilers define _WIN32 by themselves but
+        // not WIN32; without it a path like C:\Users\name1\... would be cut
+        // at its first digit when unshield derives the cabinet file names.
+        build.define("WIN32", None);
+    }
     if is_msvc {
         build.define("_CRT_SECURE_NO_WARNINGS", None);
         // dirent.h and unistd.h replacements shipped with unshield for MSVC.

@@ -78,6 +78,15 @@ struct StoredKey {
     seed: String,
     /// Public key, hex. Lets a restore detect a damaged seed.
     public_key: String,
+    /// Set for a key that was created with `keygen-offline`. Such a key must
+    /// never enter a Keychain, so `restore` refuses it. The marker is inside
+    /// the encrypted part and cannot be removed without the passphrase.
+    #[serde(default, skip_serializing_if = "is_false")]
+    offline_only: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Drop for Contents {
@@ -106,9 +115,9 @@ pub fn create_offline_key(name: &str, output: &Path) -> Result<[u8; 32], String>
     refuse_existing(output)?;
     let key = SigningKey::generate(&mut OsRng);
     let public = key.verifying_key().to_bytes();
-    let contents = Contents {
-        keys: vec![StoredKey::new(name, &key)],
-    };
+    let mut stored = StoredKey::new(name, &key);
+    stored.offline_only = true;
+    let contents = Contents { keys: vec![stored] };
     write_contents(&contents, output)?;
     Ok(public)
 }
@@ -192,8 +201,13 @@ pub fn check(input: &Path) -> Result<(), String> {
         let public = key.verifying_key().to_bytes();
         let known = trusted.iter().any(|k| k.public_key == public);
         println!(
-            "  {}  key id {}  {}",
+            "  {}{}  key id {}  {}",
             stored.name,
+            if stored.offline_only {
+                " (offline key, never restored to a Keychain)"
+            } else {
+                ""
+            },
             key_id(&public),
             if known {
                 "trusted by this build"
@@ -207,6 +221,7 @@ pub fn check(input: &Path) -> Result<(), String> {
 
 pub fn restore(input: &Path) -> Result<(), String> {
     let contents = read_and_decrypt(input)?;
+    refuse_offline_keys(&contents)?;
     for stored in &contents.keys {
         let key = stored.signing_key()?;
         if keychain::exists(&stored.name)? {
@@ -219,12 +234,26 @@ pub fn restore(input: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A key made to stay offline is not put into a Keychain, and neither is
+/// anything else from the same file.
+fn refuse_offline_keys(contents: &Contents) -> Result<(), String> {
+    match contents.keys.iter().find(|stored| stored.offline_only) {
+        None => Ok(()),
+        Some(stored) => Err(format!(
+            "key \"{}\" is an offline key and must never be in a Keychain; nothing was restored. \
+             Sign with it straight from the file: deck16-sign sign --offline-key <file> ...",
+            stored.name
+        )),
+    }
+}
+
 impl StoredKey {
     fn new(name: &str, key: &SigningKey) -> Self {
         StoredKey {
             name: name.to_owned(),
             seed: hex(&key.to_bytes()),
             public_key: hex(&key.verifying_key().to_bytes()),
+            offline_only: false,
         }
     }
 
@@ -354,6 +383,7 @@ mod tests {
                 name: "sample".to_owned(),
                 seed: hex(&key.to_bytes()),
                 public_key: hex(&key.verifying_key().to_bytes()),
+                offline_only: false,
             }],
         }
     }
@@ -397,5 +427,22 @@ mod tests {
         let mut contents = sample();
         contents.keys[0].seed = hex(&[8u8; 32]);
         assert!(contents.keys[0].signing_key().is_err());
+    }
+
+    #[test]
+    fn an_offline_key_keeps_its_marker_and_is_not_restored() {
+        let mut contents = sample();
+        contents.keys[0].offline_only = true;
+        let file = encrypt(&contents, "correct horse battery").unwrap();
+        let read = decrypt(&file, "correct horse battery").unwrap();
+        assert!(read.keys[0].offline_only);
+        let error = refuse_offline_keys(&read).unwrap_err();
+        assert!(error.contains("offline key"), "{error}");
+
+        // An ordinary backup has no marker and may be restored.
+        let file = encrypt(&sample(), "correct horse battery").unwrap();
+        let read = decrypt(&file, "correct horse battery").unwrap();
+        assert!(!read.keys[0].offline_only);
+        assert!(refuse_offline_keys(&read).is_ok());
     }
 }

@@ -92,6 +92,9 @@ Rules that are not negotiable:
   Allow" would put the program on the trusted list. `deck16-sign` notices
   this the next time it uses the key and says how to undo it;
   `deck16-sign access --name <key>` checks at any time, without a dialog.
+* **Debug builds are never given to anyone.** A debug build trusts the test
+  key, whose private half is public; whoever runs one accepts catalogs that
+  anybody can sign. Only release builds are distributed.
 * The test key is worthless by design. Release builds are compiled without it
   (`debug-assertions = false` in `Cargo.toml` is part of this) and answer a
   test-signed catalog with `test-key-rejected`. `scripts/acceptance.sh`
@@ -106,11 +109,17 @@ Rules that are not negotiable:
 * **Key A is stolen**: ship an app version without A as fast as possible and
   sign with B from then on. Apps that have updated are safe.
 * **Not solved:** an app that has *not* updated still trusts the stolen key.
-  Whoever holds it can sign a catalog with a higher sequence number, and that
-  app will accept it. There is no way yet to revoke a key for apps already
-  installed. This is a known gap and has to be closed before the first public
-  release (for example with a signed revocation list that the app fetches
-  together with the catalog, or by tying the catalog to an app update check).
+  Whoever holds it, and can also put a file where the app fetches its
+  catalog, can sign a catalog with a higher sequence number, and that app
+  will accept it. There is no way yet to revoke a key for apps already
+  installed.
+
+  **Open, to be decided before the first public release.** The proposal on
+  the table: key B signs a *revocation statement* that names the revoked key
+  and its successor; the app remembers it for good, the way it remembers the
+  sequence number. Because an attacker in the delivery path could simply
+  withhold that statement, the catalog additionally gets an *expiry date*
+  after which an app no longer accepts it without a fresh one.
 
 ## Procedure
 
@@ -123,11 +132,13 @@ cargo build --release -p deck16-sign && S=target/release/deck16-sign
 
 ### Creating the keys
 
-Needed: about fifteen minutes, one USB stick that will afterwards stay
-offline (a second one for a copy is better), and two different passphrases of
-at least 12 characters (five or six random words are a good choice). The
-passphrases go into a password manager or on paper, never onto the stick.
-Below, the stick is mounted as `/Volumes/STICK`.
+Needed: about fifteen minutes, **two** USB sticks that will afterwards stay
+offline in two different places, and two different passphrases of at least
+12 characters (five or six random words are a good choice). The second stick
+is not optional: key B exists nowhere else, and a single stick that fails
+would take it along. The passphrases go into a password manager or on paper,
+never onto a stick. Below, the sticks are mounted as `/Volumes/STICK` and
+`/Volumes/STICK2`.
 
 1. Start from a clean checkout and build the tool (command above).
 
@@ -148,7 +159,7 @@ Below, the stick is mounted as `/Volumes/STICK`.
    $S keygen --name catalog-2026-a
    ```
 
-4. Create key B directly on the stick. It asks for the first passphrase
+4. Create key B directly on the first stick. It asks for the first passphrase
    (twice). The private key goes from memory straight into the encrypted
    file; it is never in the Keychain and never unencrypted on a disk.
 
@@ -156,7 +167,7 @@ Below, the stick is mounted as `/Volumes/STICK`.
    $S keygen-offline --name catalog-2026-b --out /Volumes/STICK/deck16-key-b.backup
    ```
 
-5. Back up key A onto the stick, with the second passphrase. macOS shows its
+5. Back up key A onto the same stick, with the second passphrase. macOS shows its
    dialog: enter the login password and choose **Allow** (not "Always Allow").
 
    ```bash
@@ -181,9 +192,19 @@ Below, the stick is mounted as `/Volumes/STICK`.
    ```
 
 8. Paste the two `TrustedKey { ... }` blocks that steps 3 and 4 printed into
-   `PRODUCTION_CATALOG_KEYS` in `crates/core/src/catalog/keys.rs`, add the
-   two key ids to the table above, and commit. Public keys are not secret.
-   Then rebuild the tool so that it knows the keys:
+   `PRODUCTION_CATALOG_KEYS` in `crates/core/src/catalog/keys.rs`. In the
+   same file, write the two key ids (also printed in steps 3 and 4) into
+   `PINNED_PRODUCTION_KEY_IDS`, in the same order. The test
+   `production_keys_are_the_pinned_ones` compares the two lists from then
+   on, so that a later accidental change to a key fails a test. Add the key
+   ids to the table above as well, run the test, and commit. Public keys are
+   not secret.
+
+   ```bash
+   cargo test -p deck16-core production_keys
+   ```
+
+   Then rebuild the tools so that they know the keys:
 
    ```bash
    cargo build --release -p deck16-sign -p deck16-cli
@@ -214,11 +235,26 @@ Below, the stick is mounted as `/Volumes/STICK`.
    by git. Afterwards `scripts/acceptance.sh` includes the check "release
    build accepts the production-signed catalog".
 
-10. Eject the stick and put it away. If there is a second stick, copy both
-    `.backup` files to it first and keep it in a different place.
+10. Copy both files to the second stick and check the copies there. Each
+    command asks for its passphrase.
+
+    ```bash
+    cp /Volumes/STICK/deck16-key-a.backup /Volumes/STICK/deck16-key-b.backup /Volumes/STICK2/
+    ```
+
+    ```bash
+    $S check-backup --in /Volumes/STICK2/deck16-key-a.backup
+    ```
+
+    ```bash
+    $S check-backup --in /Volumes/STICK2/deck16-key-b.backup
+    ```
+
+11. Eject both sticks and keep them in two different places.
 
 What remains on the Mac afterwards: key A in the Keychain, readable only
-through the macOS dialog. Nothing of key B.
+through the macOS dialog. Nothing of key B. `restore` refuses the file of key
+B, so B cannot end up in a Keychain by accident either.
 
 The backup format (`deck16-key-backup-v1`) is scrypt (N = 2^17, r = 8, p = 1)
 and XChaCha20-Poly1305, described in `crates/sign/src/backup.rs`, so it can be
@@ -247,7 +283,7 @@ decrypted without this program if necessary.
 
 ### If key A is lost or stolen
 
-1. Fetch the stick. Sign the next catalog with key B:
+1. Fetch one of the sticks. Sign the next catalog with key B:
 
    ```bash
    $S sign --offline-key /Volumes/STICK/deck16-key-b.backup --previous <the last published envelope> --in catalog/catalog.json --out local/catalog.signed.json

@@ -59,6 +59,12 @@ mod imp {
     use ed25519_dalek::SigningKey;
     use std::os::raw::c_void;
     use std::ptr;
+    use std::sync::Mutex;
+
+    /// "Dialogs allowed" is one switch for the whole process. Whoever turns
+    /// it off holds this lock until it is on again; otherwise two threads
+    /// could interleave and one of them would read with dialogs on.
+    static DIALOG_SWITCH: Mutex<()> = Mutex::new(());
     use zeroize::Zeroize;
 
     type OSStatus = i32;
@@ -284,8 +290,11 @@ mod imp {
         let query = dictionary(&pairs);
         let mut result: CFTypeRef = ptr::null();
 
-        // SAFETY: plain calls; the setting is per process and is switched
-        // back on directly after the one query.
+        let _switch = DIALOG_SWITCH
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // SAFETY: plain calls; the setting is per process, guarded by the
+        // lock above, and switched back on directly after the one query.
         let status = unsafe {
             let off = SecKeychainSetUserInteractionAllowed(0);
             if off != 0 {
@@ -540,7 +549,8 @@ mod tests {
     /// Creates a throwaway item in the real login Keychain, so it only runs on
     /// request: `cargo test -p deck16-sign -- --ignored`. The one attempt to
     /// read the secret runs with dialogs switched off, so nothing appears on
-    /// screen.
+    /// screen. That also holds when the two self-tests run in parallel: the
+    /// switch is guarded by a lock.
     #[test]
     #[ignore = "writes a throwaway item to the login Keychain"]
     fn a_new_key_trusts_no_application() {

@@ -112,9 +112,21 @@ mod tests {
         }
     }
 
+    /// The key ids of the production keys, written down a second time.
+    /// Changing a production key is a deliberate act: whoever does it has to
+    /// change this list as well, so a slip of the hand in the key bytes
+    /// above fails here instead of locking every installation out.
+    /// Filled in step 8 of "Creating the keys" in `docs/signing.md`.
+    const PINNED_PRODUCTION_KEY_IDS: &[&str] = &[];
+
     #[test]
-    fn production_keys_are_valid_and_at_most_two() {
-        assert!(PRODUCTION_CATALOG_KEYS.len() <= 2);
+    fn production_keys_are_the_pinned_ones() {
+        let ids: Vec<String> = PRODUCTION_CATALOG_KEYS.iter().map(|k| k.key_id()).collect();
+        assert_eq!(ids, PINNED_PRODUCTION_KEY_IDS);
+        assert!(
+            ids.is_empty() || ids.len() == 2,
+            "there are either no production keys yet or exactly two (A and B)"
+        );
         for key in PRODUCTION_CATALOG_KEYS {
             assert!(
                 ed25519_dalek::VerifyingKey::from_bytes(&key.public_key).is_ok(),

@@ -380,6 +380,10 @@ fn check_file_name(p: &mut Vec<String>, what: &str, name: &str) {
     }
 }
 
+// Lengths below are counted in characters, and "control characters" are
+// U+0000 to U+001F and U+007F to U+009F, exactly as in the JSON schema
+// (catalog/schema/catalog.schema.json). A test holds the two together.
+
 /// Most arguments a build may be started with.
 const MAX_LAUNCH_ARGS: usize = 32;
 
@@ -389,8 +393,8 @@ const MAX_LAUNCH_ARGS: usize = 32;
 fn check_launch_arg(p: &mut Vec<String>, what: &str, argument: &str) {
     if argument.is_empty() {
         p.push(format!("{what} is empty"));
-    } else if argument.len() > 256 {
-        p.push(format!("{what} is longer than 256 bytes"));
+    } else if argument.chars().count() > 256 {
+        p.push(format!("{what} is longer than 256 characters"));
     } else if argument.chars().any(char::is_control) {
         p.push(format!("{what} contains control characters"));
     }
@@ -401,7 +405,7 @@ fn check_launch_arg(p: &mut Vec<String>, what: &str, argument: &str) {
 /// reach outside the package.
 fn check_exclude_pattern(p: &mut Vec<String>, what: &str, pattern: &str) {
     let ok = !pattern.is_empty()
-        && pattern.len() <= 256
+        && pattern.chars().count() <= 256
         && !pattern.starts_with('/')
         && !pattern.contains(['\\', ':'])
         && !pattern.chars().any(char::is_control)
@@ -432,7 +436,8 @@ fn is_language_tag(value: &str) -> bool {
 fn check_relative_path(p: &mut Vec<String>, what: &str, path: &str) {
     let ok = !path.is_empty()
         && !path.starts_with('/')
-        && !path.contains(['\\', '\0', ':'])
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
         && path
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..");

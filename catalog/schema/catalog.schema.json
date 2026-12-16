@@ -38,18 +38,26 @@
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
       "maxLength": 64
     },
-    "text": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f]+$" },
+    "text": {
+      "description": "Text without control characters that does not consist of spaces only.",
+      "type": "string",
+      "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+    },
     "url": {
       "description": "https only, plain host, no user name, password or port.",
       "type": "string",
       "pattern": "^https://[A-Za-z0-9.-]+\\.[A-Za-z0-9-]+(/[^\\s]*)?$"
     },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "fileName": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\\\u0000-\\u001f]+$" },
+    "fileName": {
+      "description": "A plain file name: no directory, not '.' or '..', no control characters.",
+      "type": "string",
+      "pattern": "^(?!\\.{1,2}$)[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+$"
+    },
     "relativePath": {
       "description": "Path below the install directory: forward slashes, no '..'.",
       "type": "string",
-      "pattern": "^(?!.*(^|/)\\.{1,2}(/|$))[^/\\\\:\\u0000-\\u001f]+(/[^/\\\\:\\u0000-\\u001f]+)*$"
+      "pattern": "^(?!.*(^|/)\\.{1,2}(/|$))[^/\\\\:\\u0000-\\u001f\\u007f-\\u009f]+(/[^/\\\\:\\u0000-\\u001f\\u007f-\\u009f]+)*$"
     },
     "pathTemplate": {
       "description": "Absolute path or a path starting with a placeholder: {home}, {xdg_data_home}, {local_app_data}, {install_dir}, {data_dir}.",
@@ -334,7 +342,7 @@
           "items": {
             "type": "string",
             "maxLength": 256,
-            "pattern": "^(?!.*(^|/)\\.{1,2}(/|$))[^/\\\\:\\u0000-\\u001f]+(/[^/\\\\:\\u0000-\\u001f]+)*$"
+            "pattern": "^(?!.*(^|/)\\.{1,2}(/|$))[^/\\\\:\\u0000-\\u001f\\u007f-\\u009f]+(/[^/\\\\:\\u0000-\\u001f\\u007f-\\u009f]+)*$"
           }
         }
       }

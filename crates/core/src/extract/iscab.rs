@@ -54,6 +54,13 @@ pub struct VerifiedCabinetSet {
     files: Vec<String>,
 }
 
+/// Longest path, in bytes, of the first cabinet file that unshield gets to
+/// see. unshield builds the names of all files of a set in a buffer of 256
+/// bytes and silently cuts off what does not fit; it would then look for a
+/// different file than the one that was verified. 240 leaves room for the
+/// volume number and the extension.
+pub const MAX_CABINET_PATH_BYTES: usize = 240;
+
 /// `data1.cab` -> (`data`, 1, `cab`). The prefix has no digit and no dot,
 /// because unshield cuts the name at the first of either.
 fn split_cabinet_name(name: &str) -> Option<(&str, u32, &str)> {
@@ -128,6 +135,13 @@ impl VerifiedCabinetSet {
             return Err(invalid(format!(
                 "the first volume ({prefix}1.cab or {prefix}1.hdr) is missing"
             )));
+        }
+        let first = directory.join(format!("{prefix}1.cab"));
+        if first.as_os_str().as_encoded_bytes().len() > MAX_CABINET_PATH_BYTES {
+            return Err(ExtractError::UnsupportedPath {
+                path: directory.to_owned(),
+                reason: "unshield cannot handle a cabinet path this long (limit: 240 bytes)",
+            });
         }
 
         // Nothing unshield could pick up may be in the directory unchecked.

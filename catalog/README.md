@@ -31,7 +31,7 @@ only https, no path tricks, every supported system complete).
 | `games[].data[]` | Game data (disc images, add-ons) with size, SHA-256 and download sources. |
 | `games[].install` | Per system: where the game and its settings live. |
 | `games[].defaults` | Per system: renderer, language and screen mode on first start. |
-| `games[].versions[].builds[].launch_args` | Arguments the game is started with. Passed one by one, never through a shell; no control characters, at most 32 of at most 256 bytes. |
+| `games[].versions[].builds[].launch_args` | Arguments the game is started with. Passed one by one, never through a shell; no control characters, at most 32 of at most 256 characters. |
 | `games[].data[].exclude` | Files of a data package that are not installed. Relative patterns with forward slashes and no `..`; `*` and `?` stand for parts of one name. |
 | `games[].languages` | The game's own code for each language (`det`) and the standard tag (`de`). `verified` means we checked it in the game. |
 | `games[].graphics_presets` | Settings bundles by id, with the systems they were tested on. |

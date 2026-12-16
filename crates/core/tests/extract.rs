@@ -9,6 +9,7 @@
 use deck16_core::extract::{
     extract_archive, extract_installshield_cab, ExpectedFile, ExtractError, ExtractLimits,
     ExtractReport, ExtractedFile, SkipReason, UnsafePath, VerifiedCabinetSet,
+    MAX_CABINET_PATH_BYTES,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -444,6 +445,53 @@ fn a_cabinet_set_needs_every_file_and_a_usable_list() {
             other => panic!("{what}: expected an unusable list, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_cabinet_path_too_long_for_unshield_is_refused() {
+    // unshield cuts names off at 256 bytes and would then open some other,
+    // unverified file. An intact set in such a place is refused up front.
+    let temp = tempfile::tempdir().unwrap();
+    let mut directory = temp.path().to_owned();
+    while directory.as_os_str().len() <= MAX_CABINET_PATH_BYTES {
+        directory.push("a-directory-with-a-rather-long-name");
+    }
+    fs::create_dir_all(&directory).unwrap();
+    for file in cabinet_checksums("iscab") {
+        fs::copy(
+            testdata("iscab").join(&file.name),
+            directory.join(&file.name),
+        )
+        .unwrap();
+    }
+    let result = VerifiedCabinetSet::verify(&directory, &cabinet_checksums("iscab"));
+    match result {
+        Err(error @ ExtractError::UnsupportedPath { .. }) => {
+            assert_eq!(error.code(), "unsupported-path")
+        }
+        other => panic!("expected an unsupported path, got {other:?}"),
+    }
+
+    // Just below the limit the same set unpacks.
+    let mut directory = temp.path().join("ok");
+    let room = MAX_CABINET_PATH_BYTES - "/data1.cab".len() - directory.as_os_str().len() - 1;
+    directory.push("b".repeat(room));
+    assert_eq!(
+        directory.join("data1.cab").as_os_str().len(),
+        MAX_CABINET_PATH_BYTES
+    );
+    fs::create_dir_all(&directory).unwrap();
+    for file in cabinet_checksums("iscab") {
+        fs::copy(
+            testdata("iscab").join(&file.name),
+            directory.join(&file.name),
+        )
+        .unwrap();
+    }
+    let set = VerifiedCabinetSet::verify(&directory, &cabinet_checksums("iscab")).unwrap();
+    let dest = temp.path().join("out");
+    let report = extract_installshield_cab(&set, &dest, &ExtractLimits::default()).unwrap();
+    assert_unpacked_correctly(&report, &dest);
 }
 
 #[cfg(unix)]

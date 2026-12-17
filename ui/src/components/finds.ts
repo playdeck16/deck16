@@ -6,9 +6,10 @@
 
 import type { App } from "../app.ts";
 import { button } from "./controls.ts";
-import { openDialog } from "./dialog.ts";
+import { openWorkDialog } from "./dialog.ts";
+import { toast } from "./toast.ts";
 import * as commands from "../core/commands.ts";
-import type { Brought, Find, InstallProgress } from "../core/types.ts";
+import type { Brought, Find, InstallProgress, Looking } from "../core/types.ts";
 import { COMING } from "../data/coming.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
@@ -130,24 +131,100 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
   return { element, box };
 }
 
+/** The one look that is going on, if any: a second drop brings it back. */
+let going: (() => void) | null = null;
+
 /**
  * Looks at what was dropped, shows it and brings what the user chooses.
  * Answers with what became of it; null if the user wanted nothing.
+ *
+ * Both the look and the bringing can take minutes. The window says how far
+ * they are, and can be set aside meanwhile: the work goes on, a small sign
+ * in the corner says so and brings the window back. Only "Cancel" ends it.
  */
 export function showFinds(app: App, inView: string | null): Promise<Brought | null> {
+  if (going) {
+    going();
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     let done: Brought | null = null;
     let busy = true;
-    const body = h("div", { class: "finds" }, h("p", { class: "lead" }, app.text("finds.looking")));
-    const close = openDialog(app, app.text("finds.title"), body);
-    const dialog = body.closest("dialog")!;
-    dialog.addEventListener("close", () => {
-      if (busy) void commands.cancelDropped();
-      resolve(done);
-    });
+    let over = false;
+    const percent = (overall: number) => Math.min(100, Math.floor(overall / 10));
+
+    // The sign in the corner while the window is set aside.
+    const sign = h("span", {});
+    const chip = h(
+      "button",
+      { type: "button", class: "work-chip", hidden: true, on: { click: () => back() } },
+      h("i", { class: "work-spin" }),
+      sign,
+    );
+    const said = { text: "finds.chipLook" as TextKey, overall: 0 };
+    const say = (text: TextKey, overall: number) => {
+      Object.assign(said, { text, overall });
+      sign.textContent = app.text(text, { percent: percent(overall) });
+    };
+    const back = () => {
+      chip.hidden = true;
+      dialog.show();
+    };
+
+    const fill = h("div", {});
+    const bar = h(
+      "div",
+      { class: "install-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" },
+      fill,
+    );
+    const move = (overall: number) => {
+      fill.style.transform = `scaleX(${overall / 1000})`;
+      bar.setAttribute("aria-valuenow", String(percent(overall)));
+    };
+    const where = h("p", { class: "find-progress" }, "\u00a0");
+    const cancel = () => {
+      const working = busy;
+      dialog.close();
+      if (working) toast(app.text("finds.cancelled"));
+    };
+    const body = h(
+      "div",
+      { class: "finds" },
+      h("p", { class: "lead" }, app.text("finds.looking")),
+      bar,
+      where,
+      h("p", { class: "note" }, app.text("finds.goesOn")),
+      h("div", { class: "find-buttons" }, button({ label: app.text("install.cancel"), onClick: cancel })),
+    );
+    const dialog = openWorkDialog(
+      app,
+      app.text("finds.title"),
+      {
+        // Out of the way, not out of the world.
+        leave: () => {
+          if (!busy) return true;
+          say(said.text, said.overall);
+          chip.hidden = false;
+          dialog.hide();
+          return false;
+        },
+        closed: () => {
+          over = true;
+          going = null;
+          chip.remove();
+          if (busy) void commands.cancelDropped();
+          resolve(done);
+        },
+      },
+      body,
+    );
+    document.body.append(chip);
+    going = back;
 
     const show = (finds: Find[]) => {
       busy = false;
+      // There is something to decide now.
+      back();
       const usable = finds.filter((find) => find.usable);
       if (finds.length === 0) {
         body.replaceChildren(h("p", { class: "lead" }, app.text("finds.none")));
@@ -162,12 +239,6 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
         ? h("p", { class: "find-rest" }, app.text("finds.unknownMore", { count: rest.length }))
         : null;
       const chosen = () => rows.filter(({ box, find }) => find.usable && box.checked).map(({ find }) => find.id);
-      const fill = h("div", {});
-      const bar = h(
-        "div",
-        { class: "install-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", hidden: true },
-        fill,
-      );
       const problem = h("p", { class: "note problem", role: "alert", hidden: true });
       const go = button({
         label: app.text("finds.all"),
@@ -175,7 +246,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
         icon: "download",
         onClick: () => void bring(),
       });
-      const no = button({ label: app.text("install.cancel"), onClick: () => close() });
+      const no = button({ label: app.text("install.cancel"), onClick: cancel });
       const mark = () => {
         const count = chosen().length;
         go.querySelector("span")!.textContent = app.text(
@@ -189,38 +260,59 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
         busy = true;
         problem.hidden = true;
         bar.hidden = false;
+        where.hidden = false;
+        move(0);
+        say("finds.chipBring", 0);
         go.classList.add("busy");
         rows.forEach(({ box }) => (box.disabled = true));
         try {
           done = await commands.bringDropped(ids, ({ overall = 0 }: InstallProgress) => {
-            fill.style.transform = `scaleX(${overall / 1000})`;
-            bar.setAttribute("aria-valuenow", String(Math.floor(overall / 10)));
+            move(overall);
+            where.textContent = `${percent(overall)} %`;
+            say("finds.chipBring", overall);
           });
           busy = false;
-          close();
+          dialog.close();
         } catch (thrown) {
           busy = false;
+          if (over) return;
           // The list is used up by then; a new look needs a new drop.
+          back();
           bar.hidden = true;
+          where.hidden = true;
           go.hidden = true;
           problem.hidden = false;
           problem.textContent = app.errorText(thrown);
         }
       };
+      bar.hidden = true;
+      where.hidden = true;
+      where.textContent = "";
       body.replaceChildren(
         h("p", { class: "lead" }, app.text(usable.length > 0 ? "finds.lead" : "finds.none")),
         h("div", { class: "find-list" }, ...rows.map(({ element }) => element), others),
         bar,
+        where,
         problem,
         h("div", { class: "find-buttons" }, usable.length > 0 ? go : null, no),
       );
       if (usable.length > 0) mark();
     };
 
-    commands.lookDropped(inView).then(
-      (finds) => dialog.open && show(finds),
+    const looked = ({ file, files, name, overall }: Looking) => {
+      if (over) return;
+      move(overall);
+      where.textContent = `${percent(overall)} % · ${app.text("finds.progress", { file, files, name })}`;
+      say("finds.chipLook", overall);
+    };
+    commands.lookDropped(inView, looked).then(
+      (finds) => {
+        if (!over) show(finds);
+      },
       (thrown) => {
         busy = false;
+        if (over) return;
+        back();
         body.replaceChildren(h("p", { class: "note problem" }, app.errorText(thrown)));
       },
     );

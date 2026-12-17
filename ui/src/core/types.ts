@@ -346,6 +346,16 @@ export interface InstallProgress {
   overall: number;
 }
 
+/** How far the look at dropped files is. */
+export interface Looking {
+  /** The file it is at, counted from 1, and how many there are. */
+  file: number;
+  files: number;
+  name: string;
+  /** Out of 1000. */
+  overall: number;
+}
+
 export interface InstallPlan {
   game: string;
   files: { name: string; from: string; size: number }[];

@@ -6,7 +6,7 @@ import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
   Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
-  Extra, Find, Settings, Start, Style, Styles, Tuning, Visit,
+  Extra, Find, Looking, Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
@@ -86,7 +86,8 @@ export const chooseVersion = (id: string, back: boolean) =>
 export const chooseOwn = (prompt: string) => call<boolean>("choose_own", { prompt });
 
 /** Everything in what was dropped onto the window. Changes nothing. */
-export const lookDropped = (inView: string | null) => call<Find[]>("look_dropped", { inView });
+export const lookDropped = (inView: string | null, onProgress: (now: Looking) => void) =>
+  callAndFollow<Find[], Looking>("look_dropped", { inView }, onProgress);
 
 /** Puts the chosen finds where they belong. */
 export const bringDropped = (chosen: number[], onProgress: (progress: InstallProgress) => void) =>

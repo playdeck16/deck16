@@ -1466,7 +1466,19 @@ fn drop_command(
             .iter()
             .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
             .collect();
-        let finds = dropped::look(&files, &context, &mut || true);
+        // Which file the look is at, and since when: a large folder takes
+        // minutes, and this shows where they go.
+        let begun = std::time::Instant::now();
+        let mut at = 0;
+        let finds = dropped::look_and_tell(&files, &context, &mut |now| {
+            if now.file != at {
+                at = now.file;
+                let seconds = begun.elapsed().as_secs_f32();
+                eprintln!("{seconds:7.1} s  {}/{}  {}", now.file, now.files, now.name);
+            }
+            true
+        });
+        eprintln!("{:7.1} s  done", begun.elapsed().as_secs_f32());
         let mut done = Dropped {
             finds: finds.clone(),
             games: Vec::new(),

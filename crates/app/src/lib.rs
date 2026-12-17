@@ -195,8 +195,26 @@ fn choose_own(
 /// Looks at what was last dropped onto the window: everything found in it
 /// and what Deck16 can do with it. Changes nothing.
 #[tauri::command(async)]
-fn look_dropped(shell: State<'_, Shell>, in_view: Option<String>) -> Vec<Find> {
-    shell.look_dropped(in_view)
+async fn look_dropped(
+    app: tauri::AppHandle,
+    in_view: Option<String>,
+    progress: Channel<deck16_core::dropped::Looking>,
+) -> Vec<Find> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let mut last = None::<(Instant, u32)>;
+        app.state::<Shell>().look_dropped(in_view, &mut |now| {
+            // Every new file is told, and one that takes long ten times a
+            // second.
+            let due = last.is_none_or(|(told, file)| {
+                file != now.file || told.elapsed() >= Duration::from_millis(100)
+            });
+            if due {
+                let _ = progress.send(now.clone());
+                last = Some((Instant::now(), now.file));
+            }
+        })
+    });
+    work.await.unwrap_or_default()
 }
 
 /// What removing a game would take away. An error with a code if Deck16 did

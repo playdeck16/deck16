@@ -454,12 +454,19 @@ impl Shell {
 
     /// Looks at what was last dropped onto the window and answers with all
     /// that was found in it, usable or not. Nothing is changed by that.
-    pub fn look_dropped(&self, in_view: Option<String>) -> Vec<Find> {
+    pub fn look_dropped(
+        &self,
+        in_view: Option<String>,
+        tell: &mut dyn FnMut(&dropped::Looking),
+    ) -> Vec<Find> {
         let files = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(|e| e.into_inner()));
         let context = self.drop_context(in_view);
         let cancel = Cancel::default();
         *self.looking.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
-        let finds = dropped::look(&files, &context, &mut || !cancel.is_set());
+        let finds = dropped::look_and_tell(&files, &context, &mut |now| {
+            tell(now);
+            !cancel.is_set()
+        });
         *self.found.lock().unwrap_or_else(|e| e.into_inner()) = (context, finds.clone());
         finds
     }
@@ -1072,15 +1079,15 @@ mod tests {
     fn a_setup_starts_only_for_games_that_need_it() {
         let dir = tempfile::tempdir().unwrap();
         let shell = shell(&dir);
-        assert!(shell.look_dropped(Some("ut2003".into())).is_empty());
+        assert!(shell.look_dropped(Some("ut2003".into()), &mut |_| ()).is_empty());
         // What is not there is nothing, whatever it is called.
         shell.note_dropped(vec!["a.rar".into()]);
-        assert!(shell.look_dropped(None).is_empty());
+        assert!(shell.look_dropped(None, &mut |_| ()).is_empty());
         // The name of the file counts more than the page.
         let disc = dir.path().join("Unreal 2.iso");
         std::fs::write(&disc, [0; 64]).unwrap();
         shell.note_dropped(vec![disc]);
-        let finds = shell.look_dropped(Some("ut2003".into()));
+        let finds = shell.look_dropped(Some("ut2003".into()), &mut |_| ());
         let what = dropped::What::Game {
             game: "unreal2".into(),
             sure: true,

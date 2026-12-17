@@ -633,6 +633,68 @@
   margin-bottom: 4px;
 }
 
+/* How far the look is: the share, and the file it is at. */
+.find-progress {
+  margin: 6px 0 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The sign that work goes on while its window is set aside. */
+.work-chip {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 800;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 16px 10px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  cursor: pointer;
+  background: rgb(16 23 29 / 0.97);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.5);
+  animation: appear 0.25s ease;
+}
+
+.work-chip[hidden] {
+  display: none;
+}
+
+.work-chip:hover {
+  border-color: var(--accent);
+}
+
+.work-spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: turn 0.9s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work-spin {
+    animation: none;
+  }
+}
+
 /* ----------------------------------------------- taking a game off again */
 
 .btn.danger {

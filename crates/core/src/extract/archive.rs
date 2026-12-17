@@ -277,9 +277,53 @@ fn list_with_library(
     peek: &mut dyn FnMut(&str, u64) -> usize,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<Listed>, ExtractError> {
+    if !packs_files_together(archive) {
+        return walk(archive, limits, &mut |_, path, size| peek(path, size), go_on, None);
+    }
+    // Such an archive has its list of files in one place, and reading it
+    // costs nothing. But its files are packed as one stream: once a file
+    // was read, every one after it has to be unpacked to get past it, which
+    // takes minutes for a few gigabytes. So the names come first, and then
+    // the stream is read only as far as the last file that is wanted.
+    let mut listed = walk(archive, limits, &mut |_, _, _| 0, go_on, None)?;
+    let wanted: Vec<usize> = listed
+        .iter()
+        .map(|file| peek(&file.path, file.size))
+        .collect();
+    let Some(last) = wanted.iter().rposition(|&bytes| bytes > 0) else {
+        return Ok(listed);
+    };
+    let mut want = |index: usize, _: &str, _: u64| wanted.get(index).copied().unwrap_or(0);
+    let read = walk(archive, limits, &mut want, go_on, Some(last + 1))?;
+    for (file, read) in listed.iter_mut().zip(read) {
+        // The same file both times, or the archive changed meanwhile.
+        if file.path == read.path {
+            file.start = read.start;
+        }
+    }
+    Ok(listed)
+}
+
+/// Whether a file is a 7z archive, by its first bytes.
+fn packs_files_together(archive: &Path) -> bool {
+    let mut start = [0u8; 6];
+    fs::File::open(archive)
+        .and_then(|mut file| io::Read::read_exact(&mut file, &mut start))
+        .is_ok_and(|()| start == [b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C])
+}
+
+/// Goes through the files of an archive, at most `until` of them. `peek`
+/// is asked for each, with its place in the list.
+fn walk(
+    archive: &Path,
+    limits: &ExtractLimits,
+    peek: &mut dyn FnMut(usize, &str, u64) -> usize,
+    go_on: &mut dyn FnMut() -> bool,
+    until: Option<usize>,
+) -> Result<Vec<Listed>, ExtractError> {
     let reader = Reader::open(archive)?;
     let mut listed = Vec::new();
-    loop {
+    while until.is_none_or(|until| listed.len() < until) {
         let mut entry: *mut sys::archive_entry = ptr::null_mut();
         // SAFETY: the reader is open; `entry` receives a pointer owned by the reader.
         match unsafe { sys::archive_read_next_header(reader.0, &mut entry) } {
@@ -307,7 +351,7 @@ fn list_with_library(
         } else {
             0
         };
-        let mut start = vec![0u8; peek(&path, size)];
+        let mut start = vec![0u8; peek(listed.len(), &path, size)];
         let mut filled = 0;
         while filled < start.len() {
             let rest = &mut start[filled..];

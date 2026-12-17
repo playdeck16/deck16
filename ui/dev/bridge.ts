@@ -174,9 +174,36 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return consoles() as T;
     case "choose_console":
       return true as T;
-    case "look_dropped":
-      await wait(900);
-      return [
+    case "cancel_dropped":
+      return undefined as T;
+    case "styles":
+      return styles as T;
+    case "set_style":
+      styles.last[game] = args["style"] as Style;
+      return undefined as T;
+    case "set_tuning":
+      styles.games[game]!.tuning = args["tuning"] as Tuning;
+      return undefined as T;
+    case "cancel_install":
+      stopped.add(game);
+      return undefined as T;
+    case "play":
+      if (args["server"]) servers.joined(game, args["server"] as string);
+      // ?crash: the game falls over with an emulator that has just been updated.
+      running = wait(6000).then(() =>
+        wishes.has("crash")
+          ? { game, seconds: 6, clean: false, back: { id: "xenia", name: "Xenia", from: "2.3.5-build-12326", to: "2.3.4-build-12100" } }
+          : { game, seconds: 6, clean: true },
+      );
+      return undefined as T;
+    case "wait_for_game":
+      return (await running) as T;
+    default:
+      return undefined as T;
+  }
+}
+
+const FINDS = [
         { id: 0, name: "Unreal II CD1.iso", size: 2_041_000_000, more: 2, usable: true,
           what: { kind: "game", game: "unreal2", sure: true },
           target: "/Users/you/Library/Application Support/Deck16/windows/unreal2/drive_c/Games/Unreal2" },
@@ -208,35 +235,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         { id: 13, name: "readme.txt", size: 11, more: 0, usable: false, what: { kind: "unknown" } },
         { id: 14, name: "meta.xml", size: 8008, more: 0, usable: false, what: { kind: "unknown" } },
         { id: 15, name: "notes.sqlite", size: 48128, more: 0, usable: false, what: { kind: "unknown" } },
-      ] as T;
-    case "cancel_dropped":
-      return undefined as T;
-    case "styles":
-      return styles as T;
-    case "set_style":
-      styles.last[game] = args["style"] as Style;
-      return undefined as T;
-    case "set_tuning":
-      styles.games[game]!.tuning = args["tuning"] as Tuning;
-      return undefined as T;
-    case "cancel_install":
-      stopped.add(game);
-      return undefined as T;
-    case "play":
-      if (args["server"]) servers.joined(game, args["server"] as string);
-      // ?crash: the game falls over with an emulator that has just been updated.
-      running = wait(6000).then(() =>
-        wishes.has("crash")
-          ? { game, seconds: 6, clean: false, back: { id: "xenia", name: "Xenia", from: "2.3.5-build-12326", to: "2.3.4-build-12100" } }
-          : { game, seconds: 6, clean: true },
-      );
-      return undefined as T;
-    case "wait_for_game":
-      return (await running) as T;
-    default:
-      return undefined as T;
-  }
-}
+      ];
 
 export async function callAndFollow<T, P>(
   command: string,
@@ -249,6 +248,18 @@ export async function callAndFollow<T, P>(
     if (wishes.has("leave")) setTimeout(() => onProgress({ kind: "ask-to-leave" } as P), 2500);
     if (wishes.has("drop")) setTimeout(() => onProgress({ kind: "files-dropped" } as P), 1500);
     return undefined as T;
+  }
+  if (command === "look_dropped") {
+    const names = ["Unreal II CD1.iso", "PS2 Sammlung.7z", "scph39001.bin", "CTF-BT-Pack.zip", "UT2004 DVD.iso", "Urlaub 2019.jpg"];
+    const slow = wishes.has("slowlook") ? 12 : 1;
+    for (let file = 0; file < names.length; file += 1) {
+      for (let part = 0; part < 5 * slow; part += 1) {
+        await wait(60);
+        const overall = Math.floor(((file + part / (5 * slow)) * 1000) / names.length);
+        onProgress({ file: file + 1, files: names.length, name: names[file], overall } as P);
+      }
+    }
+    return FINDS as T;
   }
   if (command === "bring_dropped") {
     for (let part = 1; part <= 20; part += 1) {

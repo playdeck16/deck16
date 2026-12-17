@@ -27,10 +27,11 @@ const BALANCED: Tuning = {
   effects: "standard",
 };
 
-const EFFECTS: [Effects, TextKey][] = [
-  ["standard", "style.effectsStandard"],
-  ["full", "style.effectsFull"],
-  ["clear", "style.effectsClear"],
+/** The name of each, and the line that says what it does. */
+const EFFECTS: [Effects, TextKey, TextKey][] = [
+  ["standard", "style.effectsStandard", "style.effectsStandardText"],
+  ["full", "style.effectsFull", "style.effectsFullText"],
+  ["clear", "style.effectsClear", "style.effectsClearText"],
 ];
 
 export type Preset = "balanced" | "maximum" | "competitive";
@@ -129,7 +130,7 @@ export function openRemastered(app: App, game: Game): void {
         (value) => value && change(levelTuning(value, tuning)),
       ),
       choose<Effects>(
-        "style.effects", "style.effectsText",
+        "style.effects", EFFECTS.find(([value]) => value === tuning.effects)![2],
         EFFECTS.map(([value, label]) => ({ value, label: app.text(label) })),
         tuning.effects,
         (effects) => change({ effects }),

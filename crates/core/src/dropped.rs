@@ -229,9 +229,29 @@ fn game_with_program(path: &str) -> Option<&'static str> {
         })
 }
 
+/// How far a look has come.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Looking {
+    /// The file it is at, counted from 1, and how many there are.
+    pub file: u32,
+    pub files: u32,
+    pub name: String,
+    /// Out of 1000. A large file that has to be read whole moves it too.
+    pub overall: u32,
+}
+
 /// Looks at what was dropped. Reads little of it and writes nothing.
 /// `go_on` ends the look with false.
 pub fn look(files: &[PathBuf], context: &Context, go_on: &mut dyn FnMut() -> bool) -> Vec<Find> {
+    look_and_tell(files, context, &mut |_| go_on())
+}
+
+/// Like `look`, and says how far it is. `watch` ends the look with false.
+pub fn look_and_tell(
+    files: &[PathBuf],
+    context: &Context,
+    watch: &mut dyn FnMut(&Looking) -> bool,
+) -> Vec<Find> {
     let mut finds: Vec<Find> = Vec::new();
     let mut loose_games: Vec<PathBuf> = Vec::new();
     let mut loose_parts: Vec<PathBuf> = Vec::new();
@@ -276,8 +296,15 @@ pub fn look(files: &[PathBuf], context: &Context, go_on: &mut dyn FnMut() -> boo
             folders.push((description.clone(), folder.to_owned(), size, files));
         }
     }
-    for file in all {
-        if !go_on() {
+    let files_in_all = all.len().max(1) as u64;
+    for (index, file) in all.into_iter().enumerate() {
+        let now = Looking {
+            file: index as u32 + 1,
+            files: files_in_all as u32,
+            name: file_name(&file),
+            overall: (index as u64 * 1000 / files_in_all) as u32,
+        };
+        if !watch(&now) {
             break;
         }
         let track =
@@ -309,7 +336,18 @@ pub fn look(files: &[PathBuf], context: &Context, go_on: &mut dyn FnMut() -> boo
         }
         // A file Deck16 would fetch is that file, whatever else it is.
         if context.known.iter().any(|known| known.size == size) {
-            let sum = known::sha256_of(&file, go_on).ok().flatten();
+            // The whole file is read for this, a megabyte at a time.
+            let mut read = 0u64;
+            let part = now.clone();
+            let sum = known::sha256_of(&file, &mut || {
+                read += 1024 * 1024;
+                let share = read.min(size) * 1000 / size.max(1);
+                let mut told = part.clone();
+                told.overall = ((index as u64 * 1000 + share) / files_in_all) as u32;
+                watch(&told)
+            })
+            .ok()
+            .flatten();
             let known = sum.and_then(|sum| context.known.iter().find(|known| known.sha256 == sum));
             if let Some(known) = known {
                 let what = What::Download {
@@ -336,7 +374,7 @@ pub fn look(files: &[PathBuf], context: &Context, go_on: &mut dyn FnMut() -> boo
             continue;
         }
         if is_archive(&file) {
-            finds.extend(look_archive(&file, context, go_on));
+            finds.extend(look_archive(&file, context, &mut || watch(&now)));
             continue;
         }
         if let Ok(Some((found, start))) = recognise::identify(&file) {
@@ -537,7 +575,21 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         },
     };
     let limits = ExtractLimits::default();
-    let mut wants = |name: &str, size: u64| recognise::glance_wants(name, size);
+    // Of a game of the PlayStation 3 only its description says something;
+    // its other files are not looked into, however much they look like
+    // discs.
+    let mut wants = |name: &str, size: u64| {
+        let in_game = name.split(['/', '\\']).any(|part| part.eq_ignore_ascii_case("PS3_GAME"));
+        let description = name
+            .rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|last| last.eq_ignore_ascii_case(recognise::PS3_DESCRIPTION));
+        if in_game && !description {
+            0
+        } else {
+            recognise::glance_wants(name, size)
+        }
+    };
     let Ok(mut listed) = list_archive(archive, &limits, &mut wants, go_on) else {
         return vec![whole(What::Unknown)];
     };
@@ -1098,6 +1150,35 @@ mod tests {
         disc[..15].copy_from_slice(b"SEGA SEGAKATANA");
         disc[128..145].copy_from_slice(b"UNREAL TOURNAMENT");
         disc
+    }
+
+    #[test]
+    fn a_look_says_how_far_it_is_and_can_be_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            put(&dir.path().join("mine").join(name), b"nothing known");
+        }
+        let context = context(dir.path(), None, &[]);
+        let files = [dir.path().join("mine")];
+        let mut told = Vec::new();
+        let finds = look_and_tell(&files, &context, &mut |now| {
+            told.push(now.clone());
+            true
+        });
+        assert_eq!(finds.len(), 4);
+        let at: Vec<u32> = told.iter().map(|now| now.file).collect();
+        assert_eq!(at, [1, 2, 3, 4]);
+        assert!(told.iter().all(|now| now.files == 4 && now.overall < 1000));
+        assert!(told.windows(2).all(|pair| pair[0].overall < pair[1].overall));
+        assert_eq!(told[2].name, "c.txt");
+
+        // Ended at the second file: nothing after it is looked at.
+        let mut asked = 0;
+        look_and_tell(&files, &context, &mut |_| {
+            asked += 1;
+            asked < 2
+        });
+        assert_eq!(asked, 2);
     }
 
     #[test]

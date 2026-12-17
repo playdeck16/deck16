@@ -196,8 +196,12 @@ def compile_game():
     answers.write_text(quoted(objects[len(own):]), encoding="utf-8")
     run([clang / "llvm-ar.exe", "qcs", library, f"@{answers}"], "joining the toolkit")
     answers.write_text(quoted([*objects[:len(own)], library]), encoding="utf-8")
+    # The toolkit asks for "xaudio2" in its code, as Visual Studio names it;
+    # llvm-mingw has it as xaudio2_8, the one Windows 10 brings.
+    alias = objects_dir / "libxaudio2.a"
+    alias.write_bytes((RUNTIME / "llvm-mingw" / "x86_64-w64-mingw32" / "lib" / "libxaudio2_8.a").read_bytes())
     program = BUILD / "game" / "ucc2_recomp.exe"
-    run([clang / "clang.exe", "--target=x86_64-w64-mingw32", "-mwindows", "-o", program, f"@{answers}",
+    run([clang / "clang.exe", "--target=x86_64-w64-mingw32", "-mwindows", f"-L{objects_dir}", "-o", program, f"@{answers}",
          *(f"-l{name}" for name in LINK)], "linking the game")
     step("compile", 1.0)
 

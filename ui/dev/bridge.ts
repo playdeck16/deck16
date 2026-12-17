@@ -20,6 +20,8 @@ const settings: Settings = {
   version: 1,
   language: wishes.get("lang"),
   interface: {
+    // ?cut=ut2004,unreal as if Deck16 had been closed while installing.
+    ...(wishes.has("cut") && { line: wishes.get("cut")!.split(",") }),
     ...(wishes.has("last") ? { "start-screen": "last", "last-game": wishes.get("last") } : {}),
     // ?box=dc:us shows the game with that edition of its box.
     ...Object.fromEntries(wishes.getAll("box").map((box) => {
@@ -164,6 +166,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return {
         game: args?.["game"], frees_keeping: 5_912_000_000, frees_all: 5_934_000_000,
         places: ["/Applications/UT2004.app", "/Users/you/Library/Application Support/UT2004"],
+        ...(args?.["game"] === "ps2" && { stays: ["/Users/you/Games/Unreal Tournament (USA).iso"] }),
       } as T;
     case "remove_game":
       await wait(1200);

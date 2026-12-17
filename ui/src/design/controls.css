@@ -296,6 +296,10 @@
   padding: 24px 22px 8px 34px;
 }
 
+.dialog-head h2:focus-visible {
+  outline: none;
+}
+
 .dialog-body {
   min-height: 0;
   padding: 0 34px 28px;
@@ -729,6 +733,11 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--mute);
+}
+
+.activity-ways {
+  display: flex;
+  gap: 8px;
 }
 
 .activity-mark {

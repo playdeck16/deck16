@@ -7,10 +7,10 @@
 import { artAddress } from "./core/bridge.ts";
 import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
-import { type Finished, type Install, type Installs, nextInLine, without } from "./core/queue.ts";
+import { type Finished, type Install, type Installs, nextInLine, toFront, without } from "./core/queue.ts";
 import { Store } from "./core/store.ts";
 import type { ConsoleTitle, Extra, Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
-import { COMING_GAMES } from "./data/coming.ts";
+import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { listTitles, type Title } from "./data/titles.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
@@ -81,10 +81,12 @@ export class App {
     const last = this.games.find((game) => game.id === preferences.lastGame);
     const first = this.games.find((game) => game.id === "ut99") ?? this.games[0]!;
     const direct = preferences.startScreen === "last" && last !== undefined;
+    const interrupted = preferences.interrupted.filter((id) => this.games.some((game) => game.id === id));
     // Only development builds open the window with a page in the address.
     const asked = location.hash.slice(1);
     this.store = new Store<State>({
       ...preferences,
+      interrupted,
       page: PAGES.includes(asked) ? (asked as Page) : direct ? "play" : "carousel",
       game: (direct ? last : first).id,
       i18n,
@@ -140,6 +142,12 @@ export class App {
 
   nameOf(id: string): string {
     return this.games.find((game) => game.id === id)?.name ?? id;
+  }
+
+  /** With the console where the name alone is not enough. */
+  fullNameOf(id: string): string {
+    const console = COMING[id]?.platform;
+    return console ? `${this.nameOf(id)} (${console})` : this.nameOf(id);
   }
 
   edition(game: Game): Edition {
@@ -369,9 +377,37 @@ export class App {
     const fresh = Object.keys(this.state.installing).length === 0;
     this.store.set({
       installing: { ...this.state.installing, [game]: { waiting: true } },
-      ...(fresh && { finished: [] }),
+      finished: fresh ? [] : this.state.finished.filter((one) => one.game !== game),
+      interrupted: this.state.interrupted.filter((one) => one !== game),
     });
     this.#installNext();
+    this.#keepLine();
+  }
+
+  /** Once more what did not work, or was cut off when Deck16 was closed. The
+   *  others in the overview stay as they are. */
+  installAgain(game: string): void {
+    const before = this.state.finished;
+    this.install(game);
+    this.store.set({ finished: before.filter((one) => one.game !== game) });
+  }
+
+  /** A waiting game goes before all others that wait. */
+  installNextUp(game: string): void {
+    this.store.set({ installing: toFront(this.state.installing, game) });
+    this.#keepLine();
+  }
+
+  #line = "";
+
+  /** Remembers the line, in case Deck16 is closed before it is done. */
+  #keepLine(): void {
+    const { installing, interrupted } = this.state;
+    const line = [...Object.keys(installing), ...interrupted];
+    const value = line.length > 0 ? JSON.stringify(line) : null;
+    if (value === this.#line) return;
+    this.#line = value ?? "";
+    void this.#save(SETTING.line, value);
   }
 
   #installNext(): void {
@@ -404,6 +440,7 @@ export class App {
       finished: [...this.state.finished.filter((before) => before.game !== game), ...(end ? [end] : [])],
     });
     this.#installNext();
+    this.#keepLine();
     await this.refreshInstalled();
   }
 
@@ -417,6 +454,7 @@ export class App {
     const now = this.state.installing[game];
     if (now?.waiting) {
       this.store.set({ installing: without(this.state.installing, game) });
+      this.#keepLine();
     } else if (now) {
       this.#installing(game, { stopping: true });
       void commands.cancelInstall(game);
@@ -426,6 +464,9 @@ export class App {
   /** What the last line of installations came to has been looked at. */
   forgetFinished(): void {
     if (this.state.finished.length > 0) this.store.set({ finished: [] });
+    if (this.state.interrupted.length === 0) return;
+    this.store.set({ interrupted: [] });
+    this.#keepLine();
   }
 
   async openLink(name: string): Promise<void> {

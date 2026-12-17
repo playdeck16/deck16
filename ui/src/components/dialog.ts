@@ -38,7 +38,9 @@ export function openWorkDialog(app: App, title: string, ways: Ways, ...content: 
   const out = () => {
     if (leave()) end();
   };
-  const heading = h("h2", { id: "dialog-title" }, title);
+  // Opened by a click the cross would have a frame around it from the start.
+  // The heading takes the focus; the first Tab goes to the cross.
+  const heading = h("h2", { id: "dialog-title", tabindex: "-1", autofocus: true }, title);
   const dialog = h(
     "dialog",
     { class: "dialog", "aria-labelledby": "dialog-title" },

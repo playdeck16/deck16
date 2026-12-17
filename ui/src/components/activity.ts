@@ -9,8 +9,7 @@
 import type { App } from "../app.ts";
 import { button } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
-import { lineOf } from "../core/queue.ts";
-import { COMING } from "../data/coming.ts";
+import { canMoveUp, lineOf } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import { STEPS } from "../views/install.ts";
@@ -22,12 +21,6 @@ export function chipCorner(): HTMLElement {
   const corner = h("div", { class: "work-chips" });
   document.body.append(corner);
   return corner;
-}
-
-/** A game by its name, with the console where the name alone is not enough. */
-function called(app: App, game: string): string {
-  const console = COMING[game]?.platform;
-  return console ? `${app.nameOf(game)} (${console})` : app.nameOf(game);
 }
 
 interface Row {
@@ -50,28 +43,38 @@ function row(app: App, game: string): Row {
     tip: app.text("install.cancelTip"),
     onClick: () => app.cancelInstall(game),
   });
+  const next = button({
+    label: app.text("activity.next"),
+    small: true,
+    tip: app.text("activity.nextTip"),
+    onClick: () => app.installNextUp(game),
+  });
+  const again = button({ label: app.text("activity.again"), small: true, onClick: () => app.installAgain(game) });
   const mark = h("i", { class: "activity-mark", "aria-hidden": "true" });
   const element = h(
     "li",
     { class: "activity-row" },
     mark,
-    h("div", { class: "activity-text" }, h("b", {}, called(app, game)), state, bar),
-    stop,
+    h("div", { class: "activity-text" }, h("b", {}, app.fullNameOf(game)), state, bar),
+    h("div", { class: "activity-ways" }, next, again, stop),
   );
   const update = () => {
-    const { installing, finished } = app.state;
+    const { installing, finished, interrupted } = app.state;
     const now = installing[game];
+    const cut = interrupted.includes(game);
     const end = finished.find((one) => one.game === game);
     element.classList.toggle("done", end?.ok === true);
     element.classList.toggle("failed", end?.ok === false);
     element.classList.toggle("waiting", now?.waiting === true);
     mark.replaceChildren(...(end ? [icon(end.ok ? "ok" : "close", 14)] : []));
     bar.hidden = !now || now.waiting === true;
+    next.hidden = !canMoveUp(installing, game);
+    again.hidden = now !== undefined || !(cut || end?.ok === false);
     stop.hidden = !now || now.stopping === true || now.step === "finish";
     if (end) {
       state.textContent = end.ok ? app.text("activity.done") : end.text;
     } else if (!now) {
-      state.textContent = "";
+      state.textContent = cut ? app.text("activity.cut") : "";
     } else if (now.waiting) {
       state.textContent = app.text("install.waiting");
     } else {
@@ -107,17 +110,24 @@ export function showActivity(app: App): void {
   let shown: { redraw: () => void; close: () => void } | null = null;
 
   const games = () => {
-    const { installing, finished } = app.state;
-    return [...finished.map((one) => one.game), ...Object.keys(installing)];
+    const { installing, finished, interrupted } = app.state;
+    return [...finished.map((one) => one.game), ...Object.keys(installing), ...interrupted];
   };
 
   const drawChip = () => {
-    const { installing, finished } = app.state;
+    const { installing, finished, interrupted } = app.state;
     const busy = Object.keys(installing).length > 0;
     const failed = finished.filter((one) => !one.ok).length;
-    chip.hidden = !busy && failed === 0;
+    const cut = interrupted.length;
+    chip.hidden = !busy && failed === 0 && cut === 0;
     chip.classList.toggle("problem", !busy && failed > 0);
     spin.hidden = !busy;
+    if (!busy && failed === 0) {
+      sign.textContent = cut === 1
+        ? app.text("activity.cutOne", { game: app.fullNameOf(interrupted[0]!) })
+        : app.text("activity.cutMany", { count: cut });
+      return;
+    }
     if (!busy) {
       sign.textContent = app.text("activity.failed", { count: failed, all: finished.length });
       return;
@@ -127,10 +137,10 @@ export function showActivity(app: App): void {
     if (!line.game) {
       sign.textContent = `${app.text("install.waiting")} · ${percent} %`;
     } else if (line.count === 1) {
-      sign.textContent = app.text("activity.one", { game: called(app, line.game), percent });
+      sign.textContent = app.text("activity.one", { game: app.fullNameOf(line.game), percent });
     } else {
       sign.textContent = app.text("activity.many", {
-        game: called(app, line.game), place: line.place, count: line.count, percent,
+        game: app.fullNameOf(line.game), place: line.place, count: line.count, percent,
       });
     }
   };
@@ -147,11 +157,20 @@ export function showActivity(app: App): void {
         // The ones that are still there keep their line, and their button
         // stays under the pointer.
         rows = new Map(now.map((game) => [game, rows.get(game) ?? row(app, game)]));
-        list.replaceChildren(...[...rows.values()].map(({ element }) => element));
+      }
+      const order = now.map((game) => rows.get(game)!.element);
+      if (order.some((element, place) => list.children[place] !== element) || list.children.length !== order.length) {
+        list.replaceChildren(...order);
       }
       rows.forEach(({ update }) => update());
       const busy = Object.keys(app.state.installing).length > 0;
-      lead.textContent = app.text(now.length === 0 ? "activity.nothing" : busy ? "activity.lead" : "activity.over");
+      lead.textContent = app.text(
+        now.length === 0
+          ? "activity.nothing"
+          : busy
+            ? "activity.lead"
+            : app.state.interrupted.length > 0 ? "activity.cutLead" : "activity.over",
+      );
     };
     const dialog = openWorkDialog(
       app,
@@ -172,7 +191,8 @@ export function showActivity(app: App): void {
   };
 
   app.store.subscribe((_, changed) => {
-    if (!changed.has("installing") && !changed.has("finished") && !changed.has("i18n")) return;
+    if (!changed.has("installing") && !changed.has("finished") && !changed.has("interrupted") &&
+      !changed.has("i18n")) return;
     drawChip();
     shown?.redraw();
   });

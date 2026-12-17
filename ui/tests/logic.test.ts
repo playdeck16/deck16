@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readPreferences } from "../src/core/preferences.ts";
-import { atWork, type Installs, lineOf, nextInLine, roomFor, without } from "../src/core/queue.ts";
+import { atWork, canMoveUp, type Installs, lineOf, nextInLine, roomFor, toFront, without } from "../src/core/queue.ts";
 import { Store } from "../src/core/store.ts";
 import type { GameOverview, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
@@ -85,8 +85,9 @@ test("nonsense in the settings falls back to the defaults", () => {
   );
   assert.deepEqual(read, {
     language: null, effects: "full", startScreen: "carousel", screen: null,
-    lastGame: null, boxes: {}, friends: [],
+    lastGame: null, boxes: {}, friends: [], interrupted: [],
   });
+  assert.deepEqual(readPreferences(settings({ line: ["ut99", 3, "ut2004"] }), "macos").interrupted, ["ut99", "ut2004"]);
 });
 
 test("Linux starts with light effects, but a choice counts", () => {
@@ -189,6 +190,16 @@ test("two games load at once, the others wait for their turn", () => {
   installs = without(installs, "ut99");
   assert.equal(nextInLine(installs), "ut2004");
   assert.equal(nextInLine(without(installs, "ut2004")), undefined);
+});
+
+test("a waiting game can go before the others that wait", () => {
+  const installs: Installs = { ut99: {}, unreal: { waiting: true }, ut2004: { waiting: true } };
+  assert.deepEqual(["ut99", "unreal", "ut2004"].map((game) => canMoveUp(installs, game)), [false, false, true]);
+  const moved = toFront(installs, "ut2004");
+  assert.deepEqual(Object.keys(moved), ["ut99", "ut2004", "unreal"]);
+  assert.equal(nextInLine(moved), "ut2004");
+  assert.equal(toFront(moved, "ut99"), moved);
+  assert.equal(toFront(moved, "ut3"), moved);
 });
 
 test("the pose of a box is read from its matrix, whichever way it is turned", () => {

@@ -26,6 +26,23 @@ export function nextInLine(installs: Installs): string | undefined {
   return Object.keys(installs).find((game) => installs[game]!.waiting);
 }
 
+/** The line with one waiting game before all others that wait. */
+export function toFront(installs: Installs, game: string): Installs {
+  if (!installs[game]?.waiting) return installs;
+  const all = Object.entries(installs).filter(([id]) => id !== game);
+  return Object.fromEntries([
+    ...all.filter(([, install]) => !install.waiting),
+    [game, installs[game]],
+    ...all.filter(([, install]) => install.waiting),
+  ]);
+}
+
+/** Whether a waiting game could still go before another. */
+export const canMoveUp = (installs: Installs, game: string): boolean => {
+  const first = Object.keys(installs).find((id) => installs[id]!.waiting);
+  return installs[game]?.waiting === true && first !== game;
+};
+
 /** What became of an installation that has ended. */
 export interface Finished {
   game: string;

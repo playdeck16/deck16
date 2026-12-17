@@ -14,7 +14,7 @@ import { h } from "../design/dom.ts";
 import type { TextKey } from "../i18n/index.ts";
 
 export function askToRemove(app: App, game: string): void {
-  const name = app.nameOf(game);
+  const name = app.fullNameOf(game);
   const body = h("div", { class: "remove" }, h("p", { class: "lead" }, "…"));
   const close = openDialog(app, app.text("remove.title", { name }), body);
   const leave = () => button({ label: app.text("install.cancel"), onClick: close });

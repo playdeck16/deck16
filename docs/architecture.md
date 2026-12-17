@@ -357,6 +357,19 @@ interface names a page of the archive; `crates/core/src/mods/archive.rs`
 builds the address, reads the page and asks only the archive and the stores
 of files it has. A download has to have the checksum the archive names.
 
+Searching goes to a local index where there is one:
+`scripts/build-mod-index.py` reads a clone of the archive's data
+(github.com/unreal-archive/unreal-archive-data) and GameBanana's open
+interface into one SQLite file with full-text search, `mods/index.sqlite`
+in a folder of pictures. `crates/core/src/mods/index.rs` searches it on the
+computer, over all games and both sites at once, in a few milliseconds.
+What GameBanana marks for grown-ups is shown with a small 18+ mark; one
+filter in the mods page hides it, and it is off unless the user turns it
+on. Entries the site calls outdated or without a file stay out. GameBanana
+entries open on their page, since Deck16 has no checksum for them.
+ModDB refuses programs and is not read. Without the index Deck16 asks the
+archive's own search, one game at a time.
+
 A mod lives in Deck16's own library, in `mods/` inside the data directory.
 Being on means that a copy of its files is in the folder of the game for the
 user's own files:

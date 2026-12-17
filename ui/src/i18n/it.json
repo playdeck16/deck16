@@ -942,5 +942,9 @@
   "expert.discard": "Non ancora salvato. Chiudi di nuovo per uscire senza salvare.",
   "mods.scope": "Dove cercare",
   "mods.scopeHere": "{game}",
-  "mods.scopeAll": "Tutti i giochi"
+  "mods.scopeAll": "Tutti i giochi",
+  "mods.adult": "Solo per adulti",
+  "mods.adultShow": "Mostra",
+  "mods.adultHide": "Nascondi",
+  "mods.adultTip": "Segnato 18+ dal suo sito. Viene mostrato finché non lo nascondi qui."
 }

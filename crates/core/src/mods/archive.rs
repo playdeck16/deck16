@@ -156,6 +156,9 @@ pub struct Entry {
     /// That site: unrealarchive or gamebanana.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Marked by its site as for grown-ups only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adult: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -177,6 +180,9 @@ pub struct Wish {
     pub offset: u32,
     #[serde(default)]
     pub limit: u32,
+    /// Leaves out what is marked for grown-ups. Shown unless asked.
+    #[serde(default, rename = "hideAdult")]
+    pub hide_adult: bool,
 }
 
 /// The question for the archive's search. Of what the user typed only
@@ -255,6 +261,7 @@ fn found(answer: &[u8], shelf: &Shelf) -> Result<Found, ModError> {
                 game: None,
                 link: None,
                 source: None,
+                adult: false,
             })
         })
         .collect();
@@ -299,6 +306,7 @@ fn in_feed(feed: &str, shelf: &Shelf) -> Vec<Entry> {
                 game: None,
                 link: None,
                 source: None,
+                adult: false,
             })
         })
         .collect()

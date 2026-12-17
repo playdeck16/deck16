@@ -942,5 +942,9 @@
   "expert.discard": "Pas encore enregistré. Fermez à nouveau pour quitter sans enregistrer.",
   "mods.scope": "Où chercher",
   "mods.scopeHere": "{game}",
-  "mods.scopeAll": "Tous les jeux"
+  "mods.scopeAll": "Tous les jeux",
+  "mods.adult": "Réservé aux adultes",
+  "mods.adultShow": "Afficher",
+  "mods.adultHide": "Masquer",
+  "mods.adultTip": "Marqué 18+ par son site. Affiché tant que vous ne le masquez pas ici."
 }

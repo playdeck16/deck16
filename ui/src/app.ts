@@ -186,6 +186,12 @@ export class App {
     void this.#save(SETTING.effects, effects);
   }
 
+  /** Whether mods for grown-ups only are left out of searches. */
+  setHideAdult(hideAdult: boolean): void {
+    this.store.set({ hideAdult });
+    void this.#save(SETTING.hideAdult, hideAdult ? "true" : null);
+  }
+
   setStartScreen(startScreen: State["startScreen"]): void {
     this.store.set({ startScreen });
     void this.#save(SETTING.startScreen, startScreen);

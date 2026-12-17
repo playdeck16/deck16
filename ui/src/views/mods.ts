@@ -206,6 +206,21 @@ export function modsView(app: App): View {
     void everywhere.then((can) => {
       if (!can) return;
       scope.hidden = false;
+      // The one filter for what is for grown-ups: shown, marked, unless hidden here.
+      const adult = segment<"show" | "hide">(
+        app.text("mods.adult"),
+        [
+          { value: "show", label: app.text("mods.adultShow") },
+          { value: "hide", label: app.text("mods.adultHide") },
+        ],
+        app.state.hideAdult ? "hide" : "show",
+        (value) => {
+          app.setHideAdult(value === "hide");
+          draw();
+        },
+      );
+      adult.classList.add("mod-adult-filter");
+      adult.title = app.text("mods.adultTip");
       scope.replaceChildren(
         segment<"here" | "all">(
           app.text("mods.scope"),
@@ -219,6 +234,7 @@ export function modsView(app: App): View {
             draw();
           },
         ),
+        adult,
       );
     });
 
@@ -288,6 +304,7 @@ export function modsView(app: App): View {
         try {
           const { total, entries } = await commands.modsSearch({
             game: wish.everywhere ? "" : game, kind: wish.kind, words: wish.words, offset, limit: AT_ONCE,
+            hideAdult: app.state.hideAdult,
           });
           if (now !== turn) return;
           offset += AT_ONCE;

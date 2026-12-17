@@ -942,5 +942,9 @@
   "expert.discard": "Not saved yet. Close again to leave without saving.",
   "mods.scope": "Where to look",
   "mods.scopeHere": "{game}",
-  "mods.scopeAll": "All games"
+  "mods.scopeAll": "All games",
+  "mods.adult": "For adults only",
+  "mods.adultShow": "Show",
+  "mods.adultHide": "Hide",
+  "mods.adultTip": "Marked 18+ by its site. Shown unless you hide it here."
 }

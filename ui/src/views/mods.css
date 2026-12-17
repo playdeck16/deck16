@@ -814,5 +814,24 @@
 }
 
 .mod-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
   margin: 4px 0 14px;
+}
+
+/* Quiet: a small mark in the corner of the picture, nothing more. */
+.mod-adult {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgb(255 255 255 / 0.85);
+  background: rgb(0 0 0 / 0.45);
+  pointer-events: none;
 }

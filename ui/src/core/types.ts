@@ -411,6 +411,8 @@ export interface ModEntry {
   link?: string;
   /** That site. */
   source?: "unrealarchive" | "gamebanana";
+  /** Marked by its site as for grown-ups only. */
+  adult?: boolean;
 }
 
 export interface ModsFound {
@@ -424,6 +426,8 @@ export interface ModWish {
   words: string;
   offset: number;
   limit: number;
+  /** Leaves out what is marked for grown-ups only. */
+  hideAdult?: boolean;
 }
 
 export interface ModDownload {

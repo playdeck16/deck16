@@ -9,8 +9,9 @@
 #   scripts/build-mod-index.py <unreal-archive-data folder> <index file>
 #   git clone --depth 1 https://github.com/unreal-archive/unreal-archive-data
 #
-# GameBanana is read through its open interface, slowly. ModDB refuses
-# programs and is left out; NaliCity is not read yet.
+# GameBanana is read through its open interface, slowly; what it marks for
+# grown-ups comes along with a mark, and the user's filter decides. ModDB
+# refuses programs and is left out; NaliCity is not read yet.
 
 import json
 import os
@@ -121,6 +122,7 @@ def read_entry(path, content_root):
         "words": " ".join(dict.fromkeys(titles)),
         "size": int(fields.get("fileSize") or 0) if (fields.get("fileSize") or "0").isdigit() else 0,
         "sha1": fields.get("hash", ""),
+        "adult": 0,
     }
 
 
@@ -148,6 +150,16 @@ def gamebanana():
             for record in data.get("_aRecords", []):
                 if record.get("_sModelName") != "Mod":
                     continue
+                # Nothing outdated or without a file to fetch. What is for
+                # grown-ups stays, marked: the user decides with one filter.
+                name = record.get("_sName", "")
+                if record.get("_bIsObsolete") or not record.get("_bHasFiles"):
+                    continue
+                adult = bool(
+                    record.get("_bHasContentRatings")
+                    or record.get("_sInitialVisibility") != "show"
+                    or re.search(r"nsfw|18\+|hentai|nude|xxx", name, re.IGNORECASE)
+                )
                 images = (record.get("_aPreviewMedia") or {}).get("_aImages") or []
                 picture = None
                 for image in images:
@@ -172,6 +184,7 @@ def gamebanana():
                     "words": "",
                     "size": 0,
                     "sha1": "",
+                    "adult": int(adult),
                     "likes": record.get("_nLikeCount", 0),
                     "views": record.get("_nViewCount", 0),
                 }
@@ -223,7 +236,8 @@ def main():
             id INTEGER PRIMARY KEY, game TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
             author TEXT NOT NULL, date TEXT NOT NULL, description TEXT NOT NULL, page TEXT,
             link TEXT NOT NULL, picture TEXT, source TEXT NOT NULL, score REAL NOT NULL,
-            size INTEGER NOT NULL, sha1 TEXT NOT NULL, words TEXT NOT NULL
+            size INTEGER NOT NULL, sha1 TEXT NOT NULL, words TEXT NOT NULL,
+            adult INTEGER NOT NULL
         );
         CREATE VIRTUAL TABLE search USING fts5(
             name, author, words, description, content='entries', content_rowid='id',
@@ -233,8 +247,8 @@ def main():
     """)
     entries.sort(key=lambda entry: -entry["score"])
     db.executemany(
-        "INSERT INTO entries (game, kind, name, author, date, description, page, link, picture, source, score, size, sha1, words)"
-        " VALUES (:game, :kind, :name, :author, :date, :description, :page, :link, :picture, :source, :score, :size, :sha1, :words)",
+        "INSERT INTO entries (game, kind, name, author, date, description, page, link, picture, source, score, size, sha1, words, adult)"
+        " VALUES (:game, :kind, :name, :author, :date, :description, :page, :link, :picture, :source, :score, :size, :sha1, :words, :adult)",
         entries,
     )
     db.execute("INSERT INTO search (rowid, name, author, words, description) SELECT id, name, author, words, description FROM entries")

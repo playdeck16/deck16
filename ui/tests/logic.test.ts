@@ -91,7 +91,7 @@ test("nonsense in the settings falls back to the defaults", () => {
   );
   assert.deepEqual(read, {
     language: null, effects: "full", startScreen: "carousel", screen: null,
-    lastGame: null, boxes: {}, friends: [], interrupted: [], gameScreens: {}, rawInput: {},
+    lastGame: null, boxes: {}, friends: [], interrupted: [], gameScreens: {}, rawInput: {}, hideAdult: false,
   });
   assert.deepEqual(readPreferences(settings({ line: ["ut99", 3, "ut2004"] }), "macos").interrupted, ["ut99", "ut2004"]);
 });

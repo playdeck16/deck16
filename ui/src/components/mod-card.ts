@@ -128,6 +128,7 @@ export function modCard(app: App, entry: ModEntry, open: () => void, note?: stri
   });
   element.append(
     picture,
+    ...(entry.adult ? [h("span", { class: "mod-adult", title: app.text("mods.adultTip") }, "18+")] : []),
     h("span", { class: "mod-kind" }, note ? h("em", {}, note) : about(app, entry)),
     h("b", {}, entry.name),
     sign,

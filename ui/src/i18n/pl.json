@@ -942,5 +942,9 @@
   "expert.discard": "Jeszcze nie zapisano. Zamknij ponownie, aby wyjść bez zapisu.",
   "mods.scope": "Gdzie szukać",
   "mods.scopeHere": "{game}",
-  "mods.scopeAll": "Wszystkie gry"
+  "mods.scopeAll": "Wszystkie gry",
+  "mods.adult": "Tylko dla dorosłych",
+  "mods.adultShow": "Pokaż",
+  "mods.adultHide": "Ukryj",
+  "mods.adultTip": "Oznaczone przez swoją stronę jako 18+. Widoczne, dopóki nie ukryjesz tego tutaj."
 }

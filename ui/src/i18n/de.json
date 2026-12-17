@@ -942,5 +942,9 @@
   "expert.discard": "Noch nicht gespeichert. Nochmal schließen, um ohne Speichern zu gehen.",
   "mods.scope": "Wo suchen",
   "mods.scopeHere": "{game}",
-  "mods.scopeAll": "Alle Spiele"
+  "mods.scopeAll": "Alle Spiele",
+  "mods.adult": "Nur für Erwachsene",
+  "mods.adultShow": "Anzeigen",
+  "mods.adultHide": "Ausblenden",
+  "mods.adultTip": "Von seiner Seite als 18+ markiert. Wird angezeigt, solange du es hier nicht ausblendest."
 }

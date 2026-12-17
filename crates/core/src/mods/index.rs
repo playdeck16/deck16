@@ -91,7 +91,9 @@ pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Resul
     let kind = wish.kind.map(kind_name).unwrap_or("");
     let limit = wish.limit.clamp(1, MOST);
     let question = question(&wish.words);
-    let columns = "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source";
+    let columns = "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source, e.adult";
+    // What is for grown-ups shows, marked, unless the user hides it.
+    let adult = if wish.hide_adult { " AND e.adult = 0" } else { "" };
     let row = |row: &rusqlite::Row| -> rusqlite::Result<Option<Entry>> {
         let kind: String = row.get(1)?;
         let page: Option<String> = row.get(6)?;
@@ -109,16 +111,17 @@ pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Resul
             link: Some(row.get(7)?),
             picture: row.get(8)?,
             source: Some(row.get(9)?),
+            adult: row.get(10)?,
         }))
     };
     let (total, entries) = if question.is_empty() {
         let total: u32 = connection.query_row(
-            "SELECT COUNT(*) FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2)",
+            &format!("SELECT COUNT(*) FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult}"),
             params![wish.game, kind],
             |row| row.get(0),
         )?;
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {columns} FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2) \
+            "SELECT {columns} FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult} \
              ORDER BY e.score DESC LIMIT ?3 OFFSET ?4"
         ))?;
         let entries = statement
@@ -127,16 +130,18 @@ pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Resul
         (total, entries)
     } else {
         let total: u32 = connection.query_row(
-            "SELECT COUNT(*) FROM search JOIN entries e ON e.id = search.rowid \
-             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2)",
+            &format!(
+                "SELECT COUNT(*) FROM search JOIN entries e ON e.id = search.rowid \
+                 WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult}"
+            ),
             params![wish.game, kind, question],
             |row| row.get(0),
         )?;
         // What fits best comes first; among about as good, what more people like.
         let mut statement = connection.prepare_cached(&format!(
             "SELECT {columns} FROM search JOIN entries e ON e.id = search.rowid \
-             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2) \
-             ORDER BY bm25(search, 10.0, 3.0, 4.0, 1.0) - min(e.score, 40.0) * 0.15 \
+             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult} \
+             ORDER BY bm25(search, 10.0, 3.0, 4.0, 1.0) - min(e.score, 40.0) * 0.08 \
              LIMIT ?4 OFFSET ?5"
         ))?;
         let entries = statement
@@ -160,13 +165,13 @@ mod tests {
             .execute_batch(
                 "CREATE TABLE entries (id INTEGER PRIMARY KEY, game TEXT, kind TEXT, name TEXT, author TEXT,
                    date TEXT, description TEXT, page TEXT, link TEXT, picture TEXT, source TEXT,
-                   score REAL, size INTEGER, sha1 TEXT, words TEXT);
+                   score REAL, size INTEGER, sha1 TEXT, words TEXT, adult INTEGER);
                  CREATE VIRTUAL TABLE search USING fts5(name, author, words, description,
                    content='entries', content_rowid='id', tokenize='unicode61 remove_diacritics 2', prefix='2 3');
                  INSERT INTO entries VALUES
-                   (1, 'ut99', 'map', 'DM-Deck16][', 'Cliff', '1999', 'The deck', 'unreal-tournament/maps/deathmatch/D/dm-deck16_1.html', 'https://unrealarchive.org/x', 'i/a.png', 'unrealarchive', 5, 1, '', ''),
-                   (2, 'ut2004', 'skin', 'Décker Skin', 'Someone', '2004', '', NULL, 'https://gamebanana.com/mods/1', 'g/b.jpg', 'gamebanana', 30, 0, '', ''),
-                   (3, 'ut2004', 'mutator', 'Kaboom', 'Bob', '2004', 'boom', 'x.html', 'https://unrealarchive.org/y', NULL, 'unrealarchive', 1, 1, '', '');
+                   (1, 'ut99', 'map', 'DM-Deck16][', 'Cliff', '1999', 'The deck', 'unreal-tournament/maps/deathmatch/D/dm-deck16_1.html', 'https://unrealarchive.org/x', 'i/a.png', 'unrealarchive', 5, 1, '', '', 0),
+                   (2, 'ut2004', 'skin', 'Décker Skin', 'Someone', '2004', '', NULL, 'https://gamebanana.com/mods/1', 'g/b.jpg', 'gamebanana', 30, 0, '', '', 1),
+                   (3, 'ut2004', 'mutator', 'Kaboom', 'Bob', '2004', 'boom', 'x.html', 'https://unrealarchive.org/y', NULL, 'unrealarchive', 1, 1, '', '', 0);
                  INSERT INTO search (rowid, name, author, words, description) SELECT id, name, author, words, description FROM entries;",
             )
             .unwrap();
@@ -180,6 +185,7 @@ mod tests {
             words: words.to_owned(),
             offset: 0,
             limit: 60,
+            hide_adult: false,
         }
     }
 
@@ -196,6 +202,11 @@ mod tests {
         // Nothing typed: the most liked first.
         let found = search_in(&connection, &wish("ut2004", "")).unwrap();
         assert_eq!(found.entries[0].name, "Décker Skin");
+        // What is for grown-ups shows, marked, and goes only when asked.
+        assert!(found.entries[0].adult);
+        let hidden = search_in(&connection, &Wish { hide_adult: true, ..wish("ut2004", "") }).unwrap();
+        assert_eq!(hidden.total, 1);
+        assert_eq!(hidden.entries[0].name, "Kaboom");
         // Signs mean nothing to the search.
         assert_eq!(search_in(&connection, &wish("", "\"*)( -")).unwrap().total, 3);
     }

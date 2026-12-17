@@ -134,6 +134,7 @@ impl ModsCommand {
                     words: words.join(" "),
                     offset: 0,
                     limit: 25,
+                    hide_adult: false,
                 })
                 .map_err(failed)?;
                 let mut lines: Vec<String> = found.entries.iter().map(line).collect();
@@ -169,6 +170,7 @@ impl ModsCommand {
                     game: None,
                     link: None,
                     source: None,
+                    adult: false,
                 };
                 let order = Order { entry, sha1: None };
                 let id = library

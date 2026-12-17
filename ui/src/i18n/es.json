@@ -942,5 +942,9 @@
   "expert.discard": "Aún sin guardar. Cierra de nuevo para salir sin guardar.",
   "mods.scope": "Dónde buscar",
   "mods.scopeHere": "{game}",
-  "mods.scopeAll": "Todos los juegos"
+  "mods.scopeAll": "Todos los juegos",
+  "mods.adult": "Solo para adultos",
+  "mods.adultShow": "Mostrar",
+  "mods.adultHide": "Ocultar",
+  "mods.adultTip": "Marcado como 18+ por su sitio. Se muestra mientras no lo ocultes aquí."
 }

@@ -535,14 +535,17 @@ fn page(address: &str) -> Option<String> {
 pub fn address(page_name: &str) -> Option<String> {
     // A mod at GameBanana, from the index: only its number.
     if let Some(number) = page_name.strip_prefix("gb/") {
-        let plain = !number.is_empty() && number.len() < 12 && number.bytes().all(|b| b.is_ascii_digit());
+        let plain =
+            !number.is_empty() && number.len() < 12 && number.bytes().all(|b| b.is_ascii_digit());
         return plain.then(|| format!("https://gamebanana.com/mods/{number}"));
     }
     // A mod at ModDB, from the list kept by hand: its name in the address.
     if let Some(slug) = page_name.strip_prefix("md/") {
         let plain = !slug.is_empty()
             && slug.len() < 120
-            && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            && slug
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
         return plain.then(|| format!("https://www.moddb.com/mods/{slug}"));
     }
     let address = format!("{SITE}{page_name}");
@@ -686,8 +689,14 @@ mod tests {
 
     #[test]
     fn pages_of_other_sites_are_only_numbers_or_plain_names() {
-        assert_eq!(address("gb/556014").as_deref(), Some("https://gamebanana.com/mods/556014"));
-        assert_eq!(address("md/killing-floor").as_deref(), Some("https://www.moddb.com/mods/killing-floor"));
+        assert_eq!(
+            address("gb/556014").as_deref(),
+            Some("https://gamebanana.com/mods/556014")
+        );
+        assert_eq!(
+            address("md/killing-floor").as_deref(),
+            Some("https://www.moddb.com/mods/killing-floor")
+        );
         for wrong in ["gb/", "gb/12a", "md/", "md/../x", "md/a?b", "md/A"] {
             assert_eq!(address(wrong), None, "{wrong}");
         }
@@ -792,10 +801,15 @@ mod tests {
         assert_eq!(details.pictures, ["i/a/b.png"]);
         // Beside the page, and the large one rather than the stamp.
         let beside = "<article><img src=\"title.png\"/><img src=\"gallery/t_shot.jpg\"/></article>";
-        let pictures = details_with(page, &|_| Ok(beside.to_owned())).unwrap().pictures;
+        let pictures = details_with(page, &|_| Ok(beside.to_owned()))
+            .unwrap()
+            .pictures;
         assert_eq!(
             pictures,
-            ["s/unreal-tournament/maps/a/B/title.png", "s/unreal-tournament/maps/a/B/gallery/shot.jpg"]
+            [
+                "s/unreal-tournament/maps/a/B/title.png",
+                "s/unreal-tournament/maps/a/B/gallery/shot.jpg"
+            ]
         );
         let [download] = details.downloads.as_slice() else {
             panic!("{details:?}");

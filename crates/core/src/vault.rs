@@ -176,10 +176,9 @@ impl Vault {
         let list = &*LIST;
         let small = list.pictures.keys().map(|name| format!("{name}/small"));
         let large = list.pictures.keys().cloned();
-        let pages = list
-            .books
-            .iter()
-            .flat_map(|(book, Book { pages, .. })| (0..PAGES_AHEAD.min(*pages)).map(move |page| format!("{book}/{page}")));
+        let pages = list.books.iter().flat_map(|(book, Book { pages, .. })| {
+            (0..PAGES_AHEAD.min(*pages)).map(move |page| format!("{book}/{page}"))
+        });
         for name in small.chain(large).chain(pages).chain(more.iter().cloned()) {
             let _ = self.picture(&name);
         }

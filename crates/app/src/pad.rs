@@ -95,9 +95,17 @@ pub struct Pad {
 /// The kind of a controller by how it calls itself.
 fn kind_of(name: &str) -> &'static str {
     let name = name.to_ascii_lowercase();
-    if ["dualshock", "dualsense", "playstation", "ps3", "ps4", "ps5", "sony"]
-        .iter()
-        .any(|word| name.contains(word))
+    if [
+        "dualshock",
+        "dualsense",
+        "playstation",
+        "ps3",
+        "ps4",
+        "ps5",
+        "sony",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
     {
         "playstation"
     } else if ["nintendo", "switch", "joy-con", "pro controller"]
@@ -272,7 +280,10 @@ mod system {
     }
 
     pub fn names() -> Vec<String> {
-        states().iter().map(|_| "Xbox Controller".to_owned()).collect()
+        states()
+            .iter()
+            .map(|_| "Xbox Controller".to_owned())
+            .collect()
     }
 
     pub fn pressed() -> Vec<Control> {

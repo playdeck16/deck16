@@ -350,10 +350,9 @@ mod mac {
     /// # Safety
     /// This must be the main thread.
     unsafe fn panel(prompt: &CStr, kinds: &[&CStr], many: bool) -> *mut AnyObject {
-        let (Some(texts), Some(lists)) = (
-            AnyClass::get(c"NSString"),
-            AnyClass::get(c"NSMutableArray"),
-        ) else {
+        let (Some(texts), Some(lists)) =
+            (AnyClass::get(c"NSString"), AnyClass::get(c"NSMutableArray"))
+        else {
             return std::ptr::null_mut();
         };
         // SAFETY: all messages are public ones of AppKit and Foundation, with

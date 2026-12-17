@@ -625,7 +625,9 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     // its other files are not looked into, however much they look like
     // discs.
     let mut wants = |name: &str, size: u64| {
-        let in_game = name.split(['/', '\\']).any(|part| part.eq_ignore_ascii_case("PS3_GAME"));
+        let in_game = name
+            .split(['/', '\\'])
+            .any(|part| part.eq_ignore_ascii_case("PS3_GAME"));
         let description = name
             .rsplit(['/', '\\'])
             .next()
@@ -811,7 +813,11 @@ fn packages_within(
         return Vec::new();
     }
     let look = LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let work = room.join(format!("{}{}-{look}", crate::tidy::LOOK, std::process::id()));
+    let work = room.join(format!(
+        "{}{}-{look}",
+        crate::tidy::LOOK,
+        std::process::id()
+    ));
     let limits = ExtractLimits {
         max_total_bytes: WITHIN,
         ..ExtractLimits::default()
@@ -959,10 +965,13 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
         let What::Game { game, .. } = all[index].what.clone() else {
             continue;
         };
-        let same = |find: &&Find| matches!(&find.what, What::Game { game: theirs, .. } if *theirs == game);
+        let same =
+            |find: &&Find| matches!(&find.what, What::Game { game: theirs, .. } if *theirs == game);
         let copies: Vec<u32> = all.iter().filter(same).map(rank).collect();
         let earlier = all[..index].iter().filter(same).count();
-        let best = copies.iter().position(|rank| Some(rank) == copies.iter().min());
+        let best = copies
+            .iter()
+            .position(|rank| Some(rank) == copies.iter().min());
         all[index].copy = best != Some(earlier);
     }
     // What can be used comes first.
@@ -1003,14 +1012,17 @@ fn disc_number(file: &Path) -> Option<u32> {
         ["disc", "disk", "cd", "dvd"].iter().find_map(|word| {
             name.match_indices(word).find_map(|(at, word)| {
                 let rest = name[at + word.len()..].trim_start_matches([' ', '_', '-', '.', '#']);
-                let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-                rest[..digits].parse().ok().filter(|number| (1..20).contains(number))
+                let digits =
+                    rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                rest[..digits]
+                    .parse()
+                    .ok()
+                    .filter(|number| (1..20).contains(number))
             })
         })
     };
     let folder = file.parent().and_then(Path::file_name);
-    number(&file.file_stem()?.to_string_lossy())
-        .or_else(|| number(&folder?.to_string_lossy()))
+    number(&file.file_stem()?.to_string_lossy()).or_else(|| number(&folder?.to_string_lossy()))
 }
 
 impl Source {
@@ -1395,7 +1407,9 @@ mod tests {
         let at: Vec<u32> = told.iter().map(|now| now.file).collect();
         assert_eq!(at, [1, 2, 3, 4]);
         assert!(told.iter().all(|now| now.files == 4 && now.overall < 1000));
-        assert!(told.windows(2).all(|pair| pair[0].overall < pair[1].overall));
+        assert!(told
+            .windows(2)
+            .all(|pair| pair[0].overall < pair[1].overall));
         assert_eq!(told[2].name, "c.txt");
 
         // Ended at the second file: nothing after it is looked at.
@@ -1776,7 +1790,11 @@ mod tests {
         pack(&third, &dir.path().join("second/more/third.zip"), "zip");
         put(&dir.path().join("second/DM-Second.ut2"), b"second");
         put(&dir.path().join("first/Textures/First.utx"), b"first");
-        pack(&dir.path().join("second"), &dir.path().join("first/second.zip"), "zip");
+        pack(
+            &dir.path().join("second"),
+            &dir.path().join("first/second.zip"),
+            "zip",
+        );
         let archive = dir.path().join("Mega Pack.zip");
         pack(&dir.path().join("first"), &archive, "zip");
         let context = context(dir.path(), None, &["ut2004"]);
@@ -1850,7 +1868,10 @@ mod tests {
     fn a_game_for_a_console_that_is_stopped_half_way_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let packed = dir.path().join("packed");
-        put(&packed.join("Unreal Tournament/disc.bin"), &dreamcast_disc());
+        put(
+            &packed.join("Unreal Tournament/disc.bin"),
+            &dreamcast_disc(),
+        );
         let archive = dir.path().join("things.zip");
         pack(&packed, &archive, "zip");
         let context = context(dir.path(), None, &[]);

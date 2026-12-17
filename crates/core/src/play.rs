@@ -764,10 +764,23 @@ mod tests {
 
     #[test]
     fn only_the_name_of_a_map_passes_as_one() {
-        for name in ["DM-Deck16][", "CTF-Face", "DM-(XiS)Deck16Remix", "dm_x'2 final"] {
+        for name in [
+            "DM-Deck16][",
+            "CTF-Face",
+            "DM-(XiS)Deck16Remix",
+            "dm_x'2 final",
+        ] {
             assert!(is_map_name(name), "{name}");
         }
-        for name in ["", "-log", "a?Game=x", "a/b", "..\\x", "127.0.0.1:7777", "a=b"] {
+        for name in [
+            "",
+            "-log",
+            "a?Game=x",
+            "a/b",
+            "..\\x",
+            "127.0.0.1:7777",
+            "a=b",
+        ] {
             assert!(!is_map_name(name), "{name}");
         }
     }

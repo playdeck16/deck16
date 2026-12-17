@@ -226,6 +226,6 @@ mod system {
     }
 }
 
+pub use system::{ask_to_close, bring_forward};
 #[cfg(target_os = "macos")]
 pub use system::{hide, place_of, Place};
-pub use system::{ask_to_close, bring_forward};

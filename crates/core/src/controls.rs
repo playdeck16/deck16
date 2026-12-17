@@ -17,9 +17,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// A button of a controller, by its place.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Control {
     South,
@@ -138,7 +136,11 @@ impl Profile {
 
     /// Whether it is the way every controller comes.
     pub fn is_plain(&self) -> bool {
-        !self.invert_look && self.buttons.iter().all(|(wanted, pressed)| wanted == pressed)
+        !self.invert_look
+            && self
+                .buttons
+                .iter()
+                .all(|(wanted, pressed)| wanted == pressed)
     }
 
     /// Without the places that stay where they are.
@@ -260,7 +262,10 @@ pub(crate) fn flycast_mapping(text: &str, profile: &Profile) -> String {
             // section of that kind; Flycast reads it from there.
             Some((input, target, moved)) => {
                 let mark = if moved { "; moved " } else { "" };
-                out.push_str(&format!("{}= {input}:{target}{mark}\n", name.trim_end().to_owned() + " "));
+                out.push_str(&format!(
+                    "{}= {input}:{target}{mark}\n",
+                    name.trim_end().to_owned() + " "
+                ));
             }
             None => out.push_str(line),
         }
@@ -335,7 +340,10 @@ fn move_crossed(text: &str) -> String {
 pub(crate) fn pcsx2_pad(profile: &Profile) -> Vec<(&'static str, String)> {
     let at = |wanted: Control| format!("SDL-0/{}", profile.pressed_for(wanted).sdl_name());
     let look = |plain: &str, inverted: &str| {
-        format!("SDL-0/{}", if profile.invert_look { inverted } else { plain })
+        format!(
+            "SDL-0/{}",
+            if profile.invert_look { inverted } else { plain }
+        )
     };
     vec![
         ("Up", at(Control::DpadUp)),
@@ -369,7 +377,11 @@ mod tests {
         let mut controls = Controls::load(dir.path());
         assert!(controls.for_game("ut-dreamcast").is_plain());
         let swapped = Profile {
-            buttons: [(Control::South, Control::East), (Control::East, Control::East)].into(),
+            buttons: [
+                (Control::South, Control::East),
+                (Control::East, Control::East),
+            ]
+            .into(),
             invert_look: false,
         };
         controls.set(Some("ut-dreamcast"), Some(swapped));
@@ -405,7 +417,11 @@ mod tests {
     #[test]
     fn pcsx2_lays_buttons_by_place() {
         let profile = Profile {
-            buttons: [(Control::South, Control::East), (Control::East, Control::South)].into(),
+            buttons: [
+                (Control::South, Control::East),
+                (Control::East, Control::South),
+            ]
+            .into(),
             invert_look: false,
         };
         let pad = pcsx2_pad(&profile);

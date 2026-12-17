@@ -348,7 +348,11 @@ fn a_mod_that_is_a_game_of_its_own_gets_its_folder() {
             ("Swarm\\System\\Default.ini", "own"),
         ],
     );
-    assert_eq!(game.mods.start(&id, &game.installed.place), None, "it is not on yet");
+    assert_eq!(
+        game.mods.start(&id, &game.installed.place),
+        None,
+        "it is not on yet"
+    );
     game.on(&id);
     let start = game.mods.start(&id, &game.installed.place).unwrap();
     assert_eq!(start.argument, "-mod=Swarm");

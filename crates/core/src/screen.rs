@@ -314,7 +314,11 @@ pub(crate) fn read(path: &Path) -> io::Result<(String, Encoding)> {
 /// Writes a settings file in one go: it is there as a whole or not at all.
 /// Keys the user changed by hand stay as they are.
 pub(crate) fn write(target: &Path, text: &str, encoding: Encoding) -> io::Result<()> {
-    write_as_is(target, &crate::expert::keep_hand_made(target, text), encoding)
+    write_as_is(
+        target,
+        &crate::expert::keep_hand_made(target, text),
+        encoding,
+    )
 }
 
 /// The same, for what the user wrote.
@@ -457,7 +461,11 @@ mod tests {
         let system = dir.path().join("UT2004.app/Contents/Resources/System");
         fs::create_dir_all(&program).unwrap();
         fs::create_dir_all(&system).unwrap();
-        fs::write(system.join("Default.ini"), "[SDLDrv.SDLClient]\nStartupFullscreen=True\n").unwrap();
+        fs::write(
+            system.join("Default.ini"),
+            "[SDLDrv.SDLClient]\nStartupFullscreen=True\n",
+        )
+        .unwrap();
         let place = Place {
             executable: program.join("UT2004"),
             settings: Some(dir.path().join("data/System/UT2004.ini")),
@@ -466,15 +474,33 @@ mod tests {
         };
         prepare_sdl("ut2004", &place, Some(1), false).unwrap();
         let text = fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
-        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"), Some("1"));
-        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "MouseInputMode"), Some("SDL3_INPUT_Standard"));
-        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "StartupFullscreen"), Some("True"));
+        assert_eq!(
+            value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"),
+            Some("1")
+        );
+        assert_eq!(
+            value_of(&text, "SDLDrv.SDLClient", "MouseInputMode"),
+            Some("SDL3_INPUT_Standard")
+        );
+        assert_eq!(
+            value_of(&text, "SDLDrv.SDLClient", "StartupFullscreen"),
+            Some("True")
+        );
         prepare_sdl("ut2004", &place, None, true).unwrap();
         let text = fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
-        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"), Some("-1"));
-        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "MouseInputMode"), Some("SDL3_INPUT_RawInput"));
+        assert_eq!(
+            value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"),
+            Some("-1")
+        );
+        assert_eq!(
+            value_of(&text, "SDLDrv.SDLClient", "MouseInputMode"),
+            Some("SDL3_INPUT_RawInput")
+        );
         // Any other game stays as it is.
-        let other = Place { executable: program.join("UT"), ..place.clone() };
+        let other = Place {
+            executable: program.join("UT"),
+            ..place.clone()
+        };
         fs::remove_file(place.settings.as_ref().unwrap()).unwrap();
         prepare_sdl("ut99", &other, Some(1), false).unwrap();
         assert!(!place.settings.as_ref().unwrap().exists());
@@ -484,7 +510,11 @@ mod tests {
     fn ut2003_opens_as_a_window_of_the_whole_screen_to_be_laid() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("UT2003.ini");
-        fs::write(&file, "[WinDrv.WindowsClient]\nStartupFullscreen=True\nWindowedViewportX=640\n").unwrap();
+        fs::write(
+            &file,
+            "[WinDrv.WindowsClient]\nStartupFullscreen=True\nWindowedViewportX=640\n",
+        )
+        .unwrap();
         let place = Place {
             executable: dir.path().join("UT2003.exe"),
             settings: Some(file.clone()),

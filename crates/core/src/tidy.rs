@@ -22,9 +22,9 @@ use std::time::{Duration, SystemTime};
 
 use crate::catalog::Catalog;
 use crate::install::DOWNLOADS_DIR_NAME;
-use crate::vault;
 use crate::platform::{Arch, Os};
 use crate::play::{self, Env};
+use crate::vault;
 
 /// How the folders Deck16 works in begin.
 pub const WORK: &str = ".deck16-";
@@ -244,7 +244,11 @@ fn old_looks(room: &Path) -> Vec<PathBuf> {
 
 fn old(path: &Path) -> bool {
     let changed = path.symlink_metadata().and_then(|file| file.modified());
-    changed.is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age > YOUNG))
+    changed.is_ok_and(|at| {
+        SystemTime::now()
+            .duration_since(at)
+            .is_ok_and(|age| age > YOUNG)
+    })
 }
 
 fn size(path: &Path) -> u64 {
@@ -420,13 +424,31 @@ mod tests {
         let data = dir.path().join("Deck16");
         put(&data.join("settings.json"), b"{}");
         put(&data.join("emulators/xemu/xemu"), &[0; 1000]);
-        assert_eq!(storage(&data), Storage { all: 1002, spare: 0 });
+        assert_eq!(
+            storage(&data),
+            Storage {
+                all: 1002,
+                spare: 0
+            }
+        );
         assert_eq!(clear(&data), 0);
         put(&data.join("downloads/abc"), &[0; 300]);
         put(&data.join("downloads/def.part"), &[0; 200]);
-        assert_eq!(storage(&data), Storage { all: 1502, spare: 500 });
+        assert_eq!(
+            storage(&data),
+            Storage {
+                all: 1502,
+                spare: 500
+            }
+        );
         assert_eq!(clear(&data), 500);
-        assert_eq!(storage(&data), Storage { all: 1002, spare: 0 });
+        assert_eq!(
+            storage(&data),
+            Storage {
+                all: 1002,
+                spare: 0
+            }
+        );
         assert!(data.join("emulators/xemu/xemu").is_file());
     }
 

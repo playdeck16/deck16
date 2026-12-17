@@ -447,16 +447,48 @@ fn looks(wish: &Wish) -> Vec<Look> {
                 }
                 // Below this many pictures a second the games leave things
                 // out by themselves.
-                add(Game, client, "MinDesiredFrameRate", Some("35"), Some("0"), None);
-                add(Game, client, "DrawDistanceLOD", Some("1.0"), Some("1.0"), None);
+                add(
+                    Game,
+                    client,
+                    "MinDesiredFrameRate",
+                    Some("35"),
+                    Some("0"),
+                    None,
+                );
+                add(
+                    Game,
+                    client,
+                    "DrawDistanceLOD",
+                    Some("1.0"),
+                    Some("1.0"),
+                    None,
+                );
             }
             let level = "Engine.LevelInfo";
-            add(Game, level, "PhysicsDetailLevel", None, Some("PDL_High"), None);
-            add(Game, level, "MeshLODDetailLevel", None, Some("MDL_Ultra"), None);
+            add(
+                Game,
+                level,
+                "PhysicsDetailLevel",
+                None,
+                Some("PDL_High"),
+                None,
+            );
+            add(
+                Game,
+                level,
+                "MeshLODDetailLevel",
+                None,
+                Some("MDL_Ultra"),
+                None,
+            );
             add(Game, level, "DecalStayScale", None, Some("2.0"), None);
             add(Game, level, "bLowSoundDetail", off, off, None);
             if let Some(device) = device {
-                for key in ["DetailTextures", "HighDetailActors", "SuperHighDetailActors"] {
+                for key in [
+                    "DetailTextures",
+                    "HighDetailActors",
+                    "SuperHighDetailActors",
+                ] {
                     add(Game, device, key, on, on, None);
                 }
                 add(Game, device, "UseTrilinear", on, on, None);
@@ -476,18 +508,46 @@ fn looks(wish: &Wish) -> Vec<Look> {
             add(User, player, "bDynamicNetSpeed", on, None, off);
             add(User, player, "bLandingShake", on, None, off);
             add(User, "Engine.Pawn", "bWeaponBob", on, None, off);
-            add(User, "UnrealGame.UnrealPawn", "bPlayerShadows", None, on, None);
+            add(
+                User,
+                "UnrealGame.UnrealPawn",
+                "bPlayerShadows",
+                None,
+                on,
+                None,
+            );
             let input = "Engine.PlayerInput";
-            add(User, input, "MouseSmoothingMode", Some("1"), None, Some("0"));
+            add(
+                User,
+                input,
+                "MouseSmoothingMode",
+                Some("1"),
+                None,
+                Some("0"),
+            );
             // Slow movements are made slower below this; at 0 none is.
-            add(User, input, "MouseAccelThreshold", Some("100.000000"), None, Some("0.000000"));
+            add(
+                User,
+                input,
+                "MouseAccelThreshold",
+                Some("100.000000"),
+                None,
+                Some("0.000000"),
+            );
         }
         "ut99" | "unreal" => {
             for client in CLIENTS {
                 add(Game, client, "Decals", on, on, None);
                 add(Game, client, "NoDynamicLights", off, off, None);
                 add(Game, client, "LowDetailTextures", off, off, None);
-                add(Game, client, "MinDesiredFrameRate", Some("30.0"), Some("0.0"), None);
+                add(
+                    Game,
+                    client,
+                    "MinDesiredFrameRate",
+                    Some("30.0"),
+                    Some("0.0"),
+                    None,
+                );
             }
             if let Some(device) = device {
                 for key in [
@@ -508,7 +568,14 @@ fn looks(wish: &Wish) -> Vec<Look> {
                 // Servers for matches ask for 25000, and the game allows
                 // no more than this number says.
                 let net = "IpDrv.TcpNetDriver";
-                add(Game, net, "MaxClientRate", Some("20000"), None, Some("25000"));
+                add(
+                    Game,
+                    net,
+                    "MaxClientRate",
+                    Some("20000"),
+                    None,
+                    Some("25000"),
+                );
                 let pawn = "Engine.PlayerPawn";
                 add(User, pawn, "bNoMouseSmoothing", on, None, on);
                 add(User, pawn, "bMaxMouseSmoothing", off, None, off);
@@ -902,8 +969,18 @@ mod tests {
         };
 
         let (game, user) = start(Effects::Clear);
-        has(&game, &["Decals=False\n", "Coronas=False\n", "NoDynamicLights=True\n"]);
-        has(&game, &["TextureDetailWorld=Normal\n", "LevelOfAnisotropy=4\n"]);
+        has(
+            &game,
+            &[
+                "Decals=False\n",
+                "Coronas=False\n",
+                "NoDynamicLights=True\n",
+            ],
+        );
+        has(
+            &game,
+            &["TextureDetailWorld=Normal\n", "LevelOfAnisotropy=4\n"],
+        );
         has(
             &user,
             &[
@@ -975,7 +1052,10 @@ mod tests {
             &system.join("UnrealTournament.ini"),
             "[IpDrv.TcpNetDriver]\nMaxClientRate=20000\n",
         );
-        put(&system.join("User.ini"), "[Engine.PlayerPawn]\nbNoMouseSmoothing=False\n");
+        put(
+            &system.join("User.ini"),
+            "[Engine.PlayerPawn]\nbNoMouseSmoothing=False\n",
+        );
         let tuning = Tuning {
             effects: Effects::Clear,
             ..Tuning::default()

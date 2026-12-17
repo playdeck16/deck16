@@ -182,7 +182,10 @@ fn changed_keys(before: &str, after: &str) -> BTreeSet<String> {
     let mut section = String::new();
     for line in after.lines() {
         let line = line.trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
             section = name.to_owned();
             continue;
         }
@@ -253,11 +256,15 @@ mod tests {
     fn keys_changed_by_hand_stay_when_deck16_writes() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("UT2004.ini");
-        let before = "[Engine.Engine]\nRenderDevice=D3D\n[WinDrv.WindowsClient]\nStartupFullscreen=True\n";
+        let before =
+            "[Engine.Engine]\nRenderDevice=D3D\n[WinDrv.WindowsClient]\nStartupFullscreen=True\n";
         fs::write(&file, before).unwrap();
         let after = before.replace("RenderDevice=D3D", "RenderDevice=OpenGL");
         let changed = changed_keys(before, &after);
-        assert_eq!(changed.into_iter().collect::<Vec<_>>(), ["Engine.Engine/RenderDevice"]);
+        assert_eq!(
+            changed.into_iter().collect::<Vec<_>>(),
+            ["Engine.Engine/RenderDevice"]
+        );
         write_hand_made(&file, &["Engine.Engine/RenderDevice".to_owned()].into()).unwrap();
         fs::write(&file, &after).unwrap();
         // Deck16 wants another value for both keys; only its own changes.
@@ -277,6 +284,9 @@ mod tests {
         }
         let all = backups(dir.path(), "ut99", &file);
         assert_eq!(all.len(), KEPT);
-        assert_eq!(fs::read_to_string(all.last().unwrap()).unwrap(), format!("{}", KEPT + 2));
+        assert_eq!(
+            fs::read_to_string(all.last().unwrap()).unwrap(),
+            format!("{}", KEPT + 2)
+        );
     }
 }

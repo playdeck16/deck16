@@ -23,7 +23,11 @@ static INDEX: OnceLock<Mutex<Connection>> = OnceLock::new();
 
 /// Opens the first index there is among `folders`. Once.
 pub fn open_in(folders: &[PathBuf]) {
-    let Some(file) = folders.iter().map(|folder| folder.join(FILE)).find(|file| file.is_file()) else {
+    let Some(file) = folders
+        .iter()
+        .map(|folder| folder.join(FILE))
+        .find(|file| file.is_file())
+    else {
         return;
     };
     if let Ok(connection) = open(&file) {
@@ -93,7 +97,11 @@ pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Resul
     let question = question(&wish.words);
     let columns = "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source, e.adult";
     // What is for grown-ups shows, marked, unless the user hides it.
-    let adult = if wish.hide_adult { " AND e.adult = 0" } else { "" };
+    let adult = if wish.hide_adult {
+        " AND e.adult = 0"
+    } else {
+        ""
+    };
     let row = |row: &rusqlite::Row| -> rusqlite::Result<Option<Entry>> {
         let kind: String = row.get(1)?;
         let page: Option<String> = row.get(6)?;
@@ -195,19 +203,35 @@ mod tests {
         let found = search_in(&connection, &wish("", "deck")).unwrap();
         assert_eq!(found.total, 2);
         // Without accents and from the start of a word.
-        assert!(found.entries.iter().any(|entry| entry.source.as_deref() == Some("gamebanana")));
+        assert!(found
+            .entries
+            .iter()
+            .any(|entry| entry.source.as_deref() == Some("gamebanana")));
         let found = search_in(&connection, &wish("ut99", "deck")).unwrap();
         assert_eq!(found.entries.len(), 1);
-        assert_eq!(found.entries[0].page, "unreal-tournament/maps/deathmatch/D/dm-deck16_1.html");
+        assert_eq!(
+            found.entries[0].page,
+            "unreal-tournament/maps/deathmatch/D/dm-deck16_1.html"
+        );
         // Nothing typed: the most liked first.
         let found = search_in(&connection, &wish("ut2004", "")).unwrap();
         assert_eq!(found.entries[0].name, "Décker Skin");
         // What is for grown-ups shows, marked, and goes only when asked.
         assert!(found.entries[0].adult);
-        let hidden = search_in(&connection, &Wish { hide_adult: true, ..wish("ut2004", "") }).unwrap();
+        let hidden = search_in(
+            &connection,
+            &Wish {
+                hide_adult: true,
+                ..wish("ut2004", "")
+            },
+        )
+        .unwrap();
         assert_eq!(hidden.total, 1);
         assert_eq!(hidden.entries[0].name, "Kaboom");
         // Signs mean nothing to the search.
-        assert_eq!(search_in(&connection, &wish("", "\"*)( -")).unwrap().total, 3);
+        assert_eq!(
+            search_in(&connection, &wish("", "\"*)( -")).unwrap().total,
+            3
+        );
     }
 }

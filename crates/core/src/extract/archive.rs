@@ -278,7 +278,13 @@ fn list_with_library(
     go_on: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<Listed>, ExtractError> {
     if !packs_files_together(archive) {
-        return walk(archive, limits, &mut |_, path, size| peek(path, size), go_on, None);
+        return walk(
+            archive,
+            limits,
+            &mut |_, path, size| peek(path, size),
+            go_on,
+            None,
+        );
     }
     // Such an archive has its list of files in one place, and reading it
     // costs nothing. But its files are packed as one stream: once a file

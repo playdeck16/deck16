@@ -85,6 +85,35 @@ fn open_link(shell: State<'_, Shell>, name: String) -> Result<(), ErrorInfo> {
     shell.open_link(&name, |address| open::that_detached(address))
 }
 
+/// Shows a file or folder in the file manager of the system, marked where
+/// the system can do that.
+fn show_in_folder(place: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut finder = std::process::Command::new("/usr/bin/open");
+        finder.arg("-R").arg(place);
+        finder.spawn().map(|_| ())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads its own way of quoting, and only that.
+        let mut explorer = std::process::Command::new("explorer.exe");
+        explorer.raw_arg(format!("/select,\"{}\"", place.display()));
+        explorer.spawn().map(|_| ())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        open::that_detached(place.parent().unwrap_or(place))
+    }
+}
+
+/// Shows the user's own game for a console where it lies.
+#[tauri::command(async)]
+fn show_game(shell: State<'_, Shell>, game: String) -> Result<(), ErrorInfo> {
+    shell.show_game(&game, show_in_folder)
+}
+
 #[tauri::command(async)]
 fn report_problem(shell: State<'_, Shell>, message: String) {
     shell.report_problem(&message);
@@ -650,6 +679,7 @@ pub fn run() {
             cancel_dropped,
             consoles,
             choose_console,
+            show_game,
             install,
             cancel_install,
             styles,

@@ -277,6 +277,8 @@
   "console.playText": "Runs with {name}, built right into Deck16. This is still experimental.",
   "console.thanks": "Made possible by {name}, a free project of many volunteers.",
   "console.menuKey": "No menu bar gets in the way while you play. The {key} key opens the menu of {name} with all its settings.",
+  "console.yourGame": "Your game: {name}.",
+  "console.show": "Show folder",
   "servers.lead": "See who is playing and jump right in.",
   "servers.summary": "{people} players on {busy} servers, {servers} servers in total",
   "servers.summaryQuiet": "{servers} servers are up. It is quiet right now.",

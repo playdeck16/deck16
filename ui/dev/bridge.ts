@@ -181,6 +181,9 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return consoles() as T;
     case "choose_console":
       return true as T;
+    case "show_game":
+      console.info("show_game", game);
+      return undefined as T;
     case "cancel_dropped":
       return undefined as T;
     case "styles":

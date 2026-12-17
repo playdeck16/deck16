@@ -29,6 +29,7 @@
     "allow-cancel-dropped",
     "allow-consoles",
     "allow-choose-console",
+    "allow-show-game",
     "allow-styles",
     "allow-set-style",
     "allow-set-tuning",

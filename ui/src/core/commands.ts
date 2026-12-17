@@ -101,6 +101,8 @@ export const consoles = () => call<ConsoleTitle[]>("consoles");
 
 /** Lets the user choose files for a console. They count as dropped then. */
 export const chooseConsole = (prompt: string) => call<boolean>("choose_console", { prompt });
+/** Shows the user's game for a console in the file manager of the system. */
+export const showGame = (game: string) => call<void>("show_game", { game });
 
 /** Answers when the game is installed, or with null when its own setup is open. */
 export const install = (game: string, onProgress: (progress: InstallProgress) => void) =>

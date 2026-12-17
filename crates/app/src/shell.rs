@@ -910,6 +910,29 @@ impl Shell {
         }
     }
 
+    /// Shows the user where their game for a console lies, with `show`,
+    /// which gets the file or folder. Nothing else can be shown this way.
+    pub fn show_game(
+        &self,
+        game: &str,
+        show: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+    ) -> Result<(), ErrorInfo> {
+        let not_shown = |message: String| {
+            self.logged(
+                "game-not-shown",
+                ErrorInfo {
+                    code: "io-error",
+                    message,
+                    details: Vec::new(),
+                },
+            )
+        };
+        let place = Consoles::load(&self.data_dir)
+            .place_of(game)
+            .ok_or_else(|| not_shown(format!("there is no game of the user's for {game}")))?;
+        show(&place).map_err(|error| not_shown(format!("cannot show the game: {error}")))
+    }
+
     /// Opens a page from the fixed list with `open`, which gets the address.
     pub fn open_link(
         &self,

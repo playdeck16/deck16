@@ -166,6 +166,14 @@ impl Consoles {
             .or_else(|| titles().next())
     }
 
+    /// The user's game for a title, as they know it: the file, or the
+    /// folder if the game is one. To show it to them where it lies.
+    pub fn place_of(&self, title: &str) -> Option<PathBuf> {
+        let game = self.games.get(title).filter(|game| game.path.is_file())?;
+        let folder = super::recognise::playstation3_folder(&game.path);
+        Some(folder.unwrap_or(&game.path).to_owned())
+    }
+
     /// Every title that can be played on this machine.
     pub fn titles(&self, data_dir: &Path) -> Vec<TitleState> {
         emulators()

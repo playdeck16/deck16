@@ -413,6 +413,15 @@ export class App {
     }
   }
 
+  /** Shows the user's own game for a console where it lies on the disk. */
+  async showGame(game: string): Promise<void> {
+    try {
+      await commands.showGame(game);
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+  }
+
   /** A sentence for whatever went wrong. */
   errorText(thrown: unknown): string {
     const { code } = commands.asErrorInfo(thrown);

@@ -412,6 +412,22 @@ export function gameView(app: App): View {
       );
     }
 
+    // The user's own game for a console: which file it is, and where.
+    if (title?.game && !installing && !running) {
+      notes.push(
+        h(
+          "span",
+          {},
+          `${app.text("console.yourGame", { name: title.game })} `,
+          h(
+            "button",
+            { type: "button", class: "link", on: { click: () => void app.showGame(game.id) } },
+            app.text("console.show"),
+          ),
+        ),
+      );
+    }
+
     info.replaceChildren(
       h(
         "div",

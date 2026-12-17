@@ -335,6 +335,46 @@ impl Consoles {
         Ok(child)
     }
 
+    /// Sets keys of the `Miscellaneous` part of RPCS3's `config.yml`. A file
+    /// that is not there yet gets only these; RPCS3 fills in the rest.
+    fn rpcs3_misc(file: &Path, values: &[(&str, &str)]) -> io::Result<()> {
+        let text = match fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error),
+        };
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        let mut section = lines.iter().position(|line| line == "Miscellaneous:");
+        if section.is_none() {
+            lines.push("Miscellaneous:".to_owned());
+            section = Some(lines.len() - 1);
+        }
+        let start = section.unwrap_or_default() + 1;
+        for (key, value) in values {
+            let end = lines[start..]
+                .iter()
+                .position(|line| !line.starts_with(' '))
+                .map_or(lines.len(), |offset| start + offset);
+            let wanted = format!("  {key}: {value}");
+            let prefix = format!("  {key}:");
+            match lines[start..end]
+                .iter()
+                .position(|line| line.starts_with(&prefix))
+            {
+                Some(index) => lines[start + index] = wanted,
+                None => lines.insert(start, wanted),
+            }
+        }
+        let new = lines.join("\n") + "\n";
+        if new != text {
+            if let Some(folder) = file.parent() {
+                fs::create_dir_all(folder)?;
+            }
+            fs::write(file, new)?;
+        }
+        Ok(())
+    }
+
     /// The name for a console profile: the user's player name in Deck16, as
     /// far as a console would take it, or Deck16's.
     fn player_name(data_dir: &Path) -> String {
@@ -451,6 +491,15 @@ impl Consoles {
                     &home.join("GuiConfigs").join("CurrentSettings.ini"),
                     "",
                     &values,
+                )?;
+                // Full screen only when Deck16 asks for it, and gone with
+                // the game.
+                Self::rpcs3_misc(
+                    &home.join("config.yml"),
+                    &[
+                        ("Start games in fullscreen mode", "false"),
+                        ("Exit RPCS3 when process finishes", "true"),
+                    ],
                 )
             }
             "xenia" => {
@@ -1404,6 +1453,31 @@ pub(crate) fn with_folders(files: &[PathBuf]) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rpcs3_starts_in_a_window_unless_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.yml");
+        let values = [
+            ("Start games in fullscreen mode", "false"),
+            ("Exit RPCS3 when process finishes", "true"),
+        ];
+        fs::write(
+            &file,
+            "Core:\n  A: 1\nMiscellaneous:\n  Start games in fullscreen mode: true\n  Other: 2\nLog: {}\n",
+        )
+        .unwrap();
+        Consoles::rpcs3_misc(&file, &values).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "Core:\n  A: 1\nMiscellaneous:\n  Exit RPCS3 when process finishes: true\n  Start games in fullscreen mode: false\n  Other: 2\nLog: {}\n"
+        );
+        let fresh = dir.path().join("new/config.yml");
+        Consoles::rpcs3_misc(&fresh, &values).unwrap();
+        assert!(fs::read_to_string(&fresh)
+            .unwrap()
+            .starts_with("Miscellaneous:\n  Exit"));
+    }
 
     fn xbox() -> &'static Emulator {
         Emulator::for_title("uc").unwrap()

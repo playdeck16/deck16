@@ -775,6 +775,12 @@ fn expert_open(shell: State<'_, Shell>, game: String, path: PathBuf, edit: bool)
     })
 }
 
+/// Whether mods can be searched in all games at once: only with the index.
+#[tauri::command]
+fn mods_everywhere() -> bool {
+    deck16_core::mods::index::here()
+}
+
 /// The controller profiles.
 #[tauri::command]
 fn controls(shell: State<'_, Shell>) -> deck16_core::controls::Controls {
@@ -903,6 +909,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         art_folders.push(resources.join(ART_DIR_NAME));
         deck16_core::wine::set_placer(resources.join("place.exe"));
     }
+    deck16_core::mods::index::open_in(&art_folders);
     app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));
     // A setup from last time has ended by now, and what a run that was
     // killed left lies there for nothing. Large folders take a while.
@@ -1055,6 +1062,7 @@ pub fn run() {
             expert_save,
             expert_restore,
             expert_open,
+            mods_everywhere,
             controls,
             set_controls,
             pads,

@@ -777,7 +777,7 @@
   "mods.found": "{count} encontrados",
   "mods.nothing": "El archivo no tiene nada de eso. Una palabra más corta suele ayudar.",
   "mods.more": "Mostrar más",
-  "mods.source": "La búsqueda, las imágenes y los archivos vienen del Unreal Archive (unrealarchive.org). Allí solo se envía lo que buscas.",
+  "mods.source": "Los mods vienen del Unreal Archive (unrealarchive.org) y de GameBanana. Con el índice de mods, Deck16 busca en este ordenador; imágenes y archivos solo se descargan para lo que miras.",
   "mods.look": "Ver",
   "mods.pictures": "Imágenes",
   "mods.asking": "Preguntando al archivo …",
@@ -939,5 +939,8 @@
   "expert.running": "El juego está en marcha. Puede reescribir este archivo al cerrarse y perderías tus cambios. Mejor ciérralo antes.",
   "expert.save": "Guardar",
   "expert.saved": "{name} guardado. La versión anterior se conserva.",
-  "expert.discard": "Aún sin guardar. Cierra de nuevo para salir sin guardar."
+  "expert.discard": "Aún sin guardar. Cierra de nuevo para salir sin guardar.",
+  "mods.scope": "Dónde buscar",
+  "mods.scopeHere": "{game}",
+  "mods.scopeAll": "Todos los juegos"
 }

@@ -34,7 +34,7 @@ const MAX_PAGE: u64 = 8 * 1024 * 1024;
 const MOST: u32 = 60;
 
 /// A game as the archive knows it.
-pub(super) struct Shelf {
+pub(crate) struct Shelf {
     /// The name it has there.
     name: &'static str,
     /// What its addresses begin with.
@@ -147,6 +147,15 @@ pub struct Entry {
     /// The name of its picture for [`picture_address`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// The game it is for, where a search went over all games.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    /// Its page on the site it comes from, for opening in a browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// That site: unrealarchive or gamebanana.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -243,6 +252,9 @@ fn found(answer: &[u8], shelf: &Shelf) -> Result<Found, ModError> {
                 date: plain(&fields.date),
                 description: plain(&fields.description),
                 picture: picture(&fields.image),
+                game: None,
+                link: None,
+                source: None,
             })
         })
         .collect();
@@ -284,6 +296,9 @@ fn in_feed(feed: &str, shelf: &Shelf) -> Vec<Entry> {
                 description,
                 picture: between(item, "<enclosure url=\"", "\"").and_then(picture),
                 page,
+                game: None,
+                link: None,
+                source: None,
             })
         })
         .collect()
@@ -510,6 +525,11 @@ fn page(address: &str) -> Option<String> {
 
 /// The address of a page, for opening it in a browser.
 pub fn address(page_name: &str) -> Option<String> {
+    // A mod at GameBanana, from the index: only its number.
+    if let Some(number) = page_name.strip_prefix("gb/") {
+        let plain = !number.is_empty() && number.len() < 12 && number.bytes().all(|b| b.is_ascii_digit());
+        return plain.then(|| format!("https://gamebanana.com/mods/{number}"));
+    }
     let address = format!("{SITE}{page_name}");
     page(&address).map(|_| address)
 }
@@ -546,6 +566,8 @@ pub(crate) fn picture_address(name: &str) -> Option<String> {
     let store = match store {
         "i" => PICTURES,
         "s" => SITE,
+        // GameBanana's pictures, in the index of mods.
+        "g" => "https://images.gamebanana.com/img/ss/mods/",
         _ => return None,
     };
     let plain = path

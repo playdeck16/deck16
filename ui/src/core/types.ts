@@ -405,6 +405,12 @@ export interface ModEntry {
   description: string;
   /** Under `vault/mods/` of the pictures. */
   picture?: string;
+  /** The game it is for, where a search went over all games. */
+  game?: string;
+  /** Its page on the site it comes from. */
+  link?: string;
+  /** That site. */
+  source?: "unrealarchive" | "gamebanana";
 }
 
 export interface ModsFound {

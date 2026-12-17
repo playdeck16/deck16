@@ -777,7 +777,7 @@
   "mods.found": "{count} found",
   "mods.nothing": "The archive has nothing for this. A shorter word often helps.",
   "mods.more": "Show more",
-  "mods.source": "Search, pictures and files come from the Unreal Archive (unrealarchive.org). Only what you look for is sent there.",
+  "mods.source": "Mods come from the Unreal Archive (unrealarchive.org) and GameBanana. With the mod index Deck16 searches on this computer; pictures and files are fetched only for what you look at.",
   "mods.look": "Take a look",
   "mods.pictures": "Pictures",
   "mods.asking": "Asking the archive …",
@@ -939,5 +939,8 @@
   "expert.running": "The game is running. It may write this file again when it ends, and then your changes are gone. Better end it first.",
   "expert.save": "Save",
   "expert.saved": "{name} saved. The version before is kept.",
-  "expert.discard": "Not saved yet. Close again to leave without saving."
+  "expert.discard": "Not saved yet. Close again to leave without saving.",
+  "mods.scope": "Where to look",
+  "mods.scopeHere": "{game}",
+  "mods.scopeAll": "All games"
 }

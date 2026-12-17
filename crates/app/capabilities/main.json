@@ -64,6 +64,7 @@
     "allow-expert-save",
     "allow-expert-restore",
     "allow-expert-open",
+    "allow-mods-everywhere",
     "allow-controls",
     "allow-set-controls",
     "allow-pads",

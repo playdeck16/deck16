@@ -11,6 +11,7 @@ import { button, segment } from "../components/controls.ts";
 import { about, type Card, modCard, modImage, warmModPictures } from "../components/mod-card.ts";
 import { openMod } from "../components/mod-details.ts";
 import { refreshMods } from "../components/mod-work.ts";
+import { toast } from "../components/toast.ts";
 import * as commands from "../core/commands.ts";
 import type { ModEntry, ModKind } from "../core/types.ts";
 import { KINDS, MOD_GAMES, type ModGame, modGameOf, playedMaps } from "../data/mods.ts";
@@ -35,7 +36,9 @@ type Side = "discover" | "library";
 
 // Kept while the app runs, so that coming back finds everything as it was.
 let side: Side = "discover";
-const wishes = new Map<string, { words: string; kind: ModKind | null }>();
+const wishes = new Map<string, { words: string; kind: ModKind | null; everywhere: boolean }>();
+/** Whether the index is there, which can search all games at once. */
+let everywhere: Promise<boolean> | null = null;
 const played = new Map<string, Promise<{ entry: ModEntry; servers: number }[]>>();
 const fresh = new Map<string, Promise<ModEntry[]>>();
 
@@ -75,7 +78,18 @@ export function modsView(app: App): View {
   let typing = 0;
 
   const card = (entry: ModEntry, note?: string): HTMLElement => {
-    const one = modCard(app, entry, () => openMod(app, game!, entry, picked(entry)), note);
+    const own = entry.game ?? game!;
+    // What Deck16 cannot bring itself opens on its site.
+    const elsewhere = entry.source === "gamebanana" || !(MOD_GAMES as readonly string[]).includes(own);
+    const open = () =>
+      elsewhere
+        ? void commands.openModPage(entry.page).catch((thrown: unknown) => toast(app.errorText(thrown)))
+        : openMod(app, own, entry, picked(entry));
+    const where = [
+      own !== game ? app.nameOf(own) : "",
+      entry.source === "gamebanana" ? "GameBanana" : "",
+    ].filter(Boolean).join(" · ");
+    const one = modCard(app, entry, open, note ?? (where || undefined));
     cards.push(one);
     return one.element;
   };
@@ -148,7 +162,7 @@ export function modsView(app: App): View {
   // ------------------------------------------------------------- discover
 
   const discover = (game: ModGame): HTMLElement => {
-    const wish = wishes.get(game) ?? { words: "", kind: null };
+    const wish = wishes.get(game) ?? { words: "", kind: null, everywhere: false };
     wishes.set(game, wish);
     const room = h("div", { class: "mod-room" });
 
@@ -185,6 +199,28 @@ export function modsView(app: App): View {
         app.text(label),
       ),
     );
+
+    // One search over all games and sources, where the index is there.
+    const scope = h("div", { class: "mod-scope", hidden: true });
+    everywhere ??= commands.modsEverywhere().catch(() => false);
+    void everywhere.then((can) => {
+      if (!can) return;
+      scope.hidden = false;
+      scope.replaceChildren(
+        segment<"here" | "all">(
+          app.text("mods.scope"),
+          [
+            { value: "here", label: app.text("mods.scopeHere", { game: app.nameOf(game) }) },
+            { value: "all", label: app.text("mods.scopeAll") },
+          ],
+          wish.everywhere ? "all" : "here",
+          (value) => {
+            wish.everywhere = value === "all";
+            draw();
+          },
+        ),
+      );
+    });
 
     /** Opens a map nobody looked for, best one with a picture. */
     const surprise = async (): Promise<void> => {
@@ -251,7 +287,7 @@ export function modsView(app: App): View {
       const load = async () => {
         try {
           const { total, entries } = await commands.modsSearch({
-            game, kind: wish.kind, words: wish.words, offset, limit: AT_ONCE,
+            game: wish.everywhere ? "" : game, kind: wish.kind, words: wish.words, offset, limit: AT_ONCE,
           });
           if (now !== turn) return;
           offset += AT_ONCE;
@@ -290,6 +326,7 @@ export function modsView(app: App): View {
         button({ label: app.text("mods.surprise"), icon: "quick", tip: app.text("mods.surpriseTip"), onClick: surprise }),
       ),
       h("div", { class: "chips", role: "group", "aria-label": app.text("mods.kinds") }, ...chips),
+      scope,
       room,
       h("p", { class: "note" }, app.text("mods.source")),
     );

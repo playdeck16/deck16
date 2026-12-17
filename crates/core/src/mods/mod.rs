@@ -20,6 +20,7 @@
 //! for an operating system stay out.
 
 pub mod archive;
+pub mod index;
 mod sort;
 pub mod umod;
 
@@ -314,7 +315,12 @@ pub fn possible(game: &str) -> bool {
     archive::shelf(game).is_some()
 }
 
+/// Searches the local index if there is one, else the Unreal Archive. An
+/// empty game searches all of them, which only the index can.
 pub fn search(wish: &Wish) -> Result<Found, ModError> {
+    if index::here() {
+        return index::search(wish);
+    }
     archive::search(wish)
 }
 

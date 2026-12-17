@@ -166,6 +166,9 @@ impl ModsCommand {
                     description: String::new(),
                     picture: None,
                     page,
+                    game: None,
+                    link: None,
+                    source: None,
                 };
                 let order = Order { entry, sha1: None };
                 let id = library

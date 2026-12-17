@@ -67,6 +67,7 @@ const COMMANDS: &[&str] = &[
     "expert_save",
     "expert_restore",
     "expert_open",
+    "mods_everywhere",
     "controls",
     "set_controls",
     "pads",

@@ -231,3 +231,6 @@ export const expertRestore = (game: string, path: string) => call<void>("expert_
 /** Shows the file where it is, or opens it in the editor of the system. */
 export const expertOpen = (game: string, path: string, edit: boolean) =>
   call<void>("expert_open", { game, path, edit });
+
+/** Whether mods can be searched in all games at once. */
+export const modsEverywhere = () => call<boolean>("mods_everywhere");

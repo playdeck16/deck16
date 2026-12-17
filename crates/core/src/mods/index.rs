@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The local index of mods: everything from the Unreal Archive and
+//! GameBanana in one file (scripts/build-mod-index.py makes it), searched
+//! on this computer. One search finds all games and all sources at once,
+//! without asking any site while the user types.
+//!
+//! Without the file Deck16 asks the Unreal Archive's own search instead.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use rusqlite::{params, Connection, OpenFlags};
+
+use super::archive::{Entry, Found, Kind, Wish};
+use super::ModError;
+
+/// Its name in a folder of pictures, where it comes with the app.
+pub const FILE: &str = "mods/index.sqlite";
+const MOST: u32 = 60;
+
+static INDEX: OnceLock<Mutex<Connection>> = OnceLock::new();
+
+/// Opens the first index there is among `folders`. Once.
+pub fn open_in(folders: &[PathBuf]) {
+    let Some(file) = folders.iter().map(|folder| folder.join(FILE)).find(|file| file.is_file()) else {
+        return;
+    };
+    if let Ok(connection) = open(&file) {
+        let _ = INDEX.set(Mutex::new(connection));
+    }
+}
+
+fn open(file: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(
+        file,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+}
+
+/// Whether there is an index.
+pub fn here() -> bool {
+    INDEX.get().is_some()
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Gametype => "gametype",
+        Kind::Mutator => "mutator",
+        Kind::Map => "map",
+        Kind::Pack => "pack",
+        Kind::Skin => "skin",
+        Kind::Model => "model",
+        Kind::Voice => "voice",
+    }
+}
+
+fn kind_of(name: &str) -> Option<Kind> {
+    Some(match name {
+        "gametype" => Kind::Gametype,
+        "mutator" => Kind::Mutator,
+        "map" => Kind::Map,
+        "pack" => Kind::Pack,
+        "skin" => Kind::Skin,
+        "model" => Kind::Model,
+        "voice" => Kind::Voice,
+        _ => return None,
+    })
+}
+
+/// The words of the user as a question for the full-text search: each word
+/// must be there, as the start of a word. Only letters and digits go in.
+fn question(words: &str) -> String {
+    words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(8)
+        .map(|word| format!("\"{}\"*", word.to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Searches the index. An empty `game` means all games.
+pub fn search(wish: &Wish) -> Result<Found, ModError> {
+    let index = INDEX.get().ok_or(ModError::Unreadable("index"))?;
+    let connection = index.lock().unwrap_or_else(|broken| broken.into_inner());
+    search_in(&connection, wish).map_err(|_| ModError::Unreadable("index"))
+}
+
+pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Result<Found> {
+    let kind = wish.kind.map(kind_name).unwrap_or("");
+    let limit = wish.limit.clamp(1, MOST);
+    let question = question(&wish.words);
+    let columns = "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source";
+    let row = |row: &rusqlite::Row| -> rusqlite::Result<Option<Entry>> {
+        let kind: String = row.get(1)?;
+        let page: Option<String> = row.get(6)?;
+        let Some(kind) = kind_of(&kind) else {
+            return Ok(None);
+        };
+        Ok(Some(Entry {
+            game: Some(row.get(0)?),
+            kind,
+            name: row.get(2)?,
+            author: row.get(3)?,
+            date: row.get(4)?,
+            description: row.get(5)?,
+            page: page.unwrap_or_default(),
+            link: Some(row.get(7)?),
+            picture: row.get(8)?,
+            source: Some(row.get(9)?),
+        }))
+    };
+    let (total, entries) = if question.is_empty() {
+        let total: u32 = connection.query_row(
+            "SELECT COUNT(*) FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2)",
+            params![wish.game, kind],
+            |row| row.get(0),
+        )?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {columns} FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2) \
+             ORDER BY e.score DESC LIMIT ?3 OFFSET ?4"
+        ))?;
+        let entries = statement
+            .query_map(params![wish.game, kind, limit, wish.offset], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        (total, entries)
+    } else {
+        let total: u32 = connection.query_row(
+            "SELECT COUNT(*) FROM search JOIN entries e ON e.id = search.rowid \
+             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2)",
+            params![wish.game, kind, question],
+            |row| row.get(0),
+        )?;
+        // What fits best comes first; among about as good, what more people like.
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {columns} FROM search JOIN entries e ON e.id = search.rowid \
+             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2) \
+             ORDER BY bm25(search, 10.0, 3.0, 4.0, 1.0) - min(e.score, 40.0) * 0.15 \
+             LIMIT ?4 OFFSET ?5"
+        ))?;
+        let entries = statement
+            .query_map(params![wish.game, kind, question, limit, wish.offset], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        (total, entries)
+    };
+    Ok(Found {
+        total,
+        entries: entries.into_iter().flatten().collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn small() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE entries (id INTEGER PRIMARY KEY, game TEXT, kind TEXT, name TEXT, author TEXT,
+                   date TEXT, description TEXT, page TEXT, link TEXT, picture TEXT, source TEXT,
+                   score REAL, size INTEGER, sha1 TEXT, words TEXT);
+                 CREATE VIRTUAL TABLE search USING fts5(name, author, words, description,
+                   content='entries', content_rowid='id', tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+                 INSERT INTO entries VALUES
+                   (1, 'ut99', 'map', 'DM-Deck16][', 'Cliff', '1999', 'The deck', 'unreal-tournament/maps/deathmatch/D/dm-deck16_1.html', 'https://unrealarchive.org/x', 'i/a.png', 'unrealarchive', 5, 1, '', ''),
+                   (2, 'ut2004', 'skin', 'Décker Skin', 'Someone', '2004', '', NULL, 'https://gamebanana.com/mods/1', 'g/b.jpg', 'gamebanana', 30, 0, '', ''),
+                   (3, 'ut2004', 'mutator', 'Kaboom', 'Bob', '2004', 'boom', 'x.html', 'https://unrealarchive.org/y', NULL, 'unrealarchive', 1, 1, '', '');
+                 INSERT INTO search (rowid, name, author, words, description) SELECT id, name, author, words, description FROM entries;",
+            )
+            .unwrap();
+        connection
+    }
+
+    fn wish(game: &str, words: &str) -> Wish {
+        Wish {
+            game: game.to_owned(),
+            kind: None,
+            words: words.to_owned(),
+            offset: 0,
+            limit: 60,
+        }
+    }
+
+    #[test]
+    fn one_search_finds_all_games_and_sources() {
+        let connection = small();
+        let found = search_in(&connection, &wish("", "deck")).unwrap();
+        assert_eq!(found.total, 2);
+        // Without accents and from the start of a word.
+        assert!(found.entries.iter().any(|entry| entry.source.as_deref() == Some("gamebanana")));
+        let found = search_in(&connection, &wish("ut99", "deck")).unwrap();
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(found.entries[0].page, "unreal-tournament/maps/deathmatch/D/dm-deck16_1.html");
+        // Nothing typed: the most liked first.
+        let found = search_in(&connection, &wish("ut2004", "")).unwrap();
+        assert_eq!(found.entries[0].name, "Décker Skin");
+        // Signs mean nothing to the search.
+        assert_eq!(search_in(&connection, &wish("", "\"*)( -")).unwrap().total, 3);
+    }
+}

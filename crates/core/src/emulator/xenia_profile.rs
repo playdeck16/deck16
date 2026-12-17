@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use sha1::{Digest, Sha1};
 
-/// The name a new profile gets.
-pub const NAME: &str = "Player";
+/// The name a profile gets unless the user chose another.
+pub const NAME: &str = "Deck16";
 
 /// The dashboard, which owns the profiles.
 const DASHBOARD: &str = "FFFE07D1";
@@ -28,17 +28,37 @@ const KEY: [u8; 16] = [
 /// The size of the account itself.
 const ACCOUNT: usize = 0x17C;
 
-/// The id of the profile to sign in: the first there is, or a new one named
-/// [`NAME`]. `home` is Xenia's own folder, the one with `content` in it.
-pub fn ensure(home: &Path) -> io::Result<String> {
+/// Whether a console would take this as a name: 1 to 15 letters, digits
+/// and single spaces, starting with a letter.
+pub fn valid(name: &str) -> bool {
+    let count = name.chars().count();
+    (1..=15).contains(&count)
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !name.ends_with(' ')
+        && !name.contains("  ")
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
+}
+
+/// The id of the profile to sign in, named `name`: the first there is, or
+/// a new one. `home` is Xenia's own folder, the one with `content` in it.
+pub fn ensure(home: &Path, name: &str) -> io::Result<String> {
+    let name = if valid(name) { name } else { NAME };
     let content = home.join("content");
     if let Some(id) = existing(&content) {
+        let file = package(&content, &id).join("Account");
+        // Renamed if the user chose another name since; one Deck16 cannot
+        // read is left as it is.
+        if let Some(account) = fs::read(&file).ok().and_then(|data| decrypt(&data)) {
+            if name_of(&account) != name {
+                fs::write(&file, encrypt(with_name(account, name)))?;
+            }
+        }
         return Ok(id);
     }
     let id = format!("{:016X}", new_id());
     let folder = package(&content, &id);
     fs::create_dir_all(&folder)?;
-    fs::write(folder.join("Account"), account_file(NAME))?;
+    fs::write(folder.join("Account"), account_file(name))?;
     Ok(id)
 }
 
@@ -78,13 +98,32 @@ fn new_id() -> u64 {
     (0xE03 << 52) + (hasher.finish() % (1 << 31))
 }
 
-/// The encrypted account: a hash, then confounder and account under RC4.
+/// The encrypted account of a new offline profile.
 fn account_file(name: &str) -> Vec<u8> {
-    let mut account = vec![0u8; ACCOUNT];
-    // The name in UTF-16, big-endian, at most 15 characters and a zero.
+    encrypt(with_name(vec![0u8; ACCOUNT], name))
+}
+
+/// The account with another name: UTF-16, big-endian, at most 15
+/// characters and a zero.
+fn with_name(mut account: Vec<u8>, name: &str) -> Vec<u8> {
+    account[8..40].fill(0);
     for (index, unit) in name.encode_utf16().take(15).enumerate() {
         account[8 + index * 2..10 + index * 2].copy_from_slice(&unit.to_be_bytes());
     }
+    account
+}
+
+fn name_of(account: &[u8]) -> String {
+    let units: Vec<u16> = account[8..40]
+        .chunks(2)
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .take_while(|&unit| unit != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// A hash, then confounder and account under RC4.
+fn encrypt(account: Vec<u8>) -> Vec<u8> {
     let mut data = vec![0xFD; 8];
     data.extend(account);
     let hash = hmac_sha1(&KEY, &data);
@@ -93,6 +132,17 @@ fn account_file(name: &str) -> Vec<u8> {
     let mut file = hash[..16].to_vec();
     file.extend(data);
     file
+}
+
+/// The account of a file, if its hash holds.
+fn decrypt(file: &[u8]) -> Option<Vec<u8>> {
+    if file.len() != 16 + 8 + ACCOUNT {
+        return None;
+    }
+    let key = hmac_sha1(&KEY, &file[..16]);
+    let mut data = file[16..].to_vec();
+    rc4(&key[..16], &mut data);
+    (hmac_sha1(&KEY, &data)[..16] == file[..16]).then(|| data[8..].to_vec())
 }
 
 fn hmac_sha1(key: &[u8; 16], data: &[u8]) -> [u8; 20] {
@@ -130,26 +180,24 @@ fn rc4(key: &[u8], data: &mut [u8]) {
 mod tests {
     use super::*;
 
-    /// Reads a file back the way Xenia does and checks its hash.
-    fn decrypt(file: &[u8]) -> Option<Vec<u8>> {
-        let key = hmac_sha1(&KEY, &file[..16]);
-        let mut data = file[16..].to_vec();
-        rc4(&key[..16], &mut data);
-        (hmac_sha1(&KEY, &data)[..16] == file[..16]).then(|| data[8..].to_vec())
-    }
-
     #[test]
     fn the_account_reads_back_with_its_name() {
         let file = account_file("Player");
         assert_eq!(file.len(), 0x194);
         let account = decrypt(&file).unwrap();
         assert_eq!(&account[..8], &[0; 8], "offline, no Live flag");
-        let name: Vec<u16> = account[8..40]
-            .chunks(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-            .take_while(|&unit| unit != 0)
-            .collect();
-        assert_eq!(String::from_utf16(&name).unwrap(), "Player");
+        assert_eq!(name_of(&account), "Player");
+    }
+
+    #[test]
+    fn names_follow_the_console_rules() {
+        assert!(valid("Deck16"));
+        assert!(valid("Big Player"));
+        assert!(!valid(""));
+        assert!(!valid("16er"));
+        assert!(!valid("A name far too long"));
+        assert!(!valid("Ümlaut"));
+        assert!(!valid("Two  spaces"));
     }
 
     #[test]
@@ -170,10 +218,16 @@ mod tests {
     #[test]
     fn a_profile_is_made_once_and_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let first = ensure(dir.path()).unwrap();
+        let first = ensure(dir.path(), "Deck16").unwrap();
         assert!(first.starts_with("E03"));
-        assert_eq!(ensure(dir.path()).unwrap(), first);
         let account = package(&dir.path().join("content"), &first).join("Account");
-        assert!(decrypt(&fs::read(account).unwrap()).is_some());
+        let name = || name_of(&decrypt(&fs::read(&account).unwrap()).unwrap());
+        assert_eq!(name(), "Deck16");
+        // Another name renames the same profile.
+        assert_eq!(ensure(dir.path(), "Player").unwrap(), first);
+        assert_eq!(name(), "Player");
+        // One no console would take keeps the default.
+        ensure(dir.path(), "!").unwrap();
+        assert_eq!(name(), "Deck16");
     }
 }

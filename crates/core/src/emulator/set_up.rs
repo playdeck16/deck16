@@ -309,7 +309,8 @@ impl Consoles {
         let program = program_in_use(emulator, build, data_dir);
         let data = saves_dir(emulator, data_dir);
         let controls = crate::controls::Controls::load(data_dir);
-        self.write_settings(emulator, &data, &program, controls.for_game(title))
+        let player = Self::player_name(data_dir);
+        self.write_settings(emulator, &data, &program, controls.for_game(title), &player)
             .map_err(|source| PlayError::CannotStart {
                 path: data.clone(),
                 source,
@@ -334,6 +335,33 @@ impl Consoles {
         Ok(child)
     }
 
+    /// The name for a console profile: the user's player name in Deck16, as
+    /// far as a console would take it, or Deck16's.
+    fn player_name(data_dir: &Path) -> String {
+        let chosen = crate::style::Styles::load(data_dir)
+            .profile
+            .name
+            .unwrap_or_default();
+        let name: String = chosen
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_start_matches(|c: char| !c.is_ascii_alphabetic())
+            .chars()
+            .take(15)
+            .collect::<String>()
+            .trim_end()
+            .to_owned();
+        if super::xenia_profile::valid(&name) {
+            name
+        } else {
+            super::xenia_profile::NAME.to_owned()
+        }
+    }
+
     /// The few settings Deck16 decides. All others are left to the user, who
     /// can change them in the emulator.
     fn write_settings(
@@ -342,6 +370,7 @@ impl Consoles {
         data: &Path,
         program: &Path,
         profile: &Profile,
+        player: &str,
     ) -> io::Result<()> {
         fs::create_dir_all(data)?;
         match emulator.id.as_str() {
@@ -441,7 +470,7 @@ impl Consoles {
                     "xenia-canary.config.toml"
                 };
                 // Someone signed in, so that no game asks for a profile.
-                let profile = super::xenia_profile::ensure(&home)?;
+                let profile = super::xenia_profile::ensure(&home, player)?;
                 let values = [
                     ("General", "discord", "false".to_owned()),
                     (
@@ -1079,9 +1108,75 @@ fn install_firmware(
     file: &Path,
     cancel: &Cancel,
 ) -> Result<(), InstallError> {
+    let home = rpcs3_home(Os::current(), data, program);
+    let tool = if cfg!(target_os = "macos") {
+        Some(outside_its_bundle(program).map_err(write_error(program))?)
+    } else {
+        None
+    };
+    let result = run_firmware_setup(
+        tool.as_deref().unwrap_or(program),
+        &home,
+        data,
+        file,
+        cancel,
+    );
+    if let Some(tool) = tool.as_deref().and_then(|tool| tool.parent()?.parent()) {
+        let _ = fs::remove_dir_all(tool);
+    }
+    match result {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            // Half of it is worse than none: the next try starts afresh.
+            let _ = fs::remove_dir_all(home.join("dev_flash"));
+            cancel.check()?;
+            Err(InstallError::NotSetUp(program.to_owned()))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The program of a Mac app once more, beside the app and not inside it,
+/// with the app's libraries in reach. macOS shows a crash report for an
+/// app that falls over, not for a plain program, and RPCS3 falls over on
+/// leaving after the system software is in place.
+fn outside_its_bundle(program: &Path) -> io::Result<PathBuf> {
+    let contents = program
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| io::Error::other("not inside an app"))?;
+    let app = contents
+        .parent()
+        .ok_or_else(|| io::Error::other("not inside an app"))?;
+    let tool = app.with_file_name("rpcs3-firmware-setup");
+    if tool.exists() {
+        fs::remove_dir_all(&tool)?;
+    }
+    fs::create_dir_all(tool.join("MacOS"))?;
+    for folder in ["Frameworks", "PlugIns", "Resources"] {
+        if contents.join(folder).exists() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(contents.join(folder), tool.join(folder))?;
+        }
+    }
+    let copy = tool
+        .join("MacOS")
+        .join(program.file_name().unwrap_or_default());
+    // The same file under a second name: no space, no second copy.
+    fs::hard_link(program, &copy)?;
+    Ok(copy)
+}
+
+/// Runs the firmware setup; true if the system software is in place.
+fn run_firmware_setup(
+    program: &Path,
+    home: &Path,
+    data: &Path,
+    file: &Path,
+    cancel: &Cancel,
+) -> Result<bool, InstallError> {
     use std::time::{Duration, Instant};
     const LONGEST: Duration = Duration::from_secs(300);
-    let home = rpcs3_home(Os::current(), data, program);
     let mut command = Command::new(program);
     command.args(["--headless", "--installfw"]).arg(file);
     command
@@ -1120,13 +1215,7 @@ fn install_firmware(
     };
     let _ = child.kill();
     let _ = child.wait();
-    if ended && firmware_mark(&home).is_file() {
-        return Ok(());
-    }
-    // Half of it is worse than none: the next try starts afresh.
-    let _ = fs::remove_dir_all(home.join("dev_flash"));
-    cancel.check()?;
-    Err(InstallError::NotSetUp(program.to_owned()))
+    Ok(ended && firmware_mark(home).is_file())
 }
 
 /// Fetches and unpacks the emulator for a title, unless it is there already.
@@ -1248,7 +1337,7 @@ fn fetch_emulator(
             });
             // The questions it would ask are answered before it starts.
             Consoles::default()
-                .write_settings(emulator, &saves, &program, &Profile::default())
+                .write_settings(emulator, &saves, &program, &Profile::default(), "")
                 .map_err(write_error(&saves))?;
             install_firmware(&program, &saves, &file, cancel)?;
             let _ = fs::remove_file(file);
@@ -1550,7 +1639,7 @@ mod tests {
         let emulator = Emulator::for_title("ps2").unwrap();
         for _ in 0..2 {
             consoles
-                .write_settings(emulator, &data, Path::new(""), &Profile::default())
+                .write_settings(emulator, &data, Path::new(""), &Profile::default(), "")
                 .unwrap();
         }
         assert_eq!(

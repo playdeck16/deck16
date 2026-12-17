@@ -440,7 +440,16 @@ impl Consoles {
                 } else {
                     "xenia-canary.config.toml"
                 };
-                let values = [("General", "discord", "false".to_owned())];
+                // Someone signed in, so that no game asks for a profile.
+                let profile = super::xenia_profile::ensure(&home)?;
+                let values = [
+                    ("General", "discord", "false".to_owned()),
+                    (
+                        "Profiles",
+                        "logged_profile_slot_0_xuid",
+                        format!("\"{profile}\""),
+                    ),
+                ];
                 change(&home.join(name), "", &values)
             }
             _ => {
@@ -1045,6 +1054,18 @@ pub(super) fn program_home(emulator: &Emulator, data: &Path, program: &Path) -> 
     }
 }
 
+/// What RPCS3 logs once the system software is in place.
+const FIRMWARE_DONE: &[u8] = b"Successfully installed PS3 firmware";
+
+/// RPCS3's log of its last run.
+fn rpcs3_log(os: Os, data: &Path, program: &Path) -> PathBuf {
+    match os {
+        Os::Macos => data.join("Library/Caches/rpcs3/RPCS3.log"),
+        Os::Windows => program.parent().unwrap_or(program).join("RPCS3.log"),
+        _ => data.join("cache/rpcs3/RPCS3.log"),
+    }
+}
+
 /// The last file but one that RPCS3 writes of the system software.
 fn firmware_mark(home: &Path) -> PathBuf {
     home.join("dev_flash/vsh/etc/version.txt")
@@ -1073,18 +1094,29 @@ fn install_firmware(
     for (name, value) in environment(Os::current(), data) {
         command.env(name, value);
     }
+    let log = rpcs3_log(Os::current(), data, program);
+    // A log left from before would tell of an older run.
+    let _ = fs::remove_file(&log);
     let mut child = command.spawn().map_err(write_error(program))?;
     let started = Instant::now();
-    // How it ends says nothing: this build falls over while leaving, after
-    // all is written. What counts is what is there.
+    // How it ends says nothing: this build falls over while leaving, about
+    // a second after all is written, and macOS then shows a crash report.
+    // So it is ended as soon as its log says it is done. What counts is
+    // what is there.
     let ended = loop {
         if !matches!(child.try_wait(), Ok(None)) {
+            break true;
+        }
+        if fs::read(&log).is_ok_and(|text| {
+            text.windows(FIRMWARE_DONE.len())
+                .any(|part| part == FIRMWARE_DONE)
+        }) {
             break true;
         }
         if cancel.check().is_err() || started.elapsed() > LONGEST {
             break false;
         }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(50));
     };
     let _ = child.kill();
     let _ = child.wait();

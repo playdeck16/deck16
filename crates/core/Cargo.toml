@@ -19,6 +19,7 @@ ed25519-dalek.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 # Certificates are checked by the system; no list of our own comes along.

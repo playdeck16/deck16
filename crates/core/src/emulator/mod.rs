@@ -14,6 +14,7 @@ pub mod port;
 pub mod recognise;
 pub mod remove;
 pub(crate) mod set_up;
+pub mod xenia_profile;
 
 pub(crate) use set_up::{components, update};
 pub use set_up::{

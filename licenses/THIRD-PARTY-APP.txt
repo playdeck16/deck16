@@ -377,6 +377,14 @@ event-listener-strategy 0.5.4
     License: Apache-2.0 OR MIT
     Source:  https://github.com/smol-rs/event-listener-strategy
 
+fallible-iterator 0.3.0
+    License: MIT/Apache-2.0
+    Source:  https://github.com/sfackler/rust-fallible-iterator
+
+fallible-streaming-iterator 0.1.9
+    License: MIT/Apache-2.0
+    Source:  https://github.com/sfackler/fallible-streaming-iterator
+
 fastrand 2.5.0
     License: Apache-2.0 OR MIT
     Source:  https://github.com/smol-rs/fastrand
@@ -545,6 +553,10 @@ hashbrown 0.17.2
     License: MIT OR Apache-2.0
     Source:  https://github.com/rust-lang/hashbrown
 
+hashlink 0.12.3
+    License: MIT OR Apache-2.0
+    Source:  https://github.com/djc/hashlink
+
 heck 0.5.0
     License: MIT OR Apache-2.0
     Source:  https://github.com/withoutboats/heck
@@ -670,6 +682,10 @@ liblzma-sys 0.4.11
     License: MIT OR Apache-2.0
     Source:  https://github.com/portable-network-archive/liblzma-rs
 
+libsqlite3-sys 0.41.0
+    License: MIT
+    Source:  https://github.com/rusqlite/rusqlite
+
 libz-sys 1.1.33
     License: MIT OR Apache-2.0
     Source:  https://github.com/rust-lang/libz-sys
@@ -766,6 +782,11 @@ objc2-exception-helper 0.1.1
 
 objc2-foundation 0.3.2
     License: MIT
+    Source:  https://github.com/madsmtm/objc2
+    (the package contains no license file)
+
+objc2-game-controller 0.3.2
+    License: Zlib OR Apache-2.0 OR MIT
     Source:  https://github.com/madsmtm/objc2
     (the package contains no license file)
 
@@ -908,6 +929,10 @@ ring 0.17.14
     License: Apache-2.0 AND ISC
     Source:  https://github.com/briansmith/ring
 
+rusqlite 0.44.0
+    License: MIT
+    Source:  https://github.com/rusqlite/rusqlite
+
 rustc-hash 2.1.5
     License: Apache-2.0 OR MIT
     Source:  https://github.com/rust-lang/rustc-hash
@@ -1020,6 +1045,10 @@ serialize-to-javascript-impl 0.1.2
 servo_arc 0.5.0
     License: MIT OR Apache-2.0
     Source:  https://github.com/servo/stylo
+
+sha1 0.10.7
+    License: MIT OR Apache-2.0
+    Source:  https://github.com/RustCrypto/hashes
 
 sha2 0.10.9
     License: MIT OR Apache-2.0
@@ -3657,6 +3686,7 @@ Applies to:
   - hybrid-array 0.4.16 (LICENSE-APACHE)
   - md-5 0.10.6 (LICENSE-APACHE)
   - pkcs8 0.10.2 (LICENSE-APACHE)
+  - sha1 0.10.7 (LICENSE-APACHE)
   - sha2 0.10.9 (LICENSE-APACHE)
   - sha2 0.11.3 (LICENSE-APACHE)
   - signature 2.2.0 (LICENSE-APACHE)
@@ -3901,6 +3931,7 @@ DEALINGS IN THE SOFTWARE.
 Applies to:
   - bit-set 0.11.1 (LICENSE-APACHE)
   - bit-vec 0.10.2 (LICENSE-APACHE)
+  - hashlink 0.12.3 (LICENSE-APACHE)
 ==============================================================================
 
                               Apache License
@@ -4754,6 +4785,8 @@ DEALINGS IN THE SOFTWARE.
 ==============================================================================
 Applies to:
   - crc32fast 1.5.6 (LICENSE-APACHE)
+  - fallible-iterator 0.3.0 (LICENSE-APACHE)
+  - fallible-streaming-iterator 0.1.9 (LICENSE-APACHE)
   - foreign-types 0.5.0 (LICENSE-APACHE)
   - foreign-types-macros 0.2.4 (LICENSE-APACHE)
   - foreign-types-shared 0.3.1 (LICENSE-APACHE)
@@ -7746,6 +7779,56 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 Applies to:
+  - fallible-iterator 0.3.0 (LICENSE-MIT)
+==============================================================================
+
+Copyright (c) 2015 The rust-openssl-verify Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+Applies to:
+  - fallible-streaming-iterator 0.1.9 (LICENSE-MIT)
+==============================================================================
+
+Copyright (c) 2016 The fallible-streaming-iterator Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+Applies to:
   - fdeflate 0.3.7 (LICENSE-MIT)
 ==============================================================================
 
@@ -8593,6 +8676,38 @@ Applies to:
 ==============================================================================
 
 Copyright (c) 2016 Amanieu d'Antras
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+Applies to:
+  - hashlink 0.12.3 (LICENSE-MIT)
+==============================================================================
+
+This work is derived in part from the `linked-hash-map` crate, Copyright (c)
+2015 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -9701,6 +9816,32 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 Applies to:
+  - libsqlite3-sys 0.41.0 (LICENSE)
+  - rusqlite 0.44.0 (LICENSE)
+==============================================================================
+
+Copyright (c) 2014 The rusqlite developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
+Applies to:
   - libz-sys 1.1.33 (LICENSE-MIT)
 ==============================================================================
 
@@ -9992,6 +10133,7 @@ DEALINGS IN THE SOFTWARE.
 ==============================================================================
 Applies to:
   - md-5 0.10.6 (LICENSE-MIT)
+  - sha1 0.10.7 (LICENSE-MIT)
   - sha2 0.10.9 (LICENSE-MIT)
 ==============================================================================
 

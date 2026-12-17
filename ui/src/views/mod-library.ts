@@ -5,7 +5,7 @@
 
 import type { App } from "../app.ts";
 import { button } from "../components/controls.ts";
-import { about, modImage } from "../components/mod-card.ts";
+import { about, modImage, modPlate } from "../components/mod-card.ts";
 import { askToRemoveMod, openAtArchive, playMod, readMod, switchMod, workWithSet } from "../components/mod-work.ts";
 import type { Mod } from "../core/types.ts";
 import { contentsOf } from "../data/mods.ts";
@@ -72,8 +72,7 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     );
     const inside = contentsOf(mod).map(([key, count]) => app.text(key, { count }));
     const picture = modImage(mod.picture, 120, () => {
-      picture.remove();
-      row.classList.add("plain");
+      picture.replaceWith(modPlate(app, mod));
     });
     const row = h(
       "li",

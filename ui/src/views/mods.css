@@ -349,21 +349,49 @@
   color: var(--accent);
 }
 
-/* No picture worth the name: plain type on a quiet plate. */
-.mod-card.plain {
-  padding: 14px 14px 16px;
-  background: rgb(255 255 255 / 0.04);
-  border-left: 2px solid rgb(255 255 255 / 0.12);
+/* No picture worth the name: the logo of its game, and its name below. */
+.mod-plate {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  margin-bottom: 8px;
+  padding: 18px 16px;
+  text-align: center;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgb(255 255 255 / 0.05), transparent 60%),
+    linear-gradient(160deg, #173d3b, #0c2223 72%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  transition: opacity 0.25s;
 }
 
-.mod-card.plain b {
-  font: 600 18px/1.2 var(--display);
+.mod-plate img {
+  width: 58%;
+  max-height: 46%;
+  object-fit: contain;
+  opacity: 0.88;
+  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.45));
 }
 
-.mod-card.plain .mod-sign {
-  position: static;
-  align-self: flex-start;
-  margin-top: 6px;
+.mod-plate span {
+  max-width: 100%;
+  font: 600 14px/1.25 var(--display);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+  color: rgb(255 255 255 / 0.86);
+}
+
+.mod-card:hover > .mod-plate,
+.mod-card:focus-visible > .mod-plate {
+  opacity: 0.86;
+}
+
+/* The name is on the plate already. */
+.mod-card.plain > b {
+  display: none;
 }
 
 .mod-sign {
@@ -666,8 +694,20 @@
   opacity: 0.55;
 }
 
-.mod-row.plain {
-  grid-template-columns: minmax(0, 1fr) auto;
+.mod-row > .mod-plate {
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+  transition: filter 0.25s, opacity 0.25s;
+}
+
+.mod-row > .mod-plate span {
+  font-size: 12px;
+}
+
+.mod-row:not(.on) > .mod-plate {
+  filter: grayscale(1);
+  opacity: 0.55;
 }
 
 .mod-said {

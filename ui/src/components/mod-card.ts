@@ -68,6 +68,29 @@ export function modImage(name: string | undefined, least: number, gone: () => vo
   return frame;
 }
 
+/** The game a page of the archive belongs to. */
+const GAME_OF_PAGE: [string, string][] = [
+  ["unreal-tournament-2004/", "ut2004"],
+  ["unreal-tournament-2003/", "ut2003"],
+  ["unreal-tournament/", "ut99"],
+  ["unreal/", "unreal"],
+];
+
+/**
+ * In place of a picture there is none of: the logo of its game, quiet in
+ * the middle, and its name below it.
+ */
+export function modPlate(app: App, entry: ModEntry): HTMLElement {
+  const game = GAME_OF_PAGE.find(([start]) => entry.page.startsWith(start))?.[1];
+  const logo = app.picture(app.games.find(({ id }) => id === game)?.look.logo);
+  return h(
+    "div",
+    { class: "mod-plate", "aria-hidden": "true" },
+    logo ? h("img", { src: logo, alt: "", draggable: "false" }) : null,
+    h("span", {}, entry.name),
+  );
+}
+
 /** Below this width a picture is too small for a card. */
 export const CARD_LEAST = 236;
 
@@ -100,7 +123,7 @@ export function modCard(app: App, entry: ModEntry, open: () => void, note?: stri
   const bar = h("i", { class: "mod-bar", "aria-hidden": "true" });
   const element = h("button", { type: "button", class: `mod-card ${entry.kind}`, on: { click: open } });
   const picture = modImage(entry.picture, CARD_LEAST, () => {
-    picture.remove();
+    picture.replaceWith(modPlate(app, entry));
     element.classList.add("plain");
   });
   element.append(

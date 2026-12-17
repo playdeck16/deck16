@@ -142,7 +142,12 @@ pub struct Shell {
     /// One change to the styles at a time: each reads the file, changes one
     /// thing and writes it again, and the interface sends two at once.
     styles: Mutex<()>,
+    /// Held while this Deck16 runs, if it is the only one with this folder.
+    alone: Option<std::fs::File>,
 }
+
+/// The file every Deck16 with the same folder tries to hold for itself.
+const IN_USE: &str = "in-use.lock";
 
 impl Shell {
     pub fn new(
@@ -150,7 +155,16 @@ impl Shell {
         built_in_catalog: Cow<'static, [u8]>,
         art_folders: Vec<PathBuf>,
     ) -> Self {
+        let _ = std::fs::create_dir_all(&data_dir);
+        let alone = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(data_dir.join(IN_USE))
+            .ok()
+            .filter(|file| file.try_lock().is_ok());
         Shell {
+            alone,
             log: Log::in_data_dir(&data_dir),
             art: ArtLibrary::new(art_folders),
             servers: ServerBook::new(&data_dir),
@@ -328,6 +342,34 @@ impl Shell {
             .load_at_start(&self.built_in_catalog)
             .map_err(|error| ErrorInfo::from(&error))?;
         Ok(self.catalog.get_or_init(|| start.verified.catalog))
+    }
+
+    /// What a run that was killed left behind, folders Deck16 was unpacking
+    /// into and the like, put aside under names no new work uses. To be
+    /// called before this Deck16 starts any work; [`Shell::take_away`] then
+    /// removes it. Nothing while another Deck16 works with the same folder.
+    pub fn set_aside_what_was_left(&self) -> Vec<PathBuf> {
+        self.set_aside_in(&play::environment)
+    }
+
+    fn set_aside_in(&self, env: play::Env) -> Vec<PathBuf> {
+        match (&self.alone, self.catalog()) {
+            (Some(_), Ok(catalog)) => deck16_core::tidy::set_aside(&self.data_dir, catalog, env),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Removes what was put aside. Takes a while with large folders.
+    pub fn take_away(&self, left: Vec<PathBuf>) {
+        let swept = deck16_core::tidy::take_away(left);
+        if swept.things > 0 {
+            let megabytes = swept.bytes / (1024 * 1024);
+            let found = format!(
+                "{} left by a run that was ended, {megabytes} MB",
+                swept.things
+            );
+            self.write(Level::Info, "swept", &found);
+        }
     }
 
     /// The games found on this machine, however they got there.
@@ -919,6 +961,33 @@ mod tests {
     use super::*;
     use deck16_core::catalog::bundled_catalog;
     use std::fs;
+
+    #[test]
+    fn only_the_one_deck16_with_a_folder_clears_what_was_left_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = dir.path().join("data/windows/.deck16-wine");
+        std::fs::create_dir_all(left.join("half")).unwrap();
+        let nowhere = |_: &str| None;
+        let first = shell(&dir);
+        let second = shell(&dir);
+        // The first may be working in it.
+        assert!(second.set_aside_in(&nowhere).is_empty());
+        assert!(left.is_dir());
+        let aside = first.set_aside_in(&nowhere);
+        assert_eq!(aside.len(), 1);
+        assert!(!left.exists());
+        first.take_away(aside);
+        let there: Vec<_> = std::fs::read_dir(dir.path().join("data/windows"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(there.is_empty(), "{there:?}");
+        // When the first is gone, the folder is the next one's.
+        std::fs::create_dir_all(&left).unwrap();
+        drop(first);
+        drop(second);
+        assert_eq!(shell(&dir).set_aside_in(&nowhere).len(), 1);
+    }
 
     fn shell(dir: &tempfile::TempDir) -> Shell {
         Shell::new(

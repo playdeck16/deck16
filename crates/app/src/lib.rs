@@ -535,8 +535,12 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         art_folders.push(resources.join(ART_DIR_NAME));
     }
     app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));
-    // A setup from last time has ended by now. Large folders take a while.
-    std::thread::spawn(|| {
+    // A setup from last time has ended by now, and what a run that was
+    // killed left lies there for nothing. Large folders take a while.
+    let left = app.state::<Shell>().set_aside_what_was_left();
+    let handle = app.handle().clone();
+    std::thread::spawn(move || {
+        handle.state::<Shell>().take_away(left);
         for game in ["unreal2", "ut2003", "ut3", "ut4"] {
             deck16_core::install::own::tidy(game);
         }

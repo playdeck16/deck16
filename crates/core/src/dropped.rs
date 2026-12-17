@@ -754,7 +754,7 @@ fn packages_within(
         return Vec::new();
     }
     let look = LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let work = room.join(format!("deck16-look-{}-{look}", std::process::id()));
+    let work = room.join(format!("{}{}-{look}", crate::tidy::LOOK, std::process::id()));
     let limits = ExtractLimits {
         max_total_bytes: WITHIN,
         ..ExtractLimits::default()
@@ -975,6 +975,9 @@ pub fn bring(
             },
             (_, Source::Packed { archive, entries }) => {
                 let folder = fresh_folder(&context.brought_dir(), archive);
+                // Killed in the middle, half a game would lie there for good.
+                let filling = crate::tidy::Filling::begin(&folder)
+                    .map_err(write_error(&context.brought_dir()))?;
                 let taken = unpack_for_console(
                     archive,
                     entries,
@@ -983,17 +986,17 @@ pub fn bring(
                     in_view,
                     &mut watch,
                 );
+                // Nothing in it, a failure, or stopped by the user: what is
+                // there so far goes again.
+                if cancel.check().is_err() || !matches!(taken, Ok(Some(_))) {
+                    let _ = fs::remove_dir_all(&folder);
+                }
+                filling.done();
                 cancel.check()?;
                 match taken {
                     Ok(Some(title)) => brought.titles.push(title),
-                    Ok(None) => {
-                        let _ = fs::remove_dir_all(&folder);
-                        brought.nothing.push(find.name.clone());
-                    }
-                    Err(error) => {
-                        let _ = fs::remove_dir_all(&folder);
-                        return Err(error);
-                    }
+                    Ok(None) => brought.nothing.push(find.name.clone()),
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -1629,6 +1632,40 @@ mod tests {
         assert!(game.join("Textures/First.utx").is_file());
         assert!(!context.data_dir.join("dropped").exists());
         assert!(archive.is_file(), "the user's archive stays");
+    }
+
+    #[test]
+    fn a_game_for_a_console_that_is_stopped_half_way_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let packed = dir.path().join("packed");
+        put(&packed.join("Unreal Tournament/disc.bin"), &dreamcast_disc());
+        let archive = dir.path().join("things.zip");
+        pack(&packed, &archive, "zip");
+        let context = context(dir.path(), None, &[]);
+        let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
+        assert!(finds[0].usable);
+
+        let cancel = Cancel::default();
+        let stopped = bring(&finds, &[0], &context, &cancel, &mut |_| cancel.now());
+        assert!(matches!(stopped, Err(InstallError::Cancelled)));
+        let left: Vec<_> = fs::read_dir(context.brought_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+
+        // And brought to the end, only the game is there.
+        let cancel = Cancel::default();
+        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.titles, ["dc"]);
+        let there: Vec<_> = fs::read_dir(context.brought_dir())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(there, ["things"]);
     }
 
     fn context_without(dir: &Path) -> Context {

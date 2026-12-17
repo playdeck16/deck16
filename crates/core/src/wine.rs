@@ -15,6 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::install::common::{can_translate, fetch, write_error, Scratch, Turn};
@@ -292,11 +293,27 @@ pub(crate) fn needed(program: &Path) -> bool {
     cfg!(target_os = "macos") && prefix_of(program).is_some()
 }
 
+/// The main screen of the Mac has one pixel for every point.
+static COARSE: AtomicBool = AtomicBool::new(false);
+
+/// Tells what the main screen of the Mac is like, the one with the menu
+/// bar: Wine opens every game there, wherever Deck16's own window is. On a
+/// sharp one, with two pixels for every point, the games get every pixel.
+/// On any other that would be four times the work for a picture that is
+/// made smaller again before it is shown.
+///
+/// Wine counts the same way on all screens: two pixels for every point of
+/// the Mac when it is told so, one when not. The size of the main screen in
+/// its own pixels is therefore what a game has to be given as its size.
+pub fn main_screen_is_sharp(sharp: bool) {
+    COARSE.store(!sharp, Ordering::Relaxed);
+}
+
 /// How a program in one of our Windows folders is started.
 pub(crate) fn command(program: &Path) -> Option<Command> {
     let prefix = prefix_of(program)?;
     fit(prefix);
-    set_sharp(prefix, true);
+    set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let mut command = wine(prefix);
     command.arg(program);
     if let Some(folder) = program.parent() {

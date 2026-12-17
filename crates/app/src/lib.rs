@@ -427,10 +427,21 @@ fn play(
     server: Option<String>,
     how: How,
 ) -> Result<(), ErrorInfo> {
-    let size = app
-        .get_webview_window(WINDOW)
-        .and_then(|window| window.current_monitor().ok().flatten())
-        .map(|monitor| (monitor.size().width, monitor.size().height));
+    let screen = app.get_webview_window(WINDOW).and_then(|window| {
+        // On a Mac the size only matters to the games that run with Wine,
+        // and Wine opens them on the main screen, the one with the menu
+        // bar. Told the size of the screen Deck16 is on, a game came up as
+        // a stamp on a sharp main screen beside a plain second one.
+        if cfg!(target_os = "macos") {
+            window.primary_monitor().ok().flatten()
+        } else {
+            window.current_monitor().ok().flatten()
+        }
+    });
+    if let Some(screen) = &screen {
+        deck16_core::wine::main_screen_is_sharp(screen.scale_factor() >= 1.5);
+    }
+    let size = screen.map(|monitor| (monitor.size().width, monitor.size().height));
     shell.play(&game, server.as_deref(), how, size)?;
     listen_for_keys(&app, true);
     #[cfg(target_os = "macos")]

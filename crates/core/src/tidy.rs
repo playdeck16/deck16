@@ -78,7 +78,11 @@ pub struct Storage {
 }
 
 /// The folders in Deck16's own that are free to go.
-const SPARE: [&str; 2] = [DOWNLOADS_DIR_NAME, vault::DIR_NAME];
+const SPARE: [&str; 3] = [
+    DOWNLOADS_DIR_NAME,
+    vault::DIR_NAME,
+    crate::dropped::OPENED_DIR_NAME,
+];
 
 /// Looks how much there is. Takes a moment with many files.
 pub fn storage(data_dir: &Path) -> Storage {
@@ -155,6 +159,9 @@ pub fn set_aside(data_dir: &Path, catalog: &Catalog, env: Env) -> Vec<PathBuf> {
     // follows; `install::own::tidy` removes them when their time has come.
     left.retain(|folder| !folder.join("disc").is_dir());
     left.push(data_dir.join("dropped"));
+    // What was unpacked to look into archives; a game still to be set up
+    // from it was set up before Deck16 ended.
+    left.push(data_dir.join(crate::dropped::OPENED_DIR_NAME));
     left.extend(written_to_be_renamed(data_dir));
     left.extend(old_looks(&std::env::temp_dir()));
     left.sort();

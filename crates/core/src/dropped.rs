@@ -34,6 +34,16 @@ const IMAGES: &[&str] = &[
 const CONSOLE_IMAGES: &[&str] = &["chd", "cdi", "cso", "gdi", "xiso"];
 /// Archives in archives, as deep as Deck16 looks.
 const ROUNDS: usize = 3;
+/// Archives in archives in folders, as deep as Deck16 unpacks them to look.
+const DEEP: usize = 8;
+/// What stays free on the disk when an archive is unpacked to look into it.
+const SPARE_ROOM: u64 = 5 * 1024 * 1024 * 1024;
+/// The most one archive that does not say its size unpacks to for a look.
+const OPEN_MOST: u64 = 512 * 1024 * 1024 * 1024;
+/// The most files one archive unpacks to for a look.
+const OPEN_ENTRIES: u64 = 500_000;
+/// Deck16's folder for what was unpacked to look at it.
+pub const OPENED_DIR_NAME: &str = "opened";
 /// The most that is unpacked during a look, to see what the archives in an
 /// archive hold.
 const WITHIN: u64 = 1024 * 1024 * 1024;
@@ -213,6 +223,10 @@ impl Context {
     fn brought_dir(&self) -> PathBuf {
         self.data_dir.join(DIR_NAME).join(GAMES_DIR_NAME)
     }
+
+    fn opened_dir(&self) -> PathBuf {
+        self.data_dir.join(OPENED_DIR_NAME)
+    }
 }
 
 fn ending(name: &str) -> String {
@@ -283,6 +297,18 @@ pub fn look(files: &[PathBuf], context: &Context, go_on: &mut dyn FnMut() -> boo
 pub fn look_and_tell(
     files: &[PathBuf],
     context: &Context,
+    watch: &mut dyn FnMut(&Looking) -> bool,
+) -> Vec<Find> {
+    forget_opened(context);
+    let finds = look_files(files, context, 0, watch);
+    finish(finds, context)
+}
+
+/// What is in these files, `depth` archives deep.
+fn look_files(
+    files: &[PathBuf],
+    context: &Context,
+    depth: usize,
     watch: &mut dyn FnMut(&Looking) -> bool,
 ) -> Vec<Find> {
     let mut finds: Vec<Find> = Vec::new();
@@ -412,7 +438,20 @@ pub fn look_and_tell(
             continue;
         }
         if is_archive(&file) {
-            finds.extend(look_archive(&file, context, &mut || watch(&now)));
+            match look_archive(&file, context, &mut || watch(&now)) {
+                Looked::Finds(found) => finds.extend(found),
+                Looked::Open(found, unpacked) => {
+                    let opened = (depth < DEEP)
+                        .then(|| open(&file, unpacked, context, &now, watch))
+                        .flatten();
+                    match opened {
+                        Some(folder) => {
+                            finds.extend(look_files(&[folder], context, depth + 1, watch))
+                        }
+                        None => finds.extend(found),
+                    }
+                }
+            }
             continue;
         }
         if let Ok(Some((found, start))) = recognise::identify(&file) {
@@ -523,7 +562,7 @@ pub fn look_and_tell(
         found.source = Source::Files(loose_parts);
         finds.push(found);
     }
-    finish(finds, context)
+    finds
 }
 
 /// The game a disc or a setup is for, by the names around it.
@@ -597,7 +636,7 @@ fn parts_of(names: &[String], context: &Context) -> What {
 }
 
 /// What is in one archive.
-fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bool) -> Vec<Find> {
+fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bool) -> Looked {
     let name = file_name(archive);
     let parts = volumes(archive);
     let whole = |what: What| Find {
@@ -639,7 +678,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         }
     };
     let Ok(mut listed) = list_archive(archive, &limits, &mut wants, go_on) else {
-        return vec![whole(What::Unknown)];
+        return Looked::Finds(vec![whole(What::Unknown)]);
     };
     listed.retain(|file| !own::is_crack(&file.path));
     // Now it is known how much is in it.
@@ -697,7 +736,21 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         }
     }
     if !finds.is_empty() {
-        return finds;
+        // Beside them there may be more: a whole collection packed in one.
+        let taken: Vec<&String> = finds
+            .iter()
+            .flat_map(|find| match &find.source {
+                Source::Packed { entries, .. } => entries.iter().collect(),
+                Source::Files(_) => Vec::new(),
+            })
+            .collect();
+        let more = listed
+            .iter()
+            .any(|file| significant(&file.path) && !taken.contains(&&file.path));
+        return match more {
+            true => Looked::Open(finds, unpacked),
+            false => Looked::Finds(finds),
+        };
     }
     let names: Vec<&str> = listed.iter().map(|entry| entry.path.as_str()).collect();
     // Every game of the fourth engine has a program of the same name.
@@ -713,10 +766,31 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         .filter(|game| *game != "ut4" || pre_alpha());
     if let Some(game) = with_program {
         let (game, sure) = (game.to_owned(), true);
-        return vec![Find {
+        return Looked::Finds(vec![Find {
             entire: true,
             ..whole(What::Game { game, sure })
-        }];
+        }]);
+    }
+    // Discs or setups of more games than one: each is looked at by itself.
+    let mut games: Vec<&str> = names
+        .iter()
+        .filter(|path| significant(path))
+        .flat_map(|path| {
+            let mut parts = path.rsplit(['/', '\\']);
+            let file = parts.next().unwrap_or(path);
+            let stem = Path::new(file).file_stem().unwrap_or_default();
+            [
+                Some(stem.to_string_lossy().into_owned()),
+                parts.next().map(str::to_owned),
+            ]
+        })
+        .flatten()
+        .filter_map(|name| game_named(&name))
+        .collect();
+    games.sort_unstable();
+    games.dedup();
+    if games.len() > 1 {
+        return Looked::Open(vec![whole(What::Unknown)], unpacked);
     }
     let stem = |path: &str| {
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -744,10 +818,10 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     if let Some(game) = named.iter().find_map(|name| game_named(name)) {
         if discs > 0 || packages.is_empty() {
             let (game, sure) = (game.to_owned(), true);
-            return vec![Find {
+            return Looked::Finds(vec![Find {
                 entire: discs == 0,
                 ..whole(What::Game { game, sure })
-            }];
+            }]);
         }
     }
     // Maps are often packed twice: a pack of packs. Discs are not looked
@@ -763,22 +837,153 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         let hd = context.in_view.as_ref().filter(|game| {
             only_textures && context.hd_textures.contains(game) && context.place(game).is_some()
         });
-        return vec![whole(match hd {
+        return Looked::Finds(vec![whole(match hd {
             Some(game) => What::Textures { game: game.clone() },
             None => parts_of(&packages, context),
-        })];
+        })]);
+    }
+    // Archives in it that were too large to look into, discs nobody could
+    // name, setups: unpacked, each of them says more.
+    if names.iter().any(|name| significant(name)) {
+        let what = match inner(CONSOLE_IMAGES) > 0 || discs > 0 {
+            true => What::Disc,
+            false => What::Unknown,
+        };
+        return Looked::Open(vec![whole(what)], unpacked);
     }
     if inner(CONSOLE_IMAGES) > 0 {
-        return vec![whole(What::Disc)];
+        return Looked::Finds(vec![whole(What::Disc)]);
     }
     if discs > 0 || inner(&["exe"]) > 0 {
         let files: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
-        return vec![whole(match game_of(&named, &files, context) {
+        return Looked::Finds(vec![whole(match game_of(&named, &files, context) {
             What::Unknown if discs > 0 => What::Disc,
             what => what,
-        })];
+        })]);
     }
-    vec![whole(What::Unknown)]
+    Looked::Finds(vec![whole(What::Unknown)])
+}
+
+/// What a look into one archive came to.
+enum Looked {
+    /// All there is in it.
+    Finds(Vec<Find>),
+    /// More than one thing, or archives, discs or setups that say what they
+    /// are only once unpacked: the archive is unpacked and looked at like a
+    /// folder. The finds are what is known without that, for when there is
+    /// no room for it; the number is how much it unpacks to.
+    Open(Vec<Find>, u64),
+}
+
+/// A file in an archive that is something of its own: an archive, a disc,
+/// a setup or a file of a console. Not what a Mac adds to an archive.
+fn significant(path: &str) -> bool {
+    let junk = path
+        .split(['/', '\\'])
+        .any(|part| part == "__MACOSX" || (part.starts_with('.') && part != "."));
+    !junk && (has(path, ARCHIVES) || has(path, IMAGES) || has(path, &["exe", "pup", "dmg"]))
+}
+
+/// Unpacks an archive into a folder of Deck16's, to be looked at like a
+/// folder. Archives Deck16 unpacked itself go once they are open. `None`:
+/// no room for it, a failure, or the look was ended.
+fn open(
+    archive: &Path,
+    unpacked: u64,
+    context: &Context,
+    now: &Looking,
+    watch: &mut dyn FnMut(&Looking) -> bool,
+) -> Option<PathBuf> {
+    let room = context.opened_dir();
+    fs::create_dir_all(&room).ok()?;
+    let free = free_space(&room).unwrap_or(u64::MAX);
+    // Where the archive does not say how much is in it, what is free decides.
+    let most = match unpacked {
+        0 => free.saturating_sub(SPARE_ROOM).min(OPEN_MOST),
+        unpacked => unpacked.saturating_add(unpacked / 10 + 1024 * 1024),
+    };
+    if unpacked.saturating_add(SPARE_ROOM) > free || most == 0 {
+        return None;
+    }
+    let folder = fresh_folder(&room, archive);
+    let filling = crate::tidy::Filling::begin(&folder).ok()?;
+    let limits = ExtractLimits {
+        max_total_bytes: most,
+        max_entries: OPEN_ENTRIES,
+    };
+    let mut told = now.clone();
+    told.name = format!("{} …", now.name);
+    let mut wanted = |path: &str| !path.split(['/', '\\']).any(|part| part == "__MACOSX");
+    let done = extract_some(archive, &folder, &limits, &mut wanted, &mut |_| {
+        watch(&told)
+    });
+    let ended = !watch(&told);
+    filling.done();
+    if done.is_err() || ended {
+        let _ = fs::remove_dir_all(&folder);
+        return None;
+    }
+    if archive.starts_with(&room) {
+        for part in volumes(archive) {
+            let _ = fs::remove_file(part);
+        }
+    }
+    Some(folder)
+}
+
+/// Takes away what earlier looks unpacked, once nothing can still need it.
+fn forget_opened(context: &Context) {
+    let young = std::time::Duration::from_secs(60 * 60);
+    for entry in fs::read_dir(context.opened_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let age = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age > young) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Moves what a look unpacked and the user chose into Deck16's own folder
+/// for console games, where it stays: a disc with its tracks, the folder of
+/// a game of the PlayStation 3. Other files stay where they are.
+fn keep_opened(files: &[PathBuf], context: &Context) -> Vec<PathBuf> {
+    let room = context.opened_dir();
+    files
+        .iter()
+        .map(|file| {
+            if !file.starts_with(&room) {
+                return file.clone();
+            }
+            let kept = || -> Option<PathBuf> {
+                let into = context.brought_dir();
+                fs::create_dir_all(&into).ok()?;
+                if file_name(file).eq_ignore_ascii_case(recognise::PS3_DESCRIPTION) {
+                    let folder = recognise::playstation3_folder(file)?;
+                    let moved = fresh_folder(&into, folder);
+                    fs::rename(folder, &moved).ok()?;
+                    return Some(moved.join(file.strip_prefix(folder).ok()?));
+                }
+                let folder = fresh_folder(&into, file);
+                fs::create_dir_all(&folder).ok()?;
+                let mut beside = recognise::tracks(file).unwrap_or_default();
+                beside.retain(|track| track != file && track.starts_with(&room));
+                for track in beside {
+                    let _ = fs::rename(&track, folder.join(track.file_name()?));
+                }
+                let moved = folder.join(file.file_name()?);
+                fs::rename(file, &moved).ok()?;
+                Some(moved)
+            };
+            kept().unwrap_or_else(|| file.clone())
+        })
+        .collect()
 }
 
 /// Whether a file is a map or another part of a game, by its ending.
@@ -1112,8 +1317,7 @@ pub fn bring(
                 brought.kept += kept;
             }
             (What::Download { sha256, .. }, source) => {
-                let own: Vec<(String, PathBuf)> = source
-                    .files()
+                let own: Vec<(String, PathBuf)> = keep_opened(&source.files(), context)
                     .into_iter()
                     .map(|file| (sha256.clone(), file))
                     .collect();
@@ -1121,7 +1325,8 @@ pub fn bring(
                 brought.remembered += 1;
                 continue;
             }
-            (_, Source::Files(files)) => match consoles.take(files, in_view) {
+            (_, Source::Files(files)) => match consoles.take(&keep_opened(files, context), in_view)
+            {
                 Some(Taken::For(title)) => brought.titles.push(title),
                 _ => brought.nothing.push(find.name.clone()),
             },
@@ -1836,6 +2041,72 @@ mod tests {
         assert_eq!(fs::read(maps.join("DM-Second.ut2")).unwrap(), b"second");
         assert!(game.join("Textures/First.utx").is_file());
         assert!(!context.data_dir.join("dropped").exists());
+        assert!(archive.is_file(), "the user's archive stays");
+    }
+
+    #[test]
+    fn a_collection_in_an_archive_is_looked_at_like_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        // As a user packs a whole folder of games: discs for Windows, a disc
+        // and a file for consoles, and an archive with another disc in it.
+        let root = dir.path().join("packed/unreal-files");
+        put(
+            &root.join("PC/Unreal Tournament 2003/Unreal Tournament 2003 CD1.iso"),
+            b"a disc",
+        );
+        put(
+            &root.join("PC/Unreal II/Unreal II - The Awakening.iso"),
+            b"another disc",
+        );
+        put(&root.join("Dreamcast/disc.bin"), &dreamcast_disc());
+        put(&root.join("Xbox/BIOS/mcpx_1.0.bin"), &boot_rom());
+        // A disc in a zip in a 7z in the zip.
+        put(&dir.path().join("deepest/second.bin"), &dreamcast_disc());
+        fs::create_dir_all(dir.path().join("inner/deeper")).unwrap();
+        pack(
+            &dir.path().join("deepest"),
+            &dir.path().join("inner/deeper/more.zip"),
+            "zip",
+        );
+        fs::create_dir_all(root.join("Box")).unwrap();
+        pack(
+            &dir.path().join("inner"),
+            &root.join("Box/inner.7z"),
+            "7zip",
+        );
+        put(&dir.path().join("packed/__MACOSX/._x"), b"mac");
+        let archive = dir.path().join("unreal-files.zip");
+        pack(&dir.path().join("packed"), &archive, "zip");
+        let context = context(dir.path(), None, &[]);
+
+        let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
+        let has = |what: &What| finds.iter().filter(|find| find.what == *what).count();
+        let game = |game: &str| What::Game {
+            game: game.to_owned(),
+            sure: true,
+        };
+        assert_eq!(has(&game("ut2003")), 1, "{finds:#?}");
+        assert_eq!(has(&game("unreal2")), 1, "{finds:#?}");
+        let dreamcast = What::ConsoleGame {
+            title: "dc".to_owned(),
+            console: Console::Dreamcast,
+        };
+        assert_eq!(has(&dreamcast), 2, "{finds:#?}");
+        let rom = What::System {
+            file: SystemFile::XboxBootRom,
+        };
+        assert_eq!(has(&rom), 1, "{finds:#?}");
+
+        // What the user chose for a console goes from there into Deck16's
+        // own folder for it, and stays.
+        let disc = finds.iter().find(|find| find.what == dreamcast).unwrap();
+        let cancel = Cancel::default();
+        let brought = bring(&finds, &[disc.id], &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.titles, ["dc"]);
+        let kept = Consoles::load(&context.data_dir);
+        let file = kept.place_of("dc").unwrap();
+        assert!(file.starts_with(context.brought_dir()), "{file:?}");
+        assert!(file.is_file());
         assert!(archive.is_file(), "the user's archive stays");
     }
 

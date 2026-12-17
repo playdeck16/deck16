@@ -10,6 +10,7 @@ import { toast } from "../components/toast.ts";
 import { versionRows } from "../components/versions.ts";
 import { diagnosticsReport, thirdPartyLicenses } from "../core/commands.ts";
 import type { Edition, Game } from "../data/games.ts";
+import { systemOf } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
 import { wordmark } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
@@ -60,7 +61,8 @@ export function settingsView(app: App): View {
           h(
             "div",
             { class: "shelf" },
-            h("b", {}, game.name),
+            // Several of them have the same name: the system tells them apart.
+            h("b", {}, game.name, h("span", {}, systemOf(game))),
             h("div", { class: "editions" }, ...game.look.editions.map((e) => editionButton(app, game, e))),
           ),
         ),

@@ -29,6 +29,9 @@ export interface Edition {
   scale?: number;
   /** The plastic of its case, if it is not the black of a DVD case. */
   shell?: "xbox" | "xbox360" | "clear";
+  /** A case as around a CD, as the Dreamcast has it: wider than tall, with
+   *  the hinge left of the booklet. Its back is the card under the tray. */
+  jewel?: boolean;
 }
 
 /** The platform a box floats over. */
@@ -101,22 +104,22 @@ export const LOOKS: Record<string, Look> = {
     editions: [
       {
         id: "us", title: "Unreal", year: "1998", region: "region.northAmerica",
-        front: "box/unreal-us-f.jpg", back: "box/unreal-us-b.jpg", spine: "box/unreal-us-s.jpg",
+        front: "box/unreal-us-f.webp", back: "box/unreal-us-b.webp", spine: "box/unreal-us-s.webp",
         logo: "logo/unreal.webp", width: 0.815, depth: 0.166, colour: "#14131c",
       },
       {
         id: "de", title: { text: "edition.uncut" }, year: "1998", region: "region.germany",
-        front: "box/unreal-de-f.jpg", back: "box/unreal-de-b.jpg",
+        front: "box/unreal-de-f.webp", back: "box/unreal-de-b.webp",
         logo: "logo/unreal.webp", width: 0.768, depth: 0.2, colour: "#0c0b0f",
       },
       {
         id: "eu", title: "Unreal", year: "1998", region: "region.europe",
-        front: "box/unreal-eu-f.jpg", back: "box/unreal-eu-b.jpg",
+        front: "box/unreal-eu-f.webp", back: "box/unreal-eu-b.webp",
         logo: "logo/unreal.webp", width: 0.786, depth: 0.2, colour: "#0c0b0f",
       },
       {
         id: "gold", title: "Unreal Gold", year: "2000", region: "region.northAmerica",
-        front: "box/gold-f.jpg", back: "box/gold-b.jpg",
+        front: "box/gold-f.webp", back: "box/gold-b.webp",
         logo: "logo/unrealgold.webp", width: 0.8, depth: 0.2, colour: "#1d2620",
       },
     ],
@@ -139,12 +142,12 @@ export const LOOKS: Record<string, Look> = {
     editions: [
       {
         id: "orig", title: { text: "edition.original" }, year: "1999", region: "region.world",
-        front: "box/ut99-orig-f.jpg", back: "box/ut99-orig-b.jpg", backWhole: true,
+        front: "box/ut99-orig-f.webp", back: "box/ut99-orig-b.webp", backWhole: true,
         logo: "logo/ut99.webp", width: 0.795, depth: 0.2, colour: "#1b1636",
       },
       {
         id: "goty", title: { text: "edition.goty" }, year: "2000", region: "region.northAmerica",
-        front: "box/ut99-goty-f.jpg", back: "box/ut99-goty-b.jpg",
+        front: "box/ut99-goty-f.webp", back: "box/ut99-goty-b.webp",
         logo: "logo/ut99-goty.webp", width: 0.826, depth: 0.2, colour: "#3b0e09",
       },
     ],
@@ -171,7 +174,7 @@ export const LOOKS: Record<string, Look> = {
     editions: [
       {
         id: "eu", title: { text: "edition.original" }, year: "2002", region: "region.europe",
-        front: "box/ut2003-f.jpg", back: "box/ut2003-b.jpg",
+        front: "box/ut2003-f.webp", back: "box/ut2003-b.webp",
         logo: "logo/ut2003.webp", width: 0.709, depth: 0.075, colour: "#14161c",
       },
     ],
@@ -198,17 +201,17 @@ export const LOOKS: Record<string, Look> = {
     editions: [
       {
         id: "eu", title: "The Awakening", year: "2003", region: "region.europe",
-        front: "box/u2-eu-f.jpg", back: "box/u2-eu-b.jpg", spine: "box/u2-eu-s.jpg",
+        front: "box/u2-eu-f.webp", back: "box/u2-eu-b.webp", spine: "box/u2-eu-s.webp",
         logo: "logo/unreal2.webp", width: 0.713, depth: 0.075, colour: "#4e0902",
       },
       {
         id: "us", title: "The Awakening", year: "2003", region: "region.northAmerica",
-        front: "box/u2-us-f.jpg", back: "box/u2-us-b.jpg", spine: "box/u2-us-s.jpg",
+        front: "box/u2-us-f.webp", back: "box/u2-us-b.webp", spine: "box/u2-us-s.webp",
         logo: "logo/unreal2.webp", width: 0.697, depth: 0.2, colour: "#43170f",
       },
       {
         id: "kr", title: { text: "edition.special" }, year: "2004", region: "region.korea",
-        front: "box/u2-kr-f.jpg", back: "box/u2x-b.jpg",
+        front: "box/u2-kr-f.webp", back: "box/u2x-b.webp",
         logo: "logo/unreal2.webp", width: 0.796, depth: 0.2, colour: "#111111",
       },
     ],
@@ -232,12 +235,12 @@ export const LOOKS: Record<string, Look> = {
     editions: [
       {
         id: "std", title: { text: "edition.dvd" }, year: "2004", region: "region.europe",
-        front: "box/ut2004-std-f.jpg", back: "box/ut2004-std-b.jpg",
+        front: "box/ut2004-std-f.webp", back: "box/ut2004-std-b.webp",
         logo: "logo/ut2004.webp", width: 0.709, depth: 0.075, colour: "#101119",
       },
       {
         id: "ece", title: { text: "edition.ece" }, year: "2004", region: "region.northAmerica",
-        front: "box/ut2004-ece-f.jpg", spine: "box/ut2004-ece-s.jpg",
+        front: "box/ut2004-ece-f.webp", spine: "box/ut2004-ece-s.webp",
         logo: "logo/ut2004.webp", width: 0.667, depth: 0.075, colour: "#0c1140",
       },
     ],
@@ -269,7 +272,7 @@ LOOKS["ut3"] = {
   online: { text: "online.ut3", link: "ut3sk-master", linkText: "online.ut3Link" },
   editions: [{
     id: "eu", title: "Unreal Tournament 3", year: "2007", region: "region.europe",
-    front: "box/ut3-f.jpg", back: "box/ut3-b.jpg", logo: "logo/ut3.webp",
+    front: "box/ut3-f.webp", back: "box/ut3-b.webp", logo: "logo/ut3.webp",
     width: 0.709, depth: 0.075, colour: "#2a0b09",
   }],
   pad: RED_PAD,
@@ -285,7 +288,7 @@ LOOKS["ut4"] = {
   online: { text: "online.ut4", link: "ut4-account", linkText: "online.ut4Link" },
   editions: [{
     id: "pre", title: "Pre-Alpha", year: "2014",
-    front: "box/ut4-f.jpg", logo: "logo/ut4.webp",
+    front: "box/ut4-f.webp", logo: "logo/ut4.webp",
     width: 0.737, depth: 0.075, colour: "#20262c",
   }],
   pad: { ...LOOKS["ut99"]!.pad, picture: "pad-ut2003.webp", light: "120,190,255", hue: "165deg" },

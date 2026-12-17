@@ -7,7 +7,7 @@
 // titles.ts.
 
 import type { TextKey } from "../i18n/index.ts";
-import { type Game, type Look, LOOKS, type Pad } from "./games.ts";
+import { type Edition, type Game, type Look, LOOKS, type Pad } from "./games.ts";
 
 /** How a title runs on a system today, without Deck16. */
 export type Level = "good" | "partly" | "open" | "none";
@@ -49,9 +49,18 @@ export const COMING: Record<string, Coming> = {
       name: "Unreal Tournament", year: "2000", logo: "logo/ut99.webp", backdrop: "ps2",
       editions: [{
         id: "us", title: "Unreal Tournament", year: "2000", region: "region.northAmerica",
-        front: "box/ps2-f.jpg", back: "box/ps2-b.jpg", spine: "box/ps2-s.jpg",
+        front: "box/ps2-f.webp", back: "box/ps2-b.webp", spine: "box/ps2-s.webp",
         width: 0.709, depth: 0.077, colour: "#15132c",
-      }],
+      }, ...(
+        // Europe got it a year later, a case for each language. No scan of
+        // their spines was found.
+        [["uk", "region.uk", 0.71], ["de", "region.germany", 0.697],
+          ["fr", "region.france", 0.697], ["es", "region.spain", 0.697]] as const
+      ).map(([id, region, width]): Edition => ({
+        id, title: "Unreal Tournament", year: "2001", region,
+        front: `box/ps2-${id}-f.webp`, back: `box/ps2-${id}-b.webp`, logo: "logo/ut99.webp",
+        width, depth: 0.077, colour: "#15132c",
+      }))],
       pad: LOOKS["ut99"]!.pad,
     },
   },
@@ -60,10 +69,16 @@ export const COMING: Record<string, Coming> = {
     ways: emulated("Flycast", "open", "open", "open"),
     look: {
       name: "Unreal Tournament", year: "2001", logo: "logo/ut99.webp", backdrop: "dc",
+      // CD cases: the booklet is square, the hinge beside it makes the case
+      // wider than tall. Europe's was twice as thick as America's.
       editions: [{
         id: "eu", title: "Unreal Tournament", year: "2001", region: "region.europe",
-        front: "box/dc-f.jpg", logo: "logo/ut99.webp",
-        width: 1.012, depth: 0.085, colour: "#1b2320", scale: 0.66, shell: "clear",
+        front: "box/dc-eu-f.webp", back: "box/dc-eu-b.webp", spine: "box/dc-eu-s.webp",
+        width: 1.136, depth: 0.125, colour: "#1b2320", scale: 0.66, shell: "clear", jewel: true,
+      }, {
+        id: "us", title: "Unreal Tournament", year: "2001", region: "region.northAmerica",
+        front: "box/dc-us-f.webp", back: "box/dc-us-b.webp", spine: "box/dc-us-s.webp",
+        width: 1.136, depth: 0.083, colour: "#16181a", scale: 0.66, jewel: true,
       }],
       pad: LOOKS["ut99"]!.pad,
     },
@@ -75,8 +90,21 @@ export const COMING: Record<string, Coming> = {
       name: "Unreal Championship", year: "2002", logo: "logo/uc.webp", backdrop: "uc",
       editions: [{
         id: "us", title: "Unreal Championship", year: "2002", region: "region.northAmerica",
-        front: "box/uc-f.jpg", back: "box/uc-b.jpg", spine: "box/uc-s.jpg",
+        front: "box/uc-f.webp", back: "box/uc-b.webp", spine: "box/uc-s.webp",
         width: 0.697, depth: 0.075, colour: "#101210", shell: "xbox",
+      }, {
+        id: "de", title: "Unreal Championship", year: "2002", region: "region.germany",
+        front: "box/uc-de-f.webp", back: "box/uc-de-b.webp", logo: "logo/uc.webp",
+        width: 0.704, depth: 0.075, colour: "#101210", shell: "xbox",
+      }, {
+        // The cheaper print of later years; which year, nobody wrote down.
+        id: "eucl", title: "Unreal Championship", year: "Classics", region: "region.europe",
+        front: "box/uc-eucl-f.webp", back: "box/uc-eucl-b.webp", spine: "box/uc-eucl-s.webp",
+        width: 0.718, depth: 0.077, colour: "#101210", shell: "xbox",
+      }, {
+        id: "decl", title: "Unreal Championship", year: "Classics", region: "region.germany",
+        front: "box/uc-decl-f.webp", back: "box/uc-decl-b.webp", logo: "logo/uc.webp",
+        width: 0.7, depth: 0.075, colour: "#101210", shell: "xbox",
       }],
       pad: LOOKS["unreal2"]!.pad,
     },
@@ -88,8 +116,16 @@ export const COMING: Record<string, Coming> = {
       name: "Unreal II: The Awakening", year: "2004", logo: "logo/unreal2.webp", backdrop: "u2x",
       editions: [{
         id: "us", title: "The Awakening", year: "2004", region: "region.northAmerica",
-        front: "box/u2x-f.jpg", back: "box/u2x-b.jpg", spine: "box/u2x-s.jpg",
+        front: "box/u2x-f.webp", back: "box/u2x-b.webp", spine: "box/u2x-s.webp",
         width: 0.697, depth: 0.073, colour: "#101210", shell: "xbox",
+      }, {
+        id: "eu", title: "The Awakening", year: "2004", region: "region.europe",
+        front: "box/u2x-eu-f.webp", back: "box/u2x-eu-b.webp", spine: "box/u2x-eu-s.webp",
+        width: 0.711, depth: 0.072, colour: "#101210", shell: "xbox",
+      }, {
+        id: "de", title: "The Awakening", year: "2004", region: "region.germany",
+        front: "box/u2x-de-f.webp", back: "box/u2x-de-b.webp", logo: "logo/unreal2.webp",
+        width: 0.693, depth: 0.073, colour: "#101210", shell: "xbox",
       }],
       pad: LOOKS["unreal2"]!.pad,
     },
@@ -101,8 +137,12 @@ export const COMING: Record<string, Coming> = {
       name: "Unreal Championship 2", year: "2005", logo: "logo/uc2.webp", backdrop: "uc2",
       editions: [{
         id: "us", title: "The Liandri Conflict", year: "2005", region: "region.northAmerica",
-        front: "box/uc2-f.jpg", back: "box/uc2-b.jpg", spine: "box/uc2-s.jpg",
+        front: "box/uc2-f.webp", back: "box/uc2-b.webp", spine: "box/uc2-s.webp",
         width: 0.697, depth: 0.077, colour: "#101210", shell: "xbox",
+      }, {
+        id: "uk", title: "The Liandri Conflict", year: "2005", region: "region.uk",
+        front: "box/uc2-uk-f.webp", back: "box/uc2-uk-b.webp", logo: "logo/uc2.webp",
+        width: 0.711, depth: 0.077, colour: "#101210", shell: "xbox",
       }],
       pad: pad("unreal", "pad-uc2.webp", "110,232,245", "145deg"),
     },
@@ -114,9 +154,17 @@ export const COMING: Record<string, Coming> = {
       name: "Unreal Tournament 3", year: "2007", logo: "logo/ut3.webp", backdrop: "ut3ps3",
       editions: [{
         id: "us", title: "Unreal Tournament 3", year: "2007", region: "region.northAmerica",
-        front: "box/ut3ps3-f.jpg", back: "box/ut3ps3-b.jpg", spine: "box/ut3ps3-s.jpg",
+        front: "box/ut3ps3-f.webp", back: "box/ut3ps3-b.webp", spine: "box/ut3ps3-s.webp",
         width: 0.868, depth: 0.0875, colour: "#15171a", scale: 0.9, shell: "clear",
-      }],
+      }, ...(
+        [["uk", "region.uk", "2008", 0.864], ["de", "region.germany", "2008", 0.869],
+          ["kr", "region.korea", "", 0.872]] as const
+      ).map(([id, region, year, width]): Edition => ({
+        id, title: "Unreal Tournament 3", year, region,
+        front: `box/ut3ps3-${id}-f.webp`, back: `box/ut3ps3-${id}-b.webp`,
+        spine: `box/ut3ps3-${id}-s.webp`,
+        width, depth: 0.0875, colour: "#15171a", scale: 0.9, shell: "clear",
+      }))],
       pad: RED,
     },
   },
@@ -128,8 +176,17 @@ export const COMING: Record<string, Coming> = {
       name: "Unreal Tournament 3", year: "2008", logo: "logo/ut3.webp", backdrop: "ut3x360",
       editions: [{
         id: "us", title: "Unreal Tournament 3", year: "2008", region: "region.northAmerica",
-        front: "box/ut3x360-f.jpg", back: "box/ut3x360-b.jpg", logo: "logo/ut3.webp",
+        front: "box/ut3x360-f.webp", back: "box/ut3x360-b.webp", logo: "logo/ut3.webp",
         width: 0.709, depth: 0.075, colour: "#4d6b1c", shell: "xbox360",
+      }, {
+        // Only its front was scanned.
+        id: "de", title: "Unreal Tournament 3", year: "2008", region: "region.germany",
+        front: "box/ut3x360-de-f.webp", logo: "logo/ut3.webp",
+        width: 0.707, depth: 0.075, colour: "#4d6b1c", shell: "xbox360",
+      }, {
+        id: "kr", title: "Unreal Tournament 3", year: "2008", region: "region.korea",
+        front: "box/ut3x360-kr-f.webp", back: "box/ut3x360-kr-b.webp", spine: "box/ut3x360-kr-s.webp",
+        width: 0.709, depth: 0.072, colour: "#4d6b1c", shell: "xbox360",
       }],
       pad: RED,
     },

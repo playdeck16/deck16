@@ -163,6 +163,7 @@
    under clear plastic, with a spine, a seam and a notch for the thumb */
 
 .case {
+  --around: linear-gradient(var(--rim-dark), var(--rim));
   --rim-dark: #0b0c0e;
   --rim: #15171a;
   --plastic: linear-gradient(90deg, #050506, #17191c 18%, #2a2d31 46%, #1a1c1f 70%, #060607);
@@ -196,6 +197,39 @@
 .face.inlay {
   background-origin: content-box, border-box;
   background-clip: content-box, border-box;
+}
+
+/* ------------------------- the case of a CD, as the Dreamcast has it:
+   the booklet behind the lid with the ridged hinge to its left, the card
+   under the tray at the back, no notch for the thumb */
+
+.jewel .front.inlay {
+  --hinge: calc(var(--h) * 0.142);
+  padding: calc(var(--h) * 0.02) calc(var(--h) * 0.012) calc(var(--h) * 0.02)
+    calc(var(--h) * 0.152);
+  background-origin: content-box, border-box, border-box, border-box;
+  background-clip: content-box, border-box, border-box, border-box;
+  background-size: 100% 100%, var(--hinge) 100%, var(--hinge) 100%, 100% 100%;
+  background-position: 0 0, calc(var(--h) * 0.006) 0, calc(var(--h) * 0.006) 0, 0 0;
+}
+
+.jewel .front {
+  --around:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.16) 0 1px, rgb(0 0 0 / 0.2) 1px 3px),
+    linear-gradient(90deg, rgb(0 0 0 / 0.5), rgb(255 255 255 / 0.1) 40%, rgb(0 0 0 / 0.35)),
+    linear-gradient(var(--rim-dark), var(--rim));
+}
+
+.jewel .back.inlay {
+  padding: calc(var(--h) * 0.028) calc(var(--h) * 0.014);
+}
+
+.jewel .edge.left.inlay {
+  padding: calc(var(--h) * 0.028) 0;
+}
+
+.jewel .edge.plastic::before {
+  display: none;
 }
 
 .front.inlay {

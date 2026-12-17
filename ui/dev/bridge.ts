@@ -4,7 +4,7 @@
 // the interface in a normal browser, with answers recorded from the core.
 // Never part of the app. Extra words in the address change the answers:
 // ?os=linux, ?test, ?no-art, ?own-disc, ?fail, ?damaged, ?lang=pl, ?installed=ut99,ut2004,
-// ?brought=ps2,uc, ?drop (as if files had been dropped)
+// ?brought=ps2,uc, ?drop (as if files had been dropped), ?slowlook, ?last=dc, ?box=dc:us
 // and #servers or another page at the end.
 
 import type { ComponentState, ConsoleTitle, GameEnd, Offer, Settings, Start, Style, Styles, Tuning } from "../src/core/types.ts";
@@ -19,7 +19,14 @@ const start = recorded as unknown as Start;
 const settings: Settings = {
   version: 1,
   language: wishes.get("lang"),
-  interface: wishes.has("last") ? { "start-screen": "last", "last-game": wishes.get("last") } : {},
+  interface: {
+    ...(wishes.has("last") ? { "start-screen": "last", "last-game": wishes.get("last") } : {}),
+    // ?box=dc:us shows the game with that edition of its box.
+    ...Object.fromEntries(wishes.getAll("box").map((box) => {
+      const [game, edition] = box.split(":");
+      return [`box.${game}`, edition];
+    })),
+  },
 };
 
 const wait = (time: number) => new Promise((done) => setTimeout(done, time));

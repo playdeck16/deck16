@@ -85,6 +85,14 @@
   font-weight: 600;
 }
 
+.shelf > b span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .editions {
   display: flex;
   flex-wrap: wrap;

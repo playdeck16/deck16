@@ -68,7 +68,9 @@ test("every edition has its own name and fits in the space of a box", () => {
     assert.equal(new Set(look.editions.map((e) => e.id)).size, look.editions.length);
     for (const edition of look.editions) {
       assert.match(edition.id, /^[a-z0-9]+$/);
-      assert.ok(edition.width > 0.5 && edition.width < 1.1 && edition.depth < 0.3);
+      // A CD case with its hinge is the only one wider than tall.
+      const widest = edition.jewel ? 1.2 : 1.1;
+      assert.ok(edition.width > 0.5 && edition.width < widest && edition.depth < 0.3);
     }
   }
 });

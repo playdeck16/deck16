@@ -6,11 +6,13 @@ import type { App } from "../app.ts";
 import type { Edition, Game } from "../data/games.ts";
 import { css, h } from "../design/dom.ts";
 
-/** DVD cases are thin; their scans are the paper inlay under plastic. */
-export const isCase = (edition: Edition): boolean => edition.depth < 0.1;
+/** Cases are thin; their scans are the paper inlay under plastic. The case
+ *  of a CD counts however thick: Europe's Dreamcast had a thick one. */
+export const isCase = (edition: Edition): boolean => edition.jewel === true || edition.depth < 0.1;
 
-/** The rim of the case around the paper; its colours come from box.css. */
-const INLAY = "linear-gradient(var(--rim-dark),var(--rim))";
+/** What shows around the paper: the rim of the case, and on the front of
+ *  a CD case its hinge. Both come from box.css. */
+const INLAY = "var(--around)";
 
 /**
  * `room` is the height of a DVD case or a carton. A lower case stands on the
@@ -63,7 +65,7 @@ export function createBox(app: App, game: Game, room: number): HTMLElement {
   const box = h(
     "div",
     {
-      class: `box ${thin ? "case" : "carton"}${thin && edition.shell ? ` shell-${edition.shell}` : ""}`,
+      class: `box ${thin ? "case" : "carton"}${thin && edition.shell ? ` shell-${edition.shell}` : ""}${edition.jewel ? " jewel" : ""}`,
       "aria-hidden": "true",
     },
     front,

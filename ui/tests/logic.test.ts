@@ -10,7 +10,7 @@ import type { GameOverview, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
 import { loadLanguage, pickLanguage } from "../src/i18n/index.ts";
-import {
+import { anglesOf,
   approach, carouselPlace, nearestTurn, nearness, shortestTo, springStep, swipeTarget,
 } from "../src/motion/physics.ts";
 
@@ -189,4 +189,17 @@ test("two games load at once, the others wait for their turn", () => {
   installs = without(installs, "ut99");
   assert.equal(nextInLine(installs), "ut2004");
   assert.equal(nextInLine(without(installs, "ut2004")), undefined);
+});
+
+test("the pose of a box is read from its matrix, whichever way it is turned", () => {
+  const radians = Math.PI / 180;
+  for (const [x, y] of [[-5, 14], [-5, -14], [20, 164], [0, -90], [-30, 179]] as const) {
+    const found = anglesOf({
+      m11: Math.cos(y * radians),
+      m31: Math.sin(y * radians),
+      m22: Math.cos(x * radians),
+      m23: Math.sin(x * radians),
+    });
+    assert.ok(Math.abs(found.x - x) < 1e-6 && Math.abs(found.y - y) < 1e-6, JSON.stringify(found));
+  }
 });

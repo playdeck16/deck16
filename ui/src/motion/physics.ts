@@ -34,6 +34,15 @@ export const nearestTurn = (angle: number, rest: number): number =>
 export const shortestTo = (angle: number, target: number): number =>
   angle + ((((target - angle) % 360) + 540) % 360) - 180;
 
+/**
+ * The two angles of a box in degrees, read from what is on the screen: the
+ * matrix of `rotateX(x) rotateY(y)`. Both between -180 and 180.
+ */
+export function anglesOf(matrix: { m11: number; m22: number; m23: number; m31: number }) {
+  const degrees = (sine: number, cosine: number) => (Math.atan2(sine, cosine) * 180) / Math.PI;
+  return { x: degrees(matrix.m23, matrix.m22), y: degrees(matrix.m31, matrix.m11) };
+}
+
 /** From 1 close to a point down to 0 further away, with soft ends. */
 export function nearness(distance: number, reach: number): number {
   const near = clamp(reach - distance, 0, 1);

@@ -197,11 +197,9 @@
 .sway {
   position: relative;
   transform-style: preserve-3d;
-  animation: sway-little 7.5s ease-in-out var(--sway-delay, 0s) infinite;
-}
-
-.item.on .sway {
-  animation: sway 6.5s ease-in-out infinite;
+  /* The same for all of them, also in front: with a movement of its own
+     the box would jump whenever it comes to the front or leaves it. */
+  animation: sway 7.2s ease-in-out var(--sway-delay, 0s) infinite;
 }
 
 /* Some air around the box can be grabbed as well. */
@@ -218,13 +216,7 @@
 
 @keyframes sway {
   50% {
-    transform: translateY(-12px);
-  }
-}
-
-@keyframes sway-little {
-  50% {
-    transform: translateY(-6px);
+    transform: translateY(-9px);
   }
 }
 
@@ -232,8 +224,11 @@
   transform: rotateX(-5deg);
 }
 
+/* Said in so many words: a box that still leans towards the pointer when it
+   comes to the front would otherwise finish that first and then jump. */
 .item.on .box {
   cursor: grab;
+  transition: none;
 }
 
 .item:not(.on) .box {
@@ -304,18 +299,28 @@
   list-style: none;
 }
 
-.system-marks li {
-  padding: 4px 9px 5px;
+.system-marks button {
+  padding: 6px 11px 7px;
   font: 600 11px/1 var(--display);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--mute);
+  cursor: pointer;
   border: 1px solid rgb(255 255 255 / 0.1);
-  transition: color 0.3s, border-color 0.3s, background-color 0.3s;
+  transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+}
+
+.system-marks button:hover {
+  color: #fff;
+  border-color: var(--accent);
 }
 
 .system-marks .there {
   color: #eaf7fa;
   background: rgb(70 211 234 / 0.14);
   border-color: rgb(70 211 234 / 0.55);
+}
+
+.system-marks .there:hover {
+  background: rgb(70 211 234 / 0.28);
 }

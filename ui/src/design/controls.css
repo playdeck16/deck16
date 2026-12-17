@@ -262,7 +262,7 @@
 /* ------------------------------------------------------------- dialogs */
 
 .dialog {
-  width: min(760px, calc(100vw - 48px));
+  width: min(840px, calc(100vw - 48px));
   max-width: none;
   max-height: none;
   margin: auto;
@@ -281,17 +281,29 @@
 
 .dialog-card {
   --cut: 18px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
   background: rgb(12 17 22 / 0.97);
 }
 
+.dialog-head {
+  display: flex;
+  flex: none;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px 22px 8px 34px;
+}
+
 .dialog-body {
-  max-height: calc(100vh - 48px);
-  padding: 34px 34px 28px;
+  min-height: 0;
+  padding: 0 34px 28px;
   overflow: auto;
 }
 
 .dialog h2 {
-  margin: 0 40px 8px 0;
+  margin: 0;
   font: 600 clamp(26px, 3vw, 34px) / 1.1 var(--display);
 }
 
@@ -302,11 +314,8 @@
 }
 
 .dialog-close {
-  position: absolute;
-  right: 16px;
-  top: 16px;
-  z-index: 1;
   display: grid;
+  flex: none;
   place-items: center;
   width: 40px;
   height: 40px;
@@ -758,10 +767,13 @@
   border: 2px solid var(--line);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: turn 0.9s linear infinite;
+  flex: none;
+  animation: work-turn 0.9s linear infinite;
 }
 
-@keyframes turn {
+/* A name of its own: the last `turn` would count everywhere, and the one of
+   the pads squashes and lifts what it turns. */
+@keyframes work-turn {
   to {
     transform: rotate(1turn);
   }

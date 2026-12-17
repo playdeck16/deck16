@@ -5,6 +5,7 @@
 // the browser some frames whenever their pad moves or comes on.
 
 import { reducedMotion } from "./reduced.ts";
+import { atRest, onRest } from "./rest.ts";
 
 interface Spark {
   /** Where it starts, as a share of the width. */
@@ -104,8 +105,33 @@ export function createSparks(light: string, rise: number): Sparks {
   let frame = 0;
   let began = 0;
   let drawn = 0;
+  /** When they stood still, to go on from there. */
+  let paused = 0;
+  let forget: (() => void) | null = null;
 
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    forget?.();
+    forget = null;
+  };
+  const rest = (resting: boolean) => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    if (resting) {
+      paused = performance.now();
+    } else {
+      if (paused) began += performance.now() - paused;
+      paused = 0;
+      frame = requestAnimationFrame(draw);
+    }
+  };
   const draw = (now: number) => {
+    // The page they were on is gone: they would go on unseen for ever.
+    if (!layers[0].canvas.isConnected) {
+      stop();
+      return;
+    }
     frame = requestAnimationFrame(draw);
     // Sparks drift slowly: 60 pictures a second are plenty for them, also
     // where the display shows 120.
@@ -143,13 +169,13 @@ export function createSparks(light: string, rise: number): Sparks {
     far: layers[0].canvas,
     near: layers[1].canvas,
     start: () => {
-      if (frame || reducedMotion()) return;
+      if (forget || reducedMotion()) return;
       began ||= performance.now();
-      frame = requestAnimationFrame(draw);
+      paused = 0;
+      forget = onRest(rest);
+      if (atRest()) paused = performance.now();
+      else frame = requestAnimationFrame(draw);
     },
-    stop: () => {
-      cancelAnimationFrame(frame);
-      frame = 0;
-    },
+    stop,
   };
 }

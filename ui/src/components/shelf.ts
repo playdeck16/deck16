@@ -9,7 +9,7 @@ import { createPad, dark, light } from "./pad.ts";
 import { css, h } from "../design/dom.ts";
 import { icon, symbol, wordmark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
-import { carouselPlace, clamp, nearness, swipeTarget } from "../motion/physics.ts";
+import { anglesOf, carouselPlace, clamp, nearness, swipeTarget } from "../motion/physics.ts";
 import type { Game } from "../data/games.ts";
 import type { View } from "../views/view.ts";
 
@@ -172,26 +172,39 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
     place(index);
     movesUntil = performance.now() + 900;
     lightFront(700);
-    motion?.destroy();
-    motion = null;
-    turned = false;
-    items.forEach(({ element: item, box, body, pad }, i) => {
-      const wasFront = item.classList.contains("on");
-      const front = i === index;
-      item.classList.toggle("on", front);
-      if (front) {
-        item.removeAttribute("data-tip");
-        const from = wasFront || !box.style.transform ? -SIDE_TURN : turnOf(box) - SIDE_TURN;
-        motion = new BoxMotion(
-          { box, body, grip: body, pad: pad.querySelector(".pad-picture"), padWidth: height },
-          { x: LEAN, y: SIDE_TURN },
-          { x: 0, y: from },
-        );
-      } else {
+    // Pulled a little and let go: the same box stays in front as it is.
+    if (!motion || !items[index]?.element.classList.contains("on")) {
+      motion?.destroy();
+      motion = null;
+      turned = false;
+      // Each box goes on from the pose it is seen in, also in the middle of
+      // a turn. All are read first: a change in between would make each slow.
+      const poses = items.map(({ element: item, box }, i) =>
+        box.style.transform && (i === index || item.classList.contains("on")) ? poseOf(box) : null,
+      );
+      items.forEach(({ element: item, box, body, pad }, i) => {
+        const pose = poses[i];
+        if (i === index) {
+          item.classList.add("on");
+          item.removeAttribute("data-tip");
+          motion = new BoxMotion(
+            { box, body, grip: body, pad: pad.querySelector(".pad-picture"), padWidth: height },
+            { x: LEAN, y: SIDE_TURN },
+            { x: (pose?.x ?? LEAN) - LEAN, y: (pose?.y ?? 0) - SIDE_TURN },
+          );
+          return;
+        }
+        if (pose) {
+          // Thrown round several times, it would unwind all of them on its
+          // way to the side. So it starts there without the full turns.
+          box.style.transform = turnedTo(pose.x, pose.y);
+          box.getBoundingClientRect();
+        }
+        item.classList.remove("on");
         item.dataset["tip"] = app.text("carousel.bringTip");
-        box.style.transform = `rotateX(${LEAN}deg) rotateY(${sideTurn(i)}deg)`;
-      }
-    });
+        box.style.transform = turnedTo(LEAN, sideTurn(i));
+      });
+    }
 
     const game = games[index]!;
     const logo = app.picture(game.look.logo);
@@ -224,7 +237,7 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
         const near = nearness(Math.hypot(dx, dy * 0.8), 1.2);
         const x = LEAN - clamp(dy, -1, 1) * 7 * near;
         const y = sideTurn(i) + clamp(dx, -1, 1) * 16 * near;
-        box.style.transform = `rotateX(${x.toFixed(2)}deg) rotateY(${y.toFixed(2)}deg)`;
+        box.style.transform = turnedTo(x, y);
       });
     });
   };
@@ -384,7 +397,11 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
   };
 }
 
-/** The angle the box was last told to turn to. */
-function turnOf(box: HTMLElement): number {
-  return parseFloat(/rotateY\((-?[\d.]+)deg\)/.exec(box.style.transform)?.[1] ?? "0");
-}
+/** Written the same way everywhere, so that the browser can go from one to
+ *  the other angle by angle. */
+const turnedTo = (x: number, y: number): string =>
+  `translateZ(0) rotateX(${x.toFixed(2)}deg) rotateY(${y.toFixed(2)}deg)`;
+
+/** How the box is turned on the screen right now. */
+const poseOf = (box: HTMLElement) =>
+  anglesOf(new DOMMatrixReadOnly(getComputedStyle(box).transform));

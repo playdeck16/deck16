@@ -20,6 +20,7 @@ import { showActivity } from "./components/activity.ts";
 import { backdrop } from "./components/backdrop.ts";
 import { preparePictures } from "./components/pictures.ts";
 import { installTips } from "./components/tips.ts";
+import { setRest } from "./motion/rest.ts";
 import { askToLeave } from "./components/leave.ts";
 import { hideDropZone, showDropZone } from "./components/drop-zone.ts";
 import { toast } from "./components/toast.ts";
@@ -141,13 +142,17 @@ function reportProblems(): void {
   });
 }
 
-/** Out of sight, or a game needs the computer: nothing has to move. */
-function restWhileHidden(app: App): void {
+/** Out of sight, behind another window, or a game needs the computer:
+ *  nothing has to move. */
+function restWhileAway(app: App): void {
   const update = () => {
-    const rest = document.hidden || app.state.playing !== null;
-    document.documentElement.classList.toggle("hidden-window", rest);
+    const rest = document.hidden || !document.hasFocus() || app.state.playing !== null;
+    document.documentElement.classList.toggle("at-rest", rest);
+    setRest(rest);
   };
   document.addEventListener("visibilitychange", update);
+  addEventListener("focus", update);
+  addEventListener("blur", update);
   app.store.subscribe((_, changed) => changed.has("playing") && update());
   update();
 }
@@ -265,7 +270,7 @@ async function main(): Promise<void> {
     if (address) css(document.documentElement, { [`--${name}`]: `url("${address}")` });
   }
   installTips();
-  restWhileHidden(app);
+  restWhileAway(app);
   await preparePictures(app);
   new Window(app);
   followWindow(app);

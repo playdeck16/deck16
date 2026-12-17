@@ -45,17 +45,23 @@ export function openWorkDialog(app: App, title: string, ways: Ways, ...content: 
     h(
       "div",
       { class: "glass dialog-card" },
+      // Stays where it is while what is below it moves.
       h(
-        "button",
-        {
-          type: "button",
-          class: "dialog-close",
-          "aria-label": app.text("common.close"),
-          on: { click: out },
-        },
-        icon("close", 20),
+        "header",
+        { class: "dialog-head" },
+        heading,
+        h(
+          "button",
+          {
+            type: "button",
+            class: "dialog-close",
+            "aria-label": app.text("common.close"),
+            on: { click: out },
+          },
+          icon("close", 20),
+        ),
       ),
-      h("div", { class: "dialog-body" }, heading, ...content),
+      h("div", { class: "dialog-body" }, ...content),
     ),
   );
   dialog.addEventListener("pointerdown", (event) => {

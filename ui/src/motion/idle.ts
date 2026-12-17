@@ -4,6 +4,7 @@
 // while it turns all the way round.
 
 import { reducedMotion } from "./reduced.ts";
+import { atRest } from "./rest.ts";
 
 type Move = [Keyframe[], number];
 
@@ -45,7 +46,7 @@ export function getBored(body: () => HTMLElement | null, mayMove: () => boolean)
     timer = window.setTimeout(() => {
       const element = body();
       const free = element && element.getAnimations().length === 0;
-      if (free && !document.hidden && !reducedMotion() && mayMove()) move(element);
+      if (free && !atRest() && !reducedMotion() && mayMove()) move(element);
       wait();
     }, 8000 + Math.random() * 8000);
   };

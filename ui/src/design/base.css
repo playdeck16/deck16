@@ -221,8 +221,8 @@ svg {
 /* ------------------------------------------------- less or no movement */
 
 /* Only what moves without end; a screen that is fading in gets there. */
-.hidden-window .carousel-stage *,
-.hidden-window .scene * {
+.at-rest .carousel-stage *,
+.at-rest .scene * {
   animation-play-state: paused !important;
 }
 

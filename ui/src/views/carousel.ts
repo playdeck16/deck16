@@ -17,10 +17,11 @@ export function carousel(app: App): View {
   const putMeta = () => {
     const { title } = app;
     const [first] = title.versions;
-    meta.textContent = [first.look.year, statusText(app, app.entrance(title))].filter(Boolean).join(" · ");
-    marks.replaceChildren(systems(app, title));
+    meta.textContent = [first.look.year, statusText(app, first)].filter(Boolean).join(" · ");
+    marks.replaceChildren(systems(app, title, ({ id }) => app.choose(id, "play")));
   };
-  const enter = () => app.choose(app.entrance(app.title).id, "play");
+  // The box and the button open the best version, the marks any other.
+  const enter = () => app.choose(app.title.versions[0].id, "play");
   // The box of a game is that of its best version, whichever was looked at.
   const fronts = app.titles.map(({ versions }) => versions[0]);
   const row = shelf(app, {

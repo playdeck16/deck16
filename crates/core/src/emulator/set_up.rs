@@ -335,22 +335,24 @@ impl Consoles {
         Ok(child)
     }
 
-    /// Sets keys of the `Miscellaneous` part of RPCS3's `config.yml`. A file
-    /// that is not there yet gets only these; RPCS3 fills in the rest.
-    fn rpcs3_misc(file: &Path, values: &[(&str, &str)]) -> io::Result<()> {
+    /// Sets keys of parts of RPCS3's `config.yml`. A file that is not there
+    /// yet gets only these; RPCS3 fills in the rest.
+    fn rpcs3_config(file: &Path, values: &[(&str, &str, &str)]) -> io::Result<()> {
         let text = match fs::read_to_string(file) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(error),
         };
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-        let mut section = lines.iter().position(|line| line == "Miscellaneous:");
-        if section.is_none() {
-            lines.push("Miscellaneous:".to_owned());
-            section = Some(lines.len() - 1);
-        }
-        let start = section.unwrap_or_default() + 1;
-        for (key, value) in values {
+        for (part, key, value) in values {
+            let head = format!("{part}:");
+            let start = match lines.iter().position(|line| *line == head) {
+                Some(at) => at + 1,
+                None => {
+                    lines.push(head);
+                    lines.len()
+                }
+            };
             let end = lines[start..]
                 .iter()
                 .position(|line| !line.starts_with(' '))
@@ -475,6 +477,29 @@ impl Consoles {
                         .into_iter()
                         .map(|(key, value)| ("Pad1", key, value)),
                 );
+                // A USB keyboard and mouse beside the controller, as the
+                // games of a PS2 that know them, Unreal Tournament among
+                // them, take them. The mouse is caught while the game runs.
+                values.extend([
+                    ("USB1", "Type", "hidkbd".to_owned()),
+                    ("USB2", "Type", "hidmouse".to_owned()),
+                    ("USB2", "hidmouse_Pointer", "Pointer-0".to_owned()),
+                    (
+                        "USB2",
+                        "hidmouse_LeftButton",
+                        "Pointer-0/LeftButton".to_owned(),
+                    ),
+                    (
+                        "USB2",
+                        "hidmouse_RightButton",
+                        "Pointer-0/RightButton".to_owned(),
+                    ),
+                    (
+                        "USB2",
+                        "hidmouse_MiddleButton",
+                        "Pointer-0/MiddleButton".to_owned(),
+                    ),
+                ]);
                 let file = root.join("inis").join("PCSX2.ini");
                 change(&file, PCSX2_CONTROLS, &values)
             }
@@ -494,11 +519,15 @@ impl Consoles {
                 )?;
                 // Full screen only when Deck16 asks for it, and gone with
                 // the game.
-                Self::rpcs3_misc(
+                Self::rpcs3_config(
                     &home.join("config.yml"),
                     &[
-                        ("Start games in fullscreen mode", "false"),
-                        ("Exit RPCS3 when process finishes", "true"),
+                        ("Miscellaneous", "Start games in fullscreen mode", "false"),
+                        ("Miscellaneous", "Exit RPCS3 when process finishes", "true"),
+                        // The keyboard and the mouse of a PS3, which UT3
+                        // knows, beside the controller.
+                        ("Input/Output", "Keyboard", "Basic"),
+                        ("Input/Output", "Mouse", "Basic"),
                     ],
                 )
             }
@@ -520,7 +549,7 @@ impl Consoles {
                 };
                 // Someone signed in, so that no game asks for a profile.
                 let profile = super::xenia_profile::ensure(&home, player)?;
-                let values = [
+                let mut values = vec![
                     ("General", "discord", "false".to_owned()),
                     (
                         "Profiles",
@@ -528,6 +557,14 @@ impl Consoles {
                         format!("\"{profile}\""),
                     ),
                 ];
+                // The keyboard plays beside the controller, in the same
+                // slot. A mouse the emulator does not take: the right hand
+                // looks with the arrows and fires with the keys beside them.
+                values.extend(
+                    XENIA_KEYS
+                        .iter()
+                        .map(|(key, keys)| ("HID.Key", *key, format!("\"{keys}\""))),
+                );
                 change(&home.join(name), "", &values)
             }
             _ => {
@@ -536,6 +573,14 @@ impl Consoles {
                     if cfg!(target_os = "macos") == folder.contains('/') {
                         fs::create_dir_all(data.join(folder))?;
                         flycast_controls(&data.join(folder).join("mappings"), profile)?;
+                        // The keyboard and the mouse of a Dreamcast in the
+                        // second and third port, beside the controller:
+                        // Unreal Tournament takes them as on the PC.
+                        let values = [
+                            ("input", "device2", "5".to_owned()),
+                            ("input", "device3", "6".to_owned()),
+                        ];
+                        change(&data.join(folder).join("emu.cfg"), "", &values)?;
                     }
                 }
                 Ok(())
@@ -543,6 +588,23 @@ impl Consoles {
         }
     }
 }
+
+/// Xenia's keys for the buttons of the pad (Windows key codes, `_` only
+/// without Shift), laid out for a shooter: the left hand on W A S D with the
+/// jump on the space bar, the right hand on the arrows to look, right Ctrl
+/// to fire and right Shift for the other fire.
+const XENIA_KEYS: [(&str, &str); 10] = [
+    ("keybind_a", "0x20"),
+    ("keybind_b", "C"),
+    ("keybind_x", "R"),
+    ("keybind_y", "F"),
+    ("keybind_left_thumb", "0xA0"),
+    ("keybind_right_trigger", "0xA3 E"),
+    ("keybind_left_trigger", "0xA1 Q"),
+    ("keybind_start", "0x0D"),
+    ("keybind_back", "0x09"),
+    ("keybind_right_thumb", "V"),
+];
 
 /// Unreal Tournament on the Dreamcast, played like a shooter of today: the
 /// left stick moves and strafes, the right one turns and looks, the right
@@ -1459,21 +1521,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.yml");
         let values = [
-            ("Start games in fullscreen mode", "false"),
-            ("Exit RPCS3 when process finishes", "true"),
+            ("Miscellaneous", "Start games in fullscreen mode", "false"),
+            ("Miscellaneous", "Exit RPCS3 when process finishes", "true"),
         ];
         fs::write(
             &file,
             "Core:\n  A: 1\nMiscellaneous:\n  Start games in fullscreen mode: true\n  Other: 2\nLog: {}\n",
         )
         .unwrap();
-        Consoles::rpcs3_misc(&file, &values).unwrap();
+        Consoles::rpcs3_config(&file, &values).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
             "Core:\n  A: 1\nMiscellaneous:\n  Exit RPCS3 when process finishes: true\n  Start games in fullscreen mode: false\n  Other: 2\nLog: {}\n"
         );
         let fresh = dir.path().join("new/config.yml");
-        Consoles::rpcs3_misc(&fresh, &values).unwrap();
+        Consoles::rpcs3_config(&fresh, &values).unwrap();
         assert!(fs::read_to_string(&fresh)
             .unwrap()
             .starts_with("Miscellaneous:\n  Exit"));

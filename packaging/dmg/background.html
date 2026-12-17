@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+
+The picture behind the window of the disk image. packaging/dmg/render.swift
+makes the pictures beside this file from it; settings.py says why everything
+to be read ends at 432 and what the two plates are for. With ?private it is
+the picture of a build that is not to be passed on. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../ui/node_modules/@fontsource/inter/latin-400.css">
+<link rel="stylesheet" href="../../ui/node_modules/@fontsource/inter/latin-600.css">
+<style>
+html, body { margin: 0; width: 760px; height: 500px; overflow: hidden; }
+body { position: relative; font-family: Inter, sans-serif; color: #eef3f6;
+  background: radial-gradient(ellipse at 50% 12%, rgba(70, 211, 234, .12), transparent 56%), #0a0d12; }
+.arrow { position: absolute; left: 316px; top: 70px; }
+.plate { position: absolute; top: 136px; height: 22px; background: #438090; transform: translateX(-50%);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); }
+.drag { position: absolute; top: 172px; left: 0; right: 0; text-align: center; font-size: 15px; color: #c3ccd3; }
+.card { position: absolute; top: 208px; height: 176px; box-sizing: border-box; padding: 1px; background: rgba(255, 255, 255, .1);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); }
+.card > div { height: 100%; box-sizing: border-box; padding: 15px 17px; background: #0c1117;
+  clip-path: polygon(11.6px 0, 100% 0, 100% calc(100% - 11.6px), calc(100% - 11.6px) 100%, 0 100%, 0 11.6px); }
+h2 { margin: 0 0 7px; font-size: 14px; font-weight: 600; color: #fff; }
+p { margin: 0; font-size: 12.5px; line-height: 1.5; color: #a9b4bf; }
+ol { display: grid; gap: 7px; padding: 0; margin: 9px 0 0; list-style: none; counter-reset: step; }
+li { display: flex; gap: 9px; align-items: center; font-size: 12.5px; color: #d6dde3; counter-increment: step; }
+li::before { content: counter(step); display: grid; place-items: center; flex: none; width: 18px; height: 18px;
+  font-size: 11px; font-weight: 600; color: #46d3ea; background: rgba(70, 211, 234, .15);
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); }
+.url { margin-top: 9px; font-size: 13px; color: #46d3ea; }
+.small { margin-top: 5px; font-size: 11.5px; color: #8b97a2; }
+.foot { position: absolute; top: 401px; left: 32px; right: 32px; display: flex; justify-content: space-between;
+  font-size: 11.5px; color: #7f8b97; }
+.private .public, .only-private { display: none; }
+.private .only-private { display: block; }
+</style>
+</head>
+<body>
+<svg class="arrow" width="128" height="24" viewBox="0 0 128 24" fill="none" stroke="#46d3ea" stroke-width="2" stroke-linecap="round"><path d="M4 12h112" stroke-dasharray="4 7"/><path d="M110 5l8 7-8 7"/></svg>
+<div class="plate" style="left: 220px; width: 68px"></div>
+<div class="plate" style="left: 540px; width: 106px"></div>
+<div class="drag">Drag Deck16 into Applications. That's the whole install.</div>
+<div class="card" style="left: 32px; width: 388px"><div>
+  <h2>macOS will warn you once. Here's why.</h2>
+  <p>Deck16 is a free fan project and isn't notarized by Apple.<br>So the first launch takes three steps:</p>
+  <ol><li>Open Deck16. macOS can't check it. Click Done.</li>
+  <li>System Settings › Privacy &amp; Security › Open Anyway.</li>
+  <li>Enter your password. From now on it opens normally.</li></ol>
+</div></div>
+<div class="card" style="left: 436px; width: 292px">
+  <div class="public">
+    <h2>Don't take our word for it</h2>
+    <p>Every line of code is public. This build was made by GitHub from that code, not on anyone's laptop.</p>
+    <p class="url">github.com/playdeck16/deck16</p>
+    <p class="small">SHA-256 on the release page</p>
+  </div>
+  <div class="only-private">
+    <h2>Test version, just for you</h2>
+    <p>Please don't pass this one on. The box scans in it belong to others and aren't cleared for sharing.</p>
+    <p style="margin-top: 9px">The public version comes from GitHub, with every line of its code.</p>
+  </div>
+</div>
+<div class="foot"><span>Free · GPL-3.0 · No telemetry</span><span>Not affiliated with Epic Games or OldUnreal</span></div>
+<script>if (location.search === "?private") document.body.classList.add("private");</script>
+</body>
+</html>

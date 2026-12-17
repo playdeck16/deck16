@@ -65,7 +65,8 @@ if [ ! -x "$tools/bin/dmgbuild" ]; then
     python3 -m venv "$tools"
     "$tools/bin/pip" install --quiet --disable-pip-version-check dmgbuild==2.0.0
 fi
-tiffutil -cathidpicheck packaging/dmg/background.png "packaging/dmg/background@2x.png" \
+picture="packaging/dmg/background${art:+-private}"
+tiffutil -cathidpicheck "$picture.png" "$picture@2x.png" \
     -out "$work/background.tiff" 2>/dev/null
 
 mkdir -p target/dmg

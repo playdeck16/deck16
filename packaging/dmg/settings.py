@@ -14,7 +14,8 @@
 # The Finder writes the name of an icon in black on any picture, and on
 # older systems in white when the Mac is set to dark. So the picture has a
 # plate where each name comes to stand, 147 points below its top, in a
-# tone both colours can be read on. Whoever moves an icon moves its plate.
+# tone both colours can be read on. Whoever moves an icon moves its plate,
+# in background.html, and makes the pictures anew with render.swift.
 
 format = "ULMO"
 filesystem = "HFS+"

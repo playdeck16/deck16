@@ -43,12 +43,12 @@ pub struct Port {
     top: &'static str,
     /// In that folder, what its setup and the game take as their root.
     root: &'static str,
-    /// In the root, the setup's own Python.
+    /// In the root, the Python that builds it.
     python: &'static str,
     /// In the root, the program that is built.
     program: &'static str,
-    /// In the root, the module of its own setup with `run_setup`.
-    setup: &'static str,
+    /// How it is built.
+    build: Build,
     /// In the root, what only the build needs: its Python, the compiler
     /// and the code. Taken away once the game is built.
     only_for_building: &'static [&'static str],
@@ -62,6 +62,32 @@ pub struct Port {
     /// Changes to its code before it is built, as unified diffs, with the
     /// file in the root each is for.
     patches: &'static [(&'static str, &'static str)],
+}
+
+/// How a port is built.
+#[derive(Debug, PartialEq, Eq)]
+enum Build {
+    /// The release brings a Python, a compiler and a setup of its own: in
+    /// the root, the module with `run_setup`.
+    OwnSetup { setup: &'static str },
+    /// The release is code only. Its toolkit comes from a fixed commit, the
+    /// Python and the compiler from the release of another port, and a
+    /// builder of Deck16's own does what its setup does on Windows.
+    FromCode {
+        /// The toolkit: size, SHA-256 and address, the folder the archive
+        /// has it in, and where in the root it goes.
+        toolkit: (
+            (u64, &'static str, &'static str),
+            &'static str,
+            &'static str,
+        ),
+        /// The port whose release brings the Python and the compiler.
+        tools_from: &'static str,
+        /// In the root, the release's own changes to the toolkit.
+        own_patches: &'static str,
+        /// The builder, run with the disc.
+        builder: &'static str,
+    },
 }
 
 /// Every port Deck16 knows.
@@ -79,7 +105,9 @@ pub static PORTS: &[Port] = &[Port {
     root: "files",
     python: "runtime/python/python.exe",
     program: "build/game/uc_recomp.exe",
-    setup: "tools/launcher",
+    build: Build::OwnSetup {
+        setup: "tools/launcher",
+    },
     only_for_building: &["runtime", "src", "tools", "scripts"],
     space: 5 * 1024 * 1024 * 1024,
     switches: &[
@@ -120,6 +148,67 @@ pub static PORTS: &[Port] = &[Port {
         "src/gpu_d3d11.c",
         include_str!("patches/hitch-sampler-off-under-wine.patch"),
     )],
+},
+Port {
+    title: "uc2",
+    name: "uc2-recomp",
+    version: "0.3.0",
+    licence: "MIT",
+    file: (
+        176_430,
+        "308d713d581c77564dd660cabc40891a966cd68e346c4be5e41e855cbfec3e42",
+        "https://github.com/ClydeyEXE/uc2-recomp/archive/refs/tags/v0.3.0.zip",
+    ),
+    top: "uc2-recomp-0.3.0",
+    root: ".",
+    python: "runtime/python/python.exe",
+    program: "build/game/ucc2_recomp.exe",
+    build: Build::FromCode {
+        // The commit the release names (tools/setup.ps1), MIT.
+        toolkit: (
+            (
+                2_218_693,
+                "64b27ee84e70d7fbbcce901716e8ca77b37f5c1c050a8455f376ecc2ee378cd5",
+                "https://github.com/sp00nznet/xboxrecomp/archive/f0f8a461496a4f23d9b0aeaa284b8d70ba7ab82b.zip",
+            ),
+            "xboxrecomp-f0f8a461496a4f23d9b0aeaa284b8d70ba7ab82b",
+            "third_party/xboxrecomp",
+        ),
+        tools_from: "uc",
+        own_patches: "patches",
+        builder: include_str!("port_drivers/uc2.py"),
+    },
+    only_for_building: &[
+        "runtime",
+        "src",
+        "third_party",
+        "tools",
+        "patches",
+        "build/game/obj",
+    ],
+    space: 5 * 1024 * 1024 * 1024,
+    // As its own Play.cmd, and the mouse and the keyboard as a pad.
+    switches: &[
+        ("RECOMP_EXT_VMA", "1"),
+        ("RECOMP_AC97_READY", "1"),
+        ("RECOMP_PB_EXEC", "1"),
+        ("RECOMP_VBLANK", "paced"),
+        ("RECOMP_PB_WALK", "dma"),
+        ("RECOMP_GUEST_CPUS", "2"),
+        ("RECOMP_HEAP_RECLAIM", "1"),
+        ("RECOMP_DISPATCH_GATE", "1"),
+        ("RECOMP_FB_WINDOW", "1"),
+        ("RECOMP_USB", "1"),
+        ("RECOMP_KEYBOARD", "1"),
+        ("RECOMP_D3D_PRESENT", "1"),
+        ("RECOMP_MKB", "1"),
+    ],
+    in_wine: &[("RECOMP_WIN_PLACEHOLDER", "1")],
+    // The same hitch sampler as in the first one; here it was found.
+    patches: &[(
+        "src/gpu_d3d11.c",
+        include_str!("patches/hitch-sampler-off-under-wine.patch"),
+    )],
 }];
 
 impl Port {
@@ -133,9 +222,20 @@ impl Port {
         PORTS.iter().find(|port| port.title == title)
     }
 
-    /// The release as [`fetch`] wants it.
-    pub(crate) fn file(&self) -> (u64, &'static str, &'static str) {
-        self.file
+    /// Everything it fetches of its own, the release first.
+    pub(crate) fn files(&self) -> Vec<(u64, &'static str, &'static str)> {
+        match self.build {
+            Build::OwnSetup { .. } => vec![self.file],
+            Build::FromCode { toolkit, .. } => vec![self.file, toolkit.0],
+        }
+    }
+
+    /// What in the root shows that the release is there.
+    fn release_mark(&self) -> &'static str {
+        match self.build {
+            Build::OwnSetup { .. } => self.python,
+            Build::FromCode { .. } => "CMakeLists.txt",
+        }
     }
 
     pub(crate) fn space(&self) -> u64 {
@@ -205,34 +305,79 @@ impl Port {
         }
         let root = self.root(data_dir);
         let python = in_folder(&root, self.python);
-        if !python.is_file() {
-            let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
-            let archive = fetch(self.file, &downloads, Step::LoadPort, cancel, &mut |now| {
+        let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
+        if !in_folder(&root, self.release_mark()).is_file() {
+            let mark = format!("{}/{}", self.root, self.release_mark());
+            let from = [(self.top, folder.as_path())];
+            unpack(self.file, &from, &mark, &downloads, cancel, &mut |now| {
                 tell(Progress {
-                    overall: 100 + now.overall / 10,
+                    overall: 100 + now.overall / 20,
                     ..now
                 });
             })?;
-            tell(at(Step::Unpack, 200, 0, 0));
-            let scratch = Scratch::beside(&folder, self.title)?;
-            let limits = ExtractLimits {
-                max_total_bytes: 1024 * 1024 * 1024,
-                max_entries: 20_000,
-            };
-            let done = extract_archive_watched(&archive, &scratch.0, &limits, &mut |_| {
-                cancel.check().is_ok()
-            });
-            cancel.check()?;
-            done?;
-            let content = scratch.0.join(self.top);
-            if !in_folder(&content.join(self.root), self.python).is_file() {
-                return Err(InstallError::WrongFile("github.com".to_owned()));
+        }
+        if let Build::FromCode {
+            toolkit: (file, top, into),
+            tools_from,
+            own_patches,
+            ..
+        } = self.build
+        {
+            let kit = in_folder(&root, into);
+            if !kit.join("CMakeLists.txt").is_file() {
+                unpack(
+                    file,
+                    &[(top, &kit)],
+                    "CMakeLists.txt",
+                    &downloads,
+                    cancel,
+                    &mut |now| {
+                        tell(Progress {
+                            overall: 150 + now.overall / 40,
+                            ..now
+                        });
+                    },
+                )?;
             }
-            if folder.symlink_metadata().is_ok() {
-                fs::remove_dir_all(&folder).map_err(write_error(&folder))?;
+            if !python.is_file() {
+                let tools = Port::known(tools_from).ok_or(InstallError::NoPlace)?;
+                let runtime = python
+                    .parent()
+                    .and_then(Path::parent)
+                    .ok_or(InstallError::NoPlace)?;
+                let base = format!("{}/{}", tools.top, tools.root);
+                let (from_runtime, from_disc_reader) =
+                    (format!("{base}/runtime"), format!("{base}/tools/xiso.py"));
+                let reader = runtime.join("xiso.py");
+                let from = [
+                    (from_runtime.as_str(), runtime),
+                    (from_disc_reader.as_str(), reader.as_path()),
+                ];
+                unpack(
+                    tools.file,
+                    &from,
+                    "python/python.exe",
+                    &downloads,
+                    cancel,
+                    &mut |now| {
+                        tell(Progress {
+                            overall: 175 + now.overall / 40,
+                            ..now
+                        });
+                    },
+                )?;
+                find_toolkit_here(runtime, into)?;
             }
-            fs::rename(&content, &folder).map_err(write_error(&folder))?;
-            let _ = fs::remove_file(archive);
+            for entry in fs::read_dir(root.join(own_patches)).map_err(write_error(&root))? {
+                let path = entry.map_err(write_error(&root))?.path();
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension == "patch")
+                {
+                    let diff = fs::read_to_string(&path).map_err(write_error(&path))?;
+                    patch_tree(&kit, &diff).map_err(write_error(&kit))?;
+                }
+            }
         }
         let program = self.program(data_dir);
         if let Some(beside) = program.parent().filter(|_| cfg!(target_os = "macos")) {
@@ -267,7 +412,11 @@ impl Port {
         tell: &mut dyn FnMut(Progress),
     ) -> Result<(), InstallError> {
         let driver = root.join(DRIVER);
-        fs::write(&driver, driver_text(self.setup)).map_err(write_error(&driver))?;
+        let text = match self.build {
+            Build::OwnSetup { setup } => driver_text(setup),
+            Build::FromCode { builder, .. } => builder.to_owned(),
+        };
+        fs::write(&driver, text).map_err(write_error(&driver))?;
         let mut command = host(self.title, python).ok_or(InstallError::NoPlace)?;
         command
             .arg("-u")
@@ -359,6 +508,85 @@ impl Port {
         }
         launch(command)
     }
+}
+
+/// Fetches an archive and puts what it has at each `from` at its `to`. The
+/// first `to` must then have `mark` in it.
+fn unpack(
+    file: (u64, &'static str, &'static str),
+    parts: &[(&str, &Path)],
+    mark: &str,
+    downloads: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<(), InstallError> {
+    let archive = fetch(file, downloads, Step::LoadPort, cancel, tell)?;
+    let Some((_, first)) = parts.first() else {
+        return Ok(());
+    };
+    tell(at(Step::Unpack, 1000, 0, 0));
+    let parent = first.parent().unwrap_or(first);
+    fs::create_dir_all(parent).map_err(write_error(parent))?;
+    let scratch = Scratch::beside(first, "port")?;
+    let limits = ExtractLimits {
+        max_total_bytes: 1024 * 1024 * 1024,
+        max_entries: 20_000,
+    };
+    let done = extract_archive_watched(&archive, &scratch.0, &limits, &mut |_| {
+        cancel.check().is_ok()
+    });
+    cancel.check()?;
+    done?;
+    for (index, (from, to)) in parts.iter().enumerate() {
+        let content = in_folder(&scratch.0, from);
+        let wrong = || InstallError::WrongFile("github.com".to_owned());
+        if index == 0 && !in_folder(&content, mark).is_file() {
+            return Err(wrong());
+        }
+        if content.symlink_metadata().is_err() {
+            return Err(wrong());
+        }
+        if to.is_dir() {
+            fs::remove_dir_all(to).map_err(write_error(to))?;
+        } else if to.symlink_metadata().is_ok() {
+            fs::remove_file(to).map_err(write_error(to))?;
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(write_error(parent))?;
+        }
+        fs::rename(&content, to).map_err(write_error(to))?;
+    }
+    let _ = fs::remove_file(archive);
+    Ok(())
+}
+
+/// Python of another port's release looks for the toolkit where that port
+/// has it; here it is told where this one has it.
+fn find_toolkit_here(runtime: &Path, toolkit: &str) -> Result<(), InstallError> {
+    let python = runtime.join("python");
+    let entries = fs::read_dir(&python).map_err(write_error(&python))?;
+    let wanted = format!(r"..\..\{}", toolkit.replace('/', r"\"));
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "_pth")
+        {
+            let text = fs::read_to_string(&path).map_err(write_error(&path))?;
+            let lines: Vec<&str> = text
+                .lines()
+                .map(|line| {
+                    if line.ends_with(r"\xboxrecomp") {
+                        wanted.as_str()
+                    } else {
+                        line
+                    }
+                })
+                .collect();
+            fs::write(&path, lines.join("\r\n") + "\r\n").map_err(write_error(&path))?;
+        }
+    }
+    Ok(())
 }
 
 /// Where the port of a title is kept.
@@ -480,6 +708,18 @@ pub(crate) fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Applies a diff of several files, as Git writes them, to the files under
+/// a folder.
+fn patch_tree(base: &Path, diff: &str) -> io::Result<()> {
+    for part in diff.split("diff --git a/").skip(1) {
+        let Some((name, _)) = part.split_once(' ') else {
+            continue;
+        };
+        patch(&in_folder(base, name), part)?;
+    }
+    Ok(())
+}
+
 /// Applies a unified diff to a file. Each hunk's lines before must be there
 /// once; a hunk whose lines after are there already counts as applied.
 fn patch(file: &Path, diff: &str) -> io::Result<()> {
@@ -536,6 +776,49 @@ mod tests {
         assert!(patch(&file, diff).is_err());
     }
 
+    /// With uc2-recomp's own code and its toolkit as Git made them:
+    /// DECK16_UC2_SOURCE=<release folder>, DECK16_UC2_PATCHED=<its toolkit
+    /// with the release's patches applied by Git>.
+    #[test]
+    #[ignore]
+    fn the_toolkit_patches_come_out_as_with_git() {
+        let release = PathBuf::from(std::env::var_os("DECK16_UC2_SOURCE").unwrap());
+        let patched = PathBuf::from(std::env::var_os("DECK16_UC2_PATCHED").unwrap());
+        let copy = tempfile::tempdir().unwrap();
+        let kit = copy.path().join("kit");
+        assert!(std::process::Command::new("cp")
+            .arg("-R")
+            .arg(release.join("third_party/xboxrecomp"))
+            .arg(&kit)
+            .status()
+            .unwrap()
+            .success());
+        let mut names: Vec<_> = fs::read_dir(release.join("patches"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        names.sort();
+        let mut files = Vec::new();
+        for name in names {
+            let diff = fs::read_to_string(name).unwrap();
+            patch_tree(&kit, &diff).unwrap();
+            // Twice is once.
+            patch_tree(&kit, &diff).unwrap();
+            files.extend(
+                diff.split("diff --git a/")
+                    .skip(1)
+                    .filter_map(|part| part.split_once(' ').map(|(name, _)| name.to_owned())),
+            );
+        }
+        for file in files {
+            assert_eq!(
+                fs::read(kit.join(&file)).unwrap(),
+                fs::read(patched.join(&file)).unwrap(),
+                "{file}"
+            );
+        }
+    }
+
     /// With the port's own code: DECK16_PORT_SOURCE=<folder with src>.
     #[test]
     #[ignore]
@@ -581,7 +864,18 @@ mod tests {
             assert!(Port::known(port.title).is_some());
             let (size, sha256, url) = port.file;
             assert!(size > 0 && sha256.len() == 64 && url.starts_with("https://github.com/"));
-            assert!(driver_text(port.setup).contains("run_setup"));
+            match port.build {
+                Build::OwnSetup { setup } => assert!(driver_text(setup).contains("run_setup")),
+                Build::FromCode {
+                    toolkit, builder, ..
+                } => {
+                    let ((size, sha256, url), _, _) = toolkit;
+                    assert!(
+                        size > 0 && sha256.len() == 64 && url.starts_with("https://github.com/")
+                    );
+                    assert!(builder.contains("deck16-step"));
+                }
+            }
         }
     }
 }

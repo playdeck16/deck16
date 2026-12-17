@@ -1499,20 +1499,20 @@ mod tests {
         fs::write(theirs.join("Xbox/mcpx.bin"), boot_rom()).unwrap();
         fs::write(theirs.join("Xbox/Complex_4627.bin"), vec![0; 262_144]).unwrap();
         let mut consoles = Consoles::default();
-        let taken = consoles.take(std::slice::from_ref(&theirs), Some("uc2"));
-        assert_eq!(taken, Some(Taken::For("uc2".into())));
+        let taken = consoles.take(std::slice::from_ref(&theirs), Some("u2x"));
+        assert_eq!(taken, Some(Taken::For("u2x".into())));
         consoles.save(&ours).unwrap();
         let consoles = Consoles::load(&ours);
         let titles = consoles.titles(&ours);
-        let uc2 = titles.iter().find(|state| state.title == "uc2").unwrap();
-        assert!(uc2.files.iter().all(|(_, there)| *there));
-        assert!(!uc2.complete() && !uc2.ready);
+        let u2x = titles.iter().find(|state| state.title == "u2x").unwrap();
+        assert!(u2x.files.iter().all(|(_, there)| *there));
+        assert!(!u2x.complete() && !u2x.ready);
         assert_eq!(fs::read_dir(theirs.join("Xbox")).unwrap().count(), 2);
         // A file that has gone is asked for again.
         fs::remove_file(theirs.join("Xbox/mcpx.bin")).unwrap();
         let titles = consoles.titles(&ours);
-        let uc2 = titles.iter().find(|state| state.title == "uc2").unwrap();
-        assert_eq!(uc2.files[0], (SystemFile::XboxBootRom, false));
+        let u2x = titles.iter().find(|state| state.title == "u2x").unwrap();
+        assert_eq!(u2x.files[0], (SystemFile::XboxBootRom, false));
     }
 
     #[test]

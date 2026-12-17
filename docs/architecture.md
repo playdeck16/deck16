@@ -367,7 +367,9 @@ What GameBanana marks for grown-ups is shown with a small 18+ mark; one
 filter in the mods page hides it, and it is off unless the user turns it
 on. Entries the site calls outdated or without a file stay out. GameBanana
 entries open on their page, since Deck16 has no checksum for them.
-ModDB refuses programs and is not read. Without the index Deck16 asks the
+ModDB refuses programs, so its large mods and total conversions come from
+a list kept by hand, `scripts/mod-index/moddb.json`, in our own words; they
+open on ModDB. Without the index Deck16 asks the
 archive's own search, one game at a time.
 
 A mod lives in Deck16's own library, in `mods/` inside the data directory.

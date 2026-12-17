@@ -80,14 +80,15 @@ export function modsView(app: App): View {
   const card = (entry: ModEntry, note?: string): HTMLElement => {
     const own = entry.game ?? game!;
     // What Deck16 cannot bring itself opens on its site.
-    const elsewhere = entry.source === "gamebanana" || !(MOD_GAMES as readonly string[]).includes(own);
+    const elsewhere = (entry.source !== undefined && entry.source !== "unrealarchive") ||
+      !(MOD_GAMES as readonly string[]).includes(own);
     const open = () =>
       elsewhere
         ? void commands.openModPage(entry.page).catch((thrown: unknown) => toast(app.errorText(thrown)))
         : openMod(app, own, entry, picked(entry));
     const where = [
       own !== game ? app.nameOf(own) : "",
-      entry.source === "gamebanana" ? "GameBanana" : "",
+      entry.source === "gamebanana" ? "GameBanana" : entry.source === "moddb" ? "ModDB" : "",
     ].filter(Boolean).join(" · ");
     const one = modCard(app, entry, open, note ?? (where || undefined));
     cards.push(one);

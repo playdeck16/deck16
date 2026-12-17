@@ -1,0 +1,617 @@
+{
+ "about": "Large mods and total conversions on ModDB, chosen and described by hand for Deck16's mod index (ModDB refuses programs). Descriptions are our own words; pictures come from the same mod at the Unreal Archive where there is one.",
+ "mods": [
+  {
+   "game": "ut99",
+   "slug": "rtnp-the-ultimate-edition",
+   "name": "RTNP: The Ultimate Edition",
+   "kind": "pack",
+   "author": "Lightning_Hunter",
+   "date": "2017",
+   "description": "Return to Na Pali rebuilt for UT99, with ten extra levels made from cut beta content of Unreal and high-resolution skins."
+  },
+  {
+   "game": "unreal",
+   "slug": "unreal-forgotten",
+   "name": "Unreal Forgotten",
+   "kind": "pack",
+   "author": "Blade_Sword",
+   "date": "2009",
+   "description": "A single-player story set during the human presence on Na Pali, with its own levels and plot."
+  },
+  {
+   "game": "unreal",
+   "slug": "serpentine",
+   "name": "Serpentine",
+   "kind": "mutator",
+   "author": "Blade_Sword",
+   "date": "1999",
+   "description": "Swaps Unreal's weapons for realistic firearms."
+  },
+  {
+   "game": "unreal",
+   "slug": "the-descent-an-unreal-singleplayer-collaborative-adventure",
+   "name": "The Descent",
+   "kind": "pack",
+   "author": "The Soup Kitchen",
+   "date": "2021",
+   "description": "A community single-player campaign of twelve levels through a mysterious cave system, made for Unreal 227."
+  },
+  {
+   "game": "unreal",
+   "slug": "unreal-the-one",
+   "name": "Unreal: The One",
+   "kind": "pack",
+   "author": "Turboman",
+   "date": "2022",
+   "description": "A compact map pack in the spirit of classic community maps like Nali Cove, built on OldUnreal's patch 227j."
+  },
+  {
+   "game": "unreal",
+   "slug": "unreal-evolution",
+   "name": "Unreal Evolution",
+   "kind": "gametype",
+   "author": "Totalitarian",
+   "date": "2020",
+   "description": "An overhaul of Unreal's single player: weapons, enemies, balance and many small things reworked, by the maker of GMDX for Deus Ex."
+  },
+  {
+   "game": "unreal",
+   "slug": "rlcoop",
+   "name": "RLCoop (Realistic Survival Co-Op)",
+   "kind": "gametype",
+   "author": "Shivaxi",
+   "date": "2017",
+   "description": "Unreal as a hard co-op survival game: one life, bleeding, an inventory and much more."
+  },
+  {
+   "game": "unreal",
+   "slug": "wolf-coop",
+   "name": "Wolf Coop",
+   "kind": "gametype",
+   "author": "Wulfrayne849",
+   "date": "2025",
+   "description": "A plain co-op mode for Unreal Gold with many comfort settings, a new HUD and scoreboard, admin login and map voting."
+  },
+  {
+   "game": "ut99",
+   "slug": "operation-na-pali",
+   "name": "Operation Na Pali",
+   "kind": "pack",
+   "author": "ShortCutMan",
+   "date": "2006",
+   "description": "A single-player and co-op campaign for UT99: a rescue mission to Na Pali after a distress call from the planet."
+  },
+  {
+   "game": "ut99",
+   "slug": "unreal4ever",
+   "name": "Unreal4Ever",
+   "kind": "gametype",
+   "author": "Unreal Orphanage",
+   "date": "2006",
+   "description": "A weapons and game mod set fifty years after the Skaarj vanished, with a large new arsenal."
+  },
+  {
+   "game": "ut99",
+   "slug": "tacticalops-assault-on-terror",
+   "name": "Tactical Ops: Assault on Terror",
+   "kind": "gametype",
+   "author": "Tactical Ops team",
+   "date": "2002",
+   "description": "Special forces against terrorists in round-based team fights with real weapons; one of the big UT99 conversions."
+  },
+  {
+   "game": "ut99",
+   "slug": "monster-hunt",
+   "name": "Monster Hunt",
+   "kind": "gametype",
+   "author": "Shrimp",
+   "date": "2001",
+   "description": "A team of hunters fights through levels full of Unreal's monsters, with Monster Arena as a second mode."
+  },
+  {
+   "game": "ut99",
+   "slug": "infiltration",
+   "name": "Infiltration",
+   "kind": "gametype",
+   "author": "Infiltration team",
+   "date": "2004",
+   "description": "Squad-based military realism: few hits kill, weapons and movement behave like the real thing."
+  },
+  {
+   "game": "ut99",
+   "slug": "chaosut",
+   "name": "ChaosUT",
+   "kind": "gametype",
+   "author": "Chaos team",
+   "date": "2005",
+   "description": "The Chaos mod known from Quake II, for UT99: grappling hook, new weapons and arenas."
+  },
+  {
+   "game": "ut99",
+   "slug": "marathon-resurrection",
+   "name": "Marathon: Resurrection",
+   "kind": "gametype",
+   "author": "TychoAI",
+   "date": "2007",
+   "description": "Bungie's Marathon remade in full 3D on the UT engine."
+  },
+  {
+   "game": "ut99",
+   "slug": "strike-force",
+   "name": "Strike Force",
+   "kind": "gametype",
+   "author": "Unreal Orphanage",
+   "date": "2009",
+   "description": "Realistic team combat between terrorists and a special unit, with missions and objectives."
+  },
+  {
+   "game": "ut99",
+   "slug": "thievery-ut",
+   "name": "Thievery UT",
+   "kind": "gametype",
+   "author": "Thievery team",
+   "date": "2003",
+   "description": "Thieves against guards in a medieval city: stealth, light and shadow decide, not aim alone."
+  },
+  {
+   "game": "ut99",
+   "slug": "ut-jailbreak",
+   "name": "Jailbreak",
+   "kind": "gametype",
+   "author": "Jailbreak team",
+   "date": "2005",
+   "description": "Fragged players go to the enemy's prison until their team frees them; lose everyone and the other side scores."
+  },
+  {
+   "game": "ut99",
+   "slug": "nali-weapons-3",
+   "name": "Nali Weapons 3",
+   "kind": "mutator",
+   "author": "Feralidragon",
+   "date": "2012",
+   "description": "Seventeen new weapons with new pickups, a lot of gore and nukes."
+  },
+  {
+   "game": "ut99",
+   "slug": "unreal-fortress",
+   "name": "Unreal Fortress",
+   "kind": "gametype",
+   "author": "Unreal Orphanage",
+   "date": "2002",
+   "description": "Class-based team play after Quake's Team Fortress: each class has its strengths and weaknesses."
+  },
+  {
+   "game": "ut99",
+   "slug": "spatial-fear",
+   "name": "Spatial Fear",
+   "kind": "gametype",
+   "author": "Spatial Fear team",
+   "date": "2005",
+   "description": "A science-fiction horror conversion about wormholes and what comes through them."
+  },
+  {
+   "game": "ut99",
+   "slug": "strangelove-2",
+   "name": "Strangelove 2",
+   "kind": "mutator",
+   "author": "Strangelove community",
+   "date": "2005",
+   "description": "A Redeemer you can ride, with sounds from the film Dr. Strangelove."
+  },
+  {
+   "game": "ut99",
+   "slug": "food-fight",
+   "name": "Food Fight",
+   "kind": "mutator",
+   "author": "structure studio",
+   "date": "2015",
+   "description": "UT's weapons replaced by silly ones that fire food."
+  },
+  {
+   "game": "ut99",
+   "slug": "xvehicles",
+   "name": "XVehicles",
+   "kind": "mutator",
+   "author": "Buggie",
+   "date": "2021",
+   "description": "Drivable vehicles for UT99, mostly for Vehicle CTF and Monster Hunt."
+  },
+  {
+   "game": "ut99",
+   "slug": "perfect-dark-mod",
+   "name": "Perfect Dark Mod",
+   "kind": "gametype",
+   "author": "mb_zhp",
+   "date": "2007",
+   "description": "Perfect Dark from the N64 brought to UT99, with its weapons and content."
+  },
+  {
+   "game": "ut99",
+   "slug": "agent-x",
+   "name": "Agent X",
+   "kind": "mutator",
+   "author": "Unreal Orphanage",
+   "date": "2006",
+   "description": "Every weapon replaced by a real one: pistols, rifles, grenades, mines and a big rocket launcher."
+  },
+  {
+   "game": "ut99",
+   "slug": "oldskool-ampd",
+   "name": "OldSkool Amp'd",
+   "kind": "gametype",
+   "author": "Unreal Orphanage",
+   "date": "2006",
+   "description": "Plays Unreal's single player inside UT99, with Unreal's player models and many extras."
+  },
+  {
+   "game": "ut2003",
+   "slug": "global-warzone",
+   "name": "Global WarZonE",
+   "kind": "gametype",
+   "author": "BlackHornet",
+   "date": "2006",
+   "description": "A total conversion set in 2048, five years after a third world war."
+  },
+  {
+   "game": "ut2003",
+   "slug": "jungle-warfare",
+   "name": "Jungle Warfare",
+   "kind": "gametype",
+   "author": "Oli",
+   "date": "2003",
+   "description": "Class-based warfare with realistic weapons, night vision and accessories to buy."
+  },
+  {
+   "game": "ut2003",
+   "slug": "unrealspeed",
+   "name": "UnrealSpeed",
+   "kind": "gametype",
+   "author": "Kaoh",
+   "date": "2006",
+   "description": "A racing mod for UT2003 with analogue driving, gears, weapons and a chase camera."
+  },
+  {
+   "game": "ut2003",
+   "slug": "godz-extreme",
+   "name": "GODZ Extreme",
+   "kind": "gametype",
+   "author": "vajuras",
+   "date": "2003",
+   "description": "A total conversion about genetically made super warriors in a tournament across the universe."
+  },
+  {
+   "game": "ut2003",
+   "slug": "deathball",
+   "name": "DeathBall",
+   "kind": "gametype",
+   "author": "Fooman",
+   "date": "2004",
+   "description": "A first-person sport somewhere between football, handball and war, not a shooter."
+  },
+  {
+   "game": "ut2003",
+   "slug": "fatal-arts",
+   "name": "Fatal Arts",
+   "kind": "gametype",
+   "author": "Zarimax",
+   "date": "2003",
+   "description": "Martial arts in third person, with an Asian theme."
+  },
+  {
+   "game": "ut2003",
+   "slug": "unreal-4-ever-2003",
+   "name": "Unreal 4 Ever 2003",
+   "kind": "gametype",
+   "author": "utimer",
+   "date": "2004",
+   "description": "The Unreal4Ever weapons and story, carried over to UT2003."
+  },
+  {
+   "game": "ut2003",
+   "slug": "siege2kx",
+   "name": "Siege2kX",
+   "kind": "gametype",
+   "author": "Leviathan",
+   "date": "2005",
+   "description": "Shooter meets real-time strategy: build structures anywhere on the map and defend them."
+  },
+  {
+   "game": "ut2003",
+   "slug": "chaos-ut2-evolution",
+   "name": "Chaos UT2: Evolution",
+   "kind": "gametype",
+   "author": "killerwhale",
+   "date": "2004",
+   "description": "New weapons, items and modes in the Chaos style, without taking anything of the game away."
+  },
+  {
+   "game": "ut2004",
+   "slug": "killing-floor",
+   "name": "Killing Floor",
+   "kind": "gametype",
+   "author": "KF Mod Community Team",
+   "date": "2007",
+   "description": "Co-op survival horror in London against waves of failed clone experiments; the mod that became the commercial game."
+  },
+  {
+   "game": "ut2004",
+   "slug": "ballistic-weapons",
+   "name": "Ballistic Weapons",
+   "kind": "mutator",
+   "author": "RuneStorm",
+   "date": "2005",
+   "description": "A large set of realistic weapons with reloading, aiming and fire modes."
+  },
+  {
+   "game": "ut2004",
+   "slug": "out-of-hell",
+   "name": "Out Of Hell",
+   "kind": "pack",
+   "author": "Chicken+Ribs_Combo",
+   "date": "2009",
+   "description": "A single-player horror campaign through a town overrun by zombies, with firearms and melee weapons."
+  },
+  {
+   "game": "ut2004",
+   "slug": "red-orchestra",
+   "name": "Red Orchestra",
+   "kind": "gametype",
+   "author": "Red Orchestra team",
+   "date": "2003",
+   "description": "Realistic World War II combat on the Eastern Front; the mod that became Red Orchestra: Ostfront."
+  },
+  {
+   "game": "ut2004",
+   "slug": "tocrossfire",
+   "name": "TO: Crossfire",
+   "kind": "gametype",
+   "author": "Crossfire team",
+   "date": "2007",
+   "description": "The successor of Tactical Ops for UT2004: special forces against terrorists."
+  },
+  {
+   "game": "ut2004",
+   "slug": "mars-wars",
+   "name": "Mars Wars",
+   "kind": "gametype",
+   "author": "Mars Wars Team",
+   "date": "2009",
+   "description": "A remake of Red Faction for UT2004, with its own game types."
+  },
+  {
+   "game": "ut2004",
+   "slug": "special-unit",
+   "name": "Special Unit",
+   "kind": "gametype",
+   "author": "endomorphisme",
+   "date": "2013",
+   "description": "Stargate in UT2004: Tau'ri against Goa'uld, objective and co-op maps, ships and vehicles."
+  },
+  {
+   "game": "ut2004",
+   "slug": "gunreal",
+   "name": "Gunreal",
+   "kind": "gametype",
+   "author": "Dario_D",
+   "date": "2009",
+   "description": "UT2004 combat rebuilt: fourteen weapons, a shop, sprinting and stamina, with its own pace."
+  },
+  {
+   "game": "ut2004",
+   "slug": "fragops",
+   "name": "Frag.Ops",
+   "kind": "gametype",
+   "author": "Ektophase",
+   "date": "2007",
+   "description": "Semi-realistic team shooter, special ops against mercenaries with weapons to customise."
+  },
+  {
+   "game": "ut2004",
+   "slug": "alien-swarm",
+   "name": "Alien Swarm",
+   "kind": "gametype",
+   "author": "Black Cat Games",
+   "date": "2005",
+   "description": "A top-down squad shooter against alien swarms; the mod that later became Valve's free game."
+  },
+  {
+   "game": "ut2004",
+   "slug": "blue-moon-rising",
+   "name": "Blue Moon Rising",
+   "kind": "gametype",
+   "author": "Epilepsoft",
+   "date": "2008",
+   "description": "Co-op survival horror for four or five players against a zombie-ruled earth."
+  },
+  {
+   "game": "ut2004",
+   "slug": "jurassic-rage",
+   "name": "Jurassic Rage",
+   "kind": "gametype",
+   "author": "Korderious",
+   "date": "2007",
+   "description": "Team play in a world full of dinosaurs, told in episodes."
+  },
+  {
+   "game": "ut2004",
+   "slug": "defence-alliance-2",
+   "name": "Defence Alliance 2",
+   "kind": "gametype",
+   "author": "aBsOlUt",
+   "date": "2007",
+   "description": "Team objective combat, the sequel to Defence Alliance for UT99."
+  },
+  {
+   "game": "ut2004",
+   "slug": "troopers-dawn-of-destiny",
+   "name": "Troopers: Dawn of Destiny",
+   "kind": "gametype",
+   "author": "Kinetic Studios",
+   "date": "2007",
+   "description": "A tactical team shooter in a galaxy far away, with troopers, rebels and vehicles."
+  },
+  {
+   "game": "ut2004",
+   "slug": "unwheel",
+   "name": "UnWheel",
+   "kind": "gametype",
+   "author": "Shrimp",
+   "date": "2006",
+   "description": "Driving for fun: races, stunts and vehicle games on UT2004."
+  },
+  {
+   "game": "ut2004",
+   "slug": "d3nnisks-forts",
+   "name": "D3nnisK's FORTS",
+   "kind": "gametype",
+   "author": "D3nnisK",
+   "date": "2008",
+   "description": "Turns any Onslaught map into a real-time strategy battlefield."
+  },
+  {
+   "game": "ut2004",
+   "slug": "uetf-chronicles",
+   "name": "UETF Chronicles",
+   "kind": "gametype",
+   "author": "Iterator",
+   "date": "2011",
+   "description": "Co-op shooter against a robot horde, with characters that grow and tactical choices."
+  },
+  {
+   "game": "ut2004",
+   "slug": "the-soulkeeper",
+   "name": "The SoulKeeper",
+   "kind": "gametype",
+   "author": "Don_Morti",
+   "date": "2007",
+   "description": "Medieval melee combat in first and third person, for multiplayer."
+  },
+  {
+   "game": "ut3",
+   "slug": "renegade-x",
+   "name": "Renegade X",
+   "kind": "gametype",
+   "author": "Totem Arts",
+   "date": "2009",
+   "description": "Command & Conquer: Renegade remade for UT3; it later grew into a standalone game."
+  },
+  {
+   "game": "ut3",
+   "slug": "angels-fall-first-planetstorm",
+   "name": "Angels Fall First: Planetstorm",
+   "kind": "gametype",
+   "author": "Strangely Interactive",
+   "date": "2009",
+   "description": "Objective battles in space and on the ground, from capital ships to infantry."
+  },
+  {
+   "game": "ut3",
+   "slug": "the-haunted",
+   "name": "The Haunted",
+   "kind": "gametype",
+   "author": "HEGI",
+   "date": "2009",
+   "description": "Fast third-person horror action for several players against the minions of evil."
+  },
+  {
+   "game": "ut3",
+   "slug": "prometheus",
+   "name": "Prometheus",
+   "kind": "pack",
+   "author": "Angel_Mapper",
+   "date": "2009",
+   "description": "A single-player puzzle shooter: work together with your own past and future selves."
+  },
+  {
+   "game": "ut3",
+   "slug": "coda",
+   "name": "Coda",
+   "kind": "gametype",
+   "author": "Coda Team",
+   "date": "2009",
+   "description": "Fast, unforgiving competitive third-person combat with its own systems."
+  },
+  {
+   "game": "ut3",
+   "slug": "black-sierra",
+   "name": "Black Sierra",
+   "kind": "gametype",
+   "author": "Black Sierra Developers",
+   "date": "2009",
+   "description": "Co-op survival horror for up to five players in abandoned towns, forests and mines."
+  },
+  {
+   "game": "ut3",
+   "slug": "unreal-tournament-3-classic-maps-megapack",
+   "name": "Classic Maps Megapack",
+   "kind": "pack",
+   "author": "szogyenyi",
+   "date": "2012",
+   "description": "Almost all classic Unreal Tournament maps rebuilt for UT3, in one pack."
+  },
+  {
+   "game": "ut3",
+   "slug": "jurassic-rage-iii",
+   "name": "Jurassic Rage III",
+   "kind": "mutator",
+   "author": "Pravus Media",
+   "date": "2008",
+   "description": "Packs of hungry dinosaurs roam every map and hunt the players."
+  },
+  {
+   "game": "ut3",
+   "slug": "the-crucible",
+   "name": "The Crucible",
+   "kind": "gametype",
+   "author": "RuneStorm",
+   "date": "2009",
+   "description": "Souls of the dead fight between heaven and hell, by the makers of Ballistic Weapons."
+  },
+  {
+   "game": "ut3",
+   "slug": "archasis-ii",
+   "name": "Archasis II",
+   "kind": "gametype",
+   "author": "Team Archasis",
+   "date": "2009",
+   "description": "Swords and magic in co-op: a fantasy shooter with progress like a role-playing game."
+  },
+  {
+   "game": "ut3",
+   "slug": "snowreal",
+   "name": "Snowreal",
+   "kind": "gametype",
+   "author": "Squizmek",
+   "date": "2008",
+   "description": "Snowboarding in UT3: races down huge mountains and trick contests."
+  },
+  {
+   "game": "ut3",
+   "slug": "ut2d",
+   "name": "UT2D",
+   "kind": "gametype",
+   "author": "UT2D Development",
+   "date": "2008",
+   "description": "UT3 as a side-on 2D shooter."
+  },
+  {
+   "game": "ut3",
+   "slug": "defend-unreal-territories",
+   "name": "Defend Unreal Territories",
+   "kind": "gametype",
+   "author": "DUT Team",
+   "date": "2010",
+   "description": "Tower defence in UT3: stop waves of monsters before they reach the goal."
+  },
+  {
+   "game": "unreal2",
+   "slug": "u2xmp-bot-support",
+   "name": "U2XMP: Bot Support",
+   "kind": "mutator",
+   "author": "Alcapowned",
+   "date": "",
+   "description": "Bots for Unreal II XMP, an early port of the bots of UTXMP, still in the works."
+  }
+ ]
+}

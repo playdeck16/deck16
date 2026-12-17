@@ -11,7 +11,8 @@
 #
 # GameBanana is read through its open interface, slowly; what it marks for
 # grown-ups comes along with a mark, and the user's filter decides. ModDB
-# refuses programs and is left out; NaliCity is not read yet.
+# refuses programs, so its large mods come from a list kept by hand,
+# scripts/mod-index/moddb.json. NaliCity is not read yet.
 
 import json
 import os
@@ -195,6 +196,27 @@ def gamebanana():
             time.sleep(1)
 
 
+def moddb():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mod-index", "moddb.json"), encoding="utf-8") as file:
+        for mod in json.load(file)["mods"]:
+            yield {
+                "game": mod["game"],
+                "kind": mod["kind"],
+                "name": mod["name"],
+                "author": mod["author"],
+                "date": mod["date"],
+                "description": mod["description"],
+                "page": f"md/{mod['slug']}",
+                "link": f"https://www.moddb.com/mods/{mod['slug']}",
+                "picture": None,
+                "source": "moddb",
+                "words": "",
+                "size": 0,
+                "sha1": "",
+                "adult": 0,
+            }
+
+
 def key(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
@@ -225,6 +247,27 @@ def main():
         entries.append(record)
         banana += 1
     print(f"GameBanana: {banana} more", file=sys.stderr)
+    # The large mods of ModDB, chosen by hand. One the archive has as well
+    # stays the archive's, where Deck16 can fetch it, and rises; the others
+    # come in high, with the archive's picture of the same name if any.
+    pictures = {}
+    for entry in entries:
+        if entry["picture"]:
+            pictures.setdefault((entry["game"], key(entry["name"])), entry["picture"])
+            pictures.setdefault((None, key(entry["name"])), entry["picture"])
+    curated = 0
+    for record in moddb():
+        name = key(record["name"])
+        match = by_name.get((record["game"], name))
+        if match and match["source"] == "unrealarchive":
+            match["score"] += 20
+            match["description"] = match["description"] or record["description"]
+            continue
+        record["picture"] = pictures.get((record["game"], name)) or pictures.get((None, name))
+        record["score"] = 25.0
+        entries.append(record)
+        curated += 1
+    print(f"ModDB by hand: {curated} more", file=sys.stderr)
 
     temporary = target + ".tmp"
     if os.path.exists(temporary):

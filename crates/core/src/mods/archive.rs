@@ -153,7 +153,7 @@ pub struct Entry {
     /// Its page on the site it comes from, for opening in a browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
-    /// That site: unrealarchive or gamebanana.
+    /// That site: unrealarchive, gamebanana or moddb.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Marked by its site as for grown-ups only.
@@ -538,6 +538,13 @@ pub fn address(page_name: &str) -> Option<String> {
         let plain = !number.is_empty() && number.len() < 12 && number.bytes().all(|b| b.is_ascii_digit());
         return plain.then(|| format!("https://gamebanana.com/mods/{number}"));
     }
+    // A mod at ModDB, from the list kept by hand: its name in the address.
+    if let Some(slug) = page_name.strip_prefix("md/") {
+        let plain = !slug.is_empty()
+            && slug.len() < 120
+            && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        return plain.then(|| format!("https://www.moddb.com/mods/{slug}"));
+    }
     let address = format!("{SITE}{page_name}");
     page(&address).map(|_| address)
 }
@@ -674,6 +681,15 @@ mod tests {
             kind: Some(Kind::Map),
             words: words.into(),
             ..Wish::default()
+        }
+    }
+
+    #[test]
+    fn pages_of_other_sites_are_only_numbers_or_plain_names() {
+        assert_eq!(address("gb/556014").as_deref(), Some("https://gamebanana.com/mods/556014"));
+        assert_eq!(address("md/killing-floor").as_deref(), Some("https://www.moddb.com/mods/killing-floor"));
+        for wrong in ["gb/", "gb/12a", "md/", "md/../x", "md/a?b", "md/A"] {
+            assert_eq!(address(wrong), None, "{wrong}");
         }
     }
 

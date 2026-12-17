@@ -11,6 +11,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Only for SHA-1, the checksums of the Unreal Archive. Comes with rustls anyway.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 deck16-archive-sys.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true

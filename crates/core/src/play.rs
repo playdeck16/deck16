@@ -570,6 +570,57 @@ pub fn start(
     launch(command)
 }
 
+/// Whether this can be the name of a map. The games read options out of what
+/// follows a question mark, and switches out of what begins with a dash.
+fn is_map_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && !name.starts_with(['-', '/', '.'])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || "?#=/\\\":,".contains(c))
+}
+
+/// The game modes of Unreal Tournament by the first letters of their maps,
+/// those that came with it and the mods people play. Its own menu tells the
+/// game which one it is; started with a map alone, the game would take what
+/// the map says, and many say nothing.
+const MODES: [(&str, &str); 7] = [
+    ("DM-", "Botpack.DeathMatchPlus"),
+    ("CTF-", "Botpack.CTFGame"),
+    ("DOM-", "Botpack.Domination"),
+    ("AS-", "Botpack.Assault"),
+    ("MH-", "MonsterHunt.MonsterHunt"),
+    ("JB-", "JailBreak.JailBreak"),
+    ("RA-", "RocketArena.RocketArenaGame"),
+];
+
+/// What a game has to be told to begin on a map. Nothing if that cannot be
+/// the name of one.
+pub fn map_argument(installed: &Installed, map: &str) -> Option<String> {
+    if !is_map_name(map) {
+        return None;
+    }
+    let of = |start: &str| {
+        map.get(..start.len())
+            .is_some_and(|first| first.eq_ignore_ascii_case(start))
+    };
+    let mode = MODES
+        .iter()
+        .find(|(start, _)| installed.game == "ut99" && of(start))
+        .map(|(_, class)| *class)
+        .filter(|class| {
+            let package = class.split('.').next().unwrap_or_default();
+            let mods = installed.place.data_dir.join("System");
+            // Without the mod the map is better than nothing.
+            package == "Botpack" || mods.join(format!("{package}.u")).is_file()
+        });
+    Some(match mode {
+        Some(class) => format!("{map}?Game={class}"),
+        None => map.to_owned(),
+    })
+}
+
 /// Starts a program that goes on when Deck16 is closed.
 pub(crate) fn launch(mut command: Command) -> Result<Child, PlayError> {
     command
@@ -616,6 +667,51 @@ mod tests {
 
     // With paths as they are on a Mac and on Linux.
     #[cfg(unix)]
+    #[test]
+    fn a_map_is_started_in_the_mode_it_was_made_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut installed = Installed {
+            game: "ut99".into(),
+            version: None,
+            complete: true,
+            running: false,
+            extras: Vec::new(),
+            place: Place {
+                install_dir: dir.path().into(),
+                data_dir: dir.path().into(),
+                executable: dir.path().join("game"),
+                settings: None,
+            },
+        };
+        let argument = |installed: &Installed, map| map_argument(installed, map);
+        assert_eq!(
+            argument(&installed, "ctf-Face][").as_deref(),
+            Some("ctf-Face][?Game=Botpack.CTFGame")
+        );
+        assert_eq!(
+            argument(&installed, "SP2D-Intro").as_deref(),
+            Some("SP2D-Intro")
+        );
+        assert_eq!(argument(&installed, "DM-X?Game=Evil.Evil"), None);
+        // Only once the mod is there.
+        assert_eq!(
+            argument(&installed, "MH-Canyon").as_deref(),
+            Some("MH-Canyon")
+        );
+        std::fs::create_dir(dir.path().join("System")).unwrap();
+        std::fs::write(dir.path().join("System/MonsterHunt.u"), "").unwrap();
+        assert_eq!(
+            argument(&installed, "MH-Canyon").as_deref(),
+            Some("MH-Canyon?Game=MonsterHunt.MonsterHunt")
+        );
+        // The later games find out by themselves.
+        installed.game = "ut2004".into();
+        assert_eq!(
+            argument(&installed, "CTF-Face3").as_deref(),
+            Some("CTF-Face3")
+        );
+    }
+
     #[test]
     fn placeholders_are_filled_or_refused() {
         let env = env_with(Path::new("/home/xan"));
@@ -664,6 +760,16 @@ mod tests {
             put(&place.data_dir.join("Maps").join(map), "");
         }
         assert!(has_maps(place));
+    }
+
+    #[test]
+    fn only_the_name_of_a_map_passes_as_one() {
+        for name in ["DM-Deck16][", "CTF-Face", "DM-(XiS)Deck16Remix", "dm_x'2 final"] {
+            assert!(is_map_name(name), "{name}");
+        }
+        for name in ["", "-log", "a?Game=x", "a/b", "..\\x", "127.0.0.1:7777", "a=b"] {
+            assert!(!is_map_name(name), "{name}");
+        }
     }
 
     #[test]

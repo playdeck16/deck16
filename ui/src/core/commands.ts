@@ -6,7 +6,8 @@ import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
   Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList, Storage,
-  Extra, Find, Looking, Settings, Start, Style, Styles, Tuning, Visit,
+  Extra, Find, Looking, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
+  Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
@@ -124,13 +125,51 @@ export const setTuning = (game: string, tuning: Tuning) => call<void>("set_tunin
 
 export const setProfile = (profile: Profile) => call<void>("set_profile", { profile });
 
+/** What a game begins with: a map, or a mod that is a game of its own. */
+export interface First {
+  map?: string;
+  own?: string;
+}
+
 export const play = (
   game: string, server: string | null, watch: boolean, screen: Screen | null, style: Style,
-  extra: Extra | null,
-) => call<void>("play", { game, server, how: { watch, screen, style, extra } });
+  extra: Extra | null, first: First = {},
+) => call<void>("play", { game, server, how: { watch, screen, style, extra, ...first } });
 
 /** Answers when the game Deck16 started has ended. */
 export const waitForGame = () => call<GameEnd | null>("wait_for_game");
+
+/** Asks the Unreal Archive. */
+export const modsSearch = (wish: ModWish) => call<ModsFound>("mods_search", { wish });
+
+/** What came to the archive last. */
+export const modsNews = (game: string) => call<ModEntry[]>("mods_news", { game });
+
+export const modDetails = (page: string) => call<ModDetails>("mod_details", { page });
+
+export const modsLibrary = () => call<ModLibrary>("mods_library");
+
+/** Fetches a mod into the library and switches it on if that can be. */
+export const modFetch = (
+  game: string, entry: ModEntry, sha1: string | null, onProgress: (progress: ModProgress) => void,
+) => callAndFollow<ModOutcome, ModProgress>("mod_fetch", { game, order: { entry, sha1 } }, onProgress);
+
+export const cancelMod = (page: string) => call<void>("cancel_mod", { page });
+
+/** `replace`: those it cannot be on with go off. */
+export const modSwitch = (game: string, id: string, on: boolean, replace: boolean) =>
+  call<ModOutcome>("mod_switch", { game, id, on, replace });
+
+export const modRemove = (game: string, id: string) => call<void>("mod_remove", { game, id });
+
+export const modReadme = (id: string) => call<string | null>("mod_readme", { id });
+
+/** A set remembers what is on. Using none of them switches everything off. */
+export const modsSet = (game: string, name: string | null, what: "keep" | "use" | "drop") =>
+  call<void>("mods_set", { game, name, what });
+
+/** Opens the page of a mod at the Unreal Archive in the browser. */
+export const openModPage = (page: string) => call<void>("open_mod_page", { page });
 
 /** Whatever was thrown, as an error with a code. */
 export function asErrorInfo(thrown: unknown): ErrorInfo {

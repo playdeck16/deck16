@@ -14,7 +14,7 @@ use super::{Cancel, InstallError};
 use crate::web;
 
 /// Without any data for this long, a connection counts as dead.
-const PATIENCE: Duration = Duration::from_secs(40);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(40);
 /// Attempts without any progress before giving up on an address.
 const ATTEMPTS: u32 = 4;
 /// Less than this within [`PATIENCE`] counts as a connection that hardly
@@ -160,7 +160,7 @@ fn pause(time: Duration, cancel: &Cancel) -> Result<(), InstallError> {
 
 /// Reads in a thread of its own, so that a connection that hangs neither
 /// blocks cancelling nor goes unnoticed. The thread ends with its receiver.
-fn read_aside(mut source: Box<dyn Read + Send>) -> Receiver<io::Result<Vec<u8>>> {
+pub(crate) fn read_aside(mut source: Box<dyn Read + Send>) -> Receiver<io::Result<Vec<u8>>> {
     let (sender, receiver) = sync_channel(16);
     std::thread::spawn(move || loop {
         let mut chunk = vec![0; CHUNK];

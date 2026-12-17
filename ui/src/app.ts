@@ -9,7 +9,7 @@ import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
 import { type Finished, type Install, type Installs, nextInLine, toFront, without } from "./core/queue.ts";
 import { Store } from "./core/store.ts";
-import type { ConsoleTitle, Extra, Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
+import type { ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { listTitles, type Title } from "./data/titles.ts";
@@ -43,6 +43,10 @@ export interface State extends Preferences {
   styles: Styles;
   /** The full server a free place is wanted on. */
   wanted: Wanted | null;
+  /** What is in the library of mods, once somebody asked. */
+  mods: ModLibrary | null;
+  /** The mods that are on their way, by their page. */
+  fetching: Readonly<Record<string, ModProgress>>;
   /** Deck16 itself covers the whole screen. */
   fullscreen: boolean;
 }
@@ -97,6 +101,8 @@ export class App {
       finished: [],
       styles: { profile: { name: null, team: null }, last: {}, games: {} },
       wanted: null,
+      mods: null,
+      fetching: {},
       fullscreen: false,
     });
   }
@@ -237,10 +243,14 @@ export class App {
     return this.state.installed[game]?.complete === true && this.state.playing === null;
   }
 
-  /** Starts a game, if wanted on a server, and waits for its end. */
-  async play(game: string, server: string | null = null, watch = false, extra: Extra | null = null): Promise<void> {
+  /** Starts a game, if wanted on a server, and waits for its end. `first`
+   *  can be a mod that is a game of its own; `called` is its name then. */
+  async play(
+    game: string, server: string | null = null, watch = false, extra: Extra | null = null,
+    first: commands.First = {}, called?: string,
+  ): Promise<void> {
     if (!this.canPlay(game)) return;
-    const name = extra ? EXTRAS[extra] : this.nameOf(game);
+    const name = called ?? (extra ? EXTRAS[extra] : this.nameOf(game));
     // From a full screen straight to a full screen.
     const screen = this.state.fullscreen
       ? "fullscreen"
@@ -249,11 +259,11 @@ export class App {
     if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
     this.store.set({ playing: game });
-    // An extra like XMP has no logo of its own; the game's would be wrong.
-    const look = extra ? undefined : this.games.find((known) => known.id === game)?.look;
+    // What is not the game itself has no logo here; the game's would be wrong.
+    const look = extra || called ? undefined : this.games.find((known) => known.id === game)?.look;
     const lift = lowerCurtain(this, name, look && this.picture(look.logo));
     try {
-      await commands.play(game, server, watch, screen, this.styleOf(game), extra);
+      await commands.play(game, server, watch, screen, this.styleOf(game), extra, first);
       toast(this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
       if (end?.back) {

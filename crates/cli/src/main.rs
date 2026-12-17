@@ -15,6 +15,8 @@
 //! core hands out ([`wording`]). A test checks it against the core's lists,
 //! so a code without a text cannot slip through.
 
+mod mods;
+
 use clap::{Parser, Subcommand};
 use deck16_core::api::{build_info, code_lists, ErrorInfo};
 use deck16_core::catalog::{
@@ -178,6 +180,11 @@ enum Command {
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Maps, mutators and mods from the Unreal Archive, and the library
+    Mods {
+        #[command(subcommand)]
+        command: mods::ModsCommand,
     },
     /// Look at files as if they had been dropped onto the window: what they
     /// are, whatever they are packed in, and what Deck16 can do with them
@@ -450,6 +457,19 @@ fn main() -> ExitCode {
             update,
             json,
         } => versions_command(&app, back, forward, update, json),
+        Command::Mods { command } => {
+            let json = command.json();
+            let work = || {
+                let games = find_installed(&app)?;
+                command.run(&app.data_dir()?, &games)
+            };
+            match work() {
+                Ok((value, _)) if json => print_ok_json(&value),
+                Ok((_, lines)) => lines.iter().for_each(|line| println!("{line}")),
+                Err(error) => return ExitCode::from(fail(error, json, EXIT_FAILURE)),
+            }
+            0
+        }
         Command::Drop {
             files,
             for_game,
@@ -1419,6 +1439,9 @@ fn remove_command(app: &App, game: &str, keep_settings: bool, plan: bool, json: 
         let freed = if plan {
             None
         } else {
+            deck16_core::mods::Mods::new(&data_dir)
+                .all_off(&installed)
+                .map_err(|error| ErrorInfo::from(&error))?;
             let freed = remove::remove(&installed, &data_dir, keep_settings);
             Some(freed.map_err(|error| ErrorInfo::from(&error))?)
         };

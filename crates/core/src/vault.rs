@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The pictures of The Vault: scans of rare editions and whole manuals.
+//! The pictures of The Vault: scans of rare editions and whole manuals. And
+//! those of maps and mods, which come the same way from the Unreal Archive.
 //!
 //! They belong to others, so Deck16 does not bring them along. Each comes
 //! from the Internet Archive when somebody looks at it, and is kept for the
@@ -15,6 +16,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::art::Art;
+use crate::mods::archive::picture_address;
 use crate::web::{self, WebError};
 
 /// Directory of these pictures inside the Deck16 data directory.
@@ -26,6 +28,14 @@ const MAX_PAGE_BYTES: u64 = 6 * 1024 * 1024;
 
 /// How many are fetched at once. The archive is a gift; be gentle with it.
 const AT_ONCE: usize = 4;
+
+/// Pictures of maps and mods come from the Unreal Archive, under this and
+/// the name they have there. See [`crate::mods`].
+const MODS: &str = "mods/";
+/// They are small, and a page of them shows two dozen.
+const MODS_AT_ONCE: usize = 10;
+/// How many of them are kept. Looking around goes through thousands.
+const MODS_KEPT: usize = 400;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -68,11 +78,20 @@ struct Wanted<'a> {
     address: String,
     limit: u64,
     sha256: Option<&'a str>,
+    at_once: usize,
 }
 
 /// `anthology-front` is a picture, `anthology-front/small` the same for a
 /// button, and `unreal-de/3` the fourth page of a book.
 fn wanted(name: &str) -> Option<Wanted<'static>> {
+    if let Some(name) = name.strip_prefix(MODS) {
+        return Some(Wanted {
+            address: picture_address(name)?,
+            limit: MAX_PAGE_BYTES,
+            sha256: None,
+            at_once: MODS_AT_ONCE,
+        });
+    }
     let list = &*LIST;
     if let Some(name) = name.strip_suffix("/small") {
         let Picture { item, file, .. } = list.pictures.get(name)?;
@@ -81,6 +100,7 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
             address: format!("https://archive.org/download/{item}/{stem}_thumb.jpg"),
             limit: MAX_PAGE_BYTES,
             sha256: None,
+            at_once: AT_ONCE,
         });
     }
     if let Some((book, page)) = name.split_once('/') {
@@ -95,6 +115,7 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
             address: format!("https://archive.org/download/{item}/page/n{page}_w{width}.jpg"),
             limit: MAX_PAGE_BYTES,
             sha256: None,
+            at_once: AT_ONCE,
         });
     }
     let Picture {
@@ -107,6 +128,7 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
         address: format!("https://archive.org/download/{item}/{file}"),
         limit: *size,
         sha256: Some(sha256),
+        at_once: AT_ONCE,
     })
 }
 
@@ -148,12 +170,11 @@ impl Vault {
         fetch: impl FnOnce(&Wanted) -> Result<Vec<u8>, WebError>,
     ) -> Result<Art, VaultError> {
         let wanted = wanted(name).ok_or_else(|| VaultError::Unknown(name.to_owned()))?;
-        // The name is from the list, so it is a plain one.
-        let file = self.folder.join(name.replace('/', "_"));
+        let file = self.file(name);
         if let Some(art) = kept(&file) {
             return Ok(art);
         }
-        let _turn = self.turn(name);
+        let _turn = self.turn(name, wanted.at_once);
         // Somebody else may just have fetched it.
         if let Some(art) = kept(&file) {
             return Ok(art);
@@ -167,18 +188,35 @@ impl Vault {
             .ok_or_else(|| VaultError::Wrong(name.to_owned()))?;
         // A full disk is no reason not to show it.
         let half = file.with_extension("half");
-        let _ = fs::create_dir_all(&self.folder)
+        let folder = file.parent().unwrap_or(&self.folder);
+        let _ = fs::create_dir_all(folder)
             .and_then(|()| fs::write(&half, &bytes))
             .and_then(|()| fs::rename(&half, &file));
+        if name.starts_with(MODS) {
+            keep_newest(folder, MODS_KEPT);
+        }
         Ok(Art { bytes, media_type })
     }
 
+    /// Where a picture is kept.
+    fn file(&self, name: &str) -> PathBuf {
+        match name.strip_prefix(MODS) {
+            // These names are long and not ours.
+            Some(name) => {
+                let name = format!("{:x}", Sha256::digest(name.as_bytes()));
+                self.folder.join(MODS).join(name)
+            }
+            // This one is from the list, so it is a plain one.
+            None => self.folder.join(name.replace('/', "_")),
+        }
+    }
+
     /// Waits until nobody fetches the same and not too many fetch at all.
-    fn turn(&self, name: &str) -> Turn<'_> {
+    fn turn(&self, name: &str, at_once: usize) -> Turn<'_> {
         let busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         let mut busy = self
             .done
-            .wait_while(busy, |busy| busy.len() >= AT_ONCE || busy.contains(name))
+            .wait_while(busy, |busy| busy.len() >= at_once || busy.contains(name))
             .unwrap_or_else(PoisonError::into_inner);
         busy.insert(name.to_owned());
         Turn {
@@ -200,6 +238,25 @@ impl Drop for Turn<'_> {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.name);
         self.vault.done.notify_all();
+    }
+}
+
+/// Removes the oldest files until few enough are left, with some room so
+/// that it is not done for each one.
+fn keep_newest(folder: &Path, most: usize) {
+    let mut files: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+        .collect();
+    if files.len() <= most {
+        return;
+    }
+    files.sort();
+    let too_many = files.len() - most * 3 / 4;
+    for (_, file) in files.into_iter().take(too_many) {
+        let _ = fs::remove_file(file);
     }
 }
 
@@ -265,6 +322,29 @@ mod tests {
         let again = vault.picture_with("unreal-de/3", |_| panic!("it is there already"));
         assert_eq!(again.unwrap(), art);
         assert_eq!(fs::read_dir(dir.path().join(DIR_NAME)).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn pictures_of_mods_are_kept_apart_and_not_too_many() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        let name = "mods/i/Unreal%20Tournament/a_1.png";
+        assert_eq!(
+            wanted(name).unwrap().address,
+            "https://unreal-archive-img.s3.sgp.io.cloud.ovh.net/Unreal%20Tournament/a_1.png"
+        );
+        assert!(wanted("mods/i/../a.png").is_none());
+        assert!(wanted("mods/anthology-front").is_none());
+        vault.picture_with(name, |_| Ok(PAGE.to_vec())).unwrap();
+        vault.picture_with(name, |_| panic!("kept")).unwrap();
+        let folder = dir.path().join(DIR_NAME).join(MODS);
+        for number in 0..9 {
+            fs::write(folder.join(number.to_string()), "x").unwrap();
+        }
+        keep_newest(&folder, 10);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 10);
+        keep_newest(&folder, 8);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 6);
     }
 
     #[test]

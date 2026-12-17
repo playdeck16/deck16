@@ -22,7 +22,7 @@ mod window_mode;
 mod window_place;
 
 pub use session::GameEnd;
-pub use shell::{links, BroughtView, How, Shell, Start, StylesView, ERROR_CODES};
+pub use shell::{links, BroughtView, How, SetWork, Shell, Start, StylesView, ERROR_CODES};
 
 use deck16_core::api::ErrorInfo;
 use deck16_core::art::ART_DIR_NAME;
@@ -33,6 +33,7 @@ use deck16_core::dropped::Find;
 use deck16_core::emulator::TitleState;
 use deck16_core::install::{Plan, Progress};
 use deck16_core::log::{Level, Log};
+use deck16_core::mods;
 use deck16_core::paths::data_dir;
 use deck16_core::play::Installed;
 use deck16_core::screen::{Display, Screens};
@@ -396,6 +397,87 @@ async fn install(
             details: Vec::new(),
         })
     })
+}
+
+#[tauri::command(async)]
+fn mods_search(shell: State<'_, Shell>, wish: mods::Wish) -> Result<mods::Found, ErrorInfo> {
+    shell.mods_search(&wish)
+}
+
+#[tauri::command(async)]
+fn mods_news(shell: State<'_, Shell>, game: String) -> Result<Vec<mods::Entry>, ErrorInfo> {
+    shell.mods_news(&game)
+}
+
+#[tauri::command(async)]
+fn mod_details(shell: State<'_, Shell>, page: String) -> Result<mods::Details, ErrorInfo> {
+    shell.mod_details(&page)
+}
+
+#[tauri::command(async)]
+fn mods_library(shell: State<'_, Shell>) -> Result<mods::View, ErrorInfo> {
+    shell.mods_library()
+}
+
+#[tauri::command(async)]
+fn mod_fetch(
+    shell: State<'_, Shell>,
+    game: String,
+    order: mods::Order,
+    progress: Channel<mods::Progress>,
+) -> Result<mods::Outcome, ErrorInfo> {
+    let mut last = None::<(Instant, mods::Step)>;
+    shell.mod_fetch(&game, &order, &mut |now| {
+        let soon = last.is_some_and(|(told, step)| {
+            step == now.step && told.elapsed() < Duration::from_millis(100)
+        });
+        if !soon {
+            last = Some((Instant::now(), now.step));
+            let _ = progress.send(now);
+        }
+    })
+}
+
+#[tauri::command(async)]
+fn cancel_mod(shell: State<'_, Shell>, page: String) {
+    shell.cancel_mod(&page);
+}
+
+#[tauri::command(async)]
+fn mod_switch(
+    shell: State<'_, Shell>,
+    game: String,
+    id: String,
+    on: bool,
+    replace: bool,
+) -> Result<mods::Outcome, ErrorInfo> {
+    shell.mod_switch(&game, &id, on, replace)
+}
+
+#[tauri::command(async)]
+fn mod_remove(shell: State<'_, Shell>, game: String, id: String) -> Result<(), ErrorInfo> {
+    shell.mod_remove(&game, &id)
+}
+
+#[tauri::command(async)]
+fn mod_readme(shell: State<'_, Shell>, id: String) -> Option<String> {
+    shell.mod_readme(&id)
+}
+
+#[tauri::command(async)]
+fn mods_set(
+    shell: State<'_, Shell>,
+    game: String,
+    name: Option<String>,
+    what: SetWork,
+) -> Result<(), ErrorInfo> {
+    shell.mods_set(&game, name.as_deref(), what)
+}
+
+/// Opens the page of a mod at the Unreal Archive in the browser.
+#[tauri::command(async)]
+fn open_mod_page(shell: State<'_, Shell>, page: String) -> Result<(), ErrorInfo> {
+    shell.open_mod_page(&page, |address| open::that_detached(address))
 }
 
 #[tauri::command(async)]
@@ -767,6 +849,17 @@ pub fn run() {
             clear_storage,
             install,
             cancel_install,
+            mods_search,
+            mods_news,
+            mod_details,
+            mods_library,
+            mod_fetch,
+            cancel_mod,
+            mod_switch,
+            mod_remove,
+            mod_readme,
+            mods_set,
+            open_mod_page,
             styles,
             set_style,
             set_tuning,

@@ -33,14 +33,14 @@ import { carousel } from "./views/carousel.ts";
 import { gameView } from "./views/game.ts";
 import { settingsView } from "./views/settings.ts";
 import { serversView } from "./views/servers.ts";
-import { mods } from "./views/soon.ts";
+import { modsView } from "./views/mods.ts";
 import type { MakeView, View } from "./views/view.ts";
 import { vault } from "./views/vault.ts";
 
 const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
   play: gameView,
   servers: serversView,
-  mods,
+  mods: modsView,
   vault,
   settings: settingsView,
 };

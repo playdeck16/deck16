@@ -7,10 +7,12 @@ import { test } from "node:test";
 import { readPreferences } from "../src/core/preferences.ts";
 import { atWork, canMoveUp, type Installs, lineOf, nextInLine, roomFor, toFront, without } from "../src/core/queue.ts";
 import { Store } from "../src/core/store.ts";
-import type { GameOverview, Settings } from "../src/core/types.ts";
+import type { GameOverview, Mod, Server, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
 import { picturesOf } from "../src/components/exhibit.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
+import { contentsOf, percentOf, playedMaps, yearOf } from "../src/data/mods.ts";
+import { mapsOf, PICKS } from "../src/data/picks.ts";
 import { listTitles } from "../src/data/titles.ts";
 import { ROOMS } from "../src/data/vault.ts";
 import { loadLanguage, pickLanguage } from "../src/i18n/index.ts";
@@ -253,4 +255,45 @@ test("the rooms of The Vault fit what the core can fetch", () => {
   }
   // Nothing in the list that nobody ever sees.
   assert.deepEqual([...seen].sort(), [...Object.keys(list.pictures), ...Object.keys(list.books)].sort());
+});
+
+const mod = (changes: Partial<Mod> = {}): Mod => ({
+  page: "a/index.html", name: "A", kind: "map", author: "", date: "", description: "", id: "1", game: "ut99", on: true,
+  file: "a.zip", size: 1, folders: {}, maps: [], kept: [], needs: [], programs: [], own_start: false, broken: false,
+  readme: false, ...changes,
+});
+
+test("what is in a mod is counted by what it is, wherever its folder lies", () => {
+  const folders = { "KFMod20/Maps": 3, Maps: 1, "KFMod20/System": 9, KFMod20: 1, Sounds: 2, Speech: 1 };
+  assert.deepEqual(contentsOf(mod({ folders })), [["mods.inMaps", 4], ["mods.inSounds", 3], ["mods.inCode", 9]]);
+});
+
+test("the archive writes dates in more than one way", () => {
+  const years = ["2002-09-01", "07-2022", "1999-09", "", "Unknown"].map((date) => yearOf(mod({ date })));
+  assert.deepEqual(years, ["2002", "2022", "1999", "", ""]);
+});
+
+test("a download is only done once it is in its place", () => {
+  assert.equal(percentOf({ step: "ask", done: 0, total: 0 }), null);
+  assert.equal(percentOf({ step: "load", done: 1, total: 3 }), 33);
+  assert.equal(percentOf({ step: "unpack", done: 3, total: 3 }), 99);
+  assert.equal(percentOf({ step: "place", done: 1, total: 3 }), null);
+});
+
+test("the maps people play now come first, and are counted once however they are written", () => {
+  const on = (map: string, players: number) => ({ map, players }) as Server;
+  const servers = [on("CTF-Face", 4), on("DM-Deck16][", 9), on("ctf-face.unr", 8), on("DM-Empty", 0)];
+  assert.deepEqual(playedMaps(servers, 2), [{ map: "CTF-Face", servers: 2 }, { map: "DM-Deck16][", servers: 1 }]);
+});
+
+test("each mod is recommended once, for the game it is for, and begins where it should", () => {
+  const folder = { unreal: "unreal", ut99: "unreal-tournament", ut2003: "unreal-tournament-2003", ut2004: "unreal-tournament-2004" };
+  for (const [game, picks] of Object.entries(PICKS)) {
+    const pages = picks.map(({ entry }) => entry.page);
+    assert.equal(new Set(pages).size, pages.length);
+    for (const page of pages) assert.ok(page.startsWith(`${folder[game as keyof typeof folder]}/`), page);
+  }
+  const { entry, begins } = PICKS.ut99.find((pick) => pick.begins)!;
+  assert.deepEqual(mapsOf(mod({ page: entry.page, maps: ["A", begins!] })), [begins, "A"]);
+  assert.deepEqual(mapsOf(mod({ maps: ["A", "B"] })), ["A", "B"]);
 });

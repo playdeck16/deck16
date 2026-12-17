@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Finding out which folder of a game each file of a mod is for.
+//!
+//! People packed their work in every way there is: with the folders of the
+//! game, with one of their own around them, or everything in a heap. The
+//! ending of a file says where the engine looks for it, so that decides.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub const MAPS: &str = "Maps";
+
+/// Every folder a file may go to.
+pub const FOLDERS: [&str; 9] = [
+    "System",
+    MAPS,
+    "Textures",
+    "Sounds",
+    "Music",
+    "Meshes",
+    "Animations",
+    "StaticMeshes",
+    "KarmaData",
+];
+
+/// The endings of the texts in the languages the games were made in.
+const TEXTS: [&str; 16] = [
+    "int", "det", "frt", "est", "itt", "nlt", "ptt", "rut", "elt", "ctt", "plt", "hut", "czt",
+    "jpt", "kot", "tct",
+];
+
+/// Settings that belong to the game or to the setup, never to a mod.
+const NOT_OURS: [&str; 12] = [
+    "unrealtournament.ini",
+    "unreal.ini",
+    "unrealosx.ini",
+    "unreallinux.ini",
+    "ut2003.ini",
+    "ut2004.ini",
+    "user.ini",
+    "default.ini",
+    "defuser.ini",
+    "manifest.ini",
+    "manifest.int",
+    "desktop.ini",
+];
+
+/// Largest text that is kept as the one to read.
+const MAX_README: u64 = 256 * 1024;
+
+pub struct Sorted {
+    pub from: PathBuf,
+    /// With forward slashes where it is one inside another.
+    pub folder: String,
+    pub name: String,
+}
+
+#[derive(Default)]
+pub struct Result {
+    pub files: Vec<Sorted>,
+    /// What the makers wrote about it.
+    pub readme: Option<String>,
+    /// Programs and libraries that are left out.
+    pub programs: Vec<String>,
+    /// The folder of a mod that is started as a game of its own, beside the
+    /// folders of the game.
+    pub start: Option<String>,
+}
+
+/// The folder for a file with this ending.
+fn folder(game: &str, ending: &str) -> Option<&'static str> {
+    let second_engine = matches!(game, "ut2003" | "ut2004");
+    Some(match ending {
+        "u" | "ini" => "System",
+        text if TEXTS.contains(&text) => "System",
+        "utx" => "Textures",
+        "uax" => "Sounds",
+        "umx" => "Music",
+        "unr" if !second_engine => MAPS,
+        "usm" if !second_engine => "Meshes",
+        "ucl" | "upl" if second_engine => "System",
+        "ut2" if second_engine => MAPS,
+        "ogg" if second_engine => "Music",
+        "ukx" if second_engine => "Animations",
+        "usx" if second_engine => "StaticMeshes",
+        "ka" if second_engine => "KarmaData",
+        _ => return None,
+    })
+}
+
+/// Every file below a folder, in a fixed order.
+pub fn walk(folder: &Path, each: &mut dyn FnMut(&Path)) {
+    let mut entries: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => walk(&entry.path(), each),
+            Ok(kind) if kind.is_file() => each(&entry.path()),
+            _ => {}
+        }
+    }
+}
+
+/// Looks through an unpacked mod.
+pub fn sort(game: &str, unpacked: &Path) -> io::Result<Result> {
+    let mut all = Vec::new();
+    walk(unpacked, &mut |path| all.push(path.to_owned()));
+    let mut result = Result::default();
+    let mut at: HashMap<(String, String), usize> = HashMap::new();
+    let mut texts = Vec::new();
+    let own = all.iter().find_map(|path| own_folder(unpacked, path));
+    for path in all {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let small = name.to_lowercase();
+        let Some((_, ending)) = small.rsplit_once('.') else {
+            continue;
+        };
+        // What lies in the folder of such a mod stays as it is arranged
+        // there, and its settings are its own whatever they are called.
+        let inside = own.as_ref().and_then(|own| inside(own, &path));
+        let foreign = match inside {
+            Some(_) => small == "desktop.ini",
+            None => NOT_OURS.contains(&small.as_str()),
+        };
+        if foreign || small.starts_with('.') {
+            continue;
+        }
+        if ending == "txt" {
+            texts.push(path);
+            continue;
+        }
+        if ["dll", "so", "dylib"].contains(&ending) {
+            result.programs.push(name);
+            continue;
+        }
+        let Some(folder) = folder(game, ending) else {
+            continue;
+        };
+        let folder = inside.unwrap_or_else(|| folder.to_owned());
+        let sorted = Sorted {
+            from: path,
+            folder: folder.clone(),
+            name,
+        };
+        // The same name twice: the one in the folder it belongs to is meant.
+        match at.get(&(folder.clone(), small.clone())) {
+            None => {
+                at.insert((folder, small), result.files.len());
+                result.files.push(sorted);
+            }
+            Some(at) if in_place(&sorted) && !in_place(&result.files[*at]) => {
+                result.files[*at] = sorted;
+            }
+            Some(_) => {}
+        }
+    }
+    result.start = own.map(|(_, name)| name);
+    result.readme = readme(&texts);
+    Ok(result)
+}
+
+fn in_place(sorted: &Sorted) -> bool {
+    sorted
+        .from
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|parent| parent.eq_ignore_ascii_case(&sorted.folder))
+}
+
+/// The folder of a mod with a start of its own, if this is the file that
+/// marks one, and the name the folder has to have in the game. Its own
+/// settings look for its files there. Some were packed without the folder
+/// around them, so what that one is called here only counts if they do not
+/// say.
+fn own_folder(unpacked: &Path, file: &Path) -> Option<(PathBuf, String)> {
+    let name = file.file_name()?.to_str()?.to_lowercase();
+    if !matches!(name.as_str(), "ut2k4mod.ini" | "ut2k3mod.ini") {
+        return None;
+    }
+    let folder = file.parent()?;
+    let here = (folder != unpacked)
+        .then(|| folder.file_name()?.to_str())
+        .flatten()
+        .unwrap_or_default();
+    let name = match named_in_settings(folder) {
+        Some(named) if !named.eq_ignore_ascii_case(here) => named,
+        _ => here.to_owned(),
+    };
+    is_plain(&name).then(|| (folder.to_owned(), name))
+}
+
+/// It is told to the game, so there must be nothing in it to misread.
+fn is_plain(name: &str) -> bool {
+    (1..=40).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+}
+
+/// `UnWheel` from `Paths=../UnWheel/Maps/*.ut2`.
+fn named_in_settings(folder: &Path) -> Option<String> {
+    let mut settings = Vec::new();
+    walk(folder, &mut |path| {
+        let ini = path
+            .extension()
+            .is_some_and(|ending| ending.eq_ignore_ascii_case("ini"));
+        if ini {
+            settings.push(path.to_owned());
+        }
+    });
+    settings.iter().find_map(|path| {
+        let (text, _) = crate::screen::read(path).ok()?;
+        text.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            if !key.trim_start_matches('+').eq_ignore_ascii_case("paths") {
+                return None;
+            }
+            let (name, rest) = value.trim().strip_prefix("../")?.split_once('/')?;
+            let known = |part: &str| FOLDERS.iter().any(|one| one.eq_ignore_ascii_case(part));
+            let within = rest.split('/').next().is_some_and(known);
+            (within && !known(name) && is_plain(name)).then(|| name.to_owned())
+        })
+    })
+}
+
+/// Where in such a folder a file is: `KFMod20/System`.
+fn inside((folder, name): &(PathBuf, String), file: &Path) -> Option<String> {
+    let mut place = name.clone();
+    for part in file.parent()?.strip_prefix(folder).ok()? {
+        place.push('/');
+        place.push_str(part.to_str()?);
+    }
+    Some(place)
+}
+
+/// The text to read among several: one that says so, or else the longest.
+fn readme(texts: &[PathBuf]) -> Option<String> {
+    let best = texts
+        .iter()
+        .filter_map(|path| {
+            let size = fs::metadata(path).ok()?.len();
+            let name = path.file_name()?.to_string_lossy().to_lowercase();
+            (size > 0 && size <= MAX_README).then_some((name.contains("read"), size, path))
+        })
+        .max()?;
+    let bytes = fs::read(best.2).ok()?;
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        // Before Unicode: each byte is a letter of Western Europe.
+        Err(error) => error.into_bytes().into_iter().map(char::from).collect(),
+    };
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text: String = text
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect();
+    (!text.trim().is_empty()).then(|| text.trim_end().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unpacked(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    fn names(result: &Result) -> Vec<String> {
+        let mut names: Vec<String> = result
+            .files
+            .iter()
+            .map(|file| format!("{}/{}", file.folder, file.name))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_mod_packed_without_its_folder_gets_the_one_it_looks_for() {
+        let settings = "[Core.System]\n-Paths=../System/*.u\n+Paths=../UnWheel/Maps/*.ut2\n";
+        let dir = unpacked(&[
+            ("UT2K4Mod.ini", "[MOD]"),
+            ("Maps/UW-Track.ut2", "map"),
+            ("System/Default.ini", settings),
+        ]);
+        let result = sort("ut2004", dir.path()).unwrap();
+        assert_eq!(result.start.as_deref(), Some("UnWheel"));
+        assert!(result
+            .files
+            .iter()
+            .any(|one| one.folder == "UnWheel/Maps" && one.name == "UW-Track.ut2"));
+        // Nothing says where it belongs: then it has no start of its own.
+        let dir = unpacked(&[("UT2K4Mod.ini", "[MOD]"), ("Maps/UW-Track.ut2", "map")]);
+        let result = sort("ut2004", dir.path()).unwrap();
+        assert_eq!(result.start, None);
+        assert_eq!(result.files[0].folder, "Maps");
+    }
+
+    #[test]
+    fn files_go_where_the_engine_looks_for_them() {
+        let dir = unpacked(&[
+            ("A/System/Cool.u", "u"),
+            ("A/System/Cool.int", "i"),
+            ("A/DM-Cool.UNR", "m"),
+            ("A/Cool.umx", "s"),
+            ("A/Help/Setup.exe", "no"),
+            ("A/System/Cool.dll", "no"),
+            ("A/System/UnrealTournament.ini", "no"),
+            ("A/System/Cool.ini", "settings"),
+            ("A/shot.jpg", "no"),
+            ("A/ReadMe.TXT", "Gr\u{fc}\u{df}e\r\nby me"),
+            (
+                "A/license.txt",
+                "much longer than the one to be read, but not it",
+            ),
+        ]);
+        let result = sort("ut99", dir.path()).unwrap();
+        assert_eq!(
+            names(&result),
+            [
+                "Maps/DM-Cool.UNR",
+                "Music/Cool.umx",
+                "System/Cool.ini",
+                "System/Cool.int",
+                "System/Cool.u"
+            ]
+        );
+        assert_eq!(result.programs, ["Cool.dll"]);
+        assert_eq!(result.readme.as_deref(), Some("Grüße\nby me"));
+        assert_eq!(result.start, None);
+    }
+
+    #[test]
+    fn each_engine_has_its_own_kinds_of_files() {
+        let files = [("a.unr", ""), ("b.ut2", ""), ("c.ogg", ""), ("d.usx", "")];
+        let dir = unpacked(&files);
+        assert_eq!(names(&sort("ut99", dir.path()).unwrap()), ["Maps/a.unr"]);
+        assert_eq!(
+            names(&sort("ut2004", dir.path()).unwrap()),
+            ["Maps/b.ut2", "Music/c.ogg", "StaticMeshes/d.usx"]
+        );
+        for ending in [
+            "u", "utx", "unr", "ut2", "ukx", "usx", "ka", "usm", "umx", "uax",
+        ] {
+            for game in ["ut99", "ut2004"] {
+                if let Some(folder) = folder(game, ending) {
+                    assert!(FOLDERS.contains(&folder));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn of_two_with_one_name_the_one_in_its_folder_counts() {
+        let dir = unpacked(&[("Beta/x.u", "old"), ("Cool/System/X.U", "new")]);
+        let result = sort("ut99", dir.path()).unwrap();
+        assert_eq!(names(&result), ["System/X.U"]);
+        assert_eq!(fs::read_to_string(&result.files[0].from).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_mod_with_a_start_of_its_own_stays_together() {
+        let dir = unpacked(&[
+            ("Swarm/UT2K4MOD.ini", "[MOD]\nModTitle=Alien Swarm\n"),
+            ("Swarm/System/Default.ini", "its own"),
+            ("Swarm/System/Swarm.u", "u"),
+            ("Swarm/Maps/Story maps/AO-One.ut2", "m"),
+            ("Swarm/Help/setup.exe", "no"),
+            ("System/AO-One.ucl", "beside it"),
+        ]);
+        let result = sort("ut2004", dir.path()).unwrap();
+        assert_eq!(result.start.as_deref(), Some("Swarm"));
+        assert_eq!(
+            names(&result),
+            [
+                "Swarm/Maps/Story maps/AO-One.ut2",
+                "Swarm/System/Default.ini",
+                "Swarm/System/Swarm.u",
+                "Swarm/UT2K4MOD.ini",
+                "System/AO-One.ucl"
+            ]
+        );
+    }
+}

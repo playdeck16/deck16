@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::archive::Download;
+use super::*;
+
+struct Game {
+    dir: tempfile::TempDir,
+    installed: Installed,
+    mods: Mods,
+}
+
+const ENTRY: &str = r#"{"page":"unreal-tournament/mutators/A/a_1.html","name":"NAME",
+    "kind":"mutator","author":"","date":"","description":""}"#;
+
+impl Game {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("user");
+        let executable = dir.path().join("Game.app/Contents/MacOS/Game");
+        for (file, text) in [
+            ("user/Maps/DM-Stock.unr", "stock"),
+            ("user/System/User.ini", "mine"),
+            ("Game.app/Contents/MacOS/System/Botpack.u", "botpack"),
+        ] {
+            let file = dir.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let mods = Mods::new(&dir.path().join("deck16"));
+        Game {
+            installed: Installed {
+                game: "ut99".into(),
+                version: None,
+                complete: true,
+                running: false,
+                extras: Vec::new(),
+                place: Place {
+                    install_dir: dir.path().to_owned(),
+                    data_dir,
+                    executable,
+                    settings: None,
+                },
+            },
+            mods,
+            dir,
+        }
+    }
+
+    /// Puts a mod into the library the way a download gets there.
+    fn have(&self, name: &str, files: &[(&str, &str)]) -> String {
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+        let bytes = umod::tests::package(&files);
+        let file = self.dir.path().join("download");
+        fs::write(&file, &bytes).unwrap();
+        let download = download(&bytes, name);
+        self.mods
+            .take_in(
+                "ut99",
+                &serde_json::from_str(&ENTRY.replace("NAME", name)).unwrap(),
+                &download,
+                &file,
+                &Cancel::default(),
+                &mut |_| (),
+            )
+            .unwrap();
+        download.sha1
+    }
+
+    fn on(&self, id: &str) -> Vec<Conflict> {
+        self.mods
+            .switch(&self.installed, id, true, false)
+            .unwrap()
+            .conflicts
+    }
+
+    fn off(&self, id: &str) {
+        self.mods.switch(&self.installed, id, false, false).unwrap();
+    }
+
+    fn view(&self) -> View {
+        self.mods.view(std::slice::from_ref(&self.installed))
+    }
+
+    fn shown(&self, id: &str) -> Shown {
+        self.view()
+            .mods
+            .into_iter()
+            .find(|one| one.id == id)
+            .unwrap()
+    }
+
+    /// Every file of the game with its content.
+    fn files(&self) -> Vec<(String, String)> {
+        let mut files = Vec::new();
+        sort::walk(&self.installed.place.data_dir, &mut |path| {
+            let name = path.strip_prefix(&self.installed.place.data_dir).unwrap();
+            files.push((
+                name.to_string_lossy().replace('\\', "/"),
+                fs::read_to_string(path).unwrap(),
+            ));
+        });
+        files
+    }
+
+    fn file(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.installed.place.data_dir.join(name)).ok()
+    }
+}
+
+fn sha1(bytes: &[u8]) -> String {
+    let mut hasher = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    hasher.update(bytes);
+    hex(hasher.finish().as_ref())
+}
+
+fn download(bytes: &[u8], name: &str) -> Download {
+    Download {
+        title: String::new(),
+        file: format!("{name}.umod"),
+        size: bytes.len() as u64,
+        sha1: sha1(bytes),
+        files: Vec::new(),
+        needs: vec!["Botpack".into(), "ChaosUT".into()],
+        addresses: vec![
+            "https://one.example/x".into(),
+            "https://two.example/x".into(),
+        ],
+    }
+}
+
+#[test]
+fn on_and_off_leave_the_game_as_it_was() {
+    let game = Game::new();
+    let before = game.files();
+    let id = game.have(
+        "Cool",
+        &[
+            ("System\\Cool.u", "code"),
+            ("System\\Cool.ini", "a=1"),
+            ("Maps\\DM-Cool.unr", "map"),
+            ("readme.txt", "by me"),
+        ],
+    );
+    assert_eq!(game.files(), before, "fetching changes nothing in the game");
+    assert_eq!(game.on(&id), []);
+    assert_eq!(game.file("System/Cool.u").as_deref(), Some("code"));
+    let shown = game.shown(&id);
+    assert!(shown.on && !shown.broken && shown.readme);
+    assert_eq!(shown.maps, ["DM-Cool"]);
+    assert_eq!(shown.needs, ["ChaosUT"], "Botpack is in the program");
+    assert_eq!(game.mods.readme(&id).as_deref(), Some("by me"));
+    assert_eq!(game.mods.readme("../../user/System"), None);
+
+    // What the user set stays with the mod.
+    fs::write(game.installed.place.data_dir.join("System/Cool.ini"), "a=2").unwrap();
+    game.off(&id);
+    assert_eq!(game.files(), before);
+    game.on(&id);
+    assert_eq!(game.file("System/Cool.ini").as_deref(), Some("a=2"));
+
+    // Something is missing, and comes back.
+    fs::remove_file(game.installed.place.data_dir.join("System/Cool.u")).unwrap();
+    assert!(game.shown(&id).broken);
+    game.on(&id);
+    assert!(!game.shown(&id).broken);
+
+    game.mods.remove(Some(&game.installed), &id).unwrap();
+    assert_eq!(game.files(), before);
+    assert_eq!(game.view().mods, []);
+    assert!(!game.dir.path().join("deck16/mods").join(&id).exists());
+}
+
+#[test]
+fn what_the_game_has_is_never_replaced_or_removed() {
+    let game = Game::new();
+    let before = game.files();
+    let id = game.have(
+        "Old",
+        &[
+            ("System\\botpack.u", "an old botpack"),
+            ("Maps\\dm-stock.unr", "stock"),
+            ("Maps\\DM-Old.unr", "old"),
+        ],
+    );
+    game.on(&id);
+    let shown = game.shown(&id);
+    assert_eq!(shown.kept, ["botpack.u"]);
+    assert!(!shown.broken);
+    assert_eq!(game.files().len(), before.len() + 1);
+    game.off(&id);
+    assert_eq!(game.files(), before);
+
+    // Somebody puts another file where ours was.
+    game.on(&id);
+    let ours = game.installed.place.data_dir.join("Maps/DM-Old.unr");
+    fs::write(&ours, "mine now").unwrap();
+    game.off(&id);
+    assert_eq!(game.file("Maps/DM-Old.unr").as_deref(), Some("mine now"));
+}
+
+#[test]
+fn the_same_file_is_shared_and_a_different_one_is_a_conflict() {
+    let game = Game::new();
+    let before = game.files();
+    let a = game.have("A", &[("System\\A.u", "a"), ("Textures\\T.utx", "t")]);
+    let b = game.have("B", &[("System\\B.u", "b"), ("Textures\\t.UTX", "t")]);
+    let c = game.have("C", &[("System\\C.u", "c"), ("Textures\\T.utx", "other")]);
+    assert_eq!(game.on(&a), []);
+    assert_eq!(game.on(&b), []);
+    // The one that brought it goes; the other still needs it.
+    game.off(&a);
+    assert_eq!(game.file("Textures/T.utx").as_deref(), Some("t"));
+    assert!(!game.shown(&b).broken);
+
+    let conflicts = game.on(&c);
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!((&conflicts[0].id, conflicts[0].name.as_str()), (&b, "B"));
+    assert_eq!(conflicts[0].files, ["T.utx"]);
+    assert!(!game.shown(&c).on);
+    assert_eq!(game.file("System/C.u"), None);
+
+    let outcome = game.mods.switch(&game.installed, &c, true, true).unwrap();
+    assert!(outcome.conflicts.is_empty());
+    assert!(game.shown(&c).on && !game.shown(&b).on);
+    assert_eq!(game.file("Textures/T.utx").as_deref(), Some("other"));
+    assert_eq!(game.file("System/B.u"), None);
+    game.off(&c);
+    assert_eq!(game.files(), before);
+}
+
+#[test]
+fn a_set_brings_back_what_was_on() {
+    let game = Game::new();
+    let before = game.files();
+    let a = game.have("A", &[("System\\A.u", "a")]);
+    let b = game.have("B", &[("System\\B.u", "b")]);
+    let c = game.have("C", &[("System\\C.u", "c")]);
+    game.on(&a);
+    game.on(&b);
+    game.mods.keep_set("ut99", " Friday ").unwrap();
+    game.mods.use_set(&game.installed, None).unwrap();
+    assert_eq!(game.files(), before);
+    game.on(&c);
+    game.mods.use_set(&game.installed, Some("Friday")).unwrap();
+    let on = |id: &str| game.shown(id).on;
+    assert!(on(&a) && on(&b) && !on(&c));
+    assert!(game.mods.use_set(&game.installed, Some("nothing")).is_err());
+
+    // A mod that goes is in no set any more.
+    game.mods.remove(Some(&game.installed), &a).unwrap();
+    assert_eq!(game.view().sets[0].mods, std::slice::from_ref(&b));
+    game.mods.remove(Some(&game.installed), &b).unwrap();
+    assert_eq!(game.view().sets, []);
+    game.mods.all_off(&game.installed).unwrap();
+    assert_eq!(game.files(), before);
+}
+
+#[test]
+fn nothing_changes_while_the_game_runs() {
+    let mut game = Game::new();
+    let id = game.have("A", &[("System\\A.u", "a")]);
+    game.installed.running = true;
+    let refused = game.mods.switch(&game.installed, &id, true, false);
+    assert!(matches!(refused, Err(ModError::Running(_))));
+    assert!(game.mods.remove(Some(&game.installed), &id).is_err());
+    assert!(!game.shown(&id).on);
+}
+
+#[test]
+fn files_that_want_to_go_elsewhere_do_not() {
+    let game = Game::new();
+    let id = game.have("A", &[("..\\..\\evil.u", "x"), ("System\\A.u", "a")]);
+    let shown = game.shown(&id);
+    assert_eq!(shown.folders, BTreeMap::from([("System".to_owned(), 1)]));
+}
+
+#[test]
+fn a_download_counts_only_with_its_checksum() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("x");
+    let wanted = download(b"the right file", "x");
+    let load = |open: Open, cancel: &Cancel| load(&wanted, &to, cancel, open, &mut |_| ());
+    let good: Open = &|_| Ok(Box::new(&b"the right file"[..]));
+    load(good, &Cancel::default()).unwrap();
+    assert_eq!(fs::read(&to).unwrap(), b"the right file");
+
+    // The first store has something else, the second the right one.
+    let second: Open = &|address| {
+        Ok(Box::new(if address.contains("one") {
+            &b"another file"[..]
+        } else {
+            &b"the right file"[..]
+        }))
+    };
+    load(second, &Cancel::default()).unwrap();
+    let wrong: Open = &|_| Ok(Box::new(&b"another file"[..]));
+    assert!(matches!(
+        load(wrong, &Cancel::default()),
+        Err(ModError::WrongFile)
+    ));
+    let endless: Open = &|_| Ok(Box::new(io::repeat(7)));
+    assert!(matches!(
+        load(endless, &Cancel::default()),
+        Err(ModError::WrongFile)
+    ));
+    let cancel = Cancel::default();
+    cancel.now();
+    assert!(matches!(load(endless, &cancel), Err(ModError::Cancelled)));
+}
+
+#[test]
+fn a_download_without_anything_for_the_game_says_so() {
+    let game = Game::new();
+    let bytes = umod::tests::package(&[("readme.txt", b"hello")]);
+    let file = game.dir.path().join("download");
+    fs::write(&file, &bytes).unwrap();
+    let entry = serde_json::from_str(ENTRY).unwrap();
+    let error = game
+        .mods
+        .take_in(
+            "ut99",
+            &entry,
+            &download(&bytes, "x"),
+            &file,
+            &Cancel::default(),
+            &mut |_| (),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), "mod-empty");
+    // And leaves nothing lying about.
+    assert_eq!(
+        fs::read_dir(game.dir.path().join("deck16"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_mod_that_is_a_game_of_its_own_gets_its_folder() {
+    let game = Game::new();
+    let before = game.files();
+    let id = game.have(
+        "Swarm",
+        &[
+            ("Swarm\\UT2K4Mod.ini", "[Mod]"),
+            ("Swarm\\Maps\\Story maps\\AO-One.unr", "m"),
+            ("Swarm\\System\\Default.ini", "own"),
+        ],
+    );
+    assert_eq!(game.mods.start(&id, &game.installed.place), None, "it is not on yet");
+    game.on(&id);
+    let start = game.mods.start(&id, &game.installed.place).unwrap();
+    assert_eq!(start.argument, "-mod=Swarm");
+    assert!(start.settings.ends_with("Swarm/System/Swarm.ini"));
+    let shown = game.shown(&id);
+    assert!(shown.own_start && !shown.broken);
+    assert!(
+        shown.maps.is_empty(),
+        "the game cannot start them without it"
+    );
+    assert_eq!(
+        game.file("Swarm/System/Default.ini").as_deref(),
+        Some("own")
+    );
+    game.off(&id);
+    assert_eq!(game.files(), before);
+    assert!(!game.installed.place.data_dir.join("Swarm").exists());
+}

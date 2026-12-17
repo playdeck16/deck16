@@ -64,9 +64,37 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
         })?;
         (defaults, true)
     };
-    let (text, encoding) = read(&source)?;
-    let mut after = text.clone();
     let size = size.filter(|_| wine::needed(&place.executable));
+    set(&source, fresh.then_some(file), screen, size)
+}
+
+/// The same for a mod that is a game of its own. It brings its settings
+/// along, often with the 800 x 600 of its days. `size` takes the place of
+/// anything that small.
+pub fn prepare_mod(file: &Path, screen: Screen, size: Option<(u32, u32)>) -> io::Result<()> {
+    if file.exists() {
+        return set(&fs::canonicalize(file)?, None, screen, size);
+    }
+    let defaults = fs::read_dir(file.parent().unwrap_or(file))?
+        .flatten()
+        .find(|entry| entry.file_name().eq_ignore_ascii_case("Default.ini"));
+    match defaults {
+        Some(defaults) => set(&defaults.path(), Some(file), screen, size),
+        // The game puts them together from its own at the first start.
+        None => Ok(()),
+    }
+}
+
+/// Reads settings and writes them back with what decides about the window.
+/// `fresh`: the file that does not exist yet and gets them instead.
+fn set(
+    source: &Path,
+    fresh: Option<&Path>,
+    screen: Screen,
+    size: Option<(u32, u32)>,
+) -> io::Result<()> {
+    let (text, encoding) = read(source)?;
+    let mut after = text.clone();
     for section in SECTIONS {
         let full = match screen {
             Screen::Fullscreen => "True",
@@ -75,17 +103,16 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
         after = with_value(&after, section, "StartupFullscreen", full);
         if let Some(size) = size {
             after = with_size(&after, section, size);
-        } else if fresh {
+        } else if fresh.is_some() {
             for (key, value) in WINDOW {
                 after = with_value(&after, section, key, value);
             }
         }
     }
-    if !fresh && after == text {
+    if fresh.is_none() && after == text {
         return Ok(());
     }
-    let target = if fresh { file } else { &source };
-    write(target, &after, encoding)
+    write(fresh.unwrap_or(source), &after, encoding)
 }
 
 /// A screen of the machine, the way a game on it counts.
@@ -352,6 +379,28 @@ mod tests {
         origin: Some((-1920, 37)),
         sharp: false,
     };
+
+    #[test]
+    fn a_mod_with_settings_of_its_own_gets_the_size_of_the_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("KFMod20.ini");
+        // Nothing of its own: that is for the game to make.
+        prepare_mod(&file, Screen::Fullscreen, None).unwrap();
+        assert!(!file.exists());
+        let own = "[SDLDrv.SDLClient]\nFullscreenViewportX=800\nFullscreenViewportY=600\n";
+        fs::write(dir.path().join("default.ini"), own).unwrap();
+        prepare_mod(&file, Screen::Fullscreen, Some((3456, 2234))).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let value = |key| value_of(&text, "SDLDrv.SDLClient", key);
+        assert_eq!(value("FullscreenViewportX"), Some("3456"));
+        assert_eq!(value("StartupFullscreen"), Some("True"));
+        // What somebody has chosen since then stays.
+        fs::write(&file, own.replace("=800", "=1920").replace("=600", "=1200")).unwrap();
+        prepare_mod(&file, Screen::Window, Some((3456, 2234))).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("FullscreenViewportX=1920\n"));
+        assert!(text.contains("FullscreenViewportY=1200\n"));
+    }
 
     #[test]
     fn a_game_is_told_the_size_of_the_screen_it_opens_on() {

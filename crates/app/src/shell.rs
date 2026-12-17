@@ -16,6 +16,7 @@ use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::known;
+use deck16_core::mods::{self, Mods};
 use deck16_core::log::{Level, Log};
 use deck16_core::online;
 use deck16_core::platform::Os;
@@ -108,14 +109,31 @@ pub struct StylesView {
     pub games: BTreeMap<&'static str, Offer>,
 }
 
+/// What to do with a set of mods.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SetWork {
+    /// Remember what is on under this name.
+    Keep,
+    /// Switch on what is in it and off what is not.
+    Use,
+    Drop,
+}
+
 /// The ways in which a game can be started.
-#[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct How {
     /// Only look on at a server.
     pub watch: bool,
     pub screen: Option<Screen>,
     pub style: Option<Style>,
     pub extra: Option<Extra>,
+    /// A map to begin with.
+    #[serde(default)]
+    pub map: Option<String>,
+    /// A mod from the library that is started as a game of its own.
+    #[serde(default)]
+    pub own: Option<String>,
 }
 
 pub struct Shell {
@@ -123,6 +141,7 @@ pub struct Shell {
     built_in_catalog: Cow<'static, [u8]>,
     art: ArtLibrary,
     vault: Vault,
+    mods: Mods,
     log: Log,
     reported: AtomicU32,
     /// The catalog in use since the start.
@@ -131,6 +150,8 @@ pub struct Shell {
     session: Arc<Session>,
     /// Stops the installations that are running, by game.
     installing: Mutex<BTreeMap<String, Cancel>>,
+    /// Stops the mods that are on their way, by their page.
+    fetching: Mutex<BTreeMap<String, Cancel>>,
     /// The images of original discs the user chose, by game. Only their
     /// names go to the interface.
     discs: Mutex<BTreeMap<String, PathBuf>>,
@@ -171,6 +192,8 @@ impl Shell {
             log: Log::in_data_dir(&data_dir),
             art: ArtLibrary::new(art_folders),
             vault: Vault::new(&data_dir),
+            mods: Mods::new(&data_dir),
+            fetching: Mutex::default(),
             servers: ServerBook::new(&data_dir),
             session: Arc::default(),
             installing: Mutex::default(),
@@ -433,7 +456,13 @@ impl Shell {
         let freed = if Emulator::for_title(game).is_some() {
             emulator::remove::remove(game, &self.data_dir, keep_settings)
         } else {
-            remove::remove(&self.removable(game)?, &self.data_dir, keep_settings)
+            let installed = self.removable(game)?;
+            // What came into the game from the library goes with it. The
+            // mods themselves stay there for the next time.
+            self.mods
+                .all_off(&installed)
+                .map_err(|error| self.logged("mods-not-off", ErrorInfo::from(&error)))?;
+            remove::remove(&installed, &self.data_dir, keep_settings)
         };
         let freed = freed
             .map_err(|error| self.logged("game-not-removed", ErrorInfo::from(&error)))?;
@@ -777,6 +806,8 @@ impl Shell {
             screen,
             style,
             extra,
+            map,
+            own,
         } = how;
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
         if let Some(emulator) = Emulator::for_title(game) {
@@ -798,6 +829,9 @@ impl Shell {
         if let Some(extra) = extra {
             (installed, first) = installed.with_extra(extra).map_err(refused)?;
         }
+        let own = own.and_then(|id| self.mods.start(&id, &installed.place));
+        first.extend(own.iter().map(|own| own.argument.clone()));
+        first.extend(map.and_then(|map| play::map_argument(&installed, &map)));
         let visitor = server
             .map(|address| self.server_result(self.servers.check(game, address)))
             .transpose()?
@@ -807,8 +841,9 @@ impl Shell {
         let size = display.map(|display| display.size);
         let ready = installed.complete && !installed.running;
         let mut styles = Styles::load(&self.data_dir);
-        let style = if extra == Some(Extra::Xmp) {
-            // Its settings are not those of the main game.
+        // With settings that are not those of the main game.
+        let apart = extra == Some(Extra::Xmp) || own.is_some();
+        let style = if apart {
             Style::Original
         } else {
             style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default())
@@ -839,6 +874,11 @@ impl Shell {
             screen.and_then(|screen| screen::arguments(game, screen, display))
         {
             more = arguments;
+        } else if let (Some(own), Some(screen)) = (&own, screen) {
+            if let Err(error) = screen::prepare_mod(&own.settings, screen, size) {
+                let message = format!("{}: {error}", own.argument);
+                self.write(Level::Warning, "screen-not-set", &message);
+            }
         } else if let Some(screen) = screen.filter(|_| ready) {
             // Better the wrong size than no game.
             if let Err(error) = screen::prepare(&installed.place, screen, size) {
@@ -860,7 +900,7 @@ impl Shell {
         if let Some(frame) = screen.and_then(|screen| screen::frame(screen, display)) {
             deck16_core::wine::place_window(&installed.place.executable, frame);
         }
-        if extra != Some(Extra::Xmp) && styles.last.insert(game.to_owned(), style) != Some(style) {
+        if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }
         self.write(
@@ -890,6 +930,113 @@ impl Shell {
             let _ = log.write(Level::Info, "game-ended", &message);
             end.back = versions::after_game(&data_dir, &end.game, end.clean, end.seconds);
         });
+    }
+
+    /// Asks the Unreal Archive for maps, mutators and mods.
+    pub fn mods_search(&self, wish: &mods::Wish) -> Result<mods::Found, ErrorInfo> {
+        mods::search(wish).map_err(|error| self.mod_error(&error))
+    }
+
+    pub fn mods_news(&self, game: &str) -> Result<Vec<mods::Entry>, ErrorInfo> {
+        mods::news(game).map_err(|error| self.mod_error(&error))
+    }
+
+    pub fn mod_details(&self, page: &str) -> Result<mods::Details, ErrorInfo> {
+        mods::details(page).map_err(|error| self.mod_error(&error))
+    }
+
+    pub fn mods_library(&self) -> Result<mods::View, ErrorInfo> {
+        Ok(self.mods.view(&play::find_all(self.catalog()?)))
+    }
+
+    /// Fetches a mod and switches it on, if its game is here and nothing
+    /// stands against it.
+    pub fn mod_fetch(
+        &self,
+        game: &str,
+        order: &mods::Order,
+        tell: &mut dyn FnMut(mods::Progress),
+    ) -> Result<mods::Outcome, ErrorInfo> {
+        let cancel = Cancel::default();
+        let page = order.entry.page.clone();
+        {
+            let mut fetching = self.fetching.lock().unwrap_or_else(|e| e.into_inner());
+            if fetching.contains_key(&page) {
+                return Err(ErrorInfo {
+                    code: "install-running",
+                    message: "this mod is being fetched already".to_owned(),
+                    details: Vec::new(),
+                });
+            }
+            fetching.insert(page.clone(), cancel.clone());
+        }
+        let fetched = self.mods.fetch(game, order, &cancel, tell);
+        self.fetching
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&page);
+        let id = fetched.map_err(|error| self.mod_error(&error))?;
+        self.write(Level::Info, "mod-fetched", &format!("{game}: {page}"));
+        match play::find(self.catalog()?, game) {
+            // It waits in the library while the game is open.
+            Some(installed) if !installed.running => self.mod_switch(game, &id, true, false),
+            _ => Ok(mods::Outcome::of(&id)),
+        }
+    }
+
+    pub fn cancel_mod(&self, page: &str) {
+        let fetching = self.fetching.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cancel) = fetching.get(page) {
+            cancel.now();
+        }
+    }
+
+    pub fn mod_switch(
+        &self,
+        game: &str,
+        id: &str,
+        on: bool,
+        replace: bool,
+    ) -> Result<mods::Outcome, ErrorInfo> {
+        let installed = self.installed_for_mods(game)?;
+        self.mods
+            .switch(&installed, id, on, replace)
+            .map_err(|error| self.mod_error(&error))
+    }
+
+    pub fn mod_remove(&self, game: &str, id: &str) -> Result<(), ErrorInfo> {
+        let installed = play::find(self.catalog()?, game);
+        self.mods
+            .remove(installed.as_ref(), id)
+            .map_err(|error| self.mod_error(&error))
+    }
+
+    pub fn mod_readme(&self, id: &str) -> Option<String> {
+        self.mods.readme(id)
+    }
+
+    /// Keeps, uses or drops a set of mods.
+    pub fn mods_set(&self, game: &str, name: Option<&str>, what: SetWork) -> Result<(), ErrorInfo> {
+        let done = match (what, name) {
+            (SetWork::Use, name) => self.mods.use_set(&self.installed_for_mods(game)?, name),
+            (SetWork::Keep, Some(name)) => self.mods.keep_set(game, name),
+            (SetWork::Drop, Some(name)) => self.mods.drop_set(game, name),
+            (_, None) => Ok(()),
+        };
+        done.map_err(|error| self.mod_error(&error))
+    }
+
+    fn installed_for_mods(&self, game: &str) -> Result<Installed, ErrorInfo> {
+        play::find(self.catalog()?, game)
+            .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))
+    }
+
+    fn mod_error(&self, error: &mods::ModError) -> ErrorInfo {
+        let info = ErrorInfo::from(error);
+        match error {
+            mods::ModError::Cancelled => info,
+            _ => self.logged("mod-failed", info),
+        }
     }
 
     /// The programs Deck16 keeps up to date that are on this machine.
@@ -1005,7 +1152,23 @@ impl Shell {
                 },
             )
         })?;
-        open(address).map_err(|error| {
+        self.opened(address, open(address))
+    }
+
+    /// Opens the page of a mod at the Unreal Archive. Only those: the page
+    /// is the part of the address behind the name of the site.
+    pub fn open_mod_page(
+        &self,
+        page: &str,
+        open: impl FnOnce(&str) -> std::io::Result<()>,
+    ) -> Result<(), ErrorInfo> {
+        let address = mods::archive::address(page)
+            .ok_or_else(|| self.mod_error(&mods::ModError::Unknown(page.to_owned())))?;
+        self.opened(&address, open(&address))
+    }
+
+    fn opened(&self, address: &str, result: std::io::Result<()>) -> Result<(), ErrorInfo> {
+        result.map_err(|error| {
             self.logged(
                 "link-not-opened",
                 ErrorInfo {

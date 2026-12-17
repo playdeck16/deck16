@@ -7,8 +7,11 @@
 // ?brought=ps2,uc, ?drop (as if files had been dropped), ?slowlook, ?last=dc, ?box=dc:us
 // and #servers or another page at the end.
 
-import type { ComponentState, ConsoleTitle, GameEnd, Offer, Settings, Start, Style, Styles, Tuning } from "../src/core/types.ts";
+import type {
+  ComponentState, ConsoleTitle, GameEnd, Mod, ModEntry, ModKind, ModLibrary, ModProgress, ModWish, Offer, Settings, Start, Style, Styles, Tuning,
+} from "../src/core/types.ts";
 import * as servers from "./servers.ts";
+import recordedMods from "./mods.json" with { type: "json" };
 import recorded from "./start.json" with { type: "json" };
 
 const wishes = new URLSearchParams(location.search);
@@ -83,6 +86,38 @@ const styles: Styles = {
     ut99: offer({ hd_textures: true, hd_ready: wishes.has("hd") }),
     unreal: offer({ hd_textures: true }),
   },
+};
+
+/** ?mods puts some into the library, one of them in the way of another. */
+const archive = recordedMods as (ModEntry & { game: string })[];
+const asMod = (entry: ModEntry, game: string, on: boolean, change: Partial<Mod> = {}): Mod => ({
+  ...entry, id: entry.page, game, on, file: "example.zip", size: 48_200_000,
+  folders: { Maps: 3, Textures: 2, System: 4 }, maps: entry.kind === "map" ? [entry.name] : ["DM-One", "CTF-Two"],
+  kept: [], needs: [], programs: [], own_start: false, broken: false, readme: true, ...change,
+});
+const library: ModLibrary = { mods: [], sets: [] };
+if (wishes.has("mods")) {
+  for (const game of ["ut99", "ut2004"]) {
+    const of = archive.filter((entry) => entry.game === game);
+    const kind = (kind: ModKind) => of.filter((entry) => entry.kind === kind);
+    library.mods.push(
+      asMod(kind("gametype")[0]!, game, true),
+      asMod(kind("gametype")[1]!, game, true, { own_start: game === "ut2004", maps: [] }),
+      asMod(kind("map")[0]!, game, true, { broken: true }),
+      asMod(kind("map")[1]!, game, false, { needs: ["SomeTextures"] }),
+      asMod(kind("mutator")[0]!, game, false, { programs: ["Native.dll"], readme: false }),
+    );
+    library.sets.push({ game, name: "LAN", mods: library.mods.filter((mod) => mod.on && mod.game === game).map(({ id }) => id) });
+  }
+}
+const stoppedMods = new Set<string>();
+const found = (wish: ModWish) =>
+  archive.filter(({ game, kind, name, author }) =>
+    game === wish.game && (!wish.kind || kind === wish.kind) &&
+    (!wish.words || `${name} ${author}`.toLowerCase().includes(wish.words.toLowerCase())));
+const switchMod = (id: string, on: boolean) => {
+  const mod = library.mods.find((one) => one.id === id);
+  if (mod) Object.assign(mod, { on, broken: false });
 };
 
 export async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -221,6 +256,61 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           : { game, seconds: 6, clean: true },
       );
       return undefined as T;
+    case "mods_search": {
+      await wait(350);
+      const wish = args["wish"] as ModWish;
+      const all = found(wish);
+      return { total: all.length, entries: all.slice(wish.offset, wish.offset + wish.limit) } as T;
+    }
+    case "mods_news":
+      await wait(300);
+      return archive.filter((entry) => entry.game === game).slice(-9) as T;
+    case "mod_details": {
+      await wait(400);
+      const page = args["page"] as string;
+      const files = ["Maps/DM-One.unr", "System/Example.u", "Textures/Example.utx"].map((name) => ({ name, size: "1.2 MB" }));
+      return {
+        page,
+        downloads: [
+          { title: "Release 2.0", file: "example.zip", size: 48_200_000, sha1: page, files, needs: wishes.has("needs") ? ["OtherTextures"] : [] },
+          { title: "Release 1.0 UMOD", file: "example.umod", size: 47_900_000, sha1: `${page}-umod`, files, needs: [] },
+        ],
+        pictures: archive.filter(({ picture }) => picture).slice(0, 3).map(({ picture }) => picture),
+      } as T;
+    }
+    case "mods_library":
+      return structuredClone(library) as T;
+    case "cancel_mod":
+      stoppedMods.add(args["page"] as string);
+      return undefined as T;
+    case "mod_switch": {
+      await wait(200);
+      const id = args["id"] as string;
+      const other = library.mods.find((mod) => mod.game === game && mod.on && mod.id !== id);
+      // ?conflict: whatever is switched on stands against something.
+      if (args["on"] && wishes.has("conflict") && other) {
+        if (!args["replace"]) return { id, conflicts: [{ id: other.id, name: other.name, files: ["Example.u"] }] } as T;
+        switchMod(other.id, false);
+      }
+      switchMod(id, args["on"] as boolean);
+      return { id, conflicts: [] } as T;
+    }
+    case "mod_remove":
+      library.mods = library.mods.filter((mod) => mod.id !== args["id"]);
+      return undefined as T;
+    case "mod_readme":
+      return "An example of what the makers wrote.\n\nHave fun!" as T;
+    case "mods_set": {
+      const name = args["name"] as string | null;
+      const set = library.sets.find((one) => one.game === game && one.name === name);
+      const ours = library.mods.filter((mod) => mod.game === game);
+      if (args["what"] === "use") ours.forEach((mod) => switchMod(mod.id, set?.mods.includes(mod.id) ?? false));
+      else library.sets = library.sets.filter((one) => one !== set);
+      if (args["what"] === "keep" && name) {
+        library.sets.push({ game, name, mods: ours.filter((mod) => mod.on).map(({ id }) => id) });
+      }
+      return undefined as T;
+    }
     case "wait_for_game":
       return (await running) as T;
     default:
@@ -275,6 +365,19 @@ export async function callAndFollow<T, P>(
   args: Record<string, unknown>,
   onProgress: (progress: P) => void,
 ): Promise<T> {
+  if (command === "mod_fetch") {
+    const { entry, sha1 } = args["order"] as { entry: ModEntry; sha1: string | null };
+    const tell = (now: ModProgress) => onProgress(now as P);
+    stoppedMods.delete(entry.page);
+    for (let i = 0; i <= 30; i += 1) {
+      tell(i < 2 ? { step: "ask", done: 0, total: 0 } : { step: i < 26 ? "load" : "unpack", done: i * 1_600_000, total: 48_200_000 });
+      await wait(120);
+      if (stoppedMods.has(entry.page)) throw { code: "install-cancelled", message: "recorded stop" };
+    }
+    const id = sha1 ?? entry.page;
+    library.mods.push({ ...asMod(entry, args["game"] as string, true), id });
+    return { id, conflicts: [] } as T;
+  }
   if (command === "follow_window") {
     const [notch, title] = [Number(wishes.get("notch") ?? 0), Number(wishes.get("title") ?? 0)];
     onProgress({ kind: "window", fullscreen: wishes.has("full"), notch, title } as P);

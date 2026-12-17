@@ -1,0 +1,677 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+
+.mods .room {
+  margin: 8px 0 0;
+  font: 600 13px/1 var(--display);
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.mods .block {
+  max-width: 1320px;
+}
+
+.mod-sides {
+  margin-bottom: 24px;
+}
+
+/* -------------------------------------------------------------- pictures */
+
+/* Made from the name for what has none, and there while one is coming. */
+.mod-picture {
+  --tint: 70 211 234;
+  position: relative;
+  display: grid;
+  place-items: end start;
+  overflow: hidden;
+  background:
+    linear-gradient(155deg, rgb(var(--tint) / 0.34), rgb(var(--tint) / 0.06) 62%),
+    repeating-linear-gradient(115deg, rgb(255 255 255 / 0.035) 0 2px, transparent 2px 13px),
+    #0d1318;
+}
+
+.mod-picture.gametype {
+  --tint: 255 138 76;
+}
+
+.mod-picture.mutator {
+  --tint: 176 132 255;
+}
+
+.mod-picture.pack {
+  --tint: 92 200 140;
+}
+
+.mod-picture.skin,
+.mod-picture.model {
+  --tint: 255 92 122;
+}
+
+.mod-picture.voice {
+  --tint: 240 205 90;
+}
+
+.mod-picture span {
+  padding: 10px 12px;
+  font: 600 17px/1.12 var(--display);
+  overflow-wrap: anywhere;
+  color: rgb(255 255 255 / 0.82);
+}
+
+.mod-picture img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.mod-picture img.there {
+  opacity: 1;
+}
+
+/* ----------------------------------------------------------------- picks */
+
+.pick {
+  --cut: 18px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
+  min-height: clamp(260px, 42vh, 400px);
+}
+
+.pick > .mod-picture {
+  clip-path: polygon(18px 0, 100% 0, calc(100% - 46px) 100%, 0 100%, 0 18px);
+  animation: appear 0.35s ease;
+}
+
+.pick-text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  justify-content: center;
+  padding: 26px 30px 26px 10px;
+}
+
+.pick-text small {
+  font: 600 12px/1.3 var(--display);
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.pick-text b {
+  font: 600 clamp(26px, 2.6vw, 38px) / 1.08 var(--display);
+}
+
+.pick-text p {
+  margin: 0 0 6px;
+  line-height: 1.6;
+  color: var(--soft);
+}
+
+.pick-row {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.pick-row button {
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+
+.pick-row button:hover,
+.pick-row button[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.pick-row button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pick-row .mod-picture {
+  aspect-ratio: 16 / 9;
+}
+
+.pick-row .mod-picture span {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+/* ---------------------------------------------------------------- search */
+
+.mod-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.mod-find .search {
+  --cut: 10px;
+  flex: 1 1 280px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: 520px;
+  height: 44px;
+  padding: 0 14px;
+  color: var(--mute);
+  background: rgb(8 11 14 / 0.7);
+  clip-path: var(--cut-shape);
+}
+
+.mod-find .search:focus-within {
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.mod-find input {
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  font: 15px/1 var(--text);
+  color: var(--ink);
+  background: none;
+  border: 0;
+  outline: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.mod-find input::placeholder {
+  color: var(--mute);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 26px;
+}
+
+.chip {
+  padding: 8px 14px;
+  font-size: 13px;
+  line-height: 1.2;
+  color: var(--soft);
+  background: rgb(255 255 255 / 0.06);
+  transition: background 0.2s;
+}
+
+.chip:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.chip[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+/* ----------------------------------------------------------------- cards */
+
+.mod-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+  gap: 26px 18px;
+  max-width: 1320px;
+}
+
+.mod-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+}
+
+.mod-frame {
+  position: relative;
+  width: 100%;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+
+.mod-frame .mod-picture {
+  aspect-ratio: 16 / 10;
+  transition: transform 0.35s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+.mod-card:hover .mod-picture,
+.mod-card:focus-visible .mod-picture {
+  transform: scale(1.045);
+}
+
+.mod-card b {
+  width: 100%;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mod-about {
+  width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mute);
+}
+
+.mod-about em {
+  font-style: normal;
+  color: var(--accent);
+}
+
+.mod-sign {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgb(6 9 12 / 0.86);
+}
+
+.mod-sign.on {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.mod-bar {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+
+.mod-sign[hidden],
+.mod-bar[hidden] {
+  display: none;
+}
+
+.mod-next {
+  margin: 28px 0 18px;
+}
+
+/* --------------------------------------------------------------- details */
+
+.dialog:has(.mod-sheet) {
+  width: min(1080px, calc(100vw - 48px));
+}
+
+.mod-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr);
+  gap: 28px;
+  padding-top: 8px;
+}
+
+.mod-show,
+.mod-show > button {
+  display: block;
+  width: 100%;
+}
+
+.mod-show .mod-picture {
+  aspect-ratio: 16 / 10;
+}
+
+.mod-show .mod-picture span {
+  padding: 18px 20px;
+  font-size: 30px;
+}
+
+.mod-show .mod-picture img {
+  object-fit: contain;
+  background: #05070a;
+}
+
+.mod-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mod-strip button {
+  width: 74px;
+  opacity: 0.6;
+}
+
+.mod-strip button:hover,
+.mod-strip button[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.mod-strip button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.mod-strip .mod-picture {
+  aspect-ratio: 16 / 10;
+}
+
+.mod-strip .mod-picture span {
+  display: none;
+}
+
+.mod-told {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.mod-told p {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.mod-told .mod-what {
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.mod-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mod-which {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.mod-which select {
+  width: 100%;
+}
+
+.mod-files summary {
+  width: fit-content;
+  font-size: 13px;
+  color: var(--soft);
+  cursor: default;
+}
+
+.mod-files ul {
+  max-height: 190px;
+  margin-top: 8px;
+  overflow: auto;
+}
+
+.mod-files li {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 4px 10px 4px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.mod-files small {
+  flex: none;
+  color: var(--mute);
+}
+
+.mod-work {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-top: auto;
+}
+
+.mod-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+
+.mod-coming {
+  flex: 1 1 200px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mod-coming .install-bar {
+  margin-top: 8px;
+}
+
+/* --------------------------------------------------------------- library */
+
+.mod-library {
+  max-width: 1100px;
+}
+
+.mod-library > * {
+  margin-bottom: 18px;
+}
+
+.mod-sets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  align-items: center;
+  padding: 16px 20px;
+}
+
+.mod-sets > div:first-child {
+  flex: 1 1 260px;
+}
+
+.mod-sets b {
+  display: block;
+  font-weight: 600;
+}
+
+.mod-sets > div:first-child span {
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.mod-sets .chips {
+  margin: 0;
+}
+
+.chip-pair {
+  display: inline-flex;
+}
+
+.chip-drop {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  color: var(--mute);
+  background: rgb(255 255 255 / 0.06);
+}
+
+.chip-drop:hover {
+  color: var(--ink);
+}
+
+.mod-keep {
+  display: flex;
+  gap: 8px;
+}
+
+.mod-keep input,
+.mod-maps select,
+.mod-which select {
+  min-width: 0;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: rgb(0 0 0 / 0.35);
+  border: 1px solid var(--line);
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.mod-maps select,
+.mod-which select {
+  padding-right: 34px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--mute) 50%) calc(100% - 17px) 50% / 6px 6px no-repeat,
+    linear-gradient(135deg, var(--mute) 50%, transparent 50%) calc(100% - 11px) 50% / 6px 6px no-repeat,
+    rgb(0 0 0 / 0.35);
+}
+
+.mod-row {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) auto;
+  gap: 20px;
+  align-items: start;
+  padding: 16px 20px;
+}
+
+.mod-row + .mod-row {
+  border-top: 1px solid var(--line);
+}
+
+.mod-row > .mod-picture {
+  aspect-ratio: 16 / 10;
+  transition: filter 0.25s, opacity 0.25s;
+}
+
+.mod-row:not(.on) > .mod-picture {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.mod-row > .mod-picture span {
+  font-size: 14px;
+}
+
+.mod-said {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mod-said b {
+  font: 600 18px/1.25 var(--display);
+  overflow-wrap: anywhere;
+}
+
+.mod-said > span {
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.mod-said > .dim {
+  color: var(--mute);
+}
+
+.mod-said .note {
+  margin: 4px 0 0;
+}
+
+.mod-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.mod-maps {
+  display: flex;
+  gap: 8px;
+}
+
+.mod-maps select {
+  max-width: 210px;
+}
+
+/* On or off, as plain as on a phone. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 26px;
+  background: rgb(255 255 255 / 0.14);
+  border-radius: 13px;
+  transition: background 0.2s;
+}
+
+.switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.2s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.switch[aria-checked="true"] i {
+  background: var(--accent-ink);
+  transform: translateX(20px);
+}
+
+.switch.busy {
+  opacity: 0.5;
+}
+
+.mod-empty {
+  max-width: 620px;
+  padding: 26px 28px;
+}
+
+.mod-empty b {
+  font: 600 22px/1.2 var(--display);
+}
+
+.mod-empty p {
+  margin: 8px 0 18px;
+  color: var(--soft);
+}
+
+@media (max-width: 900px) {
+  .pick,
+  .mod-sheet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pick > .mod-picture {
+    min-height: 220px;
+    clip-path: none;
+  }
+
+  .pick-text {
+    padding: 22px;
+  }
+}

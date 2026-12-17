@@ -13,6 +13,8 @@
 //! * [`disc`]: games that the setup on their own disc installs.
 //! * [`emulator`]: console titles, and what the files the user brings are.
 //! * [`wine`]: games for Windows on a Mac.
+//! * [`mods`]: maps, mutators and whole mods from the Unreal Archive, in a
+//!   library of their own, switched on and off.
 //! * [`settings`], [`log`], [`diagnostics`]: what the app remembers, what it
 //!   writes down, and a report of its own state.
 //! * [`art`]: pictures for an interface, read from a folder by name.
@@ -58,6 +60,7 @@ pub mod extract;
 pub mod install;
 pub mod known;
 pub mod log;
+pub mod mods;
 pub mod online;
 pub mod patch;
 pub mod paths;

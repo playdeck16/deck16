@@ -128,6 +128,8 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `follow_window` | Takes a channel for news: fullscreen, the height the camera takes, and "Shift+Escape was pressed" |
 | `set_fullscreen`, `drag_window` | The window itself |
 | `install_plan`, `install`, `cancel_install` | What an installation would fetch, the installation itself, and its end |
+| `mods_search`, `mods_news`, `mod_details`, `open_mod_page` | What the Unreal Archive has for a game: searched, the latest, and one of them with its files and pictures |
+| `mods_library`, `mod_fetch`, `cancel_mod`, `mod_switch`, `mod_remove`, `mod_readme`, `mods_set` | The library of mods: fetching, switching on and off, taking away, and sets of what is on, see "Mods" below |
 | `report_problem` | Writes a problem of the interface into the log |
 
 * Changing layout, navigation, style or even the whole front-end technology
@@ -346,6 +348,34 @@ so they only have to be pictures. The window gets them through the same
 address as the artwork, below `vault/`, and can ask for nothing that is not
 in the list. What is told about them is in `ui/src/data/vault.ts` and in the
 texts, each with the source it was read at.
+
+### Mods
+
+Maps, mutators, skins and whole mods for Unreal, Unreal Tournament, UT2003
+and UT2004 come from the [Unreal Archive](https://unrealarchive.org). The
+interface names a page of the archive; `crates/core/src/mods/archive.rs`
+builds the address, reads the page and asks only the archive and the stores
+of files it has. A download has to have the checksum the archive names.
+
+A mod lives in Deck16's own library, in `mods/` inside the data directory.
+Being on means that a copy of its files is in the folder of the game for the
+user's own files:
+
+* A file the game has already is never replaced.
+* Switching off takes away what switching on brought, and only while it is
+  still the same file. Settings changed in the meantime are kept in the
+  library.
+* Two mods with different files of one name are not on together: the user is
+  asked which one should go.
+
+Only what the engine itself reads is taken out of a download. Programs and
+libraries for an operating system stay out, and installers are never run; the
+packages of the games' own installer (`.umod` and its relatives) are read by
+`umod.rs`. Mods that are a game of their own, such as Killing Floor, are told
+by the file that marks them and started with `-mod=`.
+
+Which mods Deck16 recommends is in `ui/src/data/picks.ts`. Only what has been
+seen running out of the library goes onto that list.
 
 ### Safe graphics
 

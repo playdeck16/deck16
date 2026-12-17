@@ -31,7 +31,13 @@ const recordedVault: Plugin = {
   name: "recorded-vault",
   configureServer(server) {
     server.middlewares.use("/vault/", (request, response) => {
-      const [name = "", page] = new URL(request.url ?? "", "http://x").pathname.slice(1).split("/");
+      const path = new URL(request.url ?? "", "http://x").pathname.slice(1);
+      const [name = "", page] = path.split("/");
+      if (name === "mods") {
+        const store = page === "i" ? "https://unreal-archive-img.s3.sgp.io.cloud.ovh.net/" : "https://unrealarchive.org/";
+        response.writeHead(302, { Location: store + path.slice("mods/i/".length) }).end();
+        return;
+      }
       const { pictures, books } = JSON.parse(readFileSync("../crates/core/src/vault.json", "utf8"));
       const at = "https://archive.org/download/";
       const picture = pictures[name];

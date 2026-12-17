@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// What the page of mods knows by itself: for which games there are any, what
+// the kinds are called, and the ones Deck16 recommends. All others come from
+// the Unreal Archive when somebody looks for them.
+
+import type { Mod, ModEntry, ModKind, ModProgress, Server } from "../core/types.ts";
+import type { TextKey } from "../i18n/index.ts";
+import type { Title } from "./titles.ts";
+
+/** The games the core can put mods into, see crates/core/src/mods. */
+export const MOD_GAMES = ["unreal", "ut99", "ut2003", "ut2004"] as const;
+export type ModGame = (typeof MOD_GAMES)[number];
+
+export const modGameOf = (title: Title): ModGame | null =>
+  MOD_GAMES.find((id) => title.versions.some((game) => game.id === id)) ?? null;
+
+export const KINDS: Record<ModKind, { one: TextKey; many: TextKey }> = {
+  map: { one: "mods.map", many: "mods.maps" },
+  pack: { one: "mods.pack", many: "mods.packs" },
+  gametype: { one: "mods.gametype", many: "mods.gametypes" },
+  mutator: { one: "mods.mutator", many: "mods.mutators" },
+  skin: { one: "mods.skin", many: "mods.skins" },
+  model: { one: "mods.model", many: "mods.models" },
+  voice: { one: "mods.voice", many: "mods.voices" },
+};
+
+/** `2002-09-01` and `09-2002` are both found in the archive. */
+export const yearOf = ({ date }: ModEntry): string => /(?:19|20)\d\d/.exec(date)?.[0] ?? "";
+
+// ------------------------------------------------------------ the library
+
+const FOLDERS: [RegExp, TextKey][] = [
+  [/(^|\/)Maps(\/|$)/i, "mods.inMaps"],
+  [/(^|\/)Music(\/|$)/i, "mods.inMusic"],
+  [/(^|\/)Textures(\/|$)/i, "mods.inTextures"],
+  [/(^|\/)(Sounds|Speech)(\/|$)/i, "mods.inSounds"],
+  [/(^|\/)(StaticMeshes|Animations|Meshes|KarmaData)(\/|$)/i, "mods.inModels"],
+  [/(^|\/)System(\/|$)/i, "mods.inCode"],
+];
+
+/** How many files of which sort a mod brings, the most telling first. */
+export function contentsOf(mod: Pick<Mod, "folders">): [TextKey, number][] {
+  const counts = new Map<TextKey, number>();
+  for (const [folder, count] of Object.entries(mod.folders)) {
+    const sort = FOLDERS.find(([pattern]) => pattern.test(folder));
+    if (sort) counts.set(sort[1], (counts.get(sort[1]) ?? 0) + count);
+  }
+  return FOLDERS.flatMap(([, key]) => (counts.has(key) ? [[key, counts.get(key)!]] : []));
+}
+
+/** How far it is, out of 100; null while that cannot be told. */
+export function percentOf({ step, done, total }: ModProgress): number | null {
+  if (total <= 0 || (step !== "load" && step !== "unpack")) return null;
+  return Math.min(99, Math.floor((done / total) * 100));
+}
+
+// ---------------------------------------------------------- what is played
+
+/** The maps with the most people on them, and on how many servers. */
+export function playedMaps(servers: readonly Server[], most: number): { map: string; servers: number }[] {
+  const maps = new Map<string, { map: string; servers: number; players: number }>();
+  for (const { map, players } of servers) {
+    // Some servers write the ending along.
+    const name = map.replace(/\.(unr|ut2)$/i, "");
+    if (players === 0 || name.length < 3) continue;
+    const before = maps.get(name.toLowerCase()) ?? { map: name, servers: 0, players: 0 };
+    before.servers += 1;
+    before.players += players;
+    maps.set(name.toLowerCase(), before);
+  }
+  return [...maps.values()]
+    .sort((a, b) => b.players - a.players || a.map.localeCompare(b.map))
+    .slice(0, most)
+    .map(({ map, servers }) => ({ map, servers }));
+}

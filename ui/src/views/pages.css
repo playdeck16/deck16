@@ -201,33 +201,3 @@
 .connections dd {
   color: #a9b5bd;
 }
-
-/* ---------------------------------------------------------- coming later */
-
-.soon {
-  max-width: 720px;
-  padding: 24px 26px;
-}
-
-.soon ul {
-  margin: 18px 0;
-}
-
-.soon li {
-  position: relative;
-  padding: 7px 0 7px 22px;
-}
-
-.soon li::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 16px;
-  width: 10px;
-  height: 2px;
-  background: var(--accent);
-}
-
-.soon .note {
-  margin: 0;
-}

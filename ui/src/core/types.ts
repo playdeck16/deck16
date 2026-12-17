@@ -382,3 +382,99 @@ export interface InstallPlan {
   /** The original disc the user has to bring along. */
   own_disc?: { name: string; size: number };
 }
+
+// ------------------------------------------------------------------- mods
+// Defined in crates/core/src/mods.
+
+export type ModKind = "gametype" | "mutator" | "map" | "pack" | "skin" | "model" | "voice";
+
+/** One thing in the Unreal Archive. */
+export interface ModEntry {
+  /** Its page there, which names it here as well. */
+  page: string;
+  name: string;
+  kind: ModKind;
+  author: string;
+  /** `2002-09`, or only a year, or nothing. */
+  date: string;
+  description: string;
+  /** Under `vault/mods/` of the pictures. */
+  picture?: string;
+}
+
+export interface ModsFound {
+  total: number;
+  entries: ModEntry[];
+}
+
+export interface ModWish {
+  game: string;
+  kind: ModKind | null;
+  words: string;
+  offset: number;
+  limit: number;
+}
+
+export interface ModDownload {
+  title: string;
+  file: string;
+  size: number;
+  sha1: string;
+  files: { name: string; size: string }[];
+  /** Packages it needs and does not bring along. */
+  needs: string[];
+}
+
+export interface ModDetails {
+  page: string;
+  /** The best one first. */
+  downloads: ModDownload[];
+  pictures: string[];
+}
+
+/** A mod in the library. */
+export interface Mod extends ModEntry {
+  id: string;
+  game: string;
+  file: string;
+  on: boolean;
+  size: number;
+  /** How many files go to which folder of the game. */
+  folders: Record<string, number>;
+  maps: string[];
+  /** Files it does without, because the game keeps its own. */
+  kept: string[];
+  /** Packages that are nowhere to be found. */
+  needs: string[];
+  /** Programs of it that Deck16 leaves out. */
+  programs: string[];
+  /** It is started as a game of its own. */
+  own_start: boolean;
+  /** On, but not all of its files are in the game any more. */
+  broken: boolean;
+  readme: boolean;
+}
+
+export interface ModSet {
+  game: string;
+  name: string;
+  mods: string[];
+}
+
+export interface ModLibrary {
+  mods: Mod[];
+  sets: ModSet[];
+}
+
+export interface ModProgress {
+  step: "ask" | "load" | "unpack" | "place";
+  done: number;
+  /** 0 if it cannot be told. */
+  total: number;
+}
+
+export interface ModOutcome {
+  id: string;
+  /** Not empty: it is still off, because of these. */
+  conflicts: { id: string; name: string; files: string[] }[];
+}

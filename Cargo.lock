@@ -842,6 +842,7 @@ dependencies = [
 name = "deck16-core"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.22.1",
  "deck16-archive-sys",
  "ed25519-dalek",

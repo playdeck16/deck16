@@ -1,0 +1,1084 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Maps, mutators, skins and whole mods: fetched from the Unreal Archive,
+//! kept in a library of Deck16's own, and switched on and off from there.
+//!
+//! A mod never lives in the game. It lies whole in Deck16's folder, and
+//! being "on" means that a copy of its files is where the game looks for
+//! them. Three rules keep the game as it is:
+//!
+//! * A file that is in the game already is never replaced, whoever put it
+//!   there. The mod then works with the one that is there.
+//! * Switching off takes away exactly what switching on brought, and only
+//!   while it is still the same file. Settings the user changed in the file
+//!   of a mod go back into the library with it.
+//! * Two mods that bring different files under one name are not on together.
+//!   If the files are the same, both use one, and it goes with the last.
+//!
+//! Only what the engine itself reads is taken from a download (packages,
+//! maps, sounds, music, their texts and settings). Programs and libraries
+//! for an operating system stay out.
+
+pub mod archive;
+mod sort;
+pub mod umod;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use aws_lc_rs::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::extract::{extract_archive_watched, hex, ExtractError, ExtractLimits};
+use crate::install::download::{read_aside, PATIENCE};
+use crate::install::{Cancel, DOWNLOADS_DIR_NAME};
+use crate::play::{self, Installed, Place};
+use crate::tidy;
+use crate::web::{self, WebError};
+
+pub use archive::{Details, Entry, Found, Kind, Wish};
+
+/// Directory of the library inside the Deck16 data directory.
+pub const DIR_NAME: &str = "mods";
+const FILE: &str = "library.json";
+const README: &str = "readme.txt";
+
+/// No single mod is larger than this unpacked; the largest have about two.
+const LIMITS: ExtractLimits = ExtractLimits {
+    max_total_bytes: 8 * 1024 * 1024 * 1024,
+    max_entries: 20_000,
+};
+/// How much larger than announced a download may be. The archive rounds.
+const ROUNDED: u64 = 8 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ModError {
+    #[error("there are no mods for {0}")]
+    NoShelf(String),
+    #[error("{0} is not something the archive has")]
+    Unknown(String),
+    #[error("the answer of the archive cannot be read: {0}")]
+    Unreadable(&'static str),
+    #[error("the archive has no file for this")]
+    NoFile,
+    #[error("the file is not the one the archive names")]
+    WrongFile,
+    #[error("there is nothing in {0} that the game could use")]
+    Nothing(String),
+    #[error("{0} is running")]
+    Running(String),
+    #[error("cancelled")]
+    Cancelled,
+    #[error("cannot write {path}: {source}")]
+    Write { path: PathBuf, source: io::Error },
+    #[error(transparent)]
+    Web(#[from] WebError),
+    #[error(transparent)]
+    Extract(#[from] ExtractError),
+}
+
+impl ModError {
+    /// Every code this type can report by itself; the ones of
+    /// [`ExtractError`] and [`WebError`] come on top, and the one for
+    /// something cancelled is that of an installation.
+    pub const CODES: &'static [&'static str] = &[
+        "mods-not-for-this-game",
+        "mod-unknown",
+        "mod-archive-unreadable",
+        "mod-without-file",
+        "mod-download-damaged",
+        "mod-empty",
+        "mod-game-running",
+        "mod-not-written",
+    ];
+
+    /// Stable identifier of the failure.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ModError::NoShelf(_) => "mods-not-for-this-game",
+            ModError::Unknown(_) => "mod-unknown",
+            ModError::Unreadable(_) => "mod-archive-unreadable",
+            ModError::NoFile => "mod-without-file",
+            ModError::WrongFile => "mod-download-damaged",
+            ModError::Nothing(_) => "mod-empty",
+            ModError::Running(_) => "mod-game-running",
+            ModError::Cancelled => "install-cancelled",
+            ModError::Write { .. } => "mod-not-written",
+            ModError::Web(error) => error.code(),
+            ModError::Extract(error) => error.code(),
+        }
+    }
+}
+
+fn write_error(path: &Path) -> impl Fn(io::Error) -> ModError + '_ {
+    move |source| ModError::Write {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+/// Where a file of a mod stands right now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Standing {
+    /// Only in the library.
+    #[default]
+    Away,
+    /// Deck16 put it into the game for this mod.
+    Placed,
+    /// Another mod brought the same one.
+    Shared,
+    /// The game had the same one already.
+    Same,
+    /// The game has another one under this name, and keeps it.
+    Other,
+}
+
+/// A file of a mod, and the folder of the game it is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Piece {
+    folder: String,
+    name: String,
+    size: u64,
+    sha256: String,
+    #[serde(default)]
+    standing: Standing,
+}
+
+impl Piece {
+    /// The engines do not tell apart large and small letters.
+    fn key(&self) -> Key {
+        key(&self.folder, &self.name)
+    }
+
+    fn path(&self) -> PathBuf {
+        Path::new(&self.folder).join(&self.name)
+    }
+
+    /// The file of settings a user may change by hand or in the game.
+    fn is_settings(&self) -> bool {
+        self.name.to_ascii_lowercase().ends_with(".ini")
+    }
+}
+
+type Key = (String, String);
+
+fn key(folder: &str, name: &str) -> Key {
+    (folder.to_lowercase(), name.to_lowercase())
+}
+
+/// A mod in the library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Owned {
+    /// The SHA-1 of its download, as the archive names it.
+    id: String,
+    game: String,
+    #[serde(flatten)]
+    entry: Entry,
+    /// The name of the file it came as.
+    file: String,
+    on: bool,
+    pieces: Vec<Piece>,
+    /// Packages it says it needs and did not bring.
+    #[serde(default)]
+    needs: Vec<String>,
+    /// Programs and libraries in the download that were left out.
+    #[serde(default)]
+    programs: Vec<String>,
+    /// The folder of a mod that is started as a game of its own.
+    #[serde(default)]
+    start: Option<String>,
+}
+
+/// Several mods under one name, to be switched on together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Set {
+    pub game: String,
+    pub name: String,
+    pub mods: Vec<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Library {
+    #[serde(default)]
+    mods: Vec<Owned>,
+    #[serde(default)]
+    sets: Vec<Set>,
+}
+
+/// A mod as an interface shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    pub id: String,
+    pub game: String,
+    #[serde(flatten)]
+    pub entry: Entry,
+    pub file: String,
+    pub on: bool,
+    /// Bytes it takes in the library.
+    pub size: u64,
+    /// How many files of it go to which folder of the game.
+    pub folders: BTreeMap<String, u32>,
+    /// Its maps, by the names the game starts them with.
+    pub maps: Vec<String>,
+    /// Files it does without, because the game keeps its own.
+    pub kept: Vec<String>,
+    /// Packages that are neither in the game nor in a mod that is on.
+    pub needs: Vec<String>,
+    pub programs: Vec<String>,
+    /// It is started as a game of its own, see [`Mods::start`].
+    pub own_start: bool,
+    /// On, but not all of its files are in the game any more.
+    pub broken: bool,
+    pub readme: bool,
+}
+
+/// Two mods that cannot be on together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Conflict {
+    /// The one that is on.
+    pub id: String,
+    pub name: String,
+    /// What both bring.
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct View {
+    pub mods: Vec<Shown>,
+    pub sets: Vec<Set>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Step {
+    /// Asking the archive where the file is.
+    Ask,
+    Load,
+    Unpack,
+    Place,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    pub step: Step,
+    pub done: u64,
+    /// 0 if it cannot be told.
+    pub total: u64,
+}
+
+/// What the user wants to have.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Order {
+    pub entry: Entry,
+    /// Which of its downloads, by SHA-1. The best one if not said.
+    #[serde(default)]
+    pub sha1: Option<String>,
+}
+
+/// What came of switching something on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Outcome {
+    /// The mod it is about.
+    pub id: String,
+    /// Not empty: it is still off, because of these.
+    pub conflicts: Vec<Conflict>,
+}
+
+/// How a mod is started that is a game of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnStart {
+    pub argument: String,
+    /// Where it keeps its settings. They may not be there yet.
+    pub settings: PathBuf,
+}
+
+impl Outcome {
+    /// Nothing stands against it.
+    pub fn of(id: &str) -> Self {
+        Outcome {
+            id: id.to_owned(),
+            conflicts: Vec::new(),
+        }
+    }
+}
+
+/// Whether Deck16 can handle mods for a game.
+pub fn possible(game: &str) -> bool {
+    archive::shelf(game).is_some()
+}
+
+pub fn search(wish: &Wish) -> Result<Found, ModError> {
+    archive::search(wish)
+}
+
+/// What came to the archive last, for one game.
+pub fn news(game: &str) -> Result<Vec<Entry>, ModError> {
+    archive::news(game)
+}
+
+pub fn details(page: &str) -> Result<Details, ModError> {
+    archive::details(page)
+}
+
+/// The library.
+#[derive(Debug)]
+pub struct Mods {
+    data_dir: PathBuf,
+    folder: PathBuf,
+    /// One change at a time: each reads the list, changes it and writes it
+    /// again. Held for a short while only, never during a download.
+    changing: Mutex<()>,
+}
+
+impl Mods {
+    pub fn new(data_dir: &Path) -> Self {
+        Mods {
+            data_dir: data_dir.to_owned(),
+            folder: data_dir.join(DIR_NAME),
+            changing: Mutex::default(),
+        }
+    }
+
+    fn change(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn load(&self) -> Library {
+        fs::read(self.folder.join(FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, library: &Library) -> Result<(), ModError> {
+        let file = self.folder.join(FILE);
+        let failed = write_error(&file);
+        let text = serde_json::to_vec_pretty(library).expect("a library can be written down");
+        fs::create_dir_all(&self.folder).map_err(&failed)?;
+        let half = file.with_extension("half");
+        fs::write(&half, text)
+            .and_then(|()| fs::rename(&half, &file))
+            .map_err(&failed)
+    }
+
+    /// Everything in the library. `games` are the ones on this machine.
+    pub fn view(&self, games: &[Installed]) -> View {
+        let Library { mods, sets } = self.load();
+        let there: HashMap<&str, Contents> = games
+            .iter()
+            .filter(|game| mods.iter().any(|owned| owned.game == game.game))
+            .map(|game| (game.game.as_str(), Contents::of(&game.place, &mods)))
+            .collect();
+        let shown = mods.iter().map(|owned| {
+            let contents = there.get(owned.game.as_str());
+            let mut folders = BTreeMap::new();
+            for piece in &owned.pieces {
+                *folders.entry(piece.folder.clone()).or_default() += 1;
+            }
+            let stands = |piece: &&Piece| {
+                contents.is_some_and(|contents| contents.files.contains_key(&piece.key()))
+            };
+            Shown {
+                id: owned.id.clone(),
+                game: owned.game.clone(),
+                entry: owned.entry.clone(),
+                file: owned.file.clone(),
+                on: owned.on,
+                size: owned.pieces.iter().map(|piece| piece.size).sum(),
+                folders,
+                maps: owned
+                    .pieces
+                    .iter()
+                    .filter(|piece| piece.folder == sort::MAPS)
+                    .filter_map(|piece| Some(piece.name.rsplit_once('.')?.0.to_owned()))
+                    .collect(),
+                kept: owned
+                    .pieces
+                    .iter()
+                    .filter(|piece| piece.standing == Standing::Other)
+                    .map(|piece| piece.name.clone())
+                    .collect(),
+                needs: owned
+                    .needs
+                    .iter()
+                    .filter(|package| contents.is_some_and(|contents| !contents.has(package)))
+                    .cloned()
+                    .collect(),
+                programs: owned.programs.clone(),
+                own_start: owned.start.is_some(),
+                broken: owned.on && !owned.pieces.iter().all(|piece| stands(&piece)),
+                readme: self.folder.join(&owned.id).join(README).is_file(),
+            }
+        });
+        View {
+            mods: shown.collect(),
+            sets,
+        }
+    }
+
+    /// What the game has to be told to start a mod that is one of its own.
+    pub fn start(&self, id: &str, place: &Place) -> Option<OwnStart> {
+        let mods = self.load().mods;
+        let folder = mods
+            .into_iter()
+            .find(|owned| owned.id == id && owned.on)?
+            .start?;
+        Some(OwnStart {
+            settings: place
+                .data_dir
+                .join(&folder)
+                .join("System")
+                .join(format!("{folder}.ini")),
+            argument: format!("-mod={folder}"),
+        })
+    }
+
+    /// What the makers wrote beside their mod.
+    pub fn readme(&self, id: &str) -> Option<String> {
+        let known = self.load().mods.iter().any(|owned| owned.id == id);
+        known
+            .then(|| fs::read_to_string(self.folder.join(id).join(README)).ok())
+            .flatten()
+    }
+
+    /// Fetches a mod and puts it into the library. Changes nothing in the
+    /// game; that is for [`Mods::switch`]. Answers with its name there.
+    pub fn fetch(
+        &self,
+        game: &str,
+        order: &Order,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<String, ModError> {
+        if !possible(game) {
+            return Err(ModError::NoShelf(game.to_owned()));
+        }
+        tell(Progress {
+            step: Step::Ask,
+            done: 0,
+            total: 0,
+        });
+        let details = details(&order.entry.page)?;
+        let download = match &order.sha1 {
+            Some(sha1) => details.downloads.iter().find(|one| one.sha1 == *sha1),
+            None => details.downloads.first(),
+        }
+        .ok_or(ModError::NoFile)?;
+        if self.has(&download.sha1) {
+            return Ok(download.sha1.clone());
+        }
+        let downloads = self.data_dir.join(DOWNLOADS_DIR_NAME);
+        fs::create_dir_all(&downloads).map_err(write_error(&downloads))?;
+        let file = downloads.join(format!("mod-{}.part", download.sha1));
+        let loaded = load(
+            download,
+            &file,
+            cancel,
+            &|url| Ok(web::open(url, 0)?.0),
+            tell,
+        );
+        let taken =
+            loaded.and_then(|()| self.take_in(game, &order.entry, download, &file, cancel, tell));
+        let _ = fs::remove_file(&file);
+        taken.map(|()| download.sha1.clone())
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.load().mods.iter().any(|owned| owned.id == id)
+    }
+
+    /// Unpacks a download and lays its files into the library.
+    fn take_in(
+        &self,
+        game: &str,
+        entry: &Entry,
+        download: &archive::Download,
+        file: &Path,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<(), ModError> {
+        let work = Work::begin(&self.data_dir, &download.sha1)?;
+        let total = fs::metadata(file).map_or(0, |file| file.len());
+        let mut watch = |done| {
+            tell(Progress {
+                step: Step::Unpack,
+                done,
+                total,
+            });
+            !cancel.is_set()
+        };
+        let unpacked = work.0.join("unpacked");
+        let result = unpack(file, &download.file, &unpacked, &mut watch);
+        if cancel.is_set() {
+            return Err(ModError::Cancelled);
+        }
+        result?;
+        let sorted = sort::sort(game, &unpacked).map_err(write_error(&unpacked))?;
+        if sorted.files.is_empty() {
+            return Err(ModError::Nothing(download.file.clone()));
+        }
+        let ready = work.0.join("ready");
+        let mut pieces = Vec::new();
+        for sort::Sorted { from, folder, name } in sorted.files {
+            if cancel.is_set() {
+                return Err(ModError::Cancelled);
+            }
+            let target = ready.join(&folder).join(&name);
+            let failed = write_error(&target);
+            fs::create_dir_all(ready.join(&folder)).map_err(&failed)?;
+            let sha256 = sum(&from).map_err(&failed)?;
+            let size = fs::metadata(&from).map_err(&failed)?.len();
+            fs::rename(&from, &target).map_err(&failed)?;
+            pieces.push(Piece {
+                folder,
+                name,
+                size,
+                sha256,
+                standing: Standing::Away,
+            });
+        }
+        if let Some(readme) = sorted.readme {
+            let _ = fs::write(ready.join(README), readme);
+        }
+        let _change = self.change();
+        if self.has(&download.sha1) {
+            return Ok(());
+        }
+        let place = self.folder.join(&download.sha1);
+        let failed = write_error(&place);
+        fs::create_dir_all(&self.folder).map_err(&failed)?;
+        if place.symlink_metadata().is_ok() {
+            // Not in the list, so a killed run left it.
+            fs::remove_dir_all(&place).map_err(&failed)?;
+        }
+        fs::rename(&ready, &place).map_err(&failed)?;
+        let mut library = self.load();
+        library.mods.push(Owned {
+            id: download.sha1.clone(),
+            game: game.to_owned(),
+            entry: entry.clone(),
+            file: download.file.clone(),
+            on: false,
+            pieces,
+            needs: download.needs.clone(),
+            programs: sorted.programs,
+            start: sorted.start,
+        });
+        self.save(&library)
+    }
+
+    /// Switches a mod on or off. With `replace` the ones it cannot be on
+    /// with go off; without it they are named and nothing changes.
+    pub fn switch(
+        &self,
+        installed: &Installed,
+        id: &str,
+        on: bool,
+        replace: bool,
+    ) -> Result<Outcome, ModError> {
+        not_running(installed)?;
+        let _change = self.change();
+        let mut library = self.load();
+        if !library.mods.iter().any(|owned| owned.id == id) {
+            return Err(ModError::Unknown(id.to_owned()));
+        }
+        if !on {
+            self.off(&mut library, &installed.place, id)?;
+            return Ok(Outcome::of(id));
+        }
+        // Whatever is missing comes back this way, too.
+        self.off(&mut library, &installed.place, id)?;
+        let conflicts = conflicts(&library, id);
+        if !conflicts.is_empty() && !replace {
+            return Ok(Outcome {
+                id: id.to_owned(),
+                conflicts,
+            });
+        }
+        for conflict in conflicts {
+            self.off(&mut library, &installed.place, &conflict.id)?;
+        }
+        self.on(&mut library, &installed.place, id)?;
+        Ok(Outcome::of(id))
+    }
+
+    /// Removes a mod from the game and from the library.
+    pub fn remove(&self, installed: Option<&Installed>, id: &str) -> Result<(), ModError> {
+        let _change = self.change();
+        let mut library = self.load();
+        if let Some(installed) = installed {
+            not_running(installed)?;
+            self.off(&mut library, &installed.place, id)?;
+        }
+        library.mods.retain(|owned| owned.id != id);
+        for set in &mut library.sets {
+            set.mods.retain(|one| one != id);
+        }
+        library.sets.retain(|set| !set.mods.is_empty());
+        self.save(&library)?;
+        let place = self.folder.join(id);
+        if plain_id(id) && place.is_dir() {
+            fs::remove_dir_all(&place).map_err(write_error(&place))?;
+        }
+        Ok(())
+    }
+
+    /// Switches off everything of a game, before the game itself goes.
+    pub fn all_off(&self, installed: &Installed) -> Result<(), ModError> {
+        let _change = self.change();
+        let mut library = self.load();
+        let on = ids(&library, &installed.game, |owned| owned.on);
+        if !on.is_empty() {
+            not_running(installed)?;
+        }
+        for id in on {
+            self.off(&mut library, &installed.place, &id)?;
+        }
+        Ok(())
+    }
+
+    /// Remembers what is on right now under a name.
+    pub fn keep_set(&self, game: &str, name: &str) -> Result<(), ModError> {
+        let name: String = name.trim().chars().take(40).collect();
+        let _change = self.change();
+        let mut library = self.load();
+        let mods = ids(&library, game, |owned| owned.on);
+        library
+            .sets
+            .retain(|set| set.game != game || set.name != name);
+        if !name.is_empty() && !mods.is_empty() {
+            library.sets.push(Set {
+                game: game.to_owned(),
+                name,
+                mods,
+            });
+        }
+        self.save(&library)
+    }
+
+    pub fn drop_set(&self, game: &str, name: &str) -> Result<(), ModError> {
+        let _change = self.change();
+        let mut library = self.load();
+        library
+            .sets
+            .retain(|set| set.game != game || set.name != name);
+        self.save(&library)
+    }
+
+    /// Switches on what is in a set and off everything else. Without a name
+    /// everything goes off: the game as it was.
+    pub fn use_set(&self, installed: &Installed, name: Option<&str>) -> Result<(), ModError> {
+        not_running(installed)?;
+        let _change = self.change();
+        let mut library = self.load();
+        let game = &installed.game;
+        let wanted = match name {
+            None => Vec::new(),
+            Some(name) => library
+                .sets
+                .iter()
+                .find(|set| set.game == *game && set.name == name)
+                .map(|set| set.mods.clone())
+                .ok_or_else(|| ModError::Unknown(name.to_owned()))?,
+        };
+        for id in ids(&library, game, |owned| {
+            owned.on && !wanted.contains(&owned.id)
+        }) {
+            self.off(&mut library, &installed.place, &id)?;
+        }
+        for id in ids(&library, game, |owned| {
+            !owned.on && wanted.contains(&owned.id)
+        }) {
+            // They were on together once, so they do not collide.
+            if conflicts(&library, &id).is_empty() {
+                self.on(&mut library, &installed.place, &id)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn on(&self, library: &mut Library, place: &Place, id: &str) -> Result<(), ModError> {
+        let contents = Contents::of(place, &library.mods);
+        let Some(at) = library.mods.iter().position(|owned| owned.id == id) else {
+            return Err(ModError::Unknown(id.to_owned()));
+        };
+        let brought: HashSet<Key> = brought(library, &library.mods[at].game, id)
+            .into_keys()
+            .collect();
+        let from = self.folder.join(id);
+        for piece in &mut library.mods[at].pieces {
+            let key = piece.key();
+            piece.standing = if brought.contains(&key) {
+                Standing::Shared
+            } else if let Some(there) = contents.files.get(&key) {
+                if is_same(there, piece) {
+                    Standing::Same
+                } else {
+                    Standing::Other
+                }
+            } else {
+                Standing::Placed
+            };
+        }
+        library.mods[at].on = true;
+        // Written down before the first file is laid: if Deck16 is killed
+        // in between, it still knows which files are its own.
+        self.save(library)?;
+        let pieces = &library.mods[at].pieces;
+        let placed = pieces
+            .iter()
+            .filter(|piece| piece.standing == Standing::Placed)
+            .try_for_each(|piece| {
+                lay(&from.join(piece.path()), &place.data_dir.join(piece.path()))
+            });
+        if let Err(error) = placed {
+            let _ = self.off(library, place, id);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn off(&self, library: &mut Library, place: &Place, id: &str) -> Result<(), ModError> {
+        let Some(at) = library.mods.iter().position(|owned| owned.id == id) else {
+            return Ok(());
+        };
+        if !library.mods[at].on {
+            return Ok(());
+        }
+        let game = library.mods[at].game.clone();
+        let mut pieces = library.mods[at].pieces.clone();
+        for piece in &mut pieces {
+            if piece.standing == Standing::Placed && !hand_over(library, &game, id, piece) {
+                let target = place.data_dir.join(piece.path());
+                let failed = write_error(&target);
+                if piece.is_settings() && target.is_file() {
+                    let kept = self.folder.join(id).join(piece.path());
+                    fs::copy(&target, &kept).map_err(&failed)?;
+                    piece.sha256 = sum(&kept).map_err(&failed)?;
+                    piece.size = fs::metadata(&kept).map_err(&failed)?.len();
+                }
+                if is_same(&target, piece) {
+                    fs::remove_file(&target).map_err(&failed)?;
+                }
+            }
+            piece.standing = Standing::Away;
+        }
+        let owned = &mut library.mods[at];
+        if let Some(start) = &owned.start {
+            crate::remove::remove_empty_folders(&place.data_dir.join(start));
+        }
+        owned.pieces = pieces;
+        owned.on = false;
+        self.save(library)
+    }
+}
+
+/// Another mod that is on and uses the same file takes it over, so that it
+/// stays. Answers whether there is one.
+fn hand_over(library: &mut Library, game: &str, id: &str, piece: &Piece) -> bool {
+    let key = piece.key();
+    let heir = library
+        .mods
+        .iter_mut()
+        .filter(|owned| owned.on && owned.game == game && owned.id != id)
+        .flat_map(|owned| &mut owned.pieces)
+        .find(|other| other.standing == Standing::Shared && other.key() == key);
+    if let Some(heir) = heir {
+        heir.standing = Standing::Placed;
+        return true;
+    }
+    false
+}
+
+fn not_running(installed: &Installed) -> Result<(), ModError> {
+    if installed.running || play::is_running(&installed.place.executable) {
+        return Err(ModError::Running(installed.game.clone()));
+    }
+    Ok(())
+}
+
+fn ids(library: &Library, game: &str, which: impl Fn(&Owned) -> bool) -> Vec<String> {
+    library
+        .mods
+        .iter()
+        .filter(|owned| owned.game == game && which(owned))
+        .map(|owned| owned.id.clone())
+        .collect()
+}
+
+/// Names a folder in the library, so it has to look like one.
+fn plain_id(id: &str) -> bool {
+    id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// What other mods that are on have brought into a game.
+fn brought<'a>(
+    library: &'a Library,
+    game: &str,
+    but: &str,
+) -> HashMap<Key, (&'a Owned, &'a Piece)> {
+    library
+        .mods
+        .iter()
+        .filter(|owned| owned.on && owned.game == game && owned.id != but)
+        .flat_map(|owned| owned.pieces.iter().map(move |piece| (owned, piece)))
+        .filter(|(_, piece)| matches!(piece.standing, Standing::Placed | Standing::Shared))
+        .map(|(owned, piece)| (piece.key(), (owned, piece)))
+        .collect()
+}
+
+/// The mods that are on and bring something else under the same name.
+fn conflicts(library: &Library, id: &str) -> Vec<Conflict> {
+    let Some(wanted) = library.mods.iter().find(|owned| owned.id == id) else {
+        return Vec::new();
+    };
+    let brought = brought(library, &wanted.game, id);
+    let mut conflicts: Vec<Conflict> = Vec::new();
+    for piece in &wanted.pieces {
+        let Some((owned, other)) = brought.get(&piece.key()) else {
+            continue;
+        };
+        if other.sha256 == piece.sha256 {
+            continue;
+        }
+        match conflicts.iter_mut().find(|one| one.id == owned.id) {
+            Some(conflict) => conflict.files.push(piece.name.clone()),
+            None => conflicts.push(Conflict {
+                id: owned.id.clone(),
+                name: owned.entry.name.clone(),
+                files: vec![piece.name.clone()],
+            }),
+        }
+    }
+    conflicts
+}
+
+/// The files of a game, in all the folders it looks into.
+struct Contents {
+    files: HashMap<Key, PathBuf>,
+}
+
+impl Contents {
+    /// `mods` may have folders of their own in the game.
+    fn of(place: &Place, mods: &[Owned]) -> Self {
+        let own = mods.iter().filter(|owned| owned.start.is_some());
+        let own: HashSet<&str> = own
+            .flat_map(|owned| owned.pieces.iter().map(|piece| piece.folder.as_str()))
+            .collect();
+        let folders: HashSet<&str> = sort::FOLDERS.into_iter().chain(own).collect();
+        let beside = place.executable.parent();
+        let above = beside.and_then(Path::parent);
+        let roots = [
+            Some(place.data_dir.clone()),
+            Some(place.install_dir.clone()),
+            beside.map(Path::to_owned),
+            above.map(Path::to_owned),
+            above.map(|above| above.join("Resources")),
+        ];
+        let mut files = HashMap::new();
+        for root in roots.into_iter().flatten() {
+            for folder in &folders {
+                let entries = fs::read_dir(root.join(folder)).into_iter().flatten();
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    files
+                        .entry(key(folder, &name))
+                        .or_insert_with(|| entry.path());
+                }
+            }
+        }
+        Contents { files }
+    }
+
+    /// Whether a package is there, in whichever kind of file.
+    fn has(&self, package: &str) -> bool {
+        let package = package.to_lowercase();
+        self.files.keys().any(|(_, name)| {
+            name.rsplit_once('.')
+                .is_some_and(|(stem, _)| stem == package)
+        })
+    }
+}
+
+fn is_same(file: &Path, piece: &Piece) -> bool {
+    fs::metadata(file).is_ok_and(|there| there.is_file() && there.len() == piece.size)
+        && sum(file).is_ok_and(|sha256| sha256 == piece.sha256)
+}
+
+fn sum(file: &Path) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(file)?, &mut hasher)?;
+    Ok(hex(&hasher.finalize()))
+}
+
+/// Copies a file into the game in one step, so that it is never half there.
+fn lay(from: &Path, to: &Path) -> Result<(), ModError> {
+    let failed = write_error(to);
+    let folder = to.parent().unwrap_or(to);
+    fs::create_dir_all(folder).map_err(&failed)?;
+    let half = folder.join(format!("{}mod", tidy::WORK));
+    fs::copy(from, &half)
+        .and_then(|_| fs::rename(&half, to))
+        .map_err(|error| {
+            let _ = fs::remove_file(&half);
+            failed(error)
+        })
+}
+
+/// A folder to work in, gone when the work ends.
+struct Work(PathBuf);
+
+impl Work {
+    fn begin(data_dir: &Path, id: &str) -> Result<Work, ModError> {
+        let folder = data_dir.join(format!("{}mod-{id}", tidy::WORK));
+        if folder.exists() {
+            fs::remove_dir_all(&folder).map_err(write_error(&folder))?;
+        }
+        fs::create_dir_all(&folder).map_err(write_error(&folder))?;
+        Ok(Work(folder))
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Unpacks a download, and the packages that are in it.
+fn unpack(
+    file: &Path,
+    name: &str,
+    to: &Path,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<(), ModError> {
+    unpack_one(file, name, to, watch)?;
+    let mut inner = Vec::new();
+    sort::walk(to, &mut |path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let ending = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+        if umod::is_package(&name) || ["zip", "rar", "7z"].contains(&ending.as_str()) {
+            inner.push(path.to_owned());
+        }
+    });
+    for (number, package) in inner.iter().enumerate() {
+        let name = package.file_name().unwrap_or_default().to_string_lossy();
+        // One that is broken may still leave the rest of use.
+        let _ = unpack_one(package, &name, &to.join(format!(".inner-{number}")), watch);
+        let _ = fs::remove_file(package);
+    }
+    Ok(())
+}
+
+fn unpack_one(
+    file: &Path,
+    name: &str,
+    to: &Path,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<(), ModError> {
+    if !umod::is_package(name) {
+        extract_archive_watched(file, to, &LIMITS, watch)?;
+        return Ok(());
+    }
+    let failed = write_error(file);
+    let items = umod::list(file).map_err(&failed)?;
+    if items.iter().map(|item| item.size).sum::<u64>() > LIMITS.max_total_bytes {
+        return Err(ModError::Nothing(name.to_owned()));
+    }
+    for item in items {
+        // Names that lead elsewhere are none of ours.
+        let Ok((path, _)) = crate::extract::safe_relative_path(&item.name) else {
+            continue;
+        };
+        let target = to.join(path);
+        if let Some(folder) = target.parent() {
+            fs::create_dir_all(folder).map_err(write_error(folder))?;
+        }
+        umod::take(file, &item, &target).map_err(write_error(&target))?;
+    }
+    Ok(())
+}
+
+/// Opens an address for reading.
+type Open<'a> = &'a dyn Fn(&str) -> Result<Box<dyn Read + Send>, WebError>;
+
+/// Fetches a file and holds it to the checksum the archive names.
+fn load(
+    download: &archive::Download,
+    to: &Path,
+    cancel: &Cancel,
+    open: Open,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<(), ModError> {
+    let mut problem = ModError::NoFile;
+    for address in &download.addresses {
+        match load_from(address, download, to, cancel, open, tell) {
+            Ok(()) => return Ok(()),
+            Err(error @ (ModError::Cancelled | ModError::Write { .. })) => return Err(error),
+            Err(error) => problem = error,
+        }
+    }
+    Err(problem)
+}
+
+fn load_from(
+    address: &str,
+    download: &archive::Download,
+    to: &Path,
+    cancel: &Cancel,
+    open: Open,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<(), ModError> {
+    let unreachable = |message: String| {
+        ModError::Web(WebError::Unreachable {
+            host: web::host(address),
+            message,
+        })
+    };
+    let chunks = read_aside(open(address)?);
+    let mut file = fs::File::create(to).map_err(write_error(to))?;
+    let mut hasher = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    let mut done = 0;
+    let mut last = Instant::now();
+    loop {
+        if cancel.is_set() {
+            return Err(ModError::Cancelled);
+        }
+        match chunks.recv_timeout(Duration::from_millis(250)) {
+            Ok(Ok(chunk)) => {
+                last = Instant::now();
+                done += chunk.len() as u64;
+                if done > download.size + download.size / 50 + ROUNDED {
+                    return Err(ModError::WrongFile);
+                }
+                hasher.update(&chunk);
+                file.write_all(&chunk).map_err(write_error(to))?;
+                tell(Progress {
+                    step: Step::Load,
+                    done,
+                    total: download.size.max(done),
+                });
+            }
+            Ok(Err(error)) => return Err(unreachable(error.to_string())),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) if last.elapsed() > PATIENCE => {
+                return Err(unreachable("nothing arrives any more".to_owned()));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+    if hex(hasher.finish().as_ref()) != download.sha1 {
+        return Err(ModError::WrongFile);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

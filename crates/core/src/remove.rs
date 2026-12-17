@@ -363,7 +363,7 @@ fn remove_with(
 }
 
 /// Removes the folders in which nothing is left, and the folder itself then.
-fn remove_empty_folders(folder: &Path) {
+pub(crate) fn remove_empty_folders(folder: &Path) {
     let inner = fs::read_dir(folder).into_iter().flatten().flatten();
     for entry in inner.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())) {
         remove_empty_folders(&entry.path());

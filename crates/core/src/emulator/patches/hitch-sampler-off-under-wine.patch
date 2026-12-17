@@ -1,0 +1,74 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port before it builds it: the hitch sampler
+stays off under Wine, where it can end the main thread silently.
+
+--- a/src/gpu_d3d11.c
++++ b/src/gpu_d3d11.c
+@@ -350,6 +350,25 @@
+     return n;
+ }
+ 
++/* From how many ms into a frame the sampler works; 0: it is not started.
++ * RECOMP_HITCH_SAMPLER sets it. Unset, it is 50, but 0 under Wine: there a
++ * thread that is suspended while it takes a trapped memory access (an access
++ * violation the vectored handler resumes, as every sound-chip register access
++ * is) can end silently, measured on Wine 9 under macOS with a small test
++ * program. The title's main thread then never comes back, with whatever lock
++ * it held. */
++static double hitch_sampler_ms(void)
++{
++    const char *e = getenv("RECOMP_HITCH_SAMPLER");
++    HMODULE ntdll;
++    if (e && *e)
++        return atof(e);
++    ntdll = GetModuleHandleA("ntdll.dll");
++    return ntdll && GetProcAddress(ntdll, "wine_get_version") ? 0.0 : 50.0;
++}
++
++static double s_hs_from_ms;
++
+ static DWORD WINAPI hitch_sampler(LPVOID unused)
+ {
+     (void)unused;
+@@ -357,7 +376,7 @@
+         CONTEXT c;
+         HANDLE game = (HANDLE)xbox_guest_main_thread;
+         Sleep(3);
+-        if ((double)(ft_qpc() - s_ft.last) / s_ft.qms < 50.0)
++        if ((double)(ft_qpc() - s_ft.last) / s_ft.qms < s_hs_from_ms)
+             continue;
+         if (s_hs_n < HS_MAX && SuspendThread(s_walker) != (DWORD)-1) {
+             memset(&c, 0, sizeof c);
+@@ -375,6 +394,15 @@
+                 s_gs_n = i + 1;
+             }
+             ResumeThread(game);
++        } else if (game && s_gs_n < HS_MAX) {
++            static int told;
++            DWORD err = GetLastError(), code = STILL_ACTIVE;
++            if (!told && GetExitCodeThread(game, &code) && code != STILL_ACTIVE) {
++                told = 1;
++                fprintf(stderr, "[HITCH] the title's main thread has ended (exit code %#lx, suspend error %lu) at %.1f s\n",
++                        (unsigned long)code, (unsigned long)err, (double)(ft_qpc() - s_ft.q0) / s_ft.qms / 1000.0);
++                fflush(stderr);
++            }
+         }
+     }
+     return 0;
+@@ -485,9 +513,12 @@
+         s_ft.q0 = s_ft.last = s_ft.report = now;
+         s_ft.tsc0 = __rdtsc();
+         s_ft.cycles = cyc;
+-        if (DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &s_walker,
+-                            THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
+-                            FALSE, 0))
++        s_hs_from_ms = hitch_sampler_ms();
++        fprintf(stderr, "[HITCH] sampler %s (from %.0f ms into a frame)\n", s_hs_from_ms > 0.0 ? "on" : "off", s_hs_from_ms);
++        if (s_hs_from_ms > 0.0
++            && DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &s_walker,
++                               THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
++                               FALSE, 0))
+             CloseHandle(CreateThread(NULL, 0, hitch_sampler, NULL, 0, NULL));
+         return;
+     }

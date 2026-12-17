@@ -721,7 +721,7 @@ fn header_rule(relative: &str) -> HeaderRule {
     }
     match extension {
         "rs" | "py" | "sh" | "toml" | "yml" | "yaml" | "md" | "h" | "c" | "ts" | "css" | "html"
-        | "swift" => HeaderRule::Required,
+        | "swift" | "patch" => HeaderRule::Required,
         // JSON has no comments; the test key file is read as raw hex, and the
         // test key backup is JSON that must stay byte for byte what it is.
         "json" | "key" | "backup" => HeaderRule::Exempt,

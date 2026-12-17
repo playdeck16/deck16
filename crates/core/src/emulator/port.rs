@@ -11,7 +11,7 @@
 //! Windows folder of its own; on Windows as it is.
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -59,6 +59,9 @@ pub struct Port {
     /// Only under Wine: Wine keeps memory apart in a way the game has to be
     /// told of, and the game hangs when it waits for its own turns there.
     in_wine: &'static [(&'static str, &'static str)],
+    /// Changes to its code before it is built, as unified diffs, with the
+    /// file in the root each is for.
+    patches: &'static [(&'static str, &'static str)],
 }
 
 /// Every port Deck16 knows.
@@ -109,6 +112,14 @@ pub static PORTS: &[Port] = &[Port {
         ("RECOMP_APU_MIXDOWN_ALL", "1"),
     ],
     in_wine: &[("RECOMP_WIN_PLACEHOLDER", "1")],
+    // The port's hitch sampler stops the game's main thread now and then;
+    // under Wine on a Mac such a thread can end silently and the game
+    // stands still. Found and measured with Unreal Championship 2, whose
+    // port has the same code.
+    patches: &[(
+        "src/gpu_d3d11.c",
+        include_str!("patches/hitch-sampler-off-under-wine.patch"),
+    )],
 }];
 
 impl Port {
@@ -146,7 +157,17 @@ impl Port {
 
     /// Built from the user's disc and ready to play.
     pub fn is_ready(&self, data_dir: &Path) -> bool {
-        self.folder(data_dir).join(READY).is_file() && self.program(data_dir).is_file()
+        fs::read_to_string(self.folder(data_dir).join(READY)).is_ok_and(|made| made == self.made())
+            && self.program(data_dir).is_file()
+    }
+
+    /// What the ready mark says: the version, and how many changes Deck16
+    /// made to it. A build with fewer is built again.
+    fn made(&self) -> String {
+        match self.patches.len() {
+            0 => self.version.to_owned(),
+            changes => format!("{} with {changes} changes", self.version),
+        }
     }
 
     /// Fetches the port and builds the game from the user's disc. Takes
@@ -218,12 +239,16 @@ impl Port {
             tell(at(Step::LoadPort, 230, 0, 0));
             crate::wine::add_shader_compiler(beside, cancel)?;
         }
+        for (file, diff) in self.patches {
+            let path = in_folder(&root, file);
+            patch(&path, diff).map_err(write_error(&path))?;
+        }
         self.build(disc, &root, &python, cancel, tell)?;
         if !program.is_file() {
             return Err(InstallError::NotSetUp(program));
         }
         let ready = folder.join(READY);
-        fs::write(&ready, self.version).map_err(write_error(&ready))?;
+        fs::write(&ready, self.made()).map_err(write_error(&ready))?;
         // Built is built: what made it takes room nobody needs.
         for part in self.only_for_building {
             let _ = fs::remove_dir_all(in_folder(&root, part));
@@ -455,9 +480,77 @@ pub(crate) fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Applies a unified diff to a file. Each hunk's lines before must be there
+/// once; a hunk whose lines after are there already counts as applied.
+fn patch(file: &Path, diff: &str) -> io::Result<()> {
+    let mut text = fs::read_to_string(file)?;
+    for hunk in diff.split("\n@@").skip(1) {
+        let (mut before, mut after) = (String::new(), String::new());
+        for line in hunk.lines().skip(1) {
+            let (sign, rest) = line.split_at(line.len().min(1));
+            match sign {
+                " " | "" => {
+                    before.push_str(rest);
+                    before.push('\n');
+                    after.push_str(rest);
+                    after.push('\n');
+                }
+                "-" => {
+                    before.push_str(rest);
+                    before.push('\n');
+                }
+                "+" => {
+                    after.push_str(rest);
+                    after.push('\n');
+                }
+                _ => {}
+            }
+        }
+        if text.matches(&after).count() == 1 {
+            continue;
+        }
+        if text.matches(&before).count() != 1 {
+            return Err(io::Error::other("the port's code is not as expected"));
+        }
+        text = text.replacen(&before, &after, 1);
+    }
+    fs::write(file, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patch_is_applied_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.c");
+        fs::write(&file, "one\n\ntwo\nthree\n").unwrap();
+        let diff = "--- a/a.c\n+++ b/a.c\n@@ -1,4 +1,4 @@\n one\n \n-two\n+2\n three\n";
+        patch(&file, diff).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\n\n2\nthree\n");
+        // Again: it is there, nothing changes.
+        patch(&file, diff).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one\n\n2\nthree\n");
+        fs::write(&file, "something else\n").unwrap();
+        assert!(patch(&file, diff).is_err());
+    }
+
+    /// With the port's own code: DECK16_PORT_SOURCE=<folder with src>.
+    #[test]
+    #[ignore]
+    fn the_patches_fit_the_release() {
+        let root = PathBuf::from(std::env::var_os("DECK16_PORT_SOURCE").unwrap());
+        for (file, diff) in PORTS[0].patches {
+            let path = root.join(file);
+            let copy = std::env::temp_dir().join("deck16-patch-check.c");
+            fs::copy(&path, &copy).unwrap();
+            patch(&copy, diff).unwrap();
+            assert!(fs::read_to_string(&copy)
+                .unwrap()
+                .contains("hitch_sampler_ms"));
+        }
+    }
 
     #[test]
     fn the_setup_tells_how_far_it_is() {

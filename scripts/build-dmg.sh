@@ -46,6 +46,14 @@ if [ -n "$art" ]; then
     find "$work/image/Deck16.app" -name .DS_Store -delete
     name="$name-PRIVATE"
 fi
+# The helper that lays a game of Windows on the right screen. Without the
+# compiler for it (brew install mingw-w64) the app does without.
+if command -v x86_64-w64-mingw32-gcc >/dev/null; then
+    x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp \
+        -o "$work/image/Deck16.app/Contents/Resources/place.exe" packaging/wine/place.c
+else
+    echo "no x86_64-w64-mingw32-gcc: building without packaging/wine/place.c" >&2
+fi
 # Seals everything, the pictures included.
 codesign --force --sign - --options runtime "$work/image/Deck16.app"
 codesign --verify --deep --strict "$work/image/Deck16.app"

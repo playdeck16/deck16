@@ -16,6 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::install::common::{can_translate, fetch, write_error, Scratch, Turn};
@@ -325,6 +326,45 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
         }
     }
     Some(command)
+}
+
+/// A little program of ours for Windows (packaging/wine/place.c) that lays
+/// the window of a game where it belongs. Comes with the app for the Mac.
+static PLACER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tells where that program is. Left out, full screens open on the main
+/// screen of the Mac.
+pub fn set_placer(program: PathBuf) {
+    if program.is_file() {
+        let _ = PLACER.set(program);
+    }
+}
+
+pub(crate) fn can_place() -> bool {
+    PLACER.get().is_some()
+}
+
+/// Lays the window of a game that is starting over a whole screen: left,
+/// top, width and height. Goes on beside the game and ends by itself.
+pub fn place_window(game: &Path, (left, top, width, height): (i32, i32, u32, u32)) {
+    let (Some(placer), Some(prefix), Some(name)) =
+        (PLACER.get(), prefix_of(game), game.file_name())
+    else {
+        return;
+    };
+    let mut command = wine(prefix);
+    command
+        .arg(placer)
+        .arg(name)
+        .args([left.to_string(), top.to_string()])
+        .args([width.to_string(), height.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(mut child) = command.spawn() {
+        // Somebody has to hear of its end.
+        std::thread::spawn(move || child.wait());
+    }
 }
 
 /// The same for a setup anywhere on the Mac, in the Windows folder of `game`.

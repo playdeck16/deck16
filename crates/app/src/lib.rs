@@ -453,6 +453,8 @@ fn play(
     #[cfg(target_os = "macos")]
     if let Some(window) = app.get_webview_window(WINDOW) {
         let session = shell.session();
+        let (game, deck16) = (session.clone(), window.clone());
+        std::thread::spawn(move || bring_when_open(&game, &deck16));
         std::thread::spawn(move || {
             game_window::watch_keys(
                 || session.process().is_some(),
@@ -474,6 +476,32 @@ fn play(
         });
     }
     Ok(())
+}
+
+/// A game that runs with Wine opens behind Deck16: macOS lets no program
+/// push itself in front of the one in use. So Deck16 makes way for it as
+/// soon as it has a window, unless the user has gone elsewhere meanwhile.
+#[cfg(target_os = "macos")]
+fn bring_when_open(session: &crate::session::Session, deck16: &WebviewWindow) {
+    let until = std::time::Instant::now() + Duration::from_secs(180);
+    while let Some(process) = session.process() {
+        if std::time::Instant::now() > until {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        match game_window::place_of(process) {
+            game_window::Place::NotYet => {}
+            game_window::Place::InFront => return,
+            game_window::Place::Behind => {
+                if !deck16.is_focused().unwrap_or(false) {
+                    return;
+                }
+                let _ = deck16.run_on_main_thread(move || {
+                    game_window::bring_forward(process);
+                });
+            }
+        }
+    }
 }
 
 /// The keys for leaving a game work only while one is running.
@@ -598,6 +626,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     art_folders.push(data_dir.join(ART_DIR_NAME));
     if let Ok(resources) = app.path().resource_dir() {
         art_folders.push(resources.join(ART_DIR_NAME));
+        deck16_core::wine::set_placer(resources.join("place.exe"));
     }
     app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));
     // A setup from last time has ended by now, and what a run that was

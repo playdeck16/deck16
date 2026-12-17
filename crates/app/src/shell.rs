@@ -761,8 +761,6 @@ impl Shell {
         how: How,
         screens: Option<Screens>,
     ) -> Result<(), ErrorInfo> {
-        let display = screens.map(|screens| screen::display_for(game, &screens));
-        let size = display.map(|display| display.size);
         let How {
             watch,
             screen,
@@ -794,6 +792,8 @@ impl Shell {
             .transpose()?
             .map(|server| Visitor { server, watch });
         let screen = screen.or_else(|| settings::load_at_start(&self.data_dir).settings.screen);
+        let display = screens.map(|screens| screen::display_for(game, screen, &screens));
+        let size = display.map(|display| display.size);
         let ready = installed.complete && !installed.running;
         let mut styles = Styles::load(&self.data_dir);
         let style = if extra == Some(Extra::Xmp) {
@@ -846,6 +846,9 @@ impl Shell {
             deck16_core::wine::screen_is_sharp(display.sharp);
         }
         let child = play::start(&installed, visitor, &first).map_err(refused)?;
+        if let Some(frame) = screen.and_then(|screen| screen::frame(screen, display)) {
+            deck16_core::wine::place_window(&installed.place.executable, frame);
+        }
         if extra != Some(Extra::Xmp) && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }

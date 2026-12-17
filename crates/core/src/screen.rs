@@ -116,7 +116,7 @@ const PLACED: [&str; 1] = ["ut4"];
 /// The screen `game` will open on: the one the launcher is on where the game
 /// can be sent there, otherwise the one it goes to by itself. Its size and
 /// its sharpness are what the game has to be started with.
-pub fn display_for(game: &str, screens: &Screens) -> Display {
+pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Display {
     if !cfg!(target_os = "macos") {
         // As it always was there: nothing is sent anywhere.
         return Display {
@@ -124,7 +124,13 @@ pub fn display_for(game: &str, screens: &Screens) -> Display {
             ..screens.here
         };
     }
-    if PLACED.contains(&game) {
+    // A full screen of these games lands on the main screen whatever they
+    // are told. Elsewhere it takes a helper to lay it there.
+    let placed = PLACED.contains(&game)
+        && (screen != Some(Screen::Fullscreen)
+            || screens.here == screens.main
+            || wine::can_place());
+    if placed {
         screens.here
     } else {
         Display {
@@ -134,15 +140,24 @@ pub fn display_for(game: &str, screens: &Screens) -> Display {
     }
 }
 
+/// Where the window of a game has to be laid after its start to be a full
+/// screen there: left, top, width and height. `None`: the game does it all.
+pub fn frame(screen: Screen, display: Option<Display>) -> Option<(i32, i32, u32, u32)> {
+    let Display { size, origin, .. } = display?;
+    let (left, top) = origin.filter(|origin| *origin != (0, 0))?;
+    (screen == Screen::Fullscreen).then_some((left, top, size.0, size.1))
+}
+
 /// The same for the games that are told on the command line how to open:
 /// those of the third and fourth engine. `None` for all others.
 pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option<Vec<String>> {
     if !matches!(game, "ut3" | "ut4") {
         return None;
     }
+    let laid = frame(screen, display).is_some();
     let mut arguments = vec![match screen {
-        Screen::Fullscreen => "-fullscreen".to_owned(),
-        Screen::Window => "-windowed".to_owned(),
+        Screen::Fullscreen if !laid => "-fullscreen".to_owned(),
+        _ => "-windowed".to_owned(),
     }];
     if let Some(display) = display {
         let (all, high) = display.size;
@@ -154,8 +169,7 @@ pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option
         arguments.push(format!("-ResX={width}"));
         arguments.push(format!("-ResY={height}"));
         if let Some((left, top)) = display.origin {
-            // The window in the middle of that screen; a full screen is
-            // made of the screen the window lies on.
+            // The window in the middle of that screen.
             let aside =
                 |room: u32, taken: u32| i32::try_from(room.saturating_sub(taken) / 2).unwrap_or(0);
             arguments.push(format!("-WinX={}", left + aside(all, width)));
@@ -346,8 +360,9 @@ mod tests {
             main: BUILT_IN,
             here: SECOND,
         };
-        let placed = display_for("ut4", &screens);
-        let stays = display_for("ut3", &screens);
+        let window = Some(Screen::Window);
+        let placed = display_for("ut4", window, &screens);
+        let stays = display_for("ut3", window, &screens);
         if cfg!(target_os = "macos") {
             // Sent to where the launcher is, and counted as that screen counts.
             assert_eq!(placed, SECOND);
@@ -359,6 +374,12 @@ mod tests {
             assert_eq!(placed.origin, None);
         }
         assert_eq!(stays.origin, None);
+        // Nobody here to lay a full screen on the second one. So it goes to
+        // the main one, and is sharp there.
+        let full = display_for("ut4", Some(Screen::Fullscreen), &screens);
+        if cfg!(target_os = "macos") {
+            assert_eq!((full.size, full.origin), (BUILT_IN.size, None));
+        }
     }
 
     #[test]
@@ -367,13 +388,23 @@ mod tests {
         assert_eq!(
             full,
             [
-                "-fullscreen",
+                // Laid over the whole screen once it is open.
+                "-windowed",
                 "-ResX=1920",
                 "-ResY=1080",
                 "-WinX=-1920",
                 "-WinY=37"
             ]
         );
+        assert_eq!(
+            frame(Screen::Fullscreen, Some(SECOND)),
+            Some((-1920, 37, 1920, 1080))
+        );
+        assert_eq!(frame(Screen::Window, Some(SECOND)), None);
+        // On the main screen the game does that by itself.
+        let full = arguments("ut4", Screen::Fullscreen, Some(BUILT_IN)).unwrap();
+        assert_eq!(full[0], "-fullscreen");
+        assert_eq!(frame(Screen::Fullscreen, Some(BUILT_IN)), None);
         // The window lies in the middle of that screen.
         let window = arguments("ut4", Screen::Window, Some(SECOND)).unwrap();
         assert_eq!(

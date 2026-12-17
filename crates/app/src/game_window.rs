@@ -69,16 +69,74 @@ pub fn listen(on: bool) -> bool {
 
 #[cfg(target_os = "macos")]
 mod system {
-    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    use objc2::rc::Retained;
+    use objc2::{sel, MainThreadMarker};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
+        NSRunningApplication,
+    };
+    use objc2_foundation::NSObjectProtocol;
 
-    fn app(process: u32) -> Option<objc2::rc::Retained<NSRunningApplication>> {
+    fn by_number(process: u32) -> Option<Retained<NSRunningApplication>> {
         NSRunningApplication::runningApplicationWithProcessIdentifier(process.try_into().ok()?)
     }
 
+    /// Whether it is a program with windows of its own and a place in the
+    /// Dock, as a game is.
+    fn is_game(app: &NSRunningApplication) -> bool {
+        app.activationPolicy() == NSApplicationActivationPolicy::Regular
+    }
+
+    /// The program with the window of the game that was started as
+    /// `process`. Wine is only asked to start a game and hands it to a
+    /// process of its own, in the same group.
+    fn app(process: u32) -> Option<Retained<NSRunningApplication>> {
+        let started = by_number(process);
+        if started.as_deref().is_some_and(is_game) {
+            return started;
+        }
+        let group = std::process::Command::new("/usr/bin/pgrep")
+            .args(["-g", &process.to_string()])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&group.stdout)
+            .lines()
+            .filter_map(|line| by_number(line.trim().parse().ok()?))
+            .find(|app| is_game(app))
+            .or(started)
+    }
+
+    /// Where the game is, seen from the user.
+    pub enum Place {
+        NotYet,
+        Behind,
+        InFront,
+    }
+
+    pub fn place_of(process: u32) -> Place {
+        match app(process).filter(|app| is_game(app) && app.isFinishedLaunching()) {
+            None => Place::NotYet,
+            Some(app) if app.isActive() => Place::InFront,
+            Some(_) => Place::Behind,
+        }
+    }
+
+    /// Only on the main thread. Since macOS 14 a program only comes to the
+    /// front if the one that is there makes way for it.
     pub fn bring_forward(process: u32) -> bool {
-        app(process).is_some_and(|app| {
-            app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
-        })
+        let all = NSApplicationActivationOptions::ActivateAllWindows;
+        let Some(app) = app(process) else {
+            return false;
+        };
+        if let Some(main) = MainThreadMarker::new() {
+            let deck16 = NSApplication::sharedApplication(main);
+            if deck16.respondsToSelector(sel!(yieldActivationToApplication:)) {
+                deck16.yieldActivationToApplication(&app);
+                let me = NSRunningApplication::currentApplication();
+                return app.activateFromApplication_options(&me, all);
+            }
+        }
+        app.activateWithOptions(all)
     }
 
     /// `bring_forward` shows it again.
@@ -169,5 +227,5 @@ mod system {
 }
 
 #[cfg(target_os = "macos")]
-pub use system::hide;
+pub use system::{hide, place_of, Place};
 pub use system::{ask_to_close, bring_forward};

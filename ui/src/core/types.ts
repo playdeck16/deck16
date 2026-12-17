@@ -236,7 +236,6 @@ export type FindNote =
   | { kind: "from-japan" }
   | { kind: "crack" };
 
-/** One thing among the dropped ones. */
 /** What removing a game would take away. */
 export interface RemovalPlan {
   game: string;
@@ -245,6 +244,7 @@ export interface RemovalPlan {
   frees_all: number;
 }
 
+/** One thing among the dropped ones. */
 export interface Find {
   id: number;
   name: string;
@@ -257,6 +257,8 @@ export interface Find {
   /** Deck16 can do something with it here. */
   usable: boolean;
   note?: FindNote;
+  /** Another copy of a game that is in the list as well. */
+  copy?: boolean;
   /** Where it goes. Without one it stays where it is. */
   target?: string;
   /** The bytes that have to be free for bringing it; an estimate for games. */

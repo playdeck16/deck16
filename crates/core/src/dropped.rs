@@ -152,8 +152,19 @@ pub struct Find {
     /// What is in the archive, unpacked. Nothing for files as they lie there.
     #[serde(skip)]
     unpacked: u64,
+    /// Another copy of a game that is in the list as well. One is enough.
+    #[serde(skip_serializing_if = "is_false")]
+    pub copy: bool,
+    /// A whole game or its setup, not only a disc of it.
+    #[serde(skip)]
+    entire: bool,
     #[serde(skip)]
     source: Source,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// Something that is fetched once for all the finds that need it.
@@ -289,6 +300,8 @@ pub fn look_and_tell(
         needs: 0,
         with: None,
         unpacked: 0,
+        entire: false,
+        copy: false,
         what,
         source,
     };
@@ -490,6 +503,9 @@ pub fn look_and_tell(
             Source::Files(Vec::new()),
         );
         found.more = loose_games.len() as u32 - 1;
+        found.entire = loose_games
+            .iter()
+            .any(|file| has(&file_name(file), &["exe"]));
         found.source = Source::Files(loose_games);
         finds.push(found);
     }
@@ -595,6 +611,8 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         needs: 0,
         with: None,
         unpacked: 0,
+        entire: false,
+        copy: false,
         what,
         source: Source::Packed {
             archive: archive.to_owned(),
@@ -692,7 +710,10 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         .filter(|game| *game != "ut4" || pre_alpha());
     if let Some(game) = with_program {
         let (game, sure) = (game.to_owned(), true);
-        return vec![whole(What::Game { game, sure })];
+        return vec![Find {
+            entire: true,
+            ..whole(What::Game { game, sure })
+        }];
     }
     let stem = |path: &str| {
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -720,7 +741,10 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     if let Some(game) = named.iter().find_map(|name| game_named(name)) {
         if discs > 0 || packages.is_empty() {
             let (game, sure) = (game.to_owned(), true);
-            return vec![whole(What::Game { game, sure })];
+            return vec![Find {
+                entire: discs == 0,
+                ..whole(What::Game { game, sure })
+            }];
         }
     }
     // Maps are often packed twice: a pack of packs. Discs are not looked
@@ -875,11 +899,13 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
         };
         find.needs = needs;
         find.with = with.map(|(name, bytes)| Shared { name, bytes });
-        // Several archives with the discs of one game are one game.
+        // Several archives with the discs of one game are one game. Two
+        // copies of it are not: one of them is enough.
         if let What::Game { game, sure } = &find.what {
-            let same = all.iter_mut().find(
-                |before| matches!(&before.what, What::Game { game: theirs, .. } if theirs == game),
-            );
+            let same = all.iter_mut().find(|before| {
+                matches!(&before.what, What::Game { game: theirs, .. } if theirs == game)
+                    && belong_together(before, &find)
+            });
             if let Some(before) = same {
                 before.needs += find.needs;
                 before.size += find.size;
@@ -926,12 +952,64 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
         };
         all.push(find);
     }
+    // Of several copies of a game the one that is all there goes first, as
+    // it needs no discs to be changed. The others are there to choose.
+    for index in 0..all.len() {
+        let What::Game { game, .. } = all[index].what.clone() else {
+            continue;
+        };
+        let same = |find: &&Find| matches!(&find.what, What::Game { game: theirs, .. } if *theirs == game);
+        let copies: Vec<u32> = all.iter().filter(same).map(rank).collect();
+        let earlier = all[..index].iter().filter(same).count();
+        let best = copies.iter().position(|rank| Some(rank) == copies.iter().min());
+        all[index].copy = best != Some(earlier);
+    }
     // What can be used comes first.
     all.sort_by_key(|find| !find.usable);
     for (id, find) in all.iter_mut().enumerate() {
         find.id = id as u32;
     }
     all
+}
+
+/// How much there is to do with a copy of a game; the least is best.
+fn rank(find: &Find) -> u32 {
+    u32::from(!find.entire)
+}
+
+/// Whether two finds for one game are parts of one copy, its discs, and not
+/// two copies of it.
+fn belong_together(one: &Find, other: &Find) -> bool {
+    if one.entire || other.entire {
+        return false;
+    }
+    let numbers = |find: &Find| -> Vec<u32> {
+        let files = find.source.files();
+        files.iter().filter_map(|file| disc_number(file)).collect()
+    };
+    let (ours, theirs) = (numbers(one), numbers(other));
+    if ours.is_empty() && theirs.is_empty() {
+        // Without any number, what is as large as a DVD is a whole game.
+        return one.size.min(other.size) < 2_000_000_000;
+    }
+    !ours.iter().any(|number| theirs.contains(number))
+}
+
+/// Which disc a file is, by its name or that of its folder: "CD2", "Disc 1".
+fn disc_number(file: &Path) -> Option<u32> {
+    let number = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        ["disc", "disk", "cd", "dvd"].iter().find_map(|word| {
+            name.match_indices(word).find_map(|(at, word)| {
+                let rest = name[at + word.len()..].trim_start_matches([' ', '_', '-', '.', '#']);
+                let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                rest[..digits].parse().ok().filter(|number| (1..20).contains(number))
+            })
+        })
+    };
+    let folder = file.parent().and_then(Path::file_name);
+    number(&file.file_stem()?.to_string_lossy())
+        .or_else(|| number(&folder?.to_string_lossy()))
 }
 
 impl Source {
@@ -970,10 +1048,11 @@ pub fn bring(
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
 ) -> Result<Brought, InstallError> {
-    let chosen: Vec<&Find> = finds
+    let mut chosen: Vec<&Find> = finds
         .iter()
         .filter(|find| find.usable && chosen.contains(&find.id))
         .collect();
+    chosen.sort_by_key(|find| find.copy);
     // Only what has to be unpacked or copied takes time.
     let slow = |find: &&&Find| {
         !matches!(find.what, What::Game { .. } | What::Textures { .. })
@@ -1000,6 +1079,8 @@ pub fn bring(
             (What::Game { game, .. } | What::Textures { game }, source) => {
                 let files = source.files();
                 match brought.games.iter_mut().find(|(known, _)| known == game) {
+                    // One copy of a game is enough, whoever chose two.
+                    Some(_) if matches!(find.what, What::Game { .. }) => {}
                     Some((_, known)) => known.extend(files),
                     None => brought.games.push((game.clone(), files)),
                 }
@@ -1562,6 +1643,53 @@ mod tests {
         assert_eq!(finds.len(), 3, "{finds:?}");
         assert_eq!((game("unreal2"), game("ut2003")), (Some(1), Some(0)));
         assert!(finds.iter().any(|find| find.what == What::Unknown));
+    }
+
+    #[test]
+    fn two_copies_of_a_game_are_two_things_to_choose_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let all = dir.path().join("all");
+        put(&all.join("Image/UT3.iso"), b"the disc");
+        put(&all.join("Other/Unreal Tournament 3/setup.exe"), b"MZ");
+        put(&all.join("Unreal II CD1/a.iso"), b"one");
+        put(&all.join("Unreal II CD2/b.iso"), b"two");
+        let context = context(dir.path(), None, &[]);
+        let finds = look(std::slice::from_ref(&all), &context, &mut || true);
+        let of = |name: &str| -> Vec<(u32, bool)> {
+            let is = |find: &&Find| matches!(&find.what, What::Game { game, .. } if game == name);
+            let found = finds.iter().filter(is);
+            found.map(|find| (find.more, find.copy)).collect()
+        };
+        // The discs of one copy are still one.
+        assert_eq!(of("unreal2"), [(1, false)], "{finds:?}");
+        // The setup is the one to take, the image the other.
+        let mut ut3 = of("ut3");
+        ut3.sort_unstable();
+        assert_eq!(ut3, [(0, false), (0, true)], "{finds:?}");
+        assert!(finds.iter().all(|find| find.size < 20));
+        if finds.iter().all(|find| find.usable) {
+            let every: Vec<u32> = finds.iter().map(|find| find.id).collect();
+            let go = &Cancel::default();
+            let brought = bring(&finds, &every, &context, go, &mut |_| {}).unwrap();
+            let files = |name: &str| {
+                let found = brought.games.iter().find(|(game, _)| game == name);
+                found.map_or(0, |(_, files)| files.len())
+            };
+            assert_eq!((files("ut3"), files("unreal2")), (1, 2));
+        }
+    }
+
+    #[test]
+    fn the_number_of_a_disc_is_in_its_name() {
+        for (name, number) in [
+            ("d/Unreal II CD2.iso", Some(2)),
+            ("d/disc_1.iso", Some(1)),
+            ("Disk 3/image.iso", Some(3)),
+            ("d/Unreal Tournament 3.iso", None),
+            ("d/cd2003.iso", None),
+        ] {
+            assert_eq!(disc_number(Path::new(name)), number, "{name}");
+        }
     }
 
     #[test]

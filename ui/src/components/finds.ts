@@ -83,7 +83,8 @@ function whereText(app: App, find: Find): string {
 }
 
 /** What is wrong with it, and what would be right, where Deck16 can tell. */
-function noteText(app: App, { note }: Find): string {
+function noteText(app: App, { note, copy }: Find): string {
+  if (copy) return app.text("finds.copy");
   switch (note?.kind) {
     case "other-version":
       return app.text("finds.otherVersion", { wanted: note.wanted });
@@ -108,7 +109,7 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
     "aria-label": find.name,
     on: { change: changed },
   });
-  box.checked = find.usable;
+  box.checked = find.usable && !find.copy;
   box.disabled = !find.usable;
   const from = [
     find.more > 0 ? app.text("finds.more", { count: find.more }) : "",
@@ -244,7 +245,16 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       const plain = (find: Find) => find.what.kind === "unknown" && !find.note;
       const rest = finds.filter(plain);
       const shown = rest.length > 3 ? finds.filter((find) => !plain(find)) : finds;
-      const rows = shown.map((find) => ({ find, ...row(app, find, () => mark()) }));
+      const rows = shown.map((find) => ({ find, ...row(app, find, () => choose(find)) }));
+      // Of several copies of a game only one is taken.
+      const choose = ({ id, what }: Find) => {
+        if (what.kind === "game" && rows.some(({ box, find }) => find.id === id && box.checked)) {
+          for (const { box, find } of rows) {
+            if (find.id !== id && find.what.kind === "game" && find.what.game === what.game) box.checked = false;
+          }
+        }
+        mark();
+      };
       const others = shown.length < finds.length
         ? h("p", { class: "find-rest" }, app.text("finds.unknownMore", { count: rest.length }))
         : null;
@@ -280,7 +290,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       const mark = () => {
         const count = chosen().length;
         go.querySelector("span")!.textContent = app.text(
-          count === usable.length ? "finds.all" : "finds.some", { count },
+          count === usable.filter(({ copy }) => !copy).length ? "finds.all" : "finds.some", { count },
         );
         go.toggleAttribute("aria-disabled", count === 0);
         sayRoom();

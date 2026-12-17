@@ -67,10 +67,12 @@ pub fn recognize(files: &[PathBuf]) -> Option<&'static str> {
             .any(|word| name.contains(word))
         {
             Some("ut4")
-        } else if ["unreal2", "unrealii", "awakening"]
-            .iter()
-            .any(|word| name.contains(word))
-            && !name.contains("200")
+        } else if name.contains("unrealii")
+            || name.contains("awakening")
+            // Not the start of "Unreal 2004" and its like.
+            || name
+                .match_indices("unreal2")
+                .any(|(at, word)| !name[at + word.len()..].starts_with(['0', 'k']))
         {
             Some("unreal2")
         } else {
@@ -708,6 +710,8 @@ mod tests {
             "Unreal 2.rar",
             "Unreal.II.The.Awakening.7z",
             "UNREAL2_CD1.iso",
+            "setup_unreal_2_-_the_awakening_special_edition_v2001_(19575).exe",
+            "Unreal 2 v2001.exe",
         ] {
             assert_eq!(game(name), Some("unreal2"), "{name}");
         }
@@ -716,6 +720,7 @@ mod tests {
         }
         for name in [
             "UT2004.iso",
+            "Unreal 2004.iso",
             "Unreal Gold.rar",
             "Unreal Tournament 2004.rar",
             "a.rar",

@@ -213,3 +213,21 @@ export const setControls = (game: string | null, profile: PadProfile | null) =>
 export const pads = () => call<ConnectedPad[]>("pads");
 /** The next button pressed on a controller, or null after a few seconds. */
 export const padPress = () => call<PadControl | null>("pad_press");
+
+/** A settings file of a game that can be changed by hand. */
+export interface ExpertFile {
+  name: string;
+  path: string;
+  kind: string;
+  /** Earlier versions there are to go back to. */
+  saved: number;
+}
+
+export const expertFiles = (game: string) => call<ExpertFile[]>("expert_files", { game });
+export const expertRead = (game: string, path: string) => call<string>("expert_read", { game, path });
+export const expertSave = (game: string, path: string, text: string) =>
+  call<void>("expert_save", { game, path, text });
+export const expertRestore = (game: string, path: string) => call<void>("expert_restore", { game, path });
+/** Shows the file where it is, or opens it in the editor of the system. */
+export const expertOpen = (game: string, path: string, edit: boolean) =>
+  call<void>("expert_open", { game, path, edit });

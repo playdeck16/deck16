@@ -32,7 +32,7 @@ use deck16_core::versions;
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -292,6 +292,47 @@ impl Shell {
             };
             self.logged("styles-not-saved", error)
         })
+    }
+
+    /// The settings files of a game, for changing them by hand.
+    pub fn expert_files(&self, game: &str) -> Result<Vec<deck16_core::expert::ExpertFile>, ErrorInfo> {
+        Ok(deck16_core::expert::files(self.catalog()?, &self.data_dir, game))
+    }
+
+    fn expert_error(&self, error: std::io::Error) -> ErrorInfo {
+        let error = ErrorInfo {
+            code: if error.kind() == std::io::ErrorKind::PermissionDenied {
+                "not-allowed"
+            } else {
+                "settings-not-writable"
+            },
+            message: error.to_string(),
+            details: Vec::new(),
+        };
+        self.logged("expert-file", error)
+    }
+
+    pub fn expert_read(&self, game: &str, path: &Path) -> Result<String, ErrorInfo> {
+        deck16_core::expert::read(self.catalog()?, &self.data_dir, game, path)
+            .map_err(|error| self.expert_error(error))
+    }
+
+    pub fn expert_save(&self, game: &str, path: &Path, text: &str) -> Result<(), ErrorInfo> {
+        deck16_core::expert::save(self.catalog()?, &self.data_dir, game, path, text)
+            .map_err(|error| self.expert_error(error))?;
+        self.write(Level::Info, "expert-saved", &format!("{game}: {}", path.display()));
+        Ok(())
+    }
+
+    pub fn expert_restore(&self, game: &str, path: &Path) -> Result<(), ErrorInfo> {
+        deck16_core::expert::restore(self.catalog()?, &self.data_dir, game, path)
+            .map_err(|error| self.expert_error(error))
+    }
+
+    /// Whether a file is one of the settings files of a game.
+    pub fn is_expert_file(&self, game: &str, path: &Path) -> bool {
+        self.expert_files(game)
+            .is_ok_and(|files| files.iter().any(|file| file.path == path))
     }
 
     /// The controller profiles: the one for everything and those of games.

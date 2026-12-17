@@ -922,5 +922,22 @@
   "pad.off": "Aus",
   "pad.on": "An",
   "pad.reset": "Zurück auf Standard",
-  "pad.resetText": "Jede Taste wieder dort, wo sie am Controller sitzt."
+  "pad.resetText": "Jede Taste wieder dort, wo sie am Controller sitzt.",
+  "expert.title": "Experte",
+  "expert.lead": "Die Einstellungsdateien des Spiels, zum Ändern von Hand. Vor jedem Speichern wird die vorige Fassung gesichert, und Deck16 lässt jeden hier geänderten Wert so, wie er ist.",
+  "expert.none": "Noch keine Einstellungsdateien. Das Spiel legt sie beim ersten Start an.",
+  "expert.edit": "Bearbeiten",
+  "expert.show": "Zeigen",
+  "expert.open": "Im Editor öffnen",
+  "expert.restore": "Letztes Speichern zurück",
+  "expert.restoreTip": "Holt die Fassung vor dem letzten Speichern zurück. Deck16 kümmert sich dann wieder um alle Werte.",
+  "expert.restored": "{name} ist wieder wie vorher.",
+  "expert.search": "Suchen",
+  "expert.find": "Weiter",
+  "expert.notFound": "Nicht gefunden.",
+  "expert.text": "Gespeicherte Änderungen gelten ab dem nächsten Start des Spiels.",
+  "expert.running": "Das Spiel läuft gerade. Es kann die Datei beim Beenden neu schreiben, dann sind deine Änderungen weg. Besser vorher beenden.",
+  "expert.save": "Speichern",
+  "expert.saved": "{name} gespeichert. Die vorige Fassung ist gesichert.",
+  "expert.discard": "Noch nicht gespeichert. Nochmal schließen, um ohne Speichern zu gehen."
 }

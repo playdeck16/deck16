@@ -922,5 +922,22 @@
   "pad.off": "Wył.",
   "pad.on": "Wł.",
   "pad.reset": "Przywróć standard",
-  "pad.resetText": "Każdy przycisk tam, gdzie jest na kontrolerze."
+  "pad.resetText": "Każdy przycisk tam, gdzie jest na kontrolerze.",
+  "expert.title": "Ekspert",
+  "expert.lead": "Pliki ustawień gry do ręcznej zmiany. Przed każdym zapisem poprzednia wersja jest zachowywana, a Deck16 zostawia każdą zmienioną tu wartość bez zmian.",
+  "expert.none": "Brak jeszcze plików ustawień. Gra tworzy je przy pierwszym uruchomieniu.",
+  "expert.edit": "Edytuj",
+  "expert.show": "Pokaż",
+  "expert.open": "Otwórz w edytorze",
+  "expert.restore": "Cofnij ostatni zapis",
+  "expert.restoreTip": "Przywraca wersję sprzed ostatniego zapisu. Deck16 znów dba o wszystkie wartości.",
+  "expert.restored": "{name} jest znów jak wcześniej.",
+  "expert.search": "Szukaj",
+  "expert.find": "Dalej",
+  "expert.notFound": "Nie znaleziono.",
+  "expert.text": "Zapisane zmiany obowiązują od następnego uruchomienia gry.",
+  "expert.running": "Gra jest uruchomiona. Może zapisać ten plik przy zamknięciu i zmiany przepadną. Lepiej najpierw ją zamknij.",
+  "expert.save": "Zapisz",
+  "expert.saved": "Zapisano {name}. Poprzednia wersja jest zachowana.",
+  "expert.discard": "Jeszcze nie zapisano. Zamknij ponownie, aby wyjść bez zapisu."
 }

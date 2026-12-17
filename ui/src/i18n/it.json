@@ -922,5 +922,22 @@
   "pad.off": "No",
   "pad.on": "Sì",
   "pad.reset": "Torna allo standard",
-  "pad.resetText": "Ogni tasto dove si trova sul controller."
+  "pad.resetText": "Ogni tasto dove si trova sul controller.",
+  "expert.title": "Esperto",
+  "expert.lead": "I file di impostazioni del gioco, da modificare a mano. Prima di ogni salvataggio la versione precedente viene conservata, e Deck16 lascia com'è ogni valore cambiato qui.",
+  "expert.none": "Ancora nessun file di impostazioni. Il gioco li crea al primo avvio.",
+  "expert.edit": "Modifica",
+  "expert.show": "Mostra",
+  "expert.open": "Apri nell'editor",
+  "expert.restore": "Annulla l'ultimo salvataggio",
+  "expert.restoreTip": "Ripristina la versione prima dell'ultimo salvataggio. Deck16 torna a gestire tutti i valori.",
+  "expert.restored": "{name} è tornato com'era.",
+  "expert.search": "Cerca",
+  "expert.find": "Avanti",
+  "expert.notFound": "Non trovato.",
+  "expert.text": "Le modifiche salvate valgono dal prossimo avvio del gioco.",
+  "expert.running": "Il gioco è in esecuzione. Potrebbe riscrivere il file alla chiusura e le modifiche andrebbero perse. Meglio chiuderlo prima.",
+  "expert.save": "Salva",
+  "expert.saved": "{name} salvato. La versione precedente è conservata.",
+  "expert.discard": "Non ancora salvato. Chiudi di nuovo per uscire senza salvare."
 }

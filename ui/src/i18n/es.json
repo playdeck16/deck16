@@ -922,5 +922,22 @@
   "pad.off": "No",
   "pad.on": "Sí",
   "pad.reset": "Volver al estándar",
-  "pad.resetText": "Cada botón donde está en el mando."
+  "pad.resetText": "Cada botón donde está en el mando.",
+  "expert.title": "Experto",
+  "expert.lead": "Los archivos de ajustes del juego, para cambiarlos a mano. Antes de cada guardado se conserva la versión anterior, y Deck16 deja tal cual cada valor cambiado aquí.",
+  "expert.none": "Aún no hay archivos de ajustes. El juego los crea la primera vez que se inicia.",
+  "expert.edit": "Editar",
+  "expert.show": "Mostrar",
+  "expert.open": "Abrir en el editor",
+  "expert.restore": "Deshacer el último guardado",
+  "expert.restoreTip": "Recupera la versión anterior al último guardado. Deck16 vuelve a ocuparse de todos los valores.",
+  "expert.restored": "{name} vuelve a estar como antes.",
+  "expert.search": "Buscar",
+  "expert.find": "Siguiente",
+  "expert.notFound": "No encontrado.",
+  "expert.text": "Los cambios guardados valen desde el próximo inicio del juego.",
+  "expert.running": "El juego está en marcha. Puede reescribir este archivo al cerrarse y perderías tus cambios. Mejor ciérralo antes.",
+  "expert.save": "Guardar",
+  "expert.saved": "{name} guardado. La versión anterior se conserva.",
+  "expert.discard": "Aún sin guardar. Cierra de nuevo para salir sin guardar."
 }

@@ -6,6 +6,7 @@
 
 import type { App } from "../app.ts";
 import { controllerRows } from "../components/controller.ts";
+import { expertRows } from "../components/expert.ts";
 import { button, segment } from "../components/controls.ts";
 import { levelChoices, levelOf, levelTuning, openRemastered, type Preset } from "../components/remastered.ts";
 import { askToRemove } from "../components/uninstall.ts";
@@ -142,6 +143,9 @@ export function gameSettingsView(app: App): View {
       app.state.consoles[game.id] ? block(app.text("pad.title"), controllerRows(app, game.id)) : "",
       here ?? "",
       box ?? "",
+      installed || app.state.consoles[game.id]
+        ? block(app.text("expert.title"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id))
+        : "",
       h(
         "p",
         { class: "note app-link" },

@@ -922,5 +922,22 @@
   "pad.off": "Non",
   "pad.on": "Oui",
   "pad.reset": "Retour au standard",
-  "pad.resetText": "Chaque bouton là où il se trouve sur la manette."
+  "pad.resetText": "Chaque bouton là où il se trouve sur la manette.",
+  "expert.title": "Expert",
+  "expert.lead": "Les fichiers de réglages du jeu, à modifier à la main. Avant chaque enregistrement, la version précédente est gardée, et Deck16 laisse chaque valeur modifiée ici telle quelle.",
+  "expert.none": "Pas encore de fichiers de réglages. Le jeu les crée au premier lancement.",
+  "expert.edit": "Modifier",
+  "expert.show": "Afficher",
+  "expert.open": "Ouvrir dans l'éditeur",
+  "expert.restore": "Annuler le dernier enregistrement",
+  "expert.restoreTip": "Remet la version d'avant le dernier enregistrement. Deck16 reprend toutes les valeurs en charge.",
+  "expert.restored": "{name} est revenu comme avant.",
+  "expert.search": "Rechercher",
+  "expert.find": "Suivant",
+  "expert.notFound": "Introuvable.",
+  "expert.text": "Les modifications enregistrées valent dès le prochain lancement du jeu.",
+  "expert.running": "Le jeu est lancé. Il peut réécrire ce fichier en quittant, et vos modifications seraient perdues. Mieux vaut le quitter d'abord.",
+  "expert.save": "Enregistrer",
+  "expert.saved": "{name} enregistré. La version précédente est gardée.",
+  "expert.discard": "Pas encore enregistré. Fermez à nouveau pour quitter sans enregistrer."
 }

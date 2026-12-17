@@ -57,6 +57,7 @@ pub mod diagnostics;
 pub mod disc;
 pub mod dropped;
 pub mod emulator;
+pub mod expert;
 pub mod extract;
 pub mod install;
 pub mod known;

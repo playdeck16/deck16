@@ -712,6 +712,69 @@ fn drag_window(window: WebviewWindow) {
     let _ = window.start_dragging();
 }
 
+/// The settings files of a game, for changing them by hand.
+#[tauri::command(async)]
+fn expert_files(
+    shell: State<'_, Shell>,
+    game: String,
+) -> Result<Vec<deck16_core::expert::ExpertFile>, ErrorInfo> {
+    shell.expert_files(&game)
+}
+
+#[tauri::command(async)]
+fn expert_read(shell: State<'_, Shell>, game: String, path: PathBuf) -> Result<String, ErrorInfo> {
+    shell.expert_read(&game, &path)
+}
+
+#[tauri::command(async)]
+fn expert_save(
+    shell: State<'_, Shell>,
+    game: String,
+    path: PathBuf,
+    text: String,
+) -> Result<(), ErrorInfo> {
+    shell.expert_save(&game, &path, &text)
+}
+
+#[tauri::command(async)]
+fn expert_restore(shell: State<'_, Shell>, game: String, path: PathBuf) -> Result<(), ErrorInfo> {
+    shell.expert_restore(&game, &path)
+}
+
+/// Shows a settings file of a game in the file manager, or opens it in the
+/// editor of the system.
+#[tauri::command(async)]
+fn expert_open(shell: State<'_, Shell>, game: String, path: PathBuf, edit: bool) -> Result<(), ErrorInfo> {
+    if !shell.is_expert_file(&game, &path) {
+        return Err(ErrorInfo {
+            code: "not-allowed",
+            message: "this file is not one of the settings of the game".to_owned(),
+            details: Vec::new(),
+        });
+    }
+    let opened = if edit {
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("/usr/bin/open")
+                .arg("-t")
+                .arg(&path)
+                .spawn()
+                .map(|_| ())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            open::that_detached(&path)
+        }
+    } else {
+        show_in_folder(&path)
+    };
+    opened.map_err(|error| ErrorInfo {
+        code: "cannot-open",
+        message: error.to_string(),
+        details: Vec::new(),
+    })
+}
+
 /// The controller profiles.
 #[tauri::command]
 fn controls(shell: State<'_, Shell>) -> deck16_core::controls::Controls {
@@ -987,6 +1050,11 @@ pub fn run() {
             drag_window,
             window_action,
             warm_pictures,
+            expert_files,
+            expert_read,
+            expert_save,
+            expert_restore,
+            expert_open,
             controls,
             set_controls,
             pads,

@@ -312,7 +312,13 @@ pub(crate) fn read(path: &Path) -> io::Result<(String, Encoding)> {
 }
 
 /// Writes a settings file in one go: it is there as a whole or not at all.
+/// Keys the user changed by hand stay as they are.
 pub(crate) fn write(target: &Path, text: &str, encoding: Encoding) -> io::Result<()> {
+    write_as_is(target, &crate::expert::keep_hand_made(target, text), encoding)
+}
+
+/// The same, for what the user wrote.
+pub(crate) fn write_as_is(target: &Path, text: &str, encoding: Encoding) -> io::Result<()> {
     if let Some(directory) = target.parent() {
         fs::create_dir_all(directory)?;
     }

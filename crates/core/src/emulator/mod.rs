@@ -15,7 +15,7 @@ pub mod remove;
 pub(crate) mod set_up;
 
 pub(crate) use set_up::{components, update};
-pub use set_up::{set_up, Consoles, Taken, TitleState, DIR_NAME, FILE_NAME};
+pub use set_up::{set_up, settings_files, Consoles, Taken, TitleState, DIR_NAME, FILE_NAME};
 
 use serde::Deserialize;
 use std::sync::LazyLock;

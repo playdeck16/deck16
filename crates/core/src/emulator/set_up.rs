@@ -905,6 +905,51 @@ fn rpcs3_home(os: Os, data: &Path, program: &Path) -> PathBuf {
     }
 }
 
+/// The settings files of the emulator of a title, those there are, for
+/// the user who wants to change them by hand.
+pub fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
+    let Some(emulator) = Emulator::for_title(title) else {
+        return Vec::new();
+    };
+    let Some(build) = emulator.build(Os::current(), Arch::current()) else {
+        return Vec::new();
+    };
+    let program = program_in_use(emulator, build, data_dir);
+    let data = saves_dir(emulator, data_dir);
+    let home = program_home(emulator, &data, &program);
+    let files: Vec<PathBuf> = match emulator.id.as_str() {
+        "xemu" => vec![data.join("xemu.toml")],
+        "pcsx2" => vec![data.join("PCSX2/inis/PCSX2.ini")],
+        "rpcs3" => vec![
+            home.join("config.yml"),
+            home.join("GuiConfigs/CurrentSettings.ini"),
+        ],
+        "xenia" => vec![
+            home.join("xenia-edge.config.toml"),
+            home.join("xenia-canary.config.toml"),
+        ],
+        _ => {
+            let folder = if cfg!(target_os = "macos") {
+                data.join("Library/Application Support/Flycast")
+            } else {
+                data.join("flycast")
+            };
+            let mut files = vec![folder.join("emu.cfg")];
+            let mut mappings: Vec<PathBuf> = fs::read_dir(folder.join("mappings"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "cfg"))
+                .collect();
+            mappings.sort();
+            files.extend(mappings);
+            files
+        }
+    };
+    files.into_iter().filter(|file| file.is_file()).collect()
+}
+
 /// Where an emulator keeps its settings and saves.
 pub(super) fn program_home(emulator: &Emulator, data: &Path, program: &Path) -> PathBuf {
     match emulator.id.as_str() {

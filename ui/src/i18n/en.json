@@ -922,5 +922,22 @@
   "pad.off": "Off",
   "pad.on": "On",
   "pad.reset": "Back to standard",
-  "pad.resetText": "Every button where it comes on the controller."
+  "pad.resetText": "Every button where it comes on the controller.",
+  "expert.title": "Expert",
+  "expert.lead": "The game's own settings files, to change by hand. Before each save the version before is kept, and Deck16 leaves every key changed here as it is.",
+  "expert.none": "No settings files yet. The game makes them when it is started for the first time.",
+  "expert.edit": "Edit",
+  "expert.show": "Show",
+  "expert.open": "Open in editor",
+  "expert.restore": "Undo last save",
+  "expert.restoreTip": "Brings back the version before the last save. Deck16 takes care of all keys again.",
+  "expert.restored": "{name} is back as it was before.",
+  "expert.search": "Search",
+  "expert.find": "Next",
+  "expert.notFound": "Not found.",
+  "expert.text": "Saved changes count from the next start of the game.",
+  "expert.running": "The game is running. It may write this file again when it ends, and then your changes are gone. Better end it first.",
+  "expert.save": "Save",
+  "expert.saved": "{name} saved. The version before is kept.",
+  "expert.discard": "Not saved yet. Close again to leave without saving."
 }

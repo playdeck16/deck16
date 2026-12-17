@@ -125,11 +125,10 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
         };
     }
     // A full screen of these games lands on the main screen whatever they
-    // are told. Elsewhere it takes a helper to lay it there.
-    let placed = PLACED.contains(&game)
-        && (screen != Some(Screen::Fullscreen)
-            || screens.here == screens.main
-            || wine::can_place());
+    // are told, and below its menu bar where that has a notch. It takes a
+    // helper to lay it right.
+    let placed =
+        PLACED.contains(&game) && (screen != Some(Screen::Fullscreen) || wine::can_place());
     if placed {
         screens.here
     } else {
@@ -144,7 +143,7 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
 /// screen there: left, top, width and height. `None`: the game does it all.
 pub fn frame(screen: Screen, display: Option<Display>) -> Option<(i32, i32, u32, u32)> {
     let Display { size, origin, .. } = display?;
-    let (left, top) = origin.filter(|origin| *origin != (0, 0))?;
+    let (left, top) = origin?;
     (screen == Screen::Fullscreen).then_some((left, top, size.0, size.1))
 }
 
@@ -401,10 +400,14 @@ mod tests {
             Some((-1920, 37, 1920, 1080))
         );
         assert_eq!(frame(Screen::Window, Some(SECOND)), None);
-        // On the main screen the game does that by itself.
-        let full = arguments("ut4", Screen::Fullscreen, Some(BUILT_IN)).unwrap();
+        // Where nobody can lay it the game does what it can by itself.
+        let alone = Display {
+            origin: None,
+            ..BUILT_IN
+        };
+        let full = arguments("ut4", Screen::Fullscreen, Some(alone)).unwrap();
         assert_eq!(full[0], "-fullscreen");
-        assert_eq!(frame(Screen::Fullscreen, Some(BUILT_IN)), None);
+        assert_eq!(frame(Screen::Fullscreen, Some(alone)), None);
         // The window lies in the middle of that screen.
         let window = arguments("ut4", Screen::Window, Some(SECOND)).unwrap();
         assert_eq!(

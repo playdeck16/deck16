@@ -33,6 +33,9 @@ const IMAGES: &[&str] = &[
 const CONSOLE_IMAGES: &[&str] = &["chd", "cdi", "cso", "gdi", "xiso"];
 /// Archives in archives, as deep as Deck16 looks.
 const ROUNDS: usize = 3;
+/// The most that is unpacked during a look, to see what the archives in an
+/// archive hold.
+const WITHIN: u64 = 1024 * 1024 * 1024;
 /// Where the parts of a game go, by the ending of the file.
 const PARTS: &[(&str, &str)] = &[
     ("unr", "Maps"),
@@ -669,10 +672,10 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     };
     let inner = |endings: &[&str]| names.iter().filter(|name| has(name, endings)).count();
     let discs = inner(IMAGES) + inner(ARCHIVES);
-    let packages: Vec<String> = names
+    let mut packages: Vec<String> = names
         .iter()
-        .filter(|name| PARTS.iter().any(|(ending, _)| has(name, &[ending])))
-        .map(|name| name.rsplit(['/', '\\']).next().unwrap_or(name).to_owned())
+        .filter(|name| is_part(name))
+        .map(|name| last_name(name))
         .collect();
     // The name of the archive and of the discs in it, and what they call
     // themselves.
@@ -687,6 +690,11 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
             let (game, sure) = (game.to_owned(), true);
             return vec![whole(What::Game { game, sure })];
         }
+    }
+    // Maps are often packed twice: a pack of packs. Discs are not looked
+    // into here; they are unpacked when they are brought.
+    if inner(ARCHIVES) > 0 && inner(IMAGES) == 0 && inner(&["exe"]) == 0 {
+        packages.extend(packages_within(archive, &listed, ROUNDS, go_on));
     }
     if !packages.is_empty() {
         let only_textures = packages
@@ -712,6 +720,79 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         })];
     }
     vec![whole(What::Unknown)]
+}
+
+/// Whether a file is a map or another part of a game, by its ending.
+fn is_part(name: &str) -> bool {
+    PARTS.iter().any(|(ending, _)| has(name, &[ending]))
+}
+
+/// The name of a file in an archive without the folders it is in.
+fn last_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
+}
+
+/// The maps and the like in the archives inside an archive, `rounds` deep.
+/// To be read, those archives have to be unpacked: into a folder for
+/// passing things, which is gone again when this returns. Where they are
+/// too large for that, or there is no room, they are left alone.
+fn packages_within(
+    archive: &Path,
+    listed: &[Listed],
+    rounds: usize,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Vec<String> {
+    static LOOKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let size: u64 = listed
+        .iter()
+        .filter(|file| has(&file.path, ARCHIVES))
+        .map(|file| file.size)
+        .sum();
+    let room = std::env::temp_dir();
+    let tight = free_space(&room).is_some_and(|free| free < size.saturating_mul(2));
+    if rounds == 0 || size > WITHIN || tight {
+        return Vec::new();
+    }
+    let look = LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let work = room.join(format!("deck16-look-{}-{look}", std::process::id()));
+    let limits = ExtractLimits {
+        max_total_bytes: WITHIN,
+        ..ExtractLimits::default()
+    };
+    let mut found = Vec::new();
+    let mut inner = |path: &str| has(path, ARCHIVES);
+    if let Ok(report) = extract_some(archive, &work, &limits, &mut inner, &mut |_| go_on()) {
+        for file in &report.files {
+            let inner = work.join(&file.path);
+            let Ok(mut listed) = list_archive(&inner, &limits, &mut |_, _| 0, go_on) else {
+                continue;
+            };
+            listed.retain(|file| !own::is_crack(&file.path));
+            let parts = listed.iter().filter(|file| is_part(&file.path));
+            found.extend(parts.map(|file| last_name(&file.path)));
+            found.extend(packages_within(&inner, &listed, rounds - 1, go_on));
+        }
+    }
+    let _ = fs::remove_dir_all(&work);
+    found
+}
+
+/// Every file below a folder.
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut open = vec![folder.to_owned()];
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
 }
 
 /// The folder of a game of the PlayStation 3 in an archive, as the beginning
@@ -1035,23 +1116,25 @@ fn add_parts(
             Source::Packed { archive, .. } => {
                 let _ = fs::remove_dir_all(work);
                 enough_space(work, &volumes(archive))?;
-                let mut wanted = |path: &str| PARTS.iter().any(|(ending, _)| has(path, &[ending]));
+                let mut wanted = |path: &str| is_part(path) || has(path, ARCHIVES);
                 let limits = ExtractLimits::default();
                 extract_some(archive, work, &limits, &mut wanted, watch)?;
-                let mut files = Vec::new();
-                let mut open = vec![work.to_owned()];
-                while let Some(folder) = open.pop() {
-                    for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-                        let path = entry.path();
-                        if path.is_dir() {
-                            open.push(path);
-                        } else {
-                            files.push(path);
-                        }
+                // The archives that were in it, and those in them: each is
+                // unpacked beside the others and then gone.
+                for round in 1..=ROUNDS {
+                    let inner = files_below(work)
+                        .into_iter()
+                        .filter(|file| has(&file_name(file), ARCHIVES));
+                    for (i, inner) in inner.enumerate() {
+                        let into = work.join(format!("{round}-{i}"));
+                        enough_space(work, std::slice::from_ref(&inner))?;
+                        // One that cannot be read holds no maps for us.
+                        let mut go_on = |_: u64| watch(u64::MAX);
+                        let _ = extract_some(&inner, &into, &limits, &mut wanted, &mut go_on);
+                        let _ = fs::remove_file(&inner);
                     }
                 }
-                files.sort();
-                files
+                files_below(work)
             }
         };
         let moved = matches!(source, Source::Packed { .. });
@@ -1491,6 +1574,61 @@ mod tests {
         let nowhere = context_without(dir.path());
         let finds = look(&[dir.path().join("mappack.zip")], &nowhere, &mut || true);
         assert!(!finds[0].usable);
+    }
+
+    #[test]
+    fn maps_in_an_archive_in_an_archive_are_found_and_brought() {
+        let dir = tempfile::tempdir().unwrap();
+        // A pack of packs, three deep, with a map at every depth.
+        let third = dir.path().join("third");
+        put(&third.join("DM-Third.ut2"), b"third");
+        put(&dir.path().join("second/more/readme.txt"), b"hello");
+        pack(&third, &dir.path().join("second/more/third.zip"), "zip");
+        put(&dir.path().join("second/DM-Second.ut2"), b"second");
+        put(&dir.path().join("first/Textures/First.utx"), b"first");
+        pack(&dir.path().join("second"), &dir.path().join("first/second.zip"), "zip");
+        let archive = dir.path().join("Mega Pack.zip");
+        pack(&dir.path().join("first"), &archive, "zip");
+        let context = context(dir.path(), None, &["ut2004"]);
+        let game = dir.path().join("ut2004");
+        fs::create_dir_all(&game).unwrap();
+        let passing = || {
+            let mine = format!("deck16-look-{}-", std::process::id());
+            fs::read_dir(std::env::temp_dir())
+                .unwrap()
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(&mine))
+                .count()
+        };
+
+        let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
+        assert_eq!(
+            finds[0].what,
+            What::Additions {
+                game: "ut2004".to_owned(),
+                maps: 2,
+                files: 3,
+                installed: true
+            }
+        );
+        assert!(finds[0].usable);
+        assert!(!context.data_dir.exists(), "nothing is kept from looking");
+        assert_eq!(passing(), 0, "what was unpacked for the look is gone");
+
+        let cancel = Cancel::default();
+        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.added.get("ut2004"), Some(&3));
+        let maps = fs::read_dir(&game)
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.file_name().eq_ignore_ascii_case("maps"))
+            .unwrap()
+            .path();
+        assert_eq!(fs::read(maps.join("DM-Third.ut2")).unwrap(), b"third");
+        assert_eq!(fs::read(maps.join("DM-Second.ut2")).unwrap(), b"second");
+        assert!(game.join("Textures/First.utx").is_file());
+        assert!(!context.data_dir.join("dropped").exists());
+        assert!(archive.is_file(), "the user's archive stays");
     }
 
     fn context_without(dir: &Path) -> Context {

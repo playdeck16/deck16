@@ -367,6 +367,52 @@ pub fn place_window(game: &Path, (left, top, width, height): (i32, i32, u32, u32
     }
 }
 
+/// Ends whatever still runs in the Windows folder of a game once the game
+/// itself is over: a program that outlived the one Deck16 followed, the
+/// helpers Wine started beside it. Without this they stay, each with its
+/// own picture in the Dock. Waits for it, a few seconds at most.
+pub fn end_all(game: &str) {
+    if !runs(game) {
+        return;
+    }
+    let Some(prefix) =
+        drive(game, &crate::play::environment).and_then(|d| d.parent().map(Path::to_path_buf))
+    else {
+        return;
+    };
+    if !prefix.is_dir() {
+        return;
+    }
+    let wine = wine(&prefix);
+    let Some(server) = Path::new(wine.get_program())
+        .parent()
+        .map(|bin| bin.join("wineserver"))
+    else {
+        return;
+    };
+    if !server.is_file() {
+        return;
+    }
+    let mut command = Command::new(server);
+    command.envs(wine.get_envs().filter_map(|(key, value)| Some((key, value?))));
+    command
+        .arg("-k")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(mut child) = command.spawn() {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < until {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 /// The same for a setup anywhere on the Mac, in the Windows folder of `game`.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn setup_command(game: &str, setup: &Path, env: Env) -> Option<Command> {

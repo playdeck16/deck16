@@ -943,6 +943,7 @@ impl Shell {
         let log = Log::in_data_dir(&self.data_dir);
         let data_dir = self.data_dir.clone();
         Session::begin(&self.session, game, child, patience, move |end| {
+            deck16_core::wine::end_all(&end.game);
             let how = if end.clean { "ended" } else { "failed" };
             let message = format!("{} {how} after {} s", end.game, end.seconds);
             let _ = log.write(Level::Info, "game-ended", &message);

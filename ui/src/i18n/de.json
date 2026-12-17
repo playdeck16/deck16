@@ -900,5 +900,7 @@
   "pickWay.community": "läuft laut Community",
   "pickWay.untested": "noch nicht getestet",
   "pickWay.hint": "Auf {system} noch nicht mit Deck16 ausprobiert. Kann einen eigenen Handgriff brauchen.",
-  "mods.systems": "Systeme"
+  "mods.systems": "Systeme",
+  "wine.ut2003": "Auf dem Mac ruckelt dieses Spiel oft, weil Rosetta seine alte Rechenart nur langsam übersetzt. UT2004 läuft auf dem Mac selbst und bringt fast alle Karten von UT2003 mit.",
+  "wine.ut2004Link": "Zu UT2004"
 }

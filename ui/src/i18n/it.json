@@ -900,5 +900,7 @@
   "pickWay.community": "funziona, dice la comunità",
   "pickWay.untested": "non ancora provato",
   "pickWay.hint": "Non ancora provato con Deck16 su {system}. Potrebbe servire un passaggio in più.",
-  "mods.systems": "Sistemi"
+  "mods.systems": "Sistemi",
+  "wine.ut2003": "Su Mac questo gioco spesso scatta: Rosetta traduce lentamente i suoi vecchi calcoli. UT2004 gira direttamente sul Mac e include quasi tutte le mappe di UT2003.",
+  "wine.ut2004Link": "Vai a UT2004"
 }

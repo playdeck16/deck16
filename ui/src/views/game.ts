@@ -265,6 +265,22 @@ export function gameView(app: App): View {
         notes.push(app.text("console.menuKey", { name: title.emulator, key: title.menu_key }));
       }
       if (wine && !running) notes.push(app.text("wine.text"));
+      // Rosetta is slow with the old arithmetic of this game; UT2004 runs
+      // on the Mac itself and brings most of its maps along.
+      if (wine && !running && game.id === "ut2003") {
+        notes.push(
+          h(
+            "span",
+            {},
+            `${app.text("wine.ut2003")} `,
+            h(
+              "button",
+              { type: "button", class: "link", on: { click: () => app.choose("ut2004", "play") } },
+              app.text("wine.ut2004Link"),
+            ),
+          ),
+        );
+      }
       if (look.online && !running) notes.push(onlineNote(look.online));
       if (!running) {
         notes.push(

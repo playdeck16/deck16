@@ -900,5 +900,7 @@
   "pickWay.community": "funciona, según la comunidad",
   "pickWay.untested": "aún sin probar",
   "pickWay.hint": "Aún no probado con Deck16 en {system}. Puede necesitar un paso propio.",
-  "mods.systems": "Sistemas"
+  "mods.systems": "Sistemas",
+  "wine.ut2003": "En Mac este juego suele ir a tirones: Rosetta traduce despacio su antigua forma de calcular. UT2004 funciona en el propio Mac e incluye casi todos los mapas de UT2003.",
+  "wine.ut2004Link": "Ir a UT2004"
 }

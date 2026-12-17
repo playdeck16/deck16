@@ -6,7 +6,7 @@
 # so that one search finds all of it, at once and without asking any site
 # while the user types.
 #
-#   scripts/build-mod-index.py <unreal-archive-data folder> <index file>
+#   scripts/build-mod-index.py <unreal-archive-data folder> <index file> [<ModDB pictures>]
 #   git clone --depth 1 https://github.com/unreal-archive/unreal-archive-data
 #
 # GameBanana is read through its open interface, slowly; what it marks for
@@ -196,7 +196,15 @@ def gamebanana():
             time.sleep(1)
 
 
-def moddb():
+def moddb(pictures=None):
+    """The list kept by hand. `pictures` is a folder with a picture per mod,
+    `<slug>.jpg` or `.png`, which comes with the app beside the index."""
+    have = {}
+    if pictures and os.path.isdir(pictures):
+        for name in sorted(os.listdir(pictures)):
+            stem, _, ending = name.rpartition(".")
+            if ending in ("jpg", "png"):
+                have.setdefault(stem, name)
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mod-index", "moddb.json"), encoding="utf-8") as file:
         for mod in json.load(file)["mods"]:
             yield {
@@ -208,7 +216,7 @@ def moddb():
                 "description": mod["description"],
                 "page": f"md/{mod['slug']}",
                 "link": f"https://www.moddb.com/mods/{mod['slug']}",
-                "picture": None,
+                "picture": f"m/{have[mod['slug']]}" if mod["slug"] in have else None,
                 "source": "moddb",
                 "words": "",
                 "size": 0,
@@ -222,9 +230,10 @@ def key(name):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit("usage: build-mod-index.py <unreal-archive-data> <index file>")
-    root, target = sys.argv[1:]
+    if len(sys.argv) not in (3, 4):
+        sys.exit("usage: build-mod-index.py <unreal-archive-data> <index file> [<ModDB pictures>]")
+    root, target = sys.argv[1:3]
+    moddb_pictures = sys.argv[3] if len(sys.argv) == 4 else None
     started = time.time()
     entries = list(unreal_archive(root))
     print(f"Unreal Archive: {len(entries)} entries", file=sys.stderr)
@@ -256,14 +265,14 @@ def main():
             pictures.setdefault((entry["game"], key(entry["name"])), entry["picture"])
             pictures.setdefault((None, key(entry["name"])), entry["picture"])
     curated = 0
-    for record in moddb():
+    for record in moddb(moddb_pictures):
         name = key(record["name"])
         match = by_name.get((record["game"], name))
         if match and match["source"] == "unrealarchive":
             match["score"] += 20
             match["description"] = match["description"] or record["description"]
             continue
-        record["picture"] = pictures.get((record["game"], name)) or pictures.get((None, name))
+        record["picture"] = record["picture"] or pictures.get((record["game"], name)) or pictures.get((None, name))
         record["score"] = 25.0
         entries.append(record)
         curated += 1

@@ -26,7 +26,7 @@ pub use session::GameEnd;
 pub use shell::{links, BroughtView, How, SetWork, Shell, Start, StylesView, ERROR_CODES};
 
 use deck16_core::api::ErrorInfo;
-use deck16_core::art::ART_DIR_NAME;
+use deck16_core::art::{Art, ART_DIR_NAME};
 use deck16_core::vault::VaultError;
 use deck16_core::catalog::{bundled_catalog, test_key_trusted};
 use deck16_core::diagnostics::Diagnostics;
@@ -55,6 +55,7 @@ use window_mode::{Mode, News};
 const ART_SCHEME: &str = "deck16-art";
 /// Below this the pictures of The Vault, `deck16-art://localhost/vault/x`.
 const VAULT_PREFIX: &str = "vault/";
+const MODDB_PICTURES: &str = "vault/mods/m/";
 const WINDOW: &str = "main";
 
 /// Every piece of foreign software in the app, with its license text.
@@ -860,6 +861,11 @@ fn is_own_page(url: &Url) -> bool {
 
 fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
     let name = path.trim_start_matches('/');
+    // The pictures of the mods of ModDB come with the app, beside the index.
+    if let Some(file) = name.strip_prefix(MODDB_PICTURES) {
+        let found = shell.art(&format!("mods/moddb/{file}")).ok_or(StatusCode::NOT_FOUND);
+        return answer(found);
+    }
     let found = match name.strip_prefix(VAULT_PREFIX) {
         Some(name) => shell.vault_picture(name).map_err(|error| match error {
             VaultError::Unknown(_) => StatusCode::NOT_FOUND,
@@ -868,6 +874,10 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
         }),
         None => shell.art(name).ok_or(StatusCode::NOT_FOUND),
     };
+    answer(found)
+}
+
+fn answer(found: Result<Art, StatusCode>) -> Response<Vec<u8>> {
     let (status, media_type, bytes) = match found {
         Ok(art) => (StatusCode::OK, art.media_type, art.bytes),
         Err(status) => (status, "text/plain", Vec::new()),

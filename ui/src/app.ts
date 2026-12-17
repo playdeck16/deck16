@@ -378,10 +378,12 @@ export class App {
     if (brought.nothing.length > 0) {
       toast(this.text("finds.nothing", { names: list.format(brought.nothing) }));
     }
-    const [title] = brought.titles;
-    if (title) await this.#brought(title);
+    // Everything that came is set up at once, each with what it needs to
+    // run, such as its emulator; the first is shown.
+    if (brought.titles.length > 0) await this.refreshInstalled();
+    brought.titles.forEach((title, i) => this.#brought(title, i === 0));
     brought.games.forEach((game, i) => {
-      if (i === 0 && !title) this.choose(game, "play");
+      if (i === 0 && brought.titles.length === 0) this.choose(game, "play");
       this.install(game);
     });
   }
@@ -393,11 +395,10 @@ export class App {
   }
 
   /** There is something new for a console. If that was all, it goes on. */
-  async #brought(title: string): Promise<void> {
-    await this.refreshInstalled();
+  #brought(title: string, show: boolean): void {
     const state = this.state.consoles[title];
     if (!state) return toast(this.text("error.install-not-possible"));
-    this.choose(title, "play");
+    if (show) this.choose(title, "play");
     if (!isComplete(state)) return toast(this.text("console.taken", { game: this.nameOf(title) }));
     if (!state.ready) this.install(title);
   }

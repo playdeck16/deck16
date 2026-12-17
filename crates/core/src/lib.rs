@@ -52,6 +52,7 @@ macro_rules! stable_codes {
 pub mod api;
 pub mod art;
 pub mod catalog;
+pub mod controls;
 pub mod diagnostics;
 pub mod disc;
 pub mod dropped;

@@ -58,6 +58,10 @@
     "allow-set-fullscreen",
     "allow-drag-window",
     "allow-window-action",
-    "allow-warm-pictures"
+    "allow-warm-pictures",
+    "allow-controls",
+    "allow-set-controls",
+    "allow-pads",
+    "allow-pad-press"
   ]
 }

@@ -294,6 +294,31 @@ impl Shell {
         })
     }
 
+    /// The controller profiles: the one for everything and those of games.
+    pub fn controls(&self) -> deck16_core::controls::Controls {
+        deck16_core::controls::Controls::load(&self.data_dir)
+    }
+
+    /// Sets the profile for everything or for one game; `None` puts it back.
+    pub fn set_controls(
+        &self,
+        game: Option<String>,
+        profile: Option<deck16_core::controls::Profile>,
+    ) -> Result<deck16_core::controls::Controls, ErrorInfo> {
+        let _one = self.styles.lock().unwrap_or_else(|broken| broken.into_inner());
+        let mut controls = self.controls();
+        controls.set(game.as_deref(), profile);
+        controls.save(&self.data_dir).map_err(|error| {
+            let error = ErrorInfo {
+                code: "settings-not-writable",
+                message: format!("the controller profiles cannot be written: {error}"),
+                details: Vec::new(),
+            };
+            self.logged("controls-not-saved", error)
+        })?;
+        Ok(controls)
+    }
+
     pub fn set_style(&self, game: String, style: Style) -> Result<(), ErrorInfo> {
         self.change_styles(|styles| {
             styles.last.insert(game, style);

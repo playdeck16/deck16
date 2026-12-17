@@ -182,3 +182,34 @@ export function asErrorInfo(thrown: unknown): ErrorInfo {
 }
 export const windowAction = (action: "minimize" | "close") => call<void>("window_action", { action });
 export const warmPictures = (names: string[]) => call<void>("warm_pictures", { names });
+
+/** A button of a controller, by its place. */
+export type PadControl =
+  | "south" | "east" | "west" | "north"
+  | "left-shoulder" | "right-shoulder" | "left-trigger" | "right-trigger"
+  | "back" | "start" | "left-stick" | "right-stick"
+  | "dpad-up" | "dpad-down" | "dpad-left" | "dpad-right";
+
+/** How a controller is laid out: for a place the game expects, the button pressed instead. */
+export interface PadProfile {
+  buttons: Partial<Record<PadControl, PadControl>>;
+  invertLook: boolean;
+}
+
+export interface PadProfiles {
+  all: PadProfile;
+  games: Record<string, PadProfile>;
+}
+
+export interface ConnectedPad {
+  name: string;
+  kind: "playstation" | "nintendo" | "xbox";
+}
+
+export const controls = () => call<PadProfiles>("controls");
+/** Without `game` for everything; without `profile` back to how controllers come. */
+export const setControls = (game: string | null, profile: PadProfile | null) =>
+  call<PadProfiles>("set_controls", { game, profile });
+export const pads = () => call<ConnectedPad[]>("pads");
+/** The next button pressed on a controller, or null after a few seconds. */
+export const padPress = () => call<PadControl | null>("pad_press");

@@ -8,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+use deck16_core::controls::Control;
 use serde::Serialize;
 
 /// How long Start and Select are held before Deck16 asks. A short press of
@@ -83,6 +84,59 @@ pub fn watch(running: impl Fn() -> bool, leave: impl Fn(), pressed: impl Fn(PadB
     }
 }
 
+/// A controller that is connected, and what kind of symbols its buttons
+/// carry: playstation (✕ ○ □ △), nintendo (B A Y X) or xbox (A B X Y).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pad {
+    pub name: String,
+    pub kind: &'static str,
+}
+
+/// The kind of a controller by how it calls itself.
+fn kind_of(name: &str) -> &'static str {
+    let name = name.to_ascii_lowercase();
+    if ["dualshock", "dualsense", "playstation", "ps3", "ps4", "ps5", "sony"]
+        .iter()
+        .any(|word| name.contains(word))
+    {
+        "playstation"
+    } else if ["nintendo", "switch", "joy-con", "pro controller"]
+        .iter()
+        .any(|word| name.contains(word))
+    {
+        "nintendo"
+    } else {
+        "xbox"
+    }
+}
+
+/// The controllers there are now.
+pub fn connected() -> Vec<Pad> {
+    system::names()
+        .into_iter()
+        .map(|name| Pad {
+            kind: kind_of(&name),
+            name,
+        })
+        .collect()
+}
+
+/// The next button that goes down on any controller, within `wait`.
+pub fn next_press(wait: Duration) -> Option<Control> {
+    let until = Instant::now() + wait;
+    // What is held already does not count, only what is pressed anew.
+    let mut before = system::pressed();
+    while Instant::now() < until {
+        std::thread::sleep(LOOK_EVERY);
+        let now = system::pressed();
+        if let Some(new) = now.iter().find(|control| !before.contains(control)) {
+            return Some(*new);
+        }
+        before = now;
+    }
+    None
+}
+
 /// Lets the controllers be read while another program is in front. Once,
 /// on the main thread.
 pub fn prepare() {
@@ -91,8 +145,10 @@ pub fn prepare() {
 
 #[cfg(target_os = "macos")]
 mod system {
-    use super::Held;
-    use objc2_game_controller::{GCController, GCControllerButtonInput, GCExtendedGamepad};
+    use super::{Control, Held};
+    use objc2_game_controller::{
+        GCController, GCControllerButtonInput, GCDevice, GCExtendedGamepad,
+    };
 
     pub fn prepare() {
         // SAFETY: plain class methods of the framework.
@@ -105,6 +161,64 @@ mod system {
     fn down(button: Option<&GCControllerButtonInput>) -> bool {
         // SAFETY: reading the state of an element.
         button.is_some_and(|button| unsafe { button.isPressed() })
+    }
+
+    pub fn names() -> Vec<String> {
+        // SAFETY: reading the controllers and their names.
+        unsafe {
+            GCController::controllers()
+                .iter()
+                .map(|controller| {
+                    let category = controller.productCategory().to_string();
+                    let vendor = controller.vendorName().map(|name| name.to_string());
+                    match vendor {
+                        Some(vendor) if !vendor.is_empty() && vendor != category => {
+                            format!("{vendor} ({category})")
+                        }
+                        _ => category,
+                    }
+                })
+                .collect()
+        }
+    }
+
+    pub fn pressed() -> Vec<Control> {
+        let mut pressed = Vec::new();
+        // SAFETY: reading the controllers and the state of their elements.
+        unsafe {
+            for controller in GCController::controllers() {
+                let Some(pad): Option<objc2::rc::Retained<GCExtendedGamepad>> =
+                    controller.extendedGamepad()
+                else {
+                    continue;
+                };
+                let dpad = pad.dpad();
+                let buttons = [
+                    (Some(pad.buttonA()), Control::South),
+                    (Some(pad.buttonB()), Control::East),
+                    (Some(pad.buttonX()), Control::West),
+                    (Some(pad.buttonY()), Control::North),
+                    (Some(pad.leftShoulder()), Control::LeftShoulder),
+                    (Some(pad.rightShoulder()), Control::RightShoulder),
+                    (Some(pad.leftTrigger()), Control::LeftTrigger),
+                    (Some(pad.rightTrigger()), Control::RightTrigger),
+                    (pad.buttonOptions(), Control::Back),
+                    (Some(pad.buttonMenu()), Control::Start),
+                    (pad.leftThumbstickButton(), Control::LeftStick),
+                    (pad.rightThumbstickButton(), Control::RightStick),
+                    (Some(dpad.up()), Control::DpadUp),
+                    (Some(dpad.down()), Control::DpadDown),
+                    (Some(dpad.left()), Control::DpadLeft),
+                    (Some(dpad.right()), Control::DpadRight),
+                ];
+                for (button, control) in buttons {
+                    if down(button.as_deref()) && !pressed.contains(&control) {
+                        pressed.push(control);
+                    }
+                }
+            }
+        }
+        pressed
     }
 
     pub fn held() -> Held {
@@ -136,14 +250,61 @@ mod system {
 
 #[cfg(windows)]
 mod system {
-    use super::Held;
+    use super::{Control, Held};
     use windows_sys::Win32::UI::Input::XboxController::{
         XInputGetState, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
         XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
-        XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_START, XINPUT_STATE,
+        XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB,
+        XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START,
+        XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE,
     };
 
     pub fn prepare() {}
+
+    fn states() -> Vec<windows_sys::Win32::UI::Input::XboxController::XINPUT_GAMEPAD> {
+        (0..4)
+            .filter_map(|user| {
+                // SAFETY: XInput fills the state it is given.
+                let mut state: XINPUT_STATE = unsafe { std::mem::zeroed() };
+                (unsafe { XInputGetState(user, &mut state) } == 0).then_some(state.Gamepad)
+            })
+            .collect()
+    }
+
+    pub fn names() -> Vec<String> {
+        states().iter().map(|_| "Xbox Controller".to_owned()).collect()
+    }
+
+    pub fn pressed() -> Vec<Control> {
+        let mut pressed = Vec::new();
+        for pad in states() {
+            let on = |bit: u16| pad.wButtons & bit != 0;
+            let buttons = [
+                (on(XINPUT_GAMEPAD_A), Control::South),
+                (on(XINPUT_GAMEPAD_B), Control::East),
+                (on(XINPUT_GAMEPAD_X), Control::West),
+                (on(XINPUT_GAMEPAD_Y), Control::North),
+                (on(XINPUT_GAMEPAD_LEFT_SHOULDER), Control::LeftShoulder),
+                (on(XINPUT_GAMEPAD_RIGHT_SHOULDER), Control::RightShoulder),
+                (pad.bLeftTrigger > 128, Control::LeftTrigger),
+                (pad.bRightTrigger > 128, Control::RightTrigger),
+                (on(XINPUT_GAMEPAD_BACK), Control::Back),
+                (on(XINPUT_GAMEPAD_START), Control::Start),
+                (on(XINPUT_GAMEPAD_LEFT_THUMB), Control::LeftStick),
+                (on(XINPUT_GAMEPAD_RIGHT_THUMB), Control::RightStick),
+                (on(XINPUT_GAMEPAD_DPAD_UP), Control::DpadUp),
+                (on(XINPUT_GAMEPAD_DPAD_DOWN), Control::DpadDown),
+                (on(XINPUT_GAMEPAD_DPAD_LEFT), Control::DpadLeft),
+                (on(XINPUT_GAMEPAD_DPAD_RIGHT), Control::DpadRight),
+            ];
+            for (down, control) in buttons {
+                if down && !pressed.contains(&control) {
+                    pressed.push(control);
+                }
+            }
+        }
+        pressed
+    }
 
     pub fn held() -> Held {
         let mut held = Held::default();
@@ -172,9 +333,17 @@ mod system {
 /// Elsewhere the keys are the way out for now.
 #[cfg(not(any(target_os = "macos", windows)))]
 mod system {
-    use super::Held;
+    use super::{Control, Held};
 
     pub fn prepare() {}
+
+    pub fn names() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn pressed() -> Vec<Control> {
+        Vec::new()
+    }
 
     pub fn held() -> Held {
         Held::default()

@@ -19,6 +19,7 @@ use super::{emulators, Build, Emulator};
 use crate::extract::{extract_archive_watched, ExtractLimits};
 use crate::install::common::{can_translate, fetch, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
+use crate::controls::{flycast_mapping, Profile};
 use crate::platform::{Arch, Os};
 use crate::play::{launch, PlayError};
 use crate::screen::{with_value, Screen};
@@ -252,7 +253,8 @@ impl Consoles {
         }
         let program = program_in_use(emulator, build, data_dir);
         let data = saves_dir(emulator, data_dir);
-        self.write_settings(emulator, &data, &program)
+        let controls = crate::controls::Controls::load(data_dir);
+        self.write_settings(emulator, &data, &program, controls.for_game(title))
             .map_err(|source| PlayError::CannotStart {
                 path: data.clone(),
                 source,
@@ -279,7 +281,13 @@ impl Consoles {
 
     /// The few settings Deck16 decides. All others are left to the user, who
     /// can change them in the emulator.
-    fn write_settings(&self, emulator: &Emulator, data: &Path, program: &Path) -> io::Result<()> {
+    fn write_settings(
+        &self,
+        emulator: &Emulator,
+        data: &Path,
+        program: &Path,
+        profile: &Profile,
+    ) -> io::Result<()> {
         fs::create_dir_all(data)?;
         match emulator.id.as_str() {
             "xemu" => {
@@ -328,7 +336,7 @@ impl Consoles {
                     Ok(()) => own,
                     Err(_) => bios.parent().unwrap_or(Path::new("")).to_owned(),
                 };
-                let values = [
+                let mut values = vec![
                     ("UI", "SettingsVersion", "1".to_owned()),
                     ("UI", "SetupWizardIncomplete", "false".to_owned()),
                     ("UI", "ConfirmShutdown", "false".to_owned()),
@@ -337,6 +345,12 @@ impl Consoles {
                     ("Folders", "Bios", folder.to_string_lossy().into_owned()),
                     ("Filenames", "BIOS", name.to_string_lossy().into_owned()),
                 ];
+                // The controller as its profile lays it out.
+                values.extend(
+                    crate::controls::pcsx2_pad(profile)
+                        .into_iter()
+                        .map(|(key, value)| ("Pad1", key, value)),
+                );
                 let file = root.join("inis").join("PCSX2.ini");
                 change(&file, PCSX2_CONTROLS, &values)
             }
@@ -379,7 +393,7 @@ impl Consoles {
                 for folder in ["Library/Application Support/Flycast", "flycast"] {
                     if cfg!(target_os = "macos") == folder.contains('/') {
                         fs::create_dir_all(data.join(folder))?;
-                        flycast_controls(&data.join(folder).join("mappings"))?;
+                        flycast_controls(&data.join(folder).join("mappings"), profile)?;
                     }
                 }
                 Ok(())
@@ -445,18 +459,85 @@ const FLYCAST_PADS: [&str; 7] = [
     "Nintendo Switch Pro Controller",
 ];
 
-/// Lays down the controls above, but never over what the user set up.
-fn flycast_controls(folder: &Path) -> io::Result<()> {
+/// The controls Flycast gives every controller by itself, written out so
+/// that a profile can lay them elsewhere.
+const FLYCAST_PLAIN: &str = "\
+[analog]
+bind0 = 0-:btn_analog_left
+bind1 = 0+:btn_analog_right
+bind2 = 1-:btn_analog_up
+bind3 = 1+:btn_analog_down
+bind4 = 4+:btn_trigger_left
+bind5 = 5+:btn_trigger_right
+
+[digital]
+bind0 = 0:btn_a
+bind1 = 1:btn_b
+bind2 = 2:btn_x
+bind3 = 3:btn_y
+bind4 = 6:btn_start
+bind5 = 4:btn_menu
+bind6 = 11:btn_dpad1_up
+bind7 = 12:btn_dpad1_down
+bind8 = 13:btn_dpad1_left
+bind9 = 14:btn_dpad1_right
+
+[emulator]
+dead_zone = 10
+mapping_name = Deck16: {name}
+rumble_power = 100
+saturation = 100
+triggers = 4,5
+version = 4
+";
+
+/// Lays down the controls of the game about to start, as its profile has
+/// them, but never over what the user set up in Flycast: a file is only
+/// written again while it is still the way Deck16 left it.
+fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
     fs::create_dir_all(folder)?;
-    for game in FLYCAST_UT_GAMES {
-        for pad in FLYCAST_PADS {
-            let file = folder.join(format!("SDL_{pad}_{game}.cfg"));
-            if !file.exists() {
-                fs::write(file, FLYCAST_UT.replace("{name}", pad))?;
+    let mut written = Written::load(&folder.join("mappings"));
+    let mut lay = |file: PathBuf, text: Option<String>, first: Option<String>| -> io::Result<()> {
+        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let now = fs::read_to_string(&file).ok();
+        // Before Deck16 noted what it wrote, its own was the first version.
+        let ours = match (&now, written.values.get(&name)) {
+            (None, _) => true,
+            (Some(now), Some(last)) => now == last,
+            (Some(now), None) => Some(now) == first.as_ref(),
+        };
+        if !ours {
+            return Ok(());
+        }
+        match text {
+            Some(text) => {
+                if now.as_ref() != Some(&text) {
+                    fs::write(&file, &text)?;
+                }
+                written.note(&name, &text);
+            }
+            None => {
+                if now.is_some() {
+                    fs::remove_file(&file)?;
+                }
+                written.forget(&name);
             }
         }
+        Ok(())
+    };
+    for pad in FLYCAST_PADS {
+        for game in FLYCAST_UT_GAMES {
+            let plain = FLYCAST_UT.replace("{name}", pad);
+            let text = flycast_mapping(&plain, profile);
+            lay(folder.join(format!("SDL_{pad}_{game}.cfg")), Some(text), Some(plain))?;
+        }
+        // Flycast's own controls suit every other game, unless the profile
+        // lays them elsewhere.
+        let text = (!profile.is_plain())
+            .then(|| flycast_mapping(&FLYCAST_PLAIN.replace("{name}", pad), profile));
+        lay(folder.join(format!("SDL_{pad}.cfg")), text, None)?;
     }
-    Ok(())
+    written.save()
 }
 
 /// Keyboard and the first controller at the same time. PCSX2 by itself knows
@@ -527,16 +608,24 @@ SmallMotor = SDL-0/SmallMotor
 ";
 
 /// Sets values in a settings file and leaves the rest of it alone. A new file
-/// begins with `fresh`.
+/// begins with `fresh`. A value the user changed by hand since Deck16 last
+/// wrote it stays as the user wants it: what Deck16 wrote is noted beside
+/// the file.
 fn change(file: &Path, fresh: &str, values: &[(&str, &str, String)]) -> io::Result<()> {
     let before = match fs::read_to_string(file) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
+    let mut written = Written::load(file);
     let mut text = before.clone().unwrap_or_else(|| fresh.to_owned());
     for (section, key, value) in values {
         let header = format!("[{section}]");
+        let id = format!("{section}/{key}");
+        let now = crate::screen::value_of(&text, section, key).map(str::to_owned);
+        if !written.may_write(&id, now.as_deref()) {
+            continue;
+        }
         if !text.lines().any(|line| line.trim() == header) {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
@@ -544,14 +633,69 @@ fn change(file: &Path, fresh: &str, values: &[(&str, &str, String)]) -> io::Resu
             text.push_str(&format!("\n{header}\n"));
         }
         text = with_value(&text, section, key, value);
+        written.note(&id, value);
     }
-    if before.as_ref() == Some(&text) {
-        return Ok(());
+    if before.as_ref() != Some(&text) {
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(file, &text)?;
     }
-    if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder)?;
+    written.save()
+}
+
+/// What Deck16 last wrote into a file of an emulator, by section and key, or
+/// as a whole: so that it can tell what the user changed since.
+pub(crate) struct Written {
+    file: PathBuf,
+    values: BTreeMap<String, String>,
+    changed: bool,
+}
+
+impl Written {
+    pub(crate) fn load(of: &Path) -> Self {
+        let name = of.file_name().unwrap_or_default().to_string_lossy();
+        let file = of.with_file_name(format!(".{name}.deck16"));
+        let values = fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            file,
+            values,
+            changed: false,
+        }
     }
-    fs::write(file, text)
+
+    /// Whether Deck16 may set something that is `now` there: not if the
+    /// user changed it after Deck16 wrote it.
+    pub(crate) fn may_write(&self, id: &str, now: Option<&str>) -> bool {
+        match (now, self.values.get(id)) {
+            (Some(now), Some(last)) => now.trim().eq_ignore_ascii_case(last.trim()),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn note(&mut self, id: &str, value: &str) {
+        if self.values.get(id).map(String::as_str) != Some(value) {
+            self.values.insert(id.to_owned(), value.to_owned());
+            self.changed = true;
+        }
+    }
+
+    pub(crate) fn forget(&mut self, id: &str) {
+        self.changed |= self.values.remove(id).is_some();
+    }
+
+    pub(crate) fn save(&self) -> io::Result<()> {
+        if !self.changed {
+            return Ok(());
+        }
+        if let Some(folder) = self.file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(&self.file, serde_json::to_vec_pretty(&self.values)?)
+    }
 }
 
 /// A path as a text in TOML. The rules for JSON fit there as well.
@@ -919,7 +1063,7 @@ fn fetch_emulator(
             });
             // The questions it would ask are answered before it starts.
             Consoles::default()
-                .write_settings(emulator, &saves, &program)
+                .write_settings(emulator, &saves, &program, &Profile::default())
                 .map_err(write_error(&saves))?;
             install_firmware(&program, &saves, &file, cancel)?;
             let _ = fs::remove_file(file);
@@ -1105,14 +1249,26 @@ mod tests {
     fn unreal_tournament_on_the_dreamcast_gets_its_controls_once() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("mappings");
-        flycast_controls(&folder).unwrap();
+        flycast_controls(&folder, &Profile::default()).unwrap();
         let file = folder.join("SDL_PS4 Controller_T15125N.cfg");
         let written = fs::read_to_string(&file).unwrap();
         assert!(written.contains("mapping_name = Deck16: PS4 Controller"));
         assert!(written.contains("bind8 = 5+:btn_trigger_right"));
         // What the user changed in Flycast stays.
+        assert!(!folder.join("SDL_PS4 Controller.cfg").exists());
+        // A profile of the user's own lays the buttons elsewhere.
+        let swapped = Profile {
+            buttons: [(crate::controls::Control::South, crate::controls::Control::East)].into(),
+            invert_look: false,
+        };
+        flycast_controls(&folder, &swapped).unwrap();
+        let plain = fs::read_to_string(folder.join("SDL_PS4 Controller.cfg")).unwrap();
+        assert!(plain.contains("bind0 = 1:btn_a"), "{plain}");
+        flycast_controls(&folder, &Profile::default()).unwrap();
+        assert!(!folder.join("SDL_PS4 Controller.cfg").exists());
+        // What the user changed in Flycast stays.
         fs::write(&file, "mine").unwrap();
-        flycast_controls(&folder).unwrap();
+        flycast_controls(&folder, &swapped).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
     }
 
@@ -1175,11 +1331,17 @@ mod tests {
         )
         .unwrap();
         change(&file, "", &values).unwrap();
+        // What the user changed by hand after Deck16 stays.
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(
             text,
-            "[display]\nscale = 3\n[general.updates]\ncheck=false\n"
+            "[display]\nscale = 3\n[general.updates]\ncheck = true\n"
         );
+        // Once set back to what Deck16 wrote, Deck16 takes care of it again.
+        fs::write(&file, "[general.updates]\ncheck = false\n").unwrap();
+        let values = [("general.updates", "check", "true".to_owned())];
+        change(&file, "", &values).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[general.updates]\ncheck=true\n");
     }
 
     #[cfg(unix)]
@@ -1196,7 +1358,7 @@ mod tests {
         let emulator = Emulator::for_title("ps2").unwrap();
         for _ in 0..2 {
             consoles
-                .write_settings(emulator, &data, Path::new(""))
+                .write_settings(emulator, &data, Path::new(""), &Profile::default())
                 .unwrap();
         }
         assert_eq!(

@@ -62,6 +62,10 @@ const COMMANDS: &[&str] = &[
     "drag_window",
     "window_action",
     "warm_pictures",
+    "controls",
+    "set_controls",
+    "pads",
+    "pad_press",
 ];
 
 /// Where the finished interface is expected (`build.frontendDist`).

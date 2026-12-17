@@ -712,6 +712,38 @@ fn drag_window(window: WebviewWindow) {
     let _ = window.start_dragging();
 }
 
+/// The controller profiles.
+#[tauri::command]
+fn controls(shell: State<'_, Shell>) -> deck16_core::controls::Controls {
+    shell.controls()
+}
+
+/// Sets a controller profile: for everything without `game`, else for one
+/// game. Without `profile` it goes back to how controllers come.
+#[tauri::command]
+fn set_controls(
+    shell: State<'_, Shell>,
+    game: Option<String>,
+    profile: Option<deck16_core::controls::Profile>,
+) -> Result<deck16_core::controls::Controls, ErrorInfo> {
+    shell.set_controls(game, profile)
+}
+
+/// The controllers that are connected.
+#[tauri::command]
+fn pads() -> Vec<pad::Pad> {
+    pad::connected()
+}
+
+/// Waits for the next button pressed on a controller, a few seconds at most.
+#[tauri::command]
+async fn pad_press() -> Option<deck16_core::controls::Control> {
+    tauri::async_runtime::spawn_blocking(|| pad::next_press(std::time::Duration::from_secs(8)))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Fetches the pictures of The Vault and those named ahead, in the
 /// background, once per run.
 #[tauri::command]
@@ -955,6 +987,10 @@ pub fn run() {
             drag_window,
             window_action,
             warm_pictures,
+            controls,
+            set_controls,
+            pads,
+            pad_press,
         ])
         .setup(move |app| set_up(app, data_dir))
         .build(tauri::generate_context!())

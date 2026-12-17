@@ -4,6 +4,7 @@
 
 import type { App } from "../app.ts";
 import { copyText } from "../components/clipboard.ts";
+import { controllerRows } from "../components/controller.ts";
 import { button, segment } from "../components/controls.ts";
 import { openDialog } from "../components/dialog.ts";
 import { toast } from "../components/toast.ts";
@@ -62,6 +63,7 @@ export function settingsView(app: App): View {
       h("h2", {}, app.text("nav.app")),
       h("p", { class: "lead" }, app.text("settings.lead")),
       block(app.text("settings.look"), look(app)),
+      block(app.text("pad.title"), controllerRows(app)),
       block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
       block(app.text("storage.title"), storageRows(app)),
       block(app.text("about.title"), about(app)),

@@ -300,12 +300,15 @@
 
 /* The same game for other systems: there, but never louder than the card. */
 
-.ways {
+.info .ways {
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  max-width: 520px;
 }
 
-.ways p {
+.info .ways p {
+  grid-column: 1 / -1;
   margin: 0 0 2px;
   font: 600 12px/1 var(--display);
   letter-spacing: 0.08em;
@@ -313,14 +316,17 @@
   color: var(--mute);
 }
 
+/* One card for each system: its name, how it stands, and the way there. */
 .way {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 9px 12px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: 3px 12px;
+  align-items: center;
+  padding: 11px 12px 12px 14px;
   text-align: left;
   color: var(--soft);
-  background: rgb(255 255 255 / 0.04);
+  background: rgb(255 255 255 / 0.05);
   border-left: 2px solid rgb(255 255 255 / 0.14);
   transition: background-color 0.2s, border-color 0.2s, color 0.2s;
 }
@@ -330,25 +336,26 @@
 }
 
 .way b {
-  font: 600 14px/1.2 var(--display);
+  font: 600 16px/1.2 var(--display);
   letter-spacing: 0.03em;
   color: #eef3f5;
 }
 
 .way span {
-  flex: 1;
+  grid-row: 2;
   font-size: 12.5px;
   color: var(--mute);
 }
 
 .way .i {
-  align-self: center;
+  grid-row: 1 / 3;
+  grid-column: 2;
   color: var(--dim);
   transition: transform 0.25s ease, color 0.2s;
 }
 
 .way:hover {
-  background: rgb(255 255 255 / 0.08);
+  background: rgb(255 255 255 / 0.09);
 }
 
 .way:hover .i {

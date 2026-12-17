@@ -379,12 +379,84 @@ impl Consoles {
                 for folder in ["Library/Application Support/Flycast", "flycast"] {
                     if cfg!(target_os = "macos") == folder.contains('/') {
                         fs::create_dir_all(data.join(folder))?;
+                        flycast_controls(&data.join(folder).join("mappings"))?;
                     }
                 }
                 Ok(())
             }
         }
     }
+}
+
+/// Unreal Tournament on the Dreamcast, played like a shooter of today: the
+/// left stick moves and strafes, the right one turns and looks, the right
+/// trigger fires and the left one fires the other way. The game itself
+/// keeps its first set of controls; the sticks are laid onto the buttons it
+/// uses for strafing and looking. The face buttons stay what they are, for
+/// the menus. `{name}` is how the controller calls itself.
+const FLYCAST_UT: &str = "\
+[analog]
+bind0 = 1-:btn_analog_up
+bind1 = 1+:btn_analog_down
+bind2 = 2-:btn_analog_left
+bind3 = 2+:btn_analog_right
+bind4 = 0-:btn_x
+bind5 = 0+:btn_b
+bind6 = 3-:btn_y
+bind7 = 3+:btn_a
+bind8 = 5+:btn_trigger_right
+bind9 = 4+:btn_dpad1_up
+
+[digital]
+bind0 = 0:btn_a
+bind1 = 1:btn_b
+bind2 = 2:btn_x
+bind3 = 3:btn_y
+bind4 = 6:btn_start
+bind5 = 9:btn_trigger_left
+bind6 = 10:btn_dpad1_right
+bind7 = 11:btn_dpad1_up
+bind8 = 12:btn_dpad1_down
+bind9 = 13:btn_dpad1_left
+bind10 = 14:btn_dpad1_right
+bind11 = 7:btn_dpad1_down
+
+[emulator]
+dead_zone = 15
+mapping_name = Deck16: {name}
+rumble_power = 100
+saturation = 100
+triggers = 4,5
+version = 4
+";
+
+/// The games it is for, by the number on their disc.
+const FLYCAST_UT_GAMES: [&str; 1] = ["T15125N"];
+
+/// Controllers as SDL names them when it reads them itself, as it does on a
+/// Mac and with all common ones elsewhere: in the same order of buttons.
+const FLYCAST_PADS: [&str; 7] = [
+    "PS4 Controller",
+    "PS5 Controller",
+    "Xbox Series X Controller",
+    "Xbox One S Controller",
+    "Xbox One Controller",
+    "Xbox 360 Controller",
+    "Nintendo Switch Pro Controller",
+];
+
+/// Lays down the controls above, but never over what the user set up.
+fn flycast_controls(folder: &Path) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    for game in FLYCAST_UT_GAMES {
+        for pad in FLYCAST_PADS {
+            let file = folder.join(format!("SDL_{pad}_{game}.cfg"));
+            if !file.exists() {
+                fs::write(file, FLYCAST_UT.replace("{name}", pad))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Keyboard and the first controller at the same time. PCSX2 by itself knows
@@ -1027,6 +1099,21 @@ mod tests {
             versions::go_back(data, "nothing").unwrap_err().code(),
             "component-unknown"
         );
+    }
+
+    #[test]
+    fn unreal_tournament_on_the_dreamcast_gets_its_controls_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("mappings");
+        flycast_controls(&folder).unwrap();
+        let file = folder.join("SDL_PS4 Controller_T15125N.cfg");
+        let written = fs::read_to_string(&file).unwrap();
+        assert!(written.contains("mapping_name = Deck16: PS4 Controller"));
+        assert!(written.contains("bind8 = 5+:btn_trigger_right"));
+        // What the user changed in Flycast stays.
+        fs::write(&file, "mine").unwrap();
+        flycast_controls(&folder).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
     }
 
     #[test]

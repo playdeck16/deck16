@@ -35,15 +35,9 @@ export function railLayout(app: App): Layout {
 
   // ---------------------------------------------------------------- games
   const covers = h("nav", { class: "covers", "aria-label": app.text("nav.games") });
-  // A box leads to its game. Only the servers, the mods and The Vault stay,
-  // to look at those of the other games too; a second click on the same box leaves
-  // them as well.
-  const pick = (title: Title) => {
-    const { page } = app.state;
-    const stay = (page === "servers" || page === "mods" || page === "vault") && title !== app.title;
-    const listed = page === "servers" && title.versions.find(({ id }) => app.start.server_games.includes(id));
-    app.choose(((stay && listed) || app.entrance(title)).id, stay ? undefined : "play");
-  };
+  // A box always leads to its game, and there to its first page. The pages
+  // along the top are all about the game chosen here.
+  const pick = (title: Title) => app.choose(app.entrance(title).id, "play");
   const drawCovers = () => {
     covers.style.setProperty("--count", String(app.titles.length));
     covers.replaceChildren(
@@ -95,6 +89,8 @@ export function railLayout(app: App): Layout {
   /** The plate behind the active section glides to its new place. */
   const placePlate = (glide: boolean) => {
     const at = tabs[SECTIONS.findIndex(([page]) => page === app.state.page)];
+    // Deck16's own settings belong to no game: no tab is lit then.
+    plate.hidden = !at;
     if (!at?.offsetWidth) return;
     plate.classList.toggle("still", !glide);
     plate.style.width = `${at.offsetWidth}px`;
@@ -171,8 +167,28 @@ export function railLayout(app: App): Layout {
     fullscreen.replaceChildren(icon(full ? "shrink" : "grow", 15));
     fullscreen.setAttribute("aria-label", label);
     fullscreen.setAttribute("data-tip", label);
+    // On a covered screen the window's own buttons stand in the corner.
+    fullscreen.hidden = full;
   };
   drawFullscreen();
+
+  // Deck16's own settings, apart from those of the chosen game.
+  const gear = h(
+    "button",
+    {
+      type: "button",
+      class: "rail-button",
+      "aria-label": app.text("nav.app"),
+      tip: app.text("nav.appTip"),
+      on: { click: () => app.go("app") },
+    },
+    icon("gear", 20),
+  );
+  const markGear = () => {
+    if (app.state.page === "app") gear.setAttribute("aria-current", "page");
+    else gear.removeAttribute("aria-current");
+  };
+  markGear();
 
   const element = h(
     "div",
@@ -193,17 +209,7 @@ export function railLayout(app: App): Layout {
       ),
       covers,
       h("div", { class: "gap" }),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "rail-button",
-          "aria-label": app.text("nav.settings"),
-          tip: app.text("nav.settingsTip"),
-          on: { click: () => app.go("settings") },
-        },
-        icon("tune"),
-      ),
+      gear,
     ),
     h(
       "main",
@@ -250,7 +256,10 @@ export function railLayout(app: App): Layout {
         drawCovers();
         showChosen();
       }
-      if (changed.has("page")) markSection(true);
+      if (changed.has("page")) {
+        markSection(true);
+        markGear();
+      }
       if (changed.has("fullscreen")) drawFullscreen();
     },
     destroy: () => listeners.abort(),

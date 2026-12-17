@@ -201,3 +201,23 @@
 .connections dd {
   color: #a9b5bd;
 }
+
+.page > .room {
+  margin: 0 0 6px;
+  font: 600 13px/1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.page .app-link {
+  margin-top: 28px;
+  color: var(--mute);
+}
+
+.game-settings .row .actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}

@@ -24,7 +24,10 @@ import { setRest } from "./motion/rest.ts";
 import { askToLeave } from "./components/leave.ts";
 import { hideDropZone, showDropZone } from "./components/drop-zone.ts";
 import { toast } from "./components/toast.ts";
+import { windowControls } from "./components/window-controls.ts";
+import { PICKS } from "./data/picks.ts";
 import * as commands from "./core/commands.ts";
+import type { PadButton } from "./core/types.ts";
 import { css, h } from "./design/dom.ts";
 import { wordmark } from "./design/icons.ts";
 import { loadLanguage, pickLanguage, type Translator } from "./i18n/index.ts";
@@ -32,6 +35,7 @@ import { type Layout, railLayout } from "./layouts/rail.ts";
 import { carousel } from "./views/carousel.ts";
 import { gameView } from "./views/game.ts";
 import { settingsView } from "./views/settings.ts";
+import { gameSettingsView } from "./views/game-settings.ts";
 import { serversView } from "./views/servers.ts";
 import { modsView } from "./views/mods.ts";
 import type { MakeView, View } from "./views/view.ts";
@@ -42,7 +46,8 @@ const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
   servers: serversView,
   mods: modsView,
   vault,
-  settings: settingsView,
+  settings: gameSettingsView,
+  app: settingsView,
 };
 
 /** How long a screen fades out; the same as in base.css. */
@@ -172,6 +177,28 @@ function watchGames(app: App): void {
   look();
 }
 
+/** The controller in a question of Deck16: move between the buttons,
+ *  press one, or go back. */
+function padInDialog(button: PadButton): void {
+  const dialog = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
+  if (!dialog) return;
+  if (button === "back") {
+    dialog.close();
+    return;
+  }
+  const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button:not([disabled])")].filter(
+    (one) => one.offsetParent !== null,
+  );
+  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (button === "confirm") {
+    (buttons[at] ?? buttons[0])?.click();
+    return;
+  }
+  const step = button === "left" || button === "up" ? -1 : 1;
+  const next = buttons[at < 0 ? 0 : (at + step + buttons.length) % buttons.length];
+  next?.focus({ focusVisible: true } as FocusOptions);
+}
+
 /** The window itself: how much of the top is taken, and its keys. */
 function followWindow(app: App): void {
   const root = document.documentElement;
@@ -179,6 +206,10 @@ function followWindow(app: App): void {
     .followWindow((news) => {
       if (news.kind === "ask-to-leave") {
         askToLeave(app);
+        return;
+      }
+      if (news.kind === "pad") {
+        padInDialog(news.button);
         return;
       }
       if (news.kind === "files-over") {
@@ -274,9 +305,17 @@ async function main(): Promise<void> {
   restWhileAway(app);
   await preparePictures(app);
   new Window(app);
+  document.body.append(windowControls(app));
   followWindow(app);
   watchGames(app);
   showActivity(app);
+  // The pictures of The Vault and of the picks come from far away; a little
+  // after the window they are fetched ahead, so they are there when looked at.
+  setTimeout(() => {
+    const picks = Object.values(PICKS).flat();
+    const names = [...new Set(picks.flatMap(({ cover, entry }) => [cover, entry.picture]))];
+    void commands.warmPictures(names.filter((name) => name !== undefined).map((name) => `mods/${name}`)).catch(() => {});
+  }, 6000);
 
   const problem = start.settings_problem;
   if (problem) toast(i18n.code("error", problem.code) ?? problem.message);

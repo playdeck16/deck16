@@ -131,13 +131,28 @@ function serverPage(app: App, game: string) {
   // ----------------------------------------------------------------- parts
 
   const summary = h("p", { class: "summary", role: "status" });
-  const quick = button({
-    label: app.text("servers.quick"),
-    icon: "quick",
-    kind: "primary",
-    tip: app.text("servers.quickTip"),
-    onClick: () => void goQuick(),
-  });
+  let quick = button({ label: "" });
+  /** Quick Join needs the game: without it the button leads to installing. */
+  const quickSlot = h("div", { class: "quick-slot" });
+  const drawQuick = () => {
+    const here = app.state.installed[game]?.complete === true;
+    quick = here
+      ? button({
+          label: app.text("servers.quick"),
+          icon: "quick",
+          kind: "primary",
+          tip: app.text("servers.quickTip"),
+          onClick: () => void goQuick(),
+        })
+      : button({
+          label: app.text("servers.installFirst"),
+          icon: "download",
+          tip: app.text("servers.installFirstTip", { game: app.nameOf(game) }),
+          onClick: () => app.choose(game, "play"),
+        });
+    quickSlot.replaceChildren(quick);
+  };
+  drawQuick();
   const search = h("input", {
     type: "search",
     placeholder: app.text("servers.search"),
@@ -812,6 +827,7 @@ function serverPage(app: App, game: string) {
     body.closest(".servers")?.addEventListener(
       "games",
       () => {
+        drawQuick();
         drawDetails();
         drawFriends();
         wake();
@@ -830,7 +846,7 @@ function serverPage(app: App, game: string) {
         "header",
         { class: "servers-head" },
         h("div", {}, h("h2", {}, app.text("nav.servers")), summary),
-        quick,
+        quickSlot,
       ),
       h(
         "div",

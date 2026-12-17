@@ -25,6 +25,36 @@ export const STEPS: Record<InstallStep, TextKey> = {
   finish: "install.finish",
 };
 
+export const PARTS: Record<InstallPlan["files"][number]["part"], TextKey> = {
+  data: "install.partData",
+  patch: "install.partPatch",
+};
+
+/**
+ * Everything that comes with a game before it is installed: each part with
+ * its size, all of it together, and the room it takes afterwards. Fills
+ * itself once the core has worked it out.
+ */
+export function packageFacts(app: App, game: Game): HTMLElement {
+  const list = h("dl", { class: "facts package" });
+  const { i18n } = app.state;
+  const line = (name: string, value: string, strong = false) =>
+    h("div", { class: strong ? "sum" : "" }, h("dt", {}, name), h("dd", {}, value));
+  installPlan(game.id).then(
+    (plan) => {
+      const parts = plan.files.map(({ part, size }) => line(app.text(PARTS[part]), i18n.size(size)));
+      if (plan.own_disc) parts.push(line(app.text("install.partOwn"), i18n.size(plan.own_disc.size)));
+      list.replaceChildren(
+        ...parts,
+        line(app.text("install.total"), i18n.size(plan.files.reduce((all, { size }) => all + size, 0)), true),
+        line(app.text("install.after"), i18n.size(plan.installed), true),
+      );
+    },
+    () => list.remove(),
+  );
+  return list;
+}
+
 /** Says what will be fetched from where, and asks whether to go ahead. */
 export async function openInstallDialog(app: App, game: Game): Promise<void> {
   const { i18n } = app.state;
@@ -56,12 +86,13 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
     h(
       "dl",
       { class: "facts install-files" },
-      ...plan.files.map(({ name, from, size }) =>
-        line(name, app.text("install.from", { size: i18n.size(size), host: from })),
+      ...plan.files.map(({ name, part, from, size }) =>
+        line(`${app.text(PARTS[part])} · ${name}`, app.text("install.from", { size: i18n.size(size), host: from })),
       ),
       own ? line(own.name, app.text("install.own", { size: i18n.size(own.size) })) : null,
       line(app.text("install.left"), i18n.size(plan.download)),
       line(app.text("install.space"), i18n.size(plan.space)),
+      line(app.text("install.after"), i18n.size(plan.installed)),
     ),
     own
       ? h(

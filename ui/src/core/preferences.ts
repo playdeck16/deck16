@@ -18,6 +18,10 @@ export interface Preferences {
   lastGame: string | null;
   /** The chosen box edition per game. */
   boxes: Record<string, string>;
+  /** How each game opens, where it differs from `screen`. */
+  gameScreens: Record<string, Screen>;
+  /** The games that may read mouse and keyboard past the system. */
+  rawInput: Record<string, boolean>;
   /** Players the user wants to find again, by name. */
   friends: readonly string[];
   /** The games that were in line when Deck16 was closed. */
@@ -28,6 +32,18 @@ const names = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
 
 const BOX = "box.";
+const SCREEN = "screen.";
+const RAW = "raw-input.";
+
+/** Every stored value whose name begins with `prefix`, by the rest of it. */
+function byGame<T>(stored: Record<string, unknown>, prefix: string, take: (value: unknown) => T | undefined) {
+  const found: Record<string, T> = {};
+  for (const [name, value] of Object.entries(stored)) {
+    const wanted = name.startsWith(prefix) ? take(value) : undefined;
+    if (wanted !== undefined) found[name.slice(prefix.length)] = wanted;
+  }
+  return found;
+}
 
 export function readPreferences(settings: Settings, os: Start["build"]["os"]): Preferences {
   const stored = settings.interface;
@@ -45,6 +61,9 @@ export function readPreferences(settings: Settings, os: Start["build"]["os"]): P
     startScreen: stored["start-screen"] === "last" ? "last" : "carousel",
     lastGame: typeof stored["last-game"] === "string" ? stored["last-game"] : null,
     boxes,
+    gameScreens: byGame(stored, SCREEN, (value) =>
+      value === "fullscreen" || value === "window" ? (value as Screen) : undefined),
+    rawInput: byGame(stored, RAW, (value) => (value === true || value === "true" ? true : undefined)),
     friends: names(stored["friends"]),
     interrupted: names(stored["line"]),
   };
@@ -59,4 +78,6 @@ export const SETTING = {
   friends: "interface.friends",
   line: "interface.line",
   box: (game: string) => `interface.${BOX}${game}`,
+  gameScreen: (game: string) => `interface.${SCREEN}${game}`,
+  rawInput: (game: string) => `interface.${RAW}${game}`,
 } as const;

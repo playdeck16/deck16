@@ -134,6 +134,10 @@ pub struct How {
     /// A mod from the library that is started as a game of its own.
     #[serde(default)]
     pub own: Option<String>,
+    /// The game may read mouse and keyboard past the system, where it can.
+    /// macOS asks for "Input Monitoring" once before it allows that.
+    #[serde(default)]
+    pub raw_input: bool,
 }
 
 pub struct Shell {
@@ -808,6 +812,7 @@ impl Shell {
             extra,
             map,
             own,
+            raw_input,
         } = how;
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
         if let Some(emulator) = Emulator::for_title(game) {
@@ -821,6 +826,7 @@ impl Shell {
             let message = format!("{game} with {} {version}", emulator.name);
             self.write(Level::Info, "game-started", &message);
             self.follow(game, child, PATIENCE_EMULATOR);
+            self.session.may_pause();
             return Ok(());
         }
         let mut installed = play::find(self.catalog()?, game)
@@ -890,6 +896,12 @@ impl Shell {
             }
         }
         first.extend(more);
+        if ready && !apart {
+            let index = screens.and_then(|screens| screens.here_index);
+            if let Err(error) = screen::prepare_sdl(game, &installed.place, index, raw_input) {
+                self.write(Level::Warning, "screen-not-set", &format!("{game}: {error}"));
+            }
+        }
         if ready {
             self.go_online(&installed, &Cancel::default());
         }
@@ -1104,6 +1116,12 @@ impl Shell {
         self.vault.picture(name).inspect_err(|error| {
             self.write(Level::Warning, "vault-picture-missing", &error.to_string());
         })
+    }
+
+    /// Fetches pictures ahead, in the background, so that they are there
+    /// when looked at.
+    pub fn warm_pictures(&self, more: &[String]) {
+        self.vault.warm(more);
     }
 
     pub fn report_problem(&self, message: &str) {

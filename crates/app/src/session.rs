@@ -33,6 +33,11 @@ struct Inner {
     /// How long it may take to end by itself.
     patience: Duration,
     last: Option<GameEnd>,
+    /// An emulated console can be held while Deck16 asks something; a
+    /// game on a server cannot.
+    pausable: bool,
+    /// It is held right now.
+    paused: bool,
 }
 
 /// Follows one game at a time; more cannot be started.
@@ -62,6 +67,8 @@ impl Session {
             inner.running = true;
             inner.told_to_end = false;
             inner.patience = patience;
+            inner.pausable = false;
+            inner.paused = false;
             inner.child = Some(child);
         }
         let session = session.clone();
@@ -99,12 +106,42 @@ impl Session {
         self.lock().child.as_ref().map(Child::id)
     }
 
+    /// Says that the running game may be held while Deck16 asks something.
+    pub fn may_pause(&self) {
+        self.lock().pausable = true;
+    }
+
+    /// Holds the game where it is, if it may be held.
+    pub fn pause(&self) {
+        let mut inner = self.lock();
+        let Some(process) = inner.child.as_ref().map(Child::id) else {
+            return;
+        };
+        if inner.pausable && !inner.paused && signal(process, "-STOP") {
+            inner.paused = true;
+        }
+    }
+
+    /// Lets a held game go on.
+    pub fn resume(&self) {
+        let mut inner = self.lock();
+        let Some(process) = inner.child.as_ref().map(Child::id) else {
+            return;
+        };
+        if inner.paused {
+            signal(process, "-CONT");
+            inner.paused = false;
+        }
+    }
+
     /// Ends the game: first with `ask`, which gives it time to save its
     /// settings, then, if it does not react, without asking.
     pub fn end(&self, ask: impl FnOnce(u32) -> bool) {
         let Some(process) = self.process() else {
             return;
         };
+        // A held game could not even hear the question.
+        self.resume();
         let patience = {
             let mut inner = self.lock();
             inner.told_to_end = true;
@@ -178,4 +215,13 @@ mod tests {
         assert!(end.clean && end.seconds < 5);
         assert_eq!(session.process(), None);
     }
+}
+
+/// Holds a program or lets it go on. Only where the system can.
+fn signal(process: u32, which: &str) -> bool {
+    cfg!(unix)
+        && std::process::Command::new("kill")
+            .args([which, &process.to_string()])
+            .status()
+            .is_ok_and(|status| status.success())
 }

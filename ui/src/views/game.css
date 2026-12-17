@@ -448,3 +448,14 @@
 .install-files ~ .note {
   margin: 18px 0;
 }
+
+/* What comes with the game: the parts, then the sums, on a fine line. */
+.facts.package {
+  margin: 2px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.facts.package .sum dd {
+  color: var(--accent);
+}

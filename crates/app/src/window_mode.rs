@@ -32,6 +32,8 @@ pub enum News {
     Window(WindowState),
     /// The user pressed the keys for leaving the game.
     AskToLeave,
+    /// A button of the controller went down while Deck16 is in front.
+    Pad { button: crate::pad::PadButton },
     /// The user holds files over the window, and no longer does.
     FilesOver,
     FilesGone,

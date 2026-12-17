@@ -175,22 +175,22 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       })) as T;
     case "install_plan":
       if (game === "ut2004") {
-        const disc = { name: "Unreal Tournament 2004 ECE, DVD", from: "files.oldunreal.net", size: 2_995_322_880 };
+        const disc = { name: "Unreal Tournament 2004 ECE, DVD", part: "data", from: "files.oldunreal.net", size: 2_995_322_880 };
         return {
-          game, space: 9_145_181_821, terms: "Epic Games Terms of Service",
+          game, space: 9_145_181_821, installed: 4_890_315_264, terms: "Epic Games Terms of Service",
           download: 61_235_839 + (wishes.has("own-disc") ? 0 : 2_995_322_880),
           files: [
-            { name: "OldUnreal-UT2004Patch3374-macOS.dmg", from: "github.com", size: 61_235_839 },
+            { name: "OldUnreal-UT2004Patch3374-macOS.dmg", part: "patch", from: "github.com", size: 61_235_839 },
             ...(wishes.has("own-disc") ? [] : [disc]),
           ],
           ...(wishes.has("own-disc") && { own_disc: disc }),
         } as T;
       }
       return {
-        game, download: 748_581_058, space: 1_946_310_750, terms: "Epic Games Terms of Service",
+        game, download: 748_581_058, space: 1_946_310_750, installed: 1_197_729_692, terms: "Epic Games Terms of Service",
         files: [
-          { name: "OldUnreal-UTPatch469e-macOS.dmg", from: "github.com", size: 98_947_266 },
-          { name: "Unreal Tournament GOTY, disc 1", from: "archive.org", size: 649_633_792 },
+          { name: "OldUnreal-UTPatch469e-macOS.dmg", part: "patch", from: "github.com", size: 98_947_266 },
+          { name: "Unreal Tournament GOTY, disc 1", part: "data", from: "archive.org", size: 649_633_792 },
         ],
       } as T;
     case "choose_disc":

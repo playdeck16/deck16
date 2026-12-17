@@ -338,3 +338,47 @@
     padding: 0 11px;
   }
 }
+
+/* ------------------------- the window's own buttons on a covered screen */
+
+.window-controls {
+  position: fixed;
+  top: 26px;
+  right: 18px;
+  z-index: 60;
+  display: flex;
+  gap: 4px;
+}
+
+.window-controls[hidden] {
+  display: none;
+}
+
+.window-control {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--soft);
+  opacity: 0.7;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.window-control:hover,
+.window-control:focus-visible {
+  opacity: 1;
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.1);
+}
+
+.window-control.quit:hover,
+.window-control.quit:focus-visible {
+  background: rgb(232 72 72 / 0.85);
+  color: #fff;
+}
+
+/* The top bar makes room for them. */
+.covers-screen .top {
+  padding-right: calc(var(--side) + 108px);
+}

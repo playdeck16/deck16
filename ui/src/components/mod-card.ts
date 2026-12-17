@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // One mod as a card: its picture, what it is, and how it stands with it on
-// this computer. What has no picture in the archive gets a made one.
+// this computer.
+//
+// Pictures are shown whole and in their own shape: never cut, never blown up
+// beyond a touch. What has no picture, or only a stamp of one, gets no
+// made-up picture either; its card is plain type.
 
 import type { App } from "../app.ts";
 import { artAddress } from "../core/bridge.ts";
@@ -11,22 +15,61 @@ import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import { ownedFrom } from "./mod-work.ts";
 
-/** Its picture over a made one, which stays if there is none. */
-export function modPicture(entry: ModEntry, picture = entry.picture): HTMLElement {
-  const frame = h(
-    "div",
-    { class: `mod-picture ${entry.kind}`, "aria-hidden": "true" },
-    h("span", {}, entry.name.replaceAll(/[_-]+/g, " ")),
-  );
-  if (picture) {
-    const image = h("img", {
-      src: artAddress(`vault/mods/${picture}`), alt: "", loading: "lazy", decoding: "async", draggable: "false",
-      on: { load: () => image.classList.add("there"), error: () => image.remove() },
-    });
-    frame.append(image);
+/** Pictures already asked for, by name. Kept while Deck16 runs. */
+const pictures = new Map<string, Promise<HTMLImageElement>>();
+
+/** Gets a picture of the archive ready, once; later asks are answered at once. */
+export function loadModPicture(name: string): Promise<HTMLImageElement> {
+  const before = pictures.get(name);
+  if (before) return before;
+  const image = new Image();
+  image.decoding = "async";
+  image.src = artAddress(`vault/mods/${name}`);
+  const ready = image.decode().then(() => image);
+  pictures.set(name, ready);
+  ready.catch(() => pictures.delete(name));
+  return ready;
+}
+
+/** Fetches pictures ahead, a few at a time, so they are there when looked at. */
+export function warmModPictures(names: readonly string[]): void {
+  const waiting = names.filter((name) => !pictures.has(name));
+  const next = () => {
+    const name = waiting.shift();
+    if (name) void loadModPicture(name).catch(() => {}).finally(next);
+  };
+  for (let i = 0; i < 4; i += 1) next();
+}
+
+/**
+ * The picture in its own shape, at most as wide as it really is. `least` is
+ * the width below which it is only a stamp and stays away; `gone` is told
+ * then, or when there is none.
+ */
+export function modImage(name: string | undefined, least: number, gone: () => void): HTMLElement {
+  const frame = h("div", { class: "mod-image waiting", "aria-hidden": "true" });
+  if (!name) {
+    queueMicrotask(gone);
+    return frame;
   }
+  loadModPicture(name).then(
+    (loaded) => {
+      if (loaded.naturalWidth < least) return gone();
+      const image = h("img", { src: loaded.src, alt: "", draggable: "false" });
+      css(frame, {
+        "aspect-ratio": `${loaded.naturalWidth} / ${loaded.naturalHeight}`,
+        "max-width": `${loaded.naturalWidth}px`,
+      });
+      frame.classList.remove("waiting");
+      frame.replaceChildren(image);
+    },
+    gone,
+  );
   return frame;
 }
+
+/** Below this width a picture is too small for a card. */
+export const CARD_LEAST = 236;
 
 /** "Map · 2002 · Cliff", as far as the archive knows. */
 export const about = (app: App, entry: ModEntry): string =>
@@ -55,12 +98,17 @@ export interface Card {
 export function modCard(app: App, entry: ModEntry, open: () => void, note?: string): Card {
   const sign = h("span", { class: "mod-sign" });
   const bar = h("i", { class: "mod-bar", "aria-hidden": "true" });
-  const element = h(
-    "button",
-    { type: "button", class: "mod-card", on: { click: open } },
-    h("div", { class: "mod-frame" }, modPicture(entry), sign, bar),
+  const element = h("button", { type: "button", class: `mod-card ${entry.kind}`, on: { click: open } });
+  const picture = modImage(entry.picture, CARD_LEAST, () => {
+    picture.remove();
+    element.classList.add("plain");
+  });
+  element.append(
+    picture,
+    h("span", { class: "mod-kind" }, note ? h("em", {}, note) : about(app, entry)),
     h("b", {}, entry.name),
-    h("span", { class: "mod-about" }, note ? h("em", {}, note) : about(app, entry)),
+    sign,
+    bar,
   );
   const update = () => {
     const { page } = entry;

@@ -129,12 +129,14 @@ export const setProfile = (profile: Profile) => call<void>("set_profile", { prof
 export interface First {
   map?: string;
   own?: string;
+  /** Mouse and keyboard straight from the devices, where the game can. */
+  rawInput?: boolean;
 }
 
 export const play = (
   game: string, server: string | null, watch: boolean, screen: Screen | null, style: Style,
-  extra: Extra | null, first: First = {},
-) => call<void>("play", { game, server, how: { watch, screen, style, extra, ...first } });
+  extra: Extra | null, { rawInput = false, ...first }: First = {},
+) => call<void>("play", { game, server, how: { watch, screen, style, extra, raw_input: rawInput, ...first } });
 
 /** Answers when the game Deck16 started has ended. */
 export const waitForGame = () => call<GameEnd | null>("wait_for_game");
@@ -178,3 +180,5 @@ export function asErrorInfo(thrown: unknown): ErrorInfo {
   }
   return { code: "", message: String(thrown) };
 }
+export const windowAction = (action: "minimize" | "close") => call<void>("window_action", { action });
+export const warmPictures = (names: string[]) => call<void>("warm_pictures", { names });

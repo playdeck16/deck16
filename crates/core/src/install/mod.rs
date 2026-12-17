@@ -198,6 +198,9 @@ pub struct Plan {
     pub download: u64,
     /// Bytes that have to be free on the disk.
     pub space: u64,
+    /// Bytes the game takes once it is installed and the downloads are
+    /// cleared away again.
+    pub installed: u64,
     pub terms: String,
     /// The original disc the user has to bring along, because there is no
     /// place Deck16 may fetch it from.
@@ -216,6 +219,8 @@ pub struct OwnDisc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlannedFile {
     pub name: String,
+    /// What it is to the game: `patch` or `data`.
+    pub part: &'static str,
     /// The host it comes from.
     pub from: String,
     pub size: u64,
@@ -341,11 +346,13 @@ fn plan_for(job: &Job, downloads: &Path) -> Plan {
         files: Vec::new(),
         download: 0,
         space: 0,
+        installed: 0,
         terms: job.game.terms.name.clone(),
         own_disc: None,
     };
-    let mut add = |name: &str, wanted: &Wanted, growth: f64| {
+    let mut add = |name: &str, part: &'static str, wanted: &Wanted, growth: f64| {
         plan.space += (wanted.size as f64 * growth) as u64;
+        plan.installed += (wanted.size as f64 * growth) as u64;
         let Some(url) = wanted.urls.first() else {
             plan.own_disc = Some(OwnDisc {
                 name: name.to_owned(),
@@ -358,17 +365,18 @@ fn plan_for(job: &Job, downloads: &Path) -> Plan {
         plan.space += left;
         plan.files.push(PlannedFile {
             name: name.to_owned(),
+            part,
             from: web::host(url),
             size: wanted.size,
         });
     };
-    add(job.patch_name, &job.patch, GROWTH);
+    add(job.patch_name, "patch", &job.patch, GROWTH);
     if let Some(Data { package, wanted }) = &job.data {
         let growth = match package.installer {
             Some(DiscInstaller::Installshield) => GROWTH_INSTALLER,
             _ => GROWTH,
         };
-        add(&package.name, wanted, growth);
+        add(&package.name, "data", wanted, growth);
     }
     plan
 }

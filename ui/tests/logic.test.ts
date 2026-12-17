@@ -91,7 +91,7 @@ test("nonsense in the settings falls back to the defaults", () => {
   );
   assert.deepEqual(read, {
     language: null, effects: "full", startScreen: "carousel", screen: null,
-    lastGame: null, boxes: {}, friends: [], interrupted: [],
+    lastGame: null, boxes: {}, friends: [], interrupted: [], gameScreens: {}, rawInput: {},
   });
   assert.deepEqual(readPreferences(settings({ line: ["ut99", 3, "ut2004"] }), "macos").interrupted, ["ut99", "ut2004"]);
 });
@@ -101,6 +101,15 @@ test("Linux starts with light effects, but a choice counts", () => {
   assert.equal(readPreferences(settings({ effects: "full" }), "linux").effects, "full");
   const read = readPreferences(settings({ "box.ut99": "goty" }), "linux");
   assert.deepEqual(read.boxes, { ut99: "goty" });
+});
+
+test("screen and mouse are kept per game, nonsense is left out", () => {
+  const read = readPreferences(
+    settings({ "screen.ut2004": "window", "screen.ut99": "huge", "raw-input.ut2004": true, "raw-input.ut99": "yes" }),
+    "macos",
+  );
+  assert.deepEqual(read.gameScreens, { ut2004: "window" });
+  assert.deepEqual(read.rawInput, { ut2004: true });
 });
 
 test("languages: the first wish with texts wins", () => {

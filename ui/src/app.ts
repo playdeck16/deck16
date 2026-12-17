@@ -22,7 +22,7 @@ import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
 
 /** The pages of the window. The carousel covers everything else. */
-export type Page = "carousel" | "play" | "servers" | "mods" | "vault" | "settings";
+export type Page = "carousel" | "play" | "servers" | "mods" | "vault" | "settings" | "app";
 
 export interface State extends Preferences {
   page: Page;
@@ -62,7 +62,7 @@ const TOO_SHORT = 15;
 
 const MAX_FRIENDS = 100;
 
-const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "vault", "settings"];
+const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "vault", "settings", "app"];
 
 export class App {
   readonly start: Start;
@@ -197,6 +197,27 @@ export class App {
     void this.#save(SETTING.screen, screen);
   }
 
+  /** How one game opens: its own way, or null for the way of all others. */
+  screenOf(game: string): State["screen"] {
+    return this.state.gameScreens[game] ?? this.state.screen;
+  }
+
+  setGameScreen(game: string, screen: State["screen"]): void {
+    const gameScreens = { ...this.state.gameScreens };
+    if (screen) gameScreens[game] = screen;
+    else delete gameScreens[game];
+    this.store.set({ gameScreens });
+    void this.#save(SETTING.gameScreen(game), screen);
+  }
+
+  setRawInput(game: string, on: boolean): void {
+    const rawInput = { ...this.state.rawInput };
+    if (on) rawInput[game] = true;
+    else delete rawInput[game];
+    this.store.set({ rawInput });
+    void this.#save(SETTING.rawInput(game), on ? "true" : null);
+  }
+
   setBox(game: string, edition: string): void {
     this.store.set({ boxes: { ...this.state.boxes, [game]: edition } });
     void this.#save(SETTING.box(game), edition);
@@ -254,7 +275,7 @@ export class App {
     // From a full screen straight to a full screen.
     const screen = this.state.fullscreen
       ? "fullscreen"
-      : (this.state.screen ?? (await askScreen(this, name)));
+      : (this.screenOf(game) ?? (await askScreen(this, name)));
     // Meanwhile the question may have been closed or another game started.
     if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
@@ -263,7 +284,8 @@ export class App {
     const look = extra || called ? undefined : this.games.find((known) => known.id === game)?.look;
     const lift = lowerCurtain(this, name, look && this.picture(look.logo));
     try {
-      await commands.play(game, server, watch, screen, this.styleOf(game), extra, first);
+      const rawInput = this.state.rawInput[game] === true;
+      await commands.play(game, server, watch, screen, this.styleOf(game), extra, { ...first, rawInput });
       toast(this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
       if (end?.back) {

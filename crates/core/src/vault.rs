@@ -35,7 +35,12 @@ const MODS: &str = "mods/";
 /// They are small, and a page of them shows two dozen.
 const MODS_AT_ONCE: usize = 10;
 /// How many of them are kept. Looking around goes through thousands.
-const MODS_KEPT: usize = 400;
+const MODS_KEPT: usize = 800;
+/// Upper bound for one of them: the large ones of a gallery are bigger
+/// than a page of a book.
+const MOD_PICTURE_BYTES: u64 = 12 * 1024 * 1024;
+/// Pages of each book fetched ahead, so that opening one is quick.
+const PAGES_AHEAD: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -87,7 +92,7 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
     if let Some(name) = name.strip_prefix(MODS) {
         return Some(Wanted {
             address: picture_address(name)?,
-            limit: MAX_PAGE_BYTES,
+            limit: MOD_PICTURE_BYTES,
             sha256: None,
             at_once: MODS_AT_ONCE,
         });
@@ -162,6 +167,22 @@ impl Vault {
     /// Takes as long as the archive takes.
     pub fn picture(&self, name: &str) -> Result<Art, VaultError> {
         self.picture_with(name, |wanted| web::fetch(&wanted.address, wanted.limit))
+    }
+
+    /// Everything in the list, fetched ahead one by one, the buttons first,
+    /// then the pictures and the first pages of the books, then `more`.
+    /// What is kept already costs nothing; what fails is tried next time.
+    pub fn warm(&self, more: &[String]) {
+        let list = &*LIST;
+        let small = list.pictures.keys().map(|name| format!("{name}/small"));
+        let large = list.pictures.keys().cloned();
+        let pages = list
+            .books
+            .iter()
+            .flat_map(|(book, Book { pages, .. })| (0..PAGES_AHEAD.min(*pages)).map(move |page| format!("{book}/{page}")));
+        for name in small.chain(large).chain(pages).chain(more.iter().cloned()) {
+            let _ = self.picture(&name);
+        }
     }
 
     fn picture_with(

@@ -12,7 +12,6 @@ import * as commands from "../core/commands.ts";
 import type { Storage } from "../core/types.ts";
 import { diagnosticsReport, thirdPartyLicenses } from "../core/commands.ts";
 import type { Edition, Game } from "../data/games.ts";
-import { systemOf } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
 import { wordmark } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
@@ -53,45 +52,21 @@ const block = (title: string, ...content: (HTMLElement | null)[]) =>
 const row = (title: string, text: string, control?: HTMLElement) =>
   h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
 
+/** Deck16's own settings: those of each game are on its own page. */
 export function settingsView(app: App): View {
-  const boxes = h("div", { class: "glass rows" });
-  const drawBoxes = () => {
-    boxes.replaceChildren(
-      ...app.games
-        .filter((game) => game.look.editions.length > 1)
-        .map((game) =>
-          h(
-            "div",
-            { class: "shelf" },
-            // Several of them have the same name: the system tells them apart.
-            h("b", {}, game.name, h("span", {}, systemOf(game))),
-            h("div", { class: "editions" }, ...game.look.editions.map((e) => editionButton(app, game, e))),
-          ),
-        ),
-    );
-  };
-  drawBoxes();
-
   return {
     element: h(
       "section",
       { class: "page" },
-      h("h2", {}, app.text("nav.settings")),
+      h("p", { class: "room" }, "Deck16"),
+      h("h2", {}, app.text("nav.app")),
       h("p", { class: "lead" }, app.text("settings.lead")),
-      block(
-        app.text("settings.boxArt"),
-        h("p", { class: "note" }, app.text(app.hasArt ? "settings.boxArtText" : "about.art")),
-        boxes,
-      ),
       block(app.text("settings.look"), look(app)),
       block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
       block(app.text("storage.title"), storageRows(app)),
       block(app.text("about.title"), about(app)),
       block(app.text("connections.title"), connections(app)),
     ),
-    update: (_, changed) => {
-      if (changed.has("boxes")) drawBoxes();
-    },
   };
 }
 
@@ -129,7 +104,7 @@ function storageRows(app: App): HTMLElement {
   return rows;
 }
 
-function editionButton(app: App, game: Game, edition: Edition): HTMLElement {
+export function editionButton(app: App, game: Game, edition: Edition): HTMLElement {
   const picture = app.picture(edition.front);
   return h(
     "button",

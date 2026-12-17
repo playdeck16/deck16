@@ -120,6 +120,34 @@ export function vault(app: App): View {
       return it;
     };
 
+    /** One more thing to see: its picture in its own shape, and its name. */
+    const tile = (one: Item, on: boolean, click: () => void) => {
+      const first = one.shows[0]!;
+      const frame = h("span", { class: "piece-picture waiting", "aria-hidden": "true" });
+      const it = h(
+        "button",
+        { type: "button", class: "piece", "aria-pressed": String(on), on: { click } },
+        frame,
+        h("small", {}, one.origin),
+        h("b", {}, one.name),
+      );
+      const show = (src: string) => {
+        frame.classList.remove("waiting");
+        frame.replaceChildren(h("img", { src, alt: "", draggable: "false" }));
+      };
+      if ("game" in first) {
+        const src = app.picture(first.edition.front);
+        if (src) show(src);
+      } else {
+        if (first.piece.kind === "disc") frame.classList.add("round");
+        farPicture(`${picturesOf(first.piece)[0]}/small`).then(
+          ({ src }) => show(src),
+          () => frame.remove(),
+        );
+      }
+      return it;
+    };
+
     const tell = () => {
       const pieces = item.shows.map((one, i) =>
         small(one, one.note ?? `${item.name} ${i + 1}`, one === show, () => {
@@ -158,14 +186,13 @@ export function vault(app: App): View {
         row.replaceChildren(
           ...items.map((one) => {
             const on = one === item;
-            const it = small(one.shows[0]!, one.name, on, () => {
+            return tile(one, on, () => {
               if (one === item) return;
               item = one;
               show = one.shows[0]!;
               tell();
               void put();
             });
-            return h("div", { class: `piece${on ? " on" : ""}` }, it, h("span", { "aria-hidden": "true" }, one.name));
           }),
         );
       }

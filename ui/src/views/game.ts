@@ -28,7 +28,7 @@ import { preparePads, turnPad } from "../motion/pad-turn.ts";
 import { getBored } from "../motion/idle.ts";
 import { clamp } from "../motion/physics.ts";
 import { reducedMotion } from "../motion/reduced.ts";
-import { installProgress, openInstallDialog, waitingNote } from "./install.ts";
+import { installProgress, openInstallDialog, packageFacts, waitingNote } from "./install.ts";
 import type { View } from "./view.ts";
 
 const SYSTEMS = { macos: "macOS", windows: "Windows", linux: "Linux" } as const;
@@ -333,10 +333,10 @@ export function gameView(app: App): View {
       const { build } = availability;
       facts.push(
         [app.text("game.patch"), build.version_name],
-        [app.text("game.download"), i18n.size(build.size)],
         [app.text("game.released"), i18n.date(build.released)],
         [app.text("game.patchedBy"), entry!.maintainer],
       );
+      if (app.start.installs) parts.push(packageFacts(app, game));
       actions.push(
         button({
           label: app.text("game.install"),

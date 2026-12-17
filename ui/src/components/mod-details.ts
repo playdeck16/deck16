@@ -12,7 +12,10 @@ import { css, h } from "../design/dom.ts";
 import { lookCloser } from "./closer.ts";
 import { button } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
-import { about, modPicture } from "./mod-card.ts";
+import { about, loadModPicture, modImage } from "./mod-card.ts";
+
+/** Pictures narrower than this are left out of the sheet. */
+const SHOW_LEAST = 200;
 import { fetchMod, openAtArchive, ownedFrom, playMod, switchMod } from "./mod-work.ts";
 
 /** Pages are not asked for twice while Deck16 is open. */
@@ -40,12 +43,29 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
   let chosen: ModDownload | null = null;
   let problem = "";
 
-  const show = h("div", { class: "mod-show" }, modPicture(entry));
+  const show = h("div", { class: "mod-show" });
   const strip = h("div", { class: "mod-strip", role: "group", "aria-label": app.text("mods.pictures") });
   const facts = h("div", { class: "mod-facts" });
   const work = h("div", { class: "mod-work" });
   const text = extras.text ?? entry.description;
+  const pictures = h("div", { class: "mod-pictures", hidden: true }, show, strip);
 
+  const sheet = h(
+    "div",
+    { class: "mod-sheet plain" },
+    pictures,
+    h(
+      "div",
+      { class: "mod-told" },
+      h("p", { class: "mod-what" }, about(app, entry)),
+      text ? h("p", {}, text) : null,
+      facts,
+      work,
+    ),
+  );
+
+  /** The pictures worth showing, in the order the archive has them. */
+  let shown: string[] = [];
   const look = (name: string) => {
     show.replaceChildren(
       h(
@@ -54,26 +74,34 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
           type: "button", "aria-label": app.text("vault.closer"),
           on: { click: () => lookCloser(app, entry.name, `mods/${name}`) },
         },
-        modPicture(entry, name),
+        modImage(name, 0, () => {}),
       ),
     );
     [...strip.children].forEach((one) => one.setAttribute("aria-pressed", String((one as HTMLElement).dataset["name"] === name)));
   };
-  const drawPictures = () => {
+  const drawPictures = async () => {
     const names = [...new Set([entry.picture, ...(details?.pictures ?? [])].filter((name) => name !== undefined))];
-    if (names.length === 0) return;
-    if (names.length > 1) {
-      strip.replaceChildren(
-        ...names.slice(0, 12).map((name) =>
-          h(
-            "button",
-            { type: "button", "data-name": name, "aria-label": entry.name, on: { click: () => look(name) } },
-            modPicture(entry, name),
-          ),
-        ),
-      );
-    }
-    look(names[0]!);
+    const sizes = await Promise.all(
+      names.slice(0, 16).map((name) => loadModPicture(name).then((image) => image.naturalWidth, () => 0)),
+    );
+    // A stamp next to real pictures says nothing.
+    const worth = names.filter((_, i) => sizes[i]! >= SHOW_LEAST);
+    if (worth.join() === shown.join()) return;
+    shown = worth;
+    pictures.hidden = worth.length === 0;
+    sheet.classList.toggle("plain", worth.length === 0);
+    if (worth.length === 0) return;
+    strip.replaceChildren(
+      ...(worth.length > 1
+        ? worth.map((name) =>
+            h(
+              "button",
+              { type: "button", "data-name": name, "aria-label": entry.name, on: { click: () => look(name) } },
+              modImage(name, 0, () => {}),
+            ))
+        : []),
+    );
+    look(worth[0]!);
   };
 
   const drawFacts = () => {
@@ -198,32 +226,15 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
   const unsubscribe = app.store.subscribe((_, changed) => {
     if (changed.has("fetching") || changed.has("mods") || changed.has("installed") || changed.has("playing")) drawWork();
   });
-  const dialog = openWorkDialog(
-    app,
-    entry.name,
-    { closed: unsubscribe },
-    h(
-      "div",
-      { class: "mod-sheet" },
-      h("div", {}, show, strip),
-      h(
-        "div",
-        { class: "mod-told" },
-        h("p", { class: "mod-what" }, about(app, entry)),
-        text ? h("p", {}, text) : null,
-        facts,
-        work,
-      ),
-    ),
-  );
-  drawPictures();
+  const dialog = openWorkDialog(app, entry.name, { closed: unsubscribe }, sheet);
+  void drawPictures();
   drawFacts();
   drawWork();
   ask(page).then(
     (answer) => {
       details = answer;
       chosen = answer.downloads[0] ?? null;
-      drawPictures();
+      void drawPictures();
       drawFacts();
       drawWork();
     },

@@ -60,6 +60,8 @@ const COMMANDS: &[&str] = &[
     "follow_window",
     "set_fullscreen",
     "drag_window",
+    "window_action",
+    "warm_pictures",
 ];
 
 /// Where the finished interface is expected (`build.frontendDist`).

@@ -338,14 +338,24 @@ fn details_with(
     let html = read(&page_name)?;
     let article = between(&html, "<article", "</article>").unwrap_or(&html);
     let mut pictures: Vec<String> = Vec::new();
+    let folder = page_name.rsplit_once('/').map_or("", |(folder, _)| folder);
     for tag in article.split("<img ").skip(1) {
         let tag = tag.split('>').next().unwrap_or_default();
-        let source = between(tag, "src=\"", "\"").and_then(picture);
+        let source = between(tag, "src=\"", "\"").and_then(|source| {
+            // Beside the page, as its title picture and its gallery are.
+            let plain = !source.contains("://") && !source.starts_with(['/', '.']);
+            let source = if plain && !folder.is_empty() {
+                format!("{folder}/{}", full_size(source))
+            } else {
+                source.to_owned()
+            };
+            picture(&source)
+        });
         if let Some(picture) = source.filter(|picture| !pictures.contains(picture)) {
             pictures.push(picture);
         }
     }
-    pictures.truncate(12);
+    pictures.truncate(16);
     let mut downloads = Vec::new();
     if Kind::in_page(&page_name) == Some(Kind::Gametype) {
         let folder = page_name.trim_end_matches("index.html");
@@ -517,6 +527,16 @@ fn picture(address: &str) -> Option<String> {
         format!("s/{address}")
     };
     picture_address(&name).map(|_| name)
+}
+
+/// A gallery shows `t_name.jpg` and leads to `name.jpg`: the large one.
+fn full_size(source: &str) -> String {
+    let (folder, file) = source.rsplit_once('/').unwrap_or(("", source));
+    match file.strip_prefix("t_") {
+        Some(large) if folder.is_empty() => large.to_owned(),
+        Some(large) => format!("{folder}/{large}"),
+        None => source.to_owned(),
+    }
 }
 
 /// The whole address of a picture, or nothing if the name is not one the
@@ -724,6 +744,13 @@ mod tests {
         );
         let details = details_with(page, &|_| Ok(html.clone())).unwrap();
         assert_eq!(details.pictures, ["i/a/b.png"]);
+        // Beside the page, and the large one rather than the stamp.
+        let beside = "<article><img src=\"title.png\"/><img src=\"gallery/t_shot.jpg\"/></article>";
+        let pictures = details_with(page, &|_| Ok(beside.to_owned())).unwrap().pictures;
+        assert_eq!(
+            pictures,
+            ["s/unreal-tournament/maps/a/B/title.png", "s/unreal-tournament/maps/a/B/gallery/shot.jpg"]
+        );
         let [download] = details.downloads.as_slice() else {
             panic!("{details:?}");
         };

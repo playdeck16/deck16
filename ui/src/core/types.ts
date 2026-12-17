@@ -309,7 +309,10 @@ export interface WindowState {
 }
 
 /** What the app says without being asked. */
-export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "files-over" } | { kind: "files-gone" } | { kind: "files-dropped" };
+/** A button of the controller, as Deck16's own questions use it. */
+export type PadButton = "up" | "down" | "left" | "right" | "confirm" | "back";
+
+export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "pad"; button: PadButton } | { kind: "files-over" } | { kind: "files-gone" } | { kind: "files-dropped" };
 
 export interface GameEnd {
   game: string;
@@ -373,11 +376,13 @@ export interface Looking {
 
 export interface InstallPlan {
   game: string;
-  files: { name: string; from: string; size: number }[];
+  files: { name: string; part: "patch" | "data"; from: string; size: number }[];
   /** Bytes still to be fetched. */
   download: number;
   /** Bytes that have to be free on the disk. */
   space: number;
+  /** Bytes the game takes once it is installed and the downloads are gone. */
+  installed: number;
   terms: string;
   /** The original disc the user has to bring along. */
   own_disc?: { name: string; size: number };

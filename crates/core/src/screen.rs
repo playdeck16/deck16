@@ -134,6 +134,9 @@ pub struct Screens {
     pub main: Display,
     /// The one the launcher's own window is on.
     pub here: Display,
+    /// Where that one stands in the list a game built on SDL counts the
+    /// screens by: the main screen first, the others in the system's order.
+    pub here_index: Option<u32>,
 }
 
 /// The games on a Mac that can be told where to open. They run with Wine,
@@ -203,6 +206,52 @@ pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option
         }
     }
     Some(arguments)
+}
+
+/// The games whose own driver can be told which screen to open on, and
+/// whether to read the mouse past the system. OldUnreal's UT2004 for the
+/// Mac does both (its SDL3 driver, patch 3374).
+const SDL_PLACED: [&str; 1] = ["ut2004"];
+
+/// Tells such a game the screen Deck16 is on (`display`, counted as SDL
+/// counts) and how to read the mouse. Its "raw input" reads the mouse and
+/// the keyboard straight from the devices; macOS asks the user once for
+/// "Input Monitoring" before it allows that, so it is only switched on when
+/// the user wants it. Other games are left alone.
+pub fn prepare_sdl(
+    game: &str,
+    place: &Place,
+    display: Option<u32>,
+    raw_input: bool,
+) -> io::Result<()> {
+    if !cfg!(target_os = "macos") || !SDL_PLACED.contains(&game) {
+        return Ok(());
+    }
+    let Some(file) = &place.settings else {
+        return Ok(());
+    };
+    let (source, fresh) = if file.exists() {
+        (fs::canonicalize(file)?, None)
+    } else {
+        match defaults(place, file) {
+            Some(defaults) => (defaults, Some(file.as_path())),
+            None => return Ok(()),
+        }
+    };
+    let (text, encoding) = read(&source)?;
+    let section = SECTIONS[0];
+    let index = display.map_or_else(|| "-1".to_owned(), |index| index.to_string());
+    let mode = if raw_input {
+        "SDL3_INPUT_RawInput"
+    } else {
+        "SDL3_INPUT_Standard"
+    };
+    let after = with_value(&text, section, "PreferredDisplayID", &index);
+    let after = with_value(&after, section, "MouseInputMode", mode);
+    if fresh.is_none() && after == text {
+        return Ok(());
+    }
+    write(fresh.unwrap_or(&source), &after, encoding)
 }
 
 /// Below this a size can only be the game's own choice of long ago.
@@ -368,6 +417,37 @@ pub(crate) fn with_value(text: &str, section: &str, key: &str, value: &str) -> S
 mod tests {
     use super::*;
 
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn ut2004_is_told_its_screen_and_keeps_the_system_mouse() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("UT2004.app/Contents/MacOS");
+        let system = dir.path().join("UT2004.app/Contents/Resources/System");
+        fs::create_dir_all(&program).unwrap();
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("Default.ini"), "[SDLDrv.SDLClient]\nStartupFullscreen=True\n").unwrap();
+        let place = Place {
+            executable: program.join("UT2004"),
+            settings: Some(dir.path().join("data/System/UT2004.ini")),
+            data_dir: dir.path().join("data"),
+            install_dir: dir.path().to_owned(),
+        };
+        prepare_sdl("ut2004", &place, Some(1), false).unwrap();
+        let text = fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
+        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"), Some("1"));
+        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "MouseInputMode"), Some("SDL3_INPUT_Standard"));
+        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "StartupFullscreen"), Some("True"));
+        prepare_sdl("ut2004", &place, None, true).unwrap();
+        let text = fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
+        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"), Some("-1"));
+        assert_eq!(value_of(&text, "SDLDrv.SDLClient", "MouseInputMode"), Some("SDL3_INPUT_RawInput"));
+        // Any other game stays as it is.
+        let other = Place { executable: program.join("UT"), ..place.clone() };
+        fs::remove_file(place.settings.as_ref().unwrap()).unwrap();
+        prepare_sdl("ut99", &other, Some(1), false).unwrap();
+        assert!(!place.settings.as_ref().unwrap().exists());
+    }
+
     const BUILT_IN: Display = Display {
         size: (3456, 2234),
         origin: Some((0, 0)),
@@ -407,6 +487,7 @@ mod tests {
         let screens = Screens {
             main: BUILT_IN,
             here: SECOND,
+            here_index: Some(1),
         };
         let window = Some(Screen::Window);
         let placed = display_for("ut4", window, &screens);

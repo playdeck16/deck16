@@ -8,13 +8,13 @@ import "./mods.css";
 
 import type { App } from "../app.ts";
 import { button, segment } from "../components/controls.ts";
-import { type Card, modCard, modPicture } from "../components/mod-card.ts";
+import { about, type Card, modCard, modImage, warmModPictures } from "../components/mod-card.ts";
 import { openMod } from "../components/mod-details.ts";
 import { refreshMods } from "../components/mod-work.ts";
 import * as commands from "../core/commands.ts";
 import type { ModEntry, ModKind } from "../core/types.ts";
 import { KINDS, MOD_GAMES, type ModGame, modGameOf, playedMaps } from "../data/mods.ts";
-import { type Pick, PICKS } from "../data/picks.ts";
+import { type Pick, PICKS, type Ways } from "../data/picks.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import type { TextKey } from "../i18n/index.ts";
@@ -88,36 +88,61 @@ export function modsView(app: App): View {
 
   // ---------------------------------------------------------------- picks
 
-  /** One of them large, the others to choose from below it. */
+  const SYSTEMS: [keyof Ways, string][] = [["macos", "macOS"], ["windows", "Windows"], ["linux", "Linux"]];
+  const WAY_TEXT = { tested: "pickWay.tested", community: "pickWay.community", untested: "pickWay.untested" } as const;
+
+  /** How far it is tried on every system, and a quiet word if not here. */
+  const ways = (pick: Pick): HTMLElement[] => {
+    const here = SYSTEMS.find(([os]) => os === app.start.build.os);
+    return [
+      h("ul", { class: "pick-ways", "aria-label": app.text("mods.systems") },
+        ...SYSTEMS.map(([os, name]) =>
+          h("li", { class: pick.ways[os] }, h("i", { "aria-hidden": "true" }), h("b", {}, name), app.text(WAY_TEXT[pick.ways[os]])))),
+      ...(here && pick.ways[here[0]] === "untested"
+        ? [h("p", { class: "pick-hint" }, app.text("pickWay.hint", { system: here[1] }))]
+        : []),
+    ];
+  };
+
+  /** One of them large in its own picture, the others on a shelf below. */
   const picks = (all: readonly Pick[]): HTMLElement => {
-    const stage = h("div", { class: "glass pick" });
-    const row = h("div", { class: "pick-row", role: "group", "aria-label": app.text("mods.picks") });
+    warmModPictures(all.flatMap(({ cover, entry }) => [cover ?? entry.picture ?? ""]).filter(Boolean));
+    const stage = h("div", { class: "glass pick-hero" });
+    const shelf = h("div", { class: "pick-shelf", role: "group", "aria-label": app.text("mods.picks") });
     const put = (pick: Pick) => {
       const { entry } = pick;
+      stage.classList.remove("plain");
+      const picture = modImage(pick.cover, 560, () => {
+        picture.remove();
+        stage.classList.add("plain");
+      });
       stage.replaceChildren(
-        modPicture(entry),
+        picture,
         h(
           "div",
           { class: "pick-text" },
-          h("small", {}, app.text(KINDS[entry.kind].one)),
+          h("small", {}, about(app, entry)),
           h("b", {}, entry.name),
           h("p", {}, app.text(pick.text)),
+          ...ways(pick),
           h("div", {}, button({ label: app.text("mods.look"), kind: "primary", onClick: () => openMod(app, game!, entry, picked(entry)) })),
         ),
       );
-      [...row.children].forEach((one, i) => one.setAttribute("aria-pressed", String(all[i] === pick)));
+      [...shelf.children].forEach((one, i) => one.setAttribute("aria-pressed", String(all[i] === pick)));
     };
-    row.append(
-      ...all.map((pick) =>
-        h(
-          "button",
-          { type: "button", "aria-label": pick.entry.name, tip: pick.entry.name, on: { click: () => put(pick) } },
-          modPicture(pick.entry),
-        ),
-      ),
+    shelf.append(
+      ...all.map((pick) => {
+        const tile = h("button", { type: "button", class: "pick-tile", on: { click: () => put(pick) } });
+        const thumb = modImage(pick.cover ?? pick.entry.picture, 160, () => {
+          thumb.remove();
+          tile.classList.add("plain");
+        });
+        tile.append(thumb, h("b", {}, pick.entry.name), h("small", {}, app.text(KINDS[pick.entry.kind].one)));
+        return tile;
+      }),
     );
     put(all[0]!);
-    return h("div", {}, stage, all.length > 1 && row);
+    return h("div", { class: "picks" }, stage, all.length > 1 && shelf);
   };
 
   // ------------------------------------------------------------- discover
@@ -187,8 +212,9 @@ export function modsView(app: App): View {
         once(played, game, () => playedNow(game)).then(
           (maps) => {
             if (now !== turn || maps.length === 0) return;
+            warmModPictures(maps.flatMap(({ entry }) => (entry.picture ? [entry.picture] : [])));
             live.replaceChildren(
-              block("mods.live", h("div", { class: "mod-cards" },
+              block("mods.live", h("div", { class: "mod-cards masonry" },
                 ...maps.map(({ entry, servers }) =>
                   card(entry, servers === 1 ? app.text("mods.liveOne") : app.text("mods.liveMany", { count: servers }))))),
             );
@@ -199,8 +225,9 @@ export function modsView(app: App): View {
       once(fresh, game, () => commands.modsNews(game)).then(
         (entries) => {
           if (now !== turn || entries.length === 0) return;
+          warmModPictures(entries.flatMap(({ picture }) => (picture ? [picture] : [])));
           news.replaceChildren(
-            block("mods.fresh", h("div", { class: "mod-cards" }, ...entries.slice(0, 12).map((entry) => card(entry)))),
+            block("mods.fresh", h("div", { class: "mod-cards masonry" }, ...entries.slice(0, 12).map((entry) => card(entry)))),
           );
         },
         () => {},
@@ -214,7 +241,7 @@ export function modsView(app: App): View {
       );
 
     const results = (now: number) => {
-      const grid = h("div", { class: "mod-cards" });
+      const grid = h("div", { class: "mod-cards masonry" });
       const count = h("p", { class: "note", role: "status" }, app.text("mods.asking"));
       const more = button({ label: app.text("mods.more"), onClick: () => load() });
       more.hidden = true;

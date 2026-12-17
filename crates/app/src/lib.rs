@@ -15,6 +15,7 @@
 mod frame_rate;
 mod game_window;
 mod graphics;
+mod pad;
 mod pick;
 mod session;
 mod shell;
@@ -515,6 +516,26 @@ fn display_of(monitor: &tauri::Monitor) -> Display {
     }
 }
 
+/// Where `here` stands among the screens the way SDL on a Mac counts them:
+/// the main screen first, then the others in the system's own order.
+fn sdl_index(
+    here: &tauri::Monitor,
+    main: Option<&tauri::Monitor>,
+    all: &[tauri::Monitor],
+) -> Option<u32> {
+    let same = |a: &tauri::Monitor, b: &tauri::Monitor| {
+        a.position() == b.position() && a.size() == b.size()
+    };
+    let main = main?;
+    let ordered: Vec<&tauri::Monitor> = std::iter::once(main)
+        .chain(all.iter().filter(|monitor| !same(monitor, main)))
+        .collect();
+    ordered
+        .iter()
+        .position(|monitor| same(monitor, here))
+        .and_then(|index| u32::try_from(index).ok())
+}
+
 #[tauri::command(async)]
 fn play(
     app: AppHandle,
@@ -528,34 +549,58 @@ fn play(
         // Told the size of the screen Deck16 is on, a game that opens on
         // the main screen came up as a stamp there. So both are passed on.
         let main = window.primary_monitor().ok().flatten();
+        let all = window.available_monitors().unwrap_or_default();
         Some(Screens {
             main: display_of(main.as_ref().unwrap_or(&here)),
             here: display_of(&here),
+            here_index: sdl_index(&here, main.as_ref(), &all),
         })
     });
     shell.play(&game, server.as_deref(), how, screens)?;
     listen_for_keys(&app, true);
-    #[cfg(target_os = "macos")]
     if let Some(window) = app.get_webview_window(WINDOW) {
         let session = shell.session();
-        let (game, deck16) = (session.clone(), window.clone());
-        std::thread::spawn(move || bring_when_open(&game, &deck16));
+        #[cfg(target_os = "macos")]
+        {
+            let (game, deck16) = (session.clone(), window.clone());
+            std::thread::spawn(move || bring_when_open(&game, &deck16));
+        }
+        // Keys or controller: either way the same question.
+        let leave = {
+            let (session, window) = (session.clone(), window.clone());
+            move || {
+                // Time for the usual way, and in Deck16 itself the page
+                // answers the keys.
+                std::thread::sleep(Duration::from_millis(400));
+                if window.is_focused().unwrap_or(false) {
+                    return;
+                }
+                // A game that has the screen for itself stays in front
+                // of everything until it is hidden.
+                #[cfg(target_os = "macos")]
+                if let Some(process) = session.process() {
+                    game_window::hide(process);
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = &session;
+                ask_to_leave(&window);
+            }
+        };
+        #[cfg(target_os = "macos")]
+        {
+            let (session, leave) = (session.clone(), leave.clone());
+            std::thread::spawn(move || game_window::watch_keys(|| session.process().is_some(), leave));
+        }
         std::thread::spawn(move || {
-            game_window::watch_keys(
+            pad::watch(
                 || session.process().is_some(),
-                || {
-                    // Time for the usual way, and in Deck16 itself the page
-                    // answers the keys.
-                    std::thread::sleep(Duration::from_millis(400));
+                leave,
+                |button| {
+                    // Only Deck16's own questions listen, and only while
+                    // Deck16 is in front.
                     if window.is_focused().unwrap_or(false) {
-                        return;
+                        window.state::<Mode>().send(News::Pad { button });
                     }
-                    // A game that has the screen for itself stays in front
-                    // of everything until it is hidden.
-                    if let Some(process) = session.process() {
-                        game_window::hide(process);
-                    }
-                    ask_to_leave(&window);
                 },
             );
         });
@@ -601,6 +646,8 @@ fn listen_for_keys(app: &AppHandle, on: bool) {
 
 /// Comes to the front with the question whether to leave the game.
 fn ask_to_leave(window: &WebviewWindow) {
+    // An emulated console waits while Deck16 asks.
+    window.state::<Shell>().session().pause();
     let _ = window.unminimize();
     let _ = window.set_focus();
     window.state::<Mode>().send(News::AskToLeave);
@@ -609,8 +656,9 @@ fn ask_to_leave(window: &WebviewWindow) {
 /// Goes back to the running game.
 #[tauri::command]
 fn return_to_game(shell: State<'_, Shell>) -> bool {
-    shell
-        .session()
+    let session = shell.session();
+    session.resume();
+    session
         .process()
         .is_some_and(game_window::bring_forward)
 }
@@ -634,11 +682,44 @@ fn set_fullscreen(window: WebviewWindow, full: bool) {
     window_mode::set_fullscreen(&window, full);
 }
 
+/// The interface's own buttons for a window that covers the screen and has
+/// no title bar: "minimize" puts Deck16 out of sight, "close" ends it.
+#[tauri::command(async)]
+fn window_action(app: AppHandle, window: WebviewWindow, action: String) {
+    match action.as_str() {
+        "minimize" => {
+            // A window that covers the screen cannot go to the Dock on a Mac;
+            // the app steps aside as a whole, and comes back from the Dock.
+            #[cfg(target_os = "macos")]
+            let _ = app.hide();
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = &app;
+                let _ = window.minimize();
+            }
+        }
+        "close" => {
+            let _ = window.close();
+        }
+        _ => {}
+    }
+}
+
 /// The content reaches to the upper edge, so the interface says where the
 /// window can be taken hold of.
 #[tauri::command(async)]
 fn drag_window(window: WebviewWindow) {
     let _ = window.start_dragging();
+}
+
+/// Fetches the pictures of The Vault and those named ahead, in the
+/// background, once per run.
+#[tauri::command]
+fn warm_pictures(app: AppHandle, names: Vec<String>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        std::thread::spawn(move || app.state::<Shell>().warm_pictures(&names));
+    });
 }
 
 /// Answers when the game Deck16 started has ended, which may take hours.
@@ -779,6 +860,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     }
     let asked = window.clone();
     game_window::on_keys(move || ask_to_leave(&asked));
+    pad::prepare();
     Ok(())
 }
 
@@ -871,6 +953,8 @@ pub fn run() {
             follow_window,
             set_fullscreen,
             drag_window,
+            window_action,
+            warm_pictures,
         ])
         .setup(move |app| set_up(app, data_dir))
         .build(tauri::generate_context!())

@@ -218,7 +218,8 @@ enum Command {
         /// How to play it: original or remastered (default: as last time)
         #[arg(long, value_name = "STYLE", value_parser = parse_style)]
         style: Option<Style>,
-        /// The size of the screen in pixels, for the view of remastered
+        /// The size of the screen in pixels, for the view of remastered and
+        /// the window of the games of the third and fourth engine
         #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size)]
         size: Option<(u32, u32)>,
         /// Print the result as JSON
@@ -1723,7 +1724,15 @@ fn play_command(
                 details: Vec::new(),
             })?;
         } else if let Some(arguments) =
-            screen.and_then(|screen| screen::arguments(game, screen, None))
+            screen.and_then(|screen| {
+                // With the size of a screen, as the app tells it.
+                let display = size.map(|size| screen::Display {
+                    size,
+                    origin: None,
+                    sharp: true,
+                });
+                screen::arguments(game, screen, display)
+            })
         {
             more = arguments;
         } else if let Some(screen) = screen.filter(|_| ready) {

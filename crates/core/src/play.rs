@@ -567,6 +567,13 @@ pub fn start(
         command.arg(address(game, visitor));
     }
     command.args(more).args(last_arguments(game));
+    if game == "ut4" && !cfg!(windows) {
+        // Asked for its own address, the game looks up the name of the
+        // machine, once for every server it pings. Under Wine on a Mac that
+        // name is not found, five seconds each time, and the game stands
+        // still meanwhile. Told the address, it does not look.
+        command.arg("-multihome=0.0.0.0");
+    }
     launch(command)
 }
 

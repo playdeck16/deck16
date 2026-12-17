@@ -141,7 +141,33 @@ pub struct Screens {
 
 /// The games on a Mac that can be told where to open. They run with Wine,
 /// which opens everything on the main screen otherwise.
-const PLACED: [&str; 1] = ["ut4"];
+const PLACED: [&str; 4] = ["ut4", "ut3", "ut2003", "unreal2"];
+
+/// Those of them that read from their settings file how to open.
+const LAID_BY_SETTINGS: [&str; 2] = ["ut2003", "unreal2"];
+
+/// A game whose full screen is a window laid over the screen: it opens as
+/// a window of the size of the whole screen, and the helper of
+/// [`wine::place_window`] takes its frame away. Called after everything
+/// else has written the settings; does nothing for other games.
+pub fn lay_window(game: &str, place: &Place, size: (u32, u32)) -> io::Result<()> {
+    if !LAID_BY_SETTINGS.contains(&game) {
+        return Ok(());
+    }
+    let Some(file) = place.settings.as_deref().filter(|file| file.exists()) else {
+        return Ok(());
+    };
+    let source = fs::canonicalize(file)?;
+    let (text, encoding) = read(&source)?;
+    let section = SECTIONS[1];
+    let mut after = with_value(&text, section, "StartupFullscreen", "False");
+    after = with_value(&after, section, "WindowedViewportX", &size.0.to_string());
+    after = with_value(&after, section, "WindowedViewportY", &size.1.to_string());
+    if after == text {
+        return Ok(());
+    }
+    write(&source, &after, encoding)
+}
 
 /// The screen `game` will open on: the one the launcher is on where the game
 /// can be sent there, otherwise the one it goes to by itself. Its size and
@@ -448,6 +474,29 @@ mod tests {
         assert!(!place.settings.as_ref().unwrap().exists());
     }
 
+    #[test]
+    fn ut2003_opens_as_a_window_of_the_whole_screen_to_be_laid() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("UT2003.ini");
+        fs::write(&file, "[WinDrv.WindowsClient]\nStartupFullscreen=True\nWindowedViewportX=640\n").unwrap();
+        let place = Place {
+            executable: dir.path().join("UT2003.exe"),
+            settings: Some(file.clone()),
+            data_dir: dir.path().to_owned(),
+            install_dir: dir.path().to_owned(),
+        };
+        lay_window("ut2003", &place, (2560, 1440)).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let client = "WinDrv.WindowsClient";
+        assert_eq!(value_of(&text, client, "StartupFullscreen"), Some("False"));
+        assert_eq!(value_of(&text, client, "WindowedViewportX"), Some("2560"));
+        assert_eq!(value_of(&text, client, "WindowedViewportY"), Some("1440"));
+        // The others read the command line, or open where they are told.
+        fs::write(&file, "x").unwrap();
+        lay_window("ut2004", &place, (2560, 1440)).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "x");
+    }
+
     const BUILT_IN: Display = Display {
         size: (3456, 2234),
         origin: Some((0, 0)),
@@ -491,7 +540,7 @@ mod tests {
         };
         let window = Some(Screen::Window);
         let placed = display_for("ut4", window, &screens);
-        let stays = display_for("ut3", window, &screens);
+        let stays = display_for("ut2004", window, &screens);
         if cfg!(target_os = "macos") {
             // Sent to where the launcher is, and counted as that screen counts.
             assert_eq!(placed, SECOND);

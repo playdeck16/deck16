@@ -468,7 +468,7 @@ fn looks(wish: &Wish) -> Vec<Look> {
                 }
                 // Despite its name it makes the mouse slower on machines
                 // of today.
-                add(Game, device, "ReduceMouseLag", off, None, off);
+                add(Game, device, "ReduceMouseLag", off, off, off);
             }
             let player = "Engine.PlayerController";
             // Else the game asks for less data when it thinks the line bad,

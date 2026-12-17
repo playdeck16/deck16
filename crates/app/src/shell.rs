@@ -905,11 +905,17 @@ impl Shell {
         if ready {
             self.go_online(&installed, &Cancel::default());
         }
+        let frame = screen.and_then(|screen| screen::frame(screen, display));
+        if let (Some((_, _, width, height)), true) = (frame, ready && !apart) {
+            if let Err(error) = screen::lay_window(game, &installed.place, (width, height)) {
+                self.write(Level::Warning, "screen-not-set", &format!("{game}: {error}"));
+            }
+        }
         if let Some(display) = display {
             deck16_core::wine::screen_is_sharp(display.sharp);
         }
         let child = play::start(&installed, visitor, &first).map_err(refused)?;
-        if let Some(frame) = screen.and_then(|screen| screen::frame(screen, display)) {
+        if let Some(frame) = frame {
             deck16_core::wine::place_window(&installed.place.executable, frame);
         }
         if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {

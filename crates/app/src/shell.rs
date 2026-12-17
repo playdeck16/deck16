@@ -20,7 +20,7 @@ use deck16_core::online;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
 use deck16_core::remove;
-use deck16_core::screen::{self, Screen};
+use deck16_core::screen::{self, Screen, Screens};
 use deck16_core::servers::{
     listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
 };
@@ -751,14 +751,18 @@ impl Shell {
 
     /// Starts a game, and takes it to one of the listed servers. `screen` is
     /// for this start only; without it the remembered choice applies, and
-    /// without that the game opens as it did last time.
+    /// without that the game opens as it did last time. `screens` are those
+    /// of the machine; the game opens on the one Deck16 is on where it can
+    /// be sent there.
     pub fn play(
         &self,
         game: &str,
         server: Option<&str>,
         how: How,
-        size: Option<(u32, u32)>,
+        screens: Option<Screens>,
     ) -> Result<(), ErrorInfo> {
+        let display = screens.map(|screens| screen::display_for(game, &screens));
+        let size = display.map(|display| display.size);
         let How {
             watch,
             screen,
@@ -821,7 +825,7 @@ impl Shell {
                 )
             })?;
         } else if let Some(arguments) =
-            screen.and_then(|screen| screen::arguments(game, screen, size))
+            screen.and_then(|screen| screen::arguments(game, screen, display))
         {
             more = arguments;
         } else if let Some(screen) = screen.filter(|_| ready) {
@@ -837,6 +841,9 @@ impl Shell {
         first.extend(more);
         if ready {
             self.go_online(&installed, &Cancel::default());
+        }
+        if let Some(display) = display {
+            deck16_core::wine::screen_is_sharp(display.sharp);
         }
         let child = play::start(&installed, visitor, &first).map_err(refused)?;
         if extra != Some(Extra::Xmp) && styles.last.insert(game.to_owned(), style) != Some(style) {

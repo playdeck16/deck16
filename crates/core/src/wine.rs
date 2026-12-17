@@ -293,19 +293,20 @@ pub(crate) fn needed(program: &Path) -> bool {
     cfg!(target_os = "macos") && prefix_of(program).is_some()
 }
 
-/// The main screen of the Mac has one pixel for every point.
+/// The screen the next game opens on has one pixel for every point.
 static COARSE: AtomicBool = AtomicBool::new(false);
 
-/// Tells what the main screen of the Mac is like, the one with the menu
-/// bar: Wine opens every game there, wherever Deck16's own window is. On a
-/// sharp one, with two pixels for every point, the games get every pixel.
-/// On any other that would be four times the work for a picture that is
-/// made smaller again before it is shown.
+/// Tells what the screen is like that the next game opens on. On a sharp
+/// one, with two pixels for every point, the game gets every pixel. On any
+/// other that would be four times the work for a picture that is made
+/// smaller again before it is shown.
 ///
-/// Wine counts the same way on all screens: two pixels for every point of
-/// the Mac when it is told so, one when not. The size of the main screen in
-/// its own pixels is therefore what a game has to be given as its size.
-pub fn main_screen_is_sharp(sharp: bool) {
+/// Wine counts the same way on all screens of a Mac: two pixels for every
+/// point when it is told so, one when not, and from the upper left corner
+/// of the main screen. A screen's size and place in its own pixels are
+/// therefore what a game on it has to be given, as long as Wine is told
+/// here what kind of screen that is.
+pub fn screen_is_sharp(sharp: bool) {
     COARSE.store(!sharp, Ordering::Relaxed);
 }
 

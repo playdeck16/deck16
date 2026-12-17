@@ -34,6 +34,7 @@ use deck16_core::install::{Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::paths::data_dir;
 use deck16_core::play::Installed;
+use deck16_core::screen::{Display, Screens};
 use deck16_core::servers::{Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
 use deck16_core::style::{Profile, Style, Tuning};
@@ -419,6 +420,16 @@ fn cancel_install(shell: State<'_, Shell>, game: String) {
     shell.cancel_install(&game);
 }
 
+/// A screen in its own pixels, which is how the games count that Deck16
+/// has to tell a size.
+fn display_of(monitor: &tauri::Monitor) -> Display {
+    Display {
+        size: (monitor.size().width, monitor.size().height),
+        origin: Some((monitor.position().x, monitor.position().y)),
+        sharp: monitor.scale_factor() >= 1.5,
+    }
+}
+
 #[tauri::command(async)]
 fn play(
     app: AppHandle,
@@ -427,22 +438,17 @@ fn play(
     server: Option<String>,
     how: How,
 ) -> Result<(), ErrorInfo> {
-    let screen = app.get_webview_window(WINDOW).and_then(|window| {
-        // On a Mac the size only matters to the games that run with Wine,
-        // and Wine opens them on the main screen, the one with the menu
-        // bar. Told the size of the screen Deck16 is on, a game came up as
-        // a stamp on a sharp main screen beside a plain second one.
-        if cfg!(target_os = "macos") {
-            window.primary_monitor().ok().flatten()
-        } else {
-            window.current_monitor().ok().flatten()
-        }
+    let screens = app.get_webview_window(WINDOW).and_then(|window| {
+        let here = window.current_monitor().ok().flatten()?;
+        // Told the size of the screen Deck16 is on, a game that opens on
+        // the main screen came up as a stamp there. So both are passed on.
+        let main = window.primary_monitor().ok().flatten();
+        Some(Screens {
+            main: display_of(main.as_ref().unwrap_or(&here)),
+            here: display_of(&here),
+        })
     });
-    if let Some(screen) = &screen {
-        deck16_core::wine::main_screen_is_sharp(screen.scale_factor() >= 1.5);
-    }
-    let size = screen.map(|monitor| (monitor.size().width, monitor.size().height));
-    shell.play(&game, server.as_deref(), how, size)?;
+    shell.play(&game, server.as_deref(), how, screens)?;
     listen_for_keys(&app, true);
     #[cfg(target_os = "macos")]
     if let Some(window) = app.get_webview_window(WINDOW) {

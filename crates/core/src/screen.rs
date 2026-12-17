@@ -88,9 +88,55 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
     write(target, &after, encoding)
 }
 
+/// A screen of the machine, the way a game on it counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Display {
+    /// Its size in the pixels the game counts.
+    pub size: (u32, u32),
+    /// Where it lies beside the main screen, from that one's upper left
+    /// corner. `None`: the game cannot be told where to open, or need not.
+    pub origin: Option<(i32, i32)>,
+    /// It has two pixels for every point of the system.
+    pub sharp: bool,
+}
+
+/// The screens that matter when a game starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screens {
+    /// The one the system calls its main screen. Most games open there.
+    pub main: Display,
+    /// The one the launcher's own window is on.
+    pub here: Display,
+}
+
+/// The games on a Mac that can be told where to open. They run with Wine,
+/// which opens everything on the main screen otherwise.
+const PLACED: [&str; 1] = ["ut4"];
+
+/// The screen `game` will open on: the one the launcher is on where the game
+/// can be sent there, otherwise the one it goes to by itself. Its size and
+/// its sharpness are what the game has to be started with.
+pub fn display_for(game: &str, screens: &Screens) -> Display {
+    if !cfg!(target_os = "macos") {
+        // As it always was there: nothing is sent anywhere.
+        return Display {
+            origin: None,
+            ..screens.here
+        };
+    }
+    if PLACED.contains(&game) {
+        screens.here
+    } else {
+        Display {
+            origin: None,
+            ..screens.main
+        }
+    }
+}
+
 /// The same for the games that are told on the command line how to open:
 /// those of the third and fourth engine. `None` for all others.
-pub fn arguments(game: &str, screen: Screen, size: Option<(u32, u32)>) -> Option<Vec<String>> {
+pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option<Vec<String>> {
     if !matches!(game, "ut3" | "ut4") {
         return None;
     }
@@ -98,14 +144,23 @@ pub fn arguments(game: &str, screen: Screen, size: Option<(u32, u32)>) -> Option
         Screen::Fullscreen => "-fullscreen".to_owned(),
         Screen::Window => "-windowed".to_owned(),
     }];
-    if let Some((width, height)) = size {
+    if let Some(display) = display {
+        let (all, high) = display.size;
         let (width, height) = match screen {
-            Screen::Fullscreen => (width, height),
+            Screen::Fullscreen => (all, high),
             // Three quarters of the screen, in the shape of today's.
-            Screen::Window => (width / 4 * 3, width / 4 * 3 / 16 * 9),
+            Screen::Window => (all / 4 * 3, all / 4 * 3 / 16 * 9),
         };
         arguments.push(format!("-ResX={width}"));
         arguments.push(format!("-ResY={height}"));
+        if let Some((left, top)) = display.origin {
+            // The window in the middle of that screen; a full screen is
+            // made of the screen the window lies on.
+            let aside =
+                |room: u32, taken: u32| i32::try_from(room.saturating_sub(taken) / 2).unwrap_or(0);
+            arguments.push(format!("-WinX={}", left + aside(all, width)));
+            arguments.push(format!("-WinY={}", top + aside(high, height)));
+        }
     }
     Some(arguments)
 }
@@ -272,6 +327,78 @@ pub(crate) fn with_value(text: &str, section: &str, key: &str, value: &str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BUILT_IN: Display = Display {
+        size: (3456, 2234),
+        origin: Some((0, 0)),
+        sharp: true,
+    };
+    /// A plain screen to the left of the main one.
+    const SECOND: Display = Display {
+        size: (1920, 1080),
+        origin: Some((-1920, 37)),
+        sharp: false,
+    };
+
+    #[test]
+    fn a_game_is_told_the_size_of_the_screen_it_opens_on() {
+        let screens = Screens {
+            main: BUILT_IN,
+            here: SECOND,
+        };
+        let placed = display_for("ut4", &screens);
+        let stays = display_for("ut3", &screens);
+        if cfg!(target_os = "macos") {
+            // Sent to where the launcher is, and counted as that screen counts.
+            assert_eq!(placed, SECOND);
+            // Opens on the main screen whatever it is told: so that one's size.
+            assert_eq!(stays.size, BUILT_IN.size);
+            assert!(stays.sharp);
+        } else {
+            assert_eq!(placed.size, SECOND.size);
+            assert_eq!(placed.origin, None);
+        }
+        assert_eq!(stays.origin, None);
+    }
+
+    #[test]
+    fn a_game_of_the_fourth_engine_is_put_on_its_screen() {
+        let full = arguments("ut4", Screen::Fullscreen, Some(SECOND)).unwrap();
+        assert_eq!(
+            full,
+            [
+                "-fullscreen",
+                "-ResX=1920",
+                "-ResY=1080",
+                "-WinX=-1920",
+                "-WinY=37"
+            ]
+        );
+        // The window lies in the middle of that screen.
+        let window = arguments("ut4", Screen::Window, Some(SECOND)).unwrap();
+        assert_eq!(
+            window,
+            [
+                "-windowed",
+                "-ResX=1440",
+                "-ResY=810",
+                "-WinX=-1680",
+                "-WinY=172"
+            ]
+        );
+        // Nowhere to send it: only how large.
+        let main = Display {
+            origin: None,
+            ..BUILT_IN
+        };
+        let window = arguments("ut3", Screen::Window, Some(main)).unwrap();
+        assert_eq!(window, ["-windowed", "-ResX=2592", "-ResY=1458"]);
+        assert_eq!(
+            arguments("ut4", Screen::Window, None).unwrap(),
+            ["-windowed"]
+        );
+        assert_eq!(arguments("ut99", Screen::Window, Some(SECOND)), None);
+    }
 
     fn place(directory: &Path) -> Place {
         Place {

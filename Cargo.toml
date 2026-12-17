@@ -31,7 +31,10 @@ thiserror = "2.0"
 # so this setting is part of the trust model. Do not turn it on.
 debug-assertions = false
 overflow-checks = true
-lto = "thin"
+# One unit and the whole program at once: the app stays small enough to be
+# sent along as a single file.
+lto = "fat"
+codegen-units = 1
 strip = "symbols"
 
 # The key backup uses scrypt with real-world parameters. Unoptimized it takes

@@ -810,6 +810,19 @@ fn arguments(emulator: &Emulator, data: &Path, game: &Game, screen: Screen) -> V
 }
 
 /// Gives a game to a program that has just been started.
+/// The hand-overs still on their way. A program that ends right after a
+/// start, such as the command line tool, waits for them first.
+static HANDING_OVER: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Waits until every game has reached the emulator it was started with.
+pub fn wait_for_hand_overs() {
+    let waiting = std::mem::take(&mut *HANDING_OVER.lock().unwrap_or_else(|e| e.into_inner()));
+    for handle in waiting {
+        let _ = handle.join();
+    }
+}
+
 fn hand_over(process: u32, program: PathBuf, game: PathBuf) {
     use std::time::Duration;
     // "X.app" out of "X.app/Contents/MacOS/X".
@@ -822,7 +835,7 @@ fn hand_over(process: u32, program: PathBuf, game: PathBuf) {
             .output()
             .is_ok_and(|answer| !answer.stdout.trim_ascii().is_empty())
     };
-    std::thread::spawn(move || {
+    let handle = std::thread::spawn(move || {
         for _ in 0..100 {
             if is_there() {
                 break;
@@ -838,6 +851,10 @@ fn hand_over(process: u32, program: PathBuf, game: PathBuf) {
                 .status();
         }
     });
+    HANDING_OVER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(handle);
 }
 
 /// Sends an emulator to our folder where it has no argument for that.

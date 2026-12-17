@@ -1328,10 +1328,14 @@ fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json:
         // A title for a console: what is set up is the program that runs it.
         let done = deck16_core::emulator::set_up(game, &data_dir, &Cancel::default(), &mut tell);
         let port = deck16_core::emulator::Consoles::load(&data_dir).port_of(game);
-        return report(done.map_err(|e| ErrorInfo::from(&e)), json, |()| match port {
-            Some(port) => println!("set up: {} {} (a port)", port.name, port.version),
-            None => println!("set up: {} {}", emulator.name, emulator.version_here()),
-        });
+        return report(
+            done.map_err(|e| ErrorInfo::from(&e)),
+            json,
+            |()| match port {
+                Some(port) => println!("set up: {} {} (a port)", port.name, port.version),
+                None => println!("set up: {} {}", emulator.name, emulator.version_here()),
+            },
+        );
     }
     if install::own::fetched(game).is_some() {
         // Not in the catalog: fetched as a whole from those who keep it.
@@ -1671,6 +1675,8 @@ fn play_command(
             let child = deck16_core::emulator::Consoles::load(&directory)
                 .play(game, &directory, screen)
                 .map_err(|error| ErrorInfo::from(&error))?;
+            // Some emulators get the game only once they run.
+            deck16_core::emulator::wait_for_hand_overs();
             return Ok(Started {
                 game: game.to_owned(),
                 process: child.id(),

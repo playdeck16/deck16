@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::catalog::Catalog;
+use crate::install::DOWNLOADS_DIR_NAME;
 use crate::platform::{Arch, Os};
 use crate::play::{self, Env};
 
@@ -60,6 +61,36 @@ impl Filling {
     pub fn done(self) {
         let _ = fs::remove_file(&self.0);
     }
+}
+
+/// How much room Deck16's own folder takes, and how much of it is free to
+/// go.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Storage {
+    /// Everything in Deck16's own folder, in bytes.
+    pub all: u64,
+    /// What was fetched and is not in use: files that were not needed in
+    /// the end because an installation failed or was closed, and ones that
+    /// are not whole yet.
+    pub spare: u64,
+}
+
+/// Looks how much there is. Takes a moment with many files.
+pub fn storage(data_dir: &Path) -> Storage {
+    Storage {
+        all: size(data_dir),
+        spare: size(&data_dir.join(DOWNLOADS_DIR_NAME)),
+    }
+}
+
+/// Removes what was fetched and is not in use. Not while something is being
+/// installed: that is for the caller to see to. Gives back the bytes that
+/// went.
+pub fn clear(data_dir: &Path) -> u64 {
+    let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
+    let before = size(&downloads);
+    remove(&downloads);
+    before.saturating_sub(size(&downloads))
 }
 
 /// What a sweep took away.
@@ -367,6 +398,22 @@ mod tests {
 
         // Nothing left: nothing to do.
         assert_eq!(sweep(&data, &empty(), &nothing), Swept::default());
+    }
+
+    #[test]
+    fn what_was_fetched_and_is_not_in_use_can_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("Deck16");
+        put(&data.join("settings.json"), b"{}");
+        put(&data.join("emulators/xemu/xemu"), &[0; 1000]);
+        assert_eq!(storage(&data), Storage { all: 1002, spare: 0 });
+        assert_eq!(clear(&data), 0);
+        put(&data.join("downloads/abc"), &[0; 300]);
+        put(&data.join("downloads/def.part"), &[0; 200]);
+        assert_eq!(storage(&data), Storage { all: 1502, spare: 500 });
+        assert_eq!(clear(&data), 500);
+        assert_eq!(storage(&data), Storage { all: 1002, spare: 0 });
+        assert!(data.join("emulators/xemu/xemu").is_file());
     }
 
     #[cfg(unix)]

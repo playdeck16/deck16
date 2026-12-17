@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
-  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList,
+  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList, Storage,
   Extra, Find, Looking, Settings, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
@@ -101,6 +101,10 @@ export const consoles = () => call<ConsoleTitle[]>("consoles");
 
 /** Lets the user choose files for a console. They count as dropped then. */
 export const chooseConsole = (prompt: string) => call<boolean>("choose_console", { prompt });
+/** How much room Deck16's own folder takes, and how much of it can go. */
+export const storage = () => call<Storage>("storage");
+/** Removes what was fetched and is not in use. Answers like `storage`. */
+export const clearStorage = () => call<Storage>("clear_storage");
 /** Shows the user's game for a console in the file manager of the system. */
 export const showGame = (game: string) => call<void>("show_game", { game });
 

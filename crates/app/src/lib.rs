@@ -85,6 +85,18 @@ fn open_link(shell: State<'_, Shell>, name: String) -> Result<(), ErrorInfo> {
     shell.open_link(&name, |address| open::that_detached(address))
 }
 
+/// How much room Deck16's own folder takes, and how much of it can go.
+#[tauri::command(async)]
+fn storage(shell: State<'_, Shell>) -> deck16_core::tidy::Storage {
+    shell.storage()
+}
+
+/// Removes what was fetched and is not in use. Answers like `storage`.
+#[tauri::command(async)]
+fn clear_storage(shell: State<'_, Shell>) -> Result<deck16_core::tidy::Storage, ErrorInfo> {
+    shell.clear_storage()
+}
+
 /// Shows a file or folder in the file manager of the system, marked where
 /// the system can do that.
 fn show_in_folder(place: &std::path::Path) -> std::io::Result<()> {
@@ -680,6 +692,8 @@ pub fn run() {
             consoles,
             choose_console,
             show_game,
+            storage,
+            clear_storage,
             install,
             cancel_install,
             styles,

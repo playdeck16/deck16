@@ -30,6 +30,8 @@
     "allow-consoles",
     "allow-choose-console",
     "allow-show-game",
+    "allow-storage",
+    "allow-clear-storage",
     "allow-styles",
     "allow-set-style",
     "allow-set-tuning",

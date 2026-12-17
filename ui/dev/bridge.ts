@@ -52,6 +52,9 @@ const consoles = (): ConsoleTitle[] => {
   ];
 };
 
+/** What the settings show as room taken; the second part can be cleared. */
+const spare = { all: 6_012_000_000, spare: 275_532_520 };
+
 const MENU_KEYS: Record<string, string> = { xemu: "F1", PCSX2: "Esc", Flycast: "Tab" };
 
 /** What Deck16 keeps up to date: one with a way back, one being fetched. */
@@ -181,6 +184,13 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return consoles() as T;
     case "choose_console":
       return true as T;
+    case "storage":
+      return { ...spare } as T;
+    case "clear_storage":
+      await wait(300);
+      spare.all -= spare.spare;
+      spare.spare = 0;
+      return { ...spare } as T;
     case "show_game":
       console.info("show_game", game);
       return undefined as T;

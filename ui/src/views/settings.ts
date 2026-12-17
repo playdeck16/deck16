@@ -8,6 +8,8 @@ import { button, segment } from "../components/controls.ts";
 import { openDialog } from "../components/dialog.ts";
 import { toast } from "../components/toast.ts";
 import { versionRows } from "../components/versions.ts";
+import * as commands from "../core/commands.ts";
+import type { Storage } from "../core/types.ts";
 import { diagnosticsReport, thirdPartyLicenses } from "../core/commands.ts";
 import type { Edition, Game } from "../data/games.ts";
 import { systemOf } from "../data/titles.ts";
@@ -83,6 +85,7 @@ export function settingsView(app: App): View {
       ),
       block(app.text("settings.look"), look(app)),
       block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
+      block(app.text("storage.title"), storageRows(app)),
       block(app.text("about.title"), about(app)),
       block(app.text("connections.title"), connections(app)),
     ),
@@ -90,6 +93,40 @@ export function settingsView(app: App): View {
       if (changed.has("boxes")) drawBoxes();
     },
   };
+}
+
+/** How much room Deck16 takes, and a way to clear what is not in use. */
+function storageRows(app: App): HTMLElement {
+  const rows = h("div", { class: "glass rows" }, h("p", { class: "note" }, "…"));
+  const { i18n } = app.state;
+  const draw = (storage: Storage) => {
+    const clear = async () => {
+      try {
+        const now = await commands.clearStorage();
+        toast(app.text("storage.cleared", { size: i18n.size(storage.spare - now.spare) }));
+        draw(now);
+      } catch (thrown) {
+        toast(app.errorText(thrown));
+      }
+    };
+    rows.replaceChildren(
+      row(app.text("storage.all"), app.text("storage.allText", { size: i18n.size(storage.all) })),
+      row(
+        app.text("storage.spare"),
+        storage.spare > 0
+          ? app.text("storage.spareText", { size: i18n.size(storage.spare) })
+          : app.text("storage.nothing"),
+        button({
+          label: app.text("storage.clear"),
+          small: true,
+          disabled: storage.spare === 0,
+          onClick: () => void clear(),
+        }),
+      ),
+    );
+  };
+  commands.storage().then(draw, () => rows.replaceChildren(h("p", { class: "note" }, app.text("storage.unknown"))));
+  return rows;
 }
 
 function editionButton(app: App, game: Game, edition: Edition): HTMLElement {

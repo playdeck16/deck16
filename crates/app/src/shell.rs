@@ -44,9 +44,10 @@ use crate::session::{GameEnd, Session};
 const LINKS: &str = include_str!("../links.json");
 
 /// Codes of the errors that come from this shell and not from the core.
-pub const ERROR_CODES: [&str; 4] = [
+pub const ERROR_CODES: [&str; 5] = [
     "install-running",
     "link-not-opened",
+    "storage-in-use",
     "style-not-ready",
     "unknown-link",
 ];
@@ -342,6 +343,27 @@ impl Shell {
             .load_at_start(&self.built_in_catalog)
             .map_err(|error| ErrorInfo::from(&error))?;
         Ok(self.catalog.get_or_init(|| start.verified.catalog))
+    }
+
+    /// How much room Deck16's own folder takes and how much of it can go.
+    pub fn storage(&self) -> deck16_core::tidy::Storage {
+        deck16_core::tidy::storage(&self.data_dir)
+    }
+
+    /// Removes what was fetched and is not in use, and says how things are
+    /// then. Not while a game is being installed: it may be using it.
+    pub fn clear_storage(&self) -> Result<deck16_core::tidy::Storage, ErrorInfo> {
+        let installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        if !installing.is_empty() {
+            return Err(ErrorInfo {
+                code: "storage-in-use",
+                message: "something is being installed and may use these files".to_owned(),
+                details: Vec::new(),
+            });
+        }
+        let megabytes = deck16_core::tidy::clear(&self.data_dir) / (1024 * 1024);
+        self.write(Level::Info, "storage-cleared", &format!("{megabytes} MB"));
+        Ok(self.storage())
     }
 
     /// What a run that was killed left behind, folders Deck16 was unpacking

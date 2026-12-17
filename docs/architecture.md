@@ -117,6 +117,7 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `saved_servers`, `set_favourite` | Favourites and the servers joined last |
 | `installed_games`, `play` | Finds games, starts one, if wanted on a server from the list |
 | `consoles`, `choose_console` | The console titles that can be played here with what is missing, and choosing files for one, which then count as dropped |
+| `storage`, `clear_storage` | How much room Deck16's own folder takes and how much of it was fetched and is not in use, and removing that. Refused while a game is being installed, see `crates/core/src/tidy.rs` |
 | `show_game` | Shows the user's own game for a console title in the file manager, where it lies. The interface names the title, never a path |
 | `look_dropped`, `bring_dropped`, `cancel_dropped` | What is in the files dropped onto the window, whatever they are packed in, and putting the chosen ones where they belong. Both say how far they are: the look with the file it is at, out of how many |
 | `removal_plan`, `remove_game` | What taking a game off the machine would remove, and doing it, with or without its settings. Only for games Deck16 installed itself, see `crates/core/src/remove.rs` |

@@ -311,6 +311,13 @@ export interface GameEnd {
   back?: VersionOffer;
 }
 
+/** How much room Deck16's own folder takes, in bytes. */
+export interface Storage {
+  all: number;
+  /** Fetched and not in use: it can go. */
+  spare: number;
+}
+
 /** An emulator or a Wine on this machine, and the version that runs. */
 export interface ComponentState {
   id: string;

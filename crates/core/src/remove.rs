@@ -118,6 +118,9 @@ pub struct Plan {
     /// Bytes that become free if the settings are kept, and if not.
     pub frees_keeping: u64,
     pub frees_all: u64,
+    /// Files of the user that belong to it and stay where they are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<PathBuf>,
 }
 
 /// Everything about one removal.
@@ -236,7 +239,7 @@ fn created(file: &Path) -> Option<u64> {
 
 /// Every file in a folder, links as themselves. A folder that is a link is
 /// not entered.
-fn files_in(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn files_in(folder: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut open = vec![folder.to_path_buf()];
     while let Some(folder) = open.pop() {
@@ -272,7 +275,7 @@ fn first_burst(folder: &Path) -> (u64, u64) {
     (start, end)
 }
 
-fn size_of(files: &[PathBuf]) -> u64 {
+pub(crate) fn size_of(files: &[PathBuf]) -> u64 {
     files
         .iter()
         .filter_map(|file| fs::symlink_metadata(file).ok())
@@ -295,6 +298,7 @@ pub fn plan(installed: &Installed, data_directory: &Path) -> Result<Plan, Remove
         frees_keeping: size_of(&job.without_settings()),
         frees_all: size_of(&all),
         places,
+        stays: Vec::new(),
     })
 }
 

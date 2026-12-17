@@ -11,6 +11,7 @@ import { toast } from "./toast.ts";
 import * as commands from "../core/commands.ts";
 import type { RemovalPlan } from "../core/types.ts";
 import { h } from "../design/dom.ts";
+import type { TextKey } from "../i18n/index.ts";
 
 export function askToRemove(app: App, game: string): void {
   const name = app.nameOf(game);
@@ -43,25 +44,35 @@ export function askToRemove(app: App, game: string): void {
         h("b", {}, title),
         h("span", {}, `${text} ${app.text("remove.frees", { size: i18n.size(frees) })}`),
       );
+    // Nothing to keep, as when another game needs the same emulator.
+    const simple = plan.frees_keeping === plan.frees_all;
+    const console = app.state.consoles[game] !== undefined;
+    const places = (text: TextKey, list: readonly string[]) =>
+      list.length === 0
+        ? null
+        : h("p", { class: "note remove-places" }, app.text(text), ...list.map((place) => h("code", {}, place)));
     buttons.append(
-      button({ label: app.text("remove.keep"), kind: "primary", onClick: () => void remove(true) }),
-      button({ label: app.text("remove.all"), kind: "danger", onClick: () => void remove(false) }),
+      ...(simple
+        ? [button({ label: app.text("remove.only"), kind: "danger", onClick: () => void remove(false) })]
+        : [
+            button({ label: app.text("remove.keep"), kind: "primary", onClick: () => void remove(true) }),
+            button({ label: app.text("remove.all"), kind: "danger", onClick: () => void remove(false) }),
+          ]),
       leave(),
     );
     body.replaceChildren(
-      h("p", { class: "lead" }, app.text("remove.lead")),
+      h("p", { class: "lead" }, app.text(simple ? "remove.leadOnly" : "remove.lead")),
       h(
         "ul",
         { class: "remove-ways" },
-        way(app.text("remove.keep"), app.text("remove.keepText"), plan.frees_keeping),
-        way(app.text("remove.all"), app.text("remove.allText"), plan.frees_all),
+        ...(simple
+          ? [way(app.text("remove.only"), app.text("remove.onlyText"), plan.frees_all)]
+          : [
+              way(app.text("remove.keep"), app.text(console ? "remove.consoleKeep" : "remove.keepText"), plan.frees_keeping),
+              way(app.text("remove.all"), app.text(console ? "remove.consoleAll" : "remove.allText"), plan.frees_all),
+            ]),
       ),
-      h(
-        "p",
-        { class: "note remove-places" },
-        app.text("remove.places"),
-        ...plan.places.map((place) => h("code", {}, place)),
-      ),
+      ...[places("remove.places", plan.places), places("remove.stays", plan.stays ?? [])].filter((part) => part !== null),
       problem,
       buttons,
     );

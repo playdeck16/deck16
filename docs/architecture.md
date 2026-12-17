@@ -121,7 +121,7 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `storage`, `clear_storage` | How much room Deck16's own folder takes and how much of it was fetched and is not in use, and removing that. Refused while a game is being installed, see `crates/core/src/tidy.rs` |
 | `show_game` | Shows the user's own game for a console title in the file manager, where it lies. The interface names the title, never a path |
 | `look_dropped`, `bring_dropped`, `cancel_dropped` | What is in the files dropped onto the window, whatever they are packed in, and putting the chosen ones where they belong. Both say how far they are: the look with the file it is at, out of how many |
-| `removal_plan`, `remove_game` | What taking a game off the machine would remove, and doing it, with or without its settings. Only for games Deck16 installed itself, see `crates/core/src/remove.rs` |
+| `removal_plan`, `remove_game` | What taking a game off the machine would remove, and doing it, with or without its settings. Only for games Deck16 installed itself, see `crates/core/src/remove.rs`; for console titles it removes the unpacked copy and the emulator nothing else needs, never the user's own file, see `crates/core/src/emulator/remove.rs` |
 | `components`, `choose_version` | The emulators and Wines on this machine with the version that runs, and going back to the version before the newest one or forward again, see `crates/core/src/versions.rs` |
 | `wait_for_game` | Answers when the game that was started has ended. If it fell over with a program that was just brought up to date and the version before is still there, the answer offers the way back |
 | `return_to_game`, `end_game` | Back to the running game, or out of it |

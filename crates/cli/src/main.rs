@@ -34,6 +34,7 @@ use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
 use deck16_core::play::{self, Installed, PlayError, Visitor};
 use deck16_core::remove;
+use deck16_core::emulator::{self, Emulator};
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{Answer, SavedServers, ServerBook, ServerError, Visit};
 use deck16_core::settings::{self, Settings};
@@ -1401,6 +1402,15 @@ fn remove_command(app: &App, game: &str, keep_settings: bool, plan: bool, json: 
     }
     let work = || -> Result<Removed, ErrorInfo> {
         let data_dir = app.data_dir()?;
+        if Emulator::for_title(game).is_some() {
+            let failed = |error| ErrorInfo::from(&error);
+            let about = emulator::remove::plan(game, &data_dir).map_err(failed)?;
+            let freed = (!plan)
+                .then(|| emulator::remove::remove(game, &data_dir, keep_settings))
+                .transpose()
+                .map_err(failed)?;
+            return Ok(Removed { plan: about, freed });
+        }
         let installed = find_installed(app)?
             .into_iter()
             .find(|installed| installed.game == game)

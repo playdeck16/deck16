@@ -11,6 +11,7 @@
 //! them.
 
 pub mod recognise;
+pub mod remove;
 pub(crate) mod set_up;
 
 pub(crate) use set_up::{components, update};

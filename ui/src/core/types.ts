@@ -242,6 +242,8 @@ export interface RemovalPlan {
   places: string[];
   frees_keeping: number;
   frees_all: number;
+  /** Files of the user that belong to it and stay where they are. */
+  stays?: string[];
 }
 
 /** One thing among the dropped ones. */

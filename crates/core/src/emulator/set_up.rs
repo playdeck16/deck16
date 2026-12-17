@@ -28,6 +28,8 @@ use crate::versions;
 pub const FILE_NAME: &str = "consoles.json";
 /// The folder with the emulators and everything that belongs to them.
 pub const DIR_NAME: &str = "emulators";
+/// In there, what was unpacked from archives the user brought.
+pub(crate) const GAMES_DIR_NAME: &str = "games";
 /// How deep folders in a folder are looked into.
 const MOST_FOLDERS: u8 = 8;
 /// Files looked at in one folder the user drops.
@@ -164,6 +166,22 @@ impl Consoles {
             .filter(|title| titles().any(|known| known == *title))
             .or_else(|| titles().find(|title| self.games.contains_key(*title)))
             .or_else(|| titles().next())
+    }
+
+    /// The file of a title, whether it is still there or not.
+    pub(super) fn game_file(&self, title: &str) -> Option<&Path> {
+        self.games.get(title).map(|game| game.path.as_path())
+    }
+
+    /// Everything else that is remembered.
+    pub(super) fn all_files_but<'a>(&'a self, title: &'a str) -> impl Iterator<Item = &'a Path> {
+        let others = self.games.iter().filter(move |(name, _)| *name != title);
+        let games = others.map(|(_, game)| game.path.as_path());
+        games.chain(self.files.values().map(PathBuf::as_path))
+    }
+
+    pub(super) fn forget(&mut self, title: &str) {
+        self.games.remove(title);
     }
 
     /// The user's game for a title, as they know it: the file, or the
@@ -580,7 +598,7 @@ fn program_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
 }
 
 /// Settings and saves. They stay when a new version of the emulator comes.
-fn saves_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
+pub(super) fn saves_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
     data_dir
         .join(DIR_NAME)
         .join(format!("{}-data", emulator.id))
@@ -589,7 +607,7 @@ fn saves_dir(emulator: &Emulator, data_dir: &Path) -> PathBuf {
 /// The program games are started with: the version this Deck16 wants, the
 /// one before it while that has not been fetched, or the one the user went
 /// back to.
-fn program_in_use(emulator: &Emulator, build: &Build, data_dir: &Path) -> PathBuf {
+pub(super) fn program_in_use(emulator: &Emulator, build: &Build, data_dir: &Path) -> PathBuf {
     let wanted = program_dir(emulator, data_dir);
     if wanted.join(&build.program).is_file() {
         // Also the ones that were there before versions were kept.
@@ -668,6 +686,15 @@ fn rpcs3_home(os: Os, data: &Path, program: &Path) -> PathBuf {
         Os::Macos => data.join("Library/Application Support/rpcs3"),
         Os::Windows => program.parent().unwrap_or(program).to_owned(),
         _ => data.join("rpcs3"),
+    }
+}
+
+/// Where an emulator keeps its settings and saves.
+pub(super) fn program_home(emulator: &Emulator, data: &Path, program: &Path) -> PathBuf {
+    match emulator.id.as_str() {
+        "rpcs3" => rpcs3_home(Os::current(), data, program),
+        "xenia" => xenia_home(Os::current(), data, program),
+        _ => data.to_owned(),
     }
 }
 

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::disc;
 use crate::emulator::recognise::{self, Console, Found, SystemFile};
 use crate::emulator::set_up::with_folders;
+use crate::emulator::set_up::GAMES_DIR_NAME;
 use crate::emulator::{Consoles, Taken, DIR_NAME};
 use crate::extract::{extract_some, is_later_volume, list_archive, volumes, ExtractLimits, Listed};
 use crate::install::common::write_error;
@@ -210,7 +211,7 @@ impl Context {
     }
 
     fn brought_dir(&self) -> PathBuf {
-        self.data_dir.join(DIR_NAME).join("games")
+        self.data_dir.join(DIR_NAME).join(GAMES_DIR_NAME)
     }
 }
 

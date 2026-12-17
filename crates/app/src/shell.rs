@@ -406,6 +406,10 @@ impl Shell {
 
     /// What removing a game would take away, if Deck16 installed it.
     pub fn removal_plan(&self, game: &str) -> Result<remove::Plan, ErrorInfo> {
+        if Emulator::for_title(game).is_some() {
+            return emulator::remove::plan(game, &self.data_dir)
+                .map_err(|error| ErrorInfo::from(&error));
+        }
         let installed = self.removable(game)?;
         remove::plan(&installed, &self.data_dir).map_err(|error| ErrorInfo::from(&error))
     }
@@ -413,7 +417,6 @@ impl Shell {
     /// Takes a game off this machine, with or without its settings. Answers
     /// with the bytes that became free.
     pub fn remove_game(&self, game: &str, keep_settings: bool) -> Result<u64, ErrorInfo> {
-        let installed = self.removable(game)?;
         let installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         let busy = installing.contains_key(game);
         drop(installing);
@@ -424,7 +427,12 @@ impl Shell {
                 details: Vec::new(),
             });
         }
-        let freed = remove::remove(&installed, &self.data_dir, keep_settings)
+        let freed = if Emulator::for_title(game).is_some() {
+            emulator::remove::remove(game, &self.data_dir, keep_settings)
+        } else {
+            remove::remove(&self.removable(game)?, &self.data_dir, keep_settings)
+        };
+        let freed = freed
             .map_err(|error| self.logged("game-not-removed", ErrorInfo::from(&error)))?;
         let how = if keep_settings {
             "settings kept"

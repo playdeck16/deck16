@@ -27,7 +27,6 @@ pub use shell::{links, BroughtView, How, SetWork, Shell, Start, StylesView, ERRO
 
 use deck16_core::api::ErrorInfo;
 use deck16_core::art::{Art, ART_DIR_NAME};
-use deck16_core::vault::VaultError;
 use deck16_core::catalog::{bundled_catalog, test_key_trusted};
 use deck16_core::diagnostics::Diagnostics;
 use deck16_core::dropped::Find;
@@ -41,6 +40,7 @@ use deck16_core::screen::{Display, Screens};
 use deck16_core::servers::{Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
 use deck16_core::style::{Profile, Style, Tuning};
+use deck16_core::vault::VaultError;
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -349,6 +349,12 @@ fn consoles(shell: State<'_, Shell>) -> Vec<TitleState> {
     shell.consoles()
 }
 
+/// Plays a title that has a port with the port, or with its emulator.
+#[tauri::command(async)]
+fn choose_console_way(shell: State<'_, Shell>, title: String, port: bool) -> Result<(), ErrorInfo> {
+    shell.choose_console_way(&title, port)
+}
+
 /// Lets the user choose a game or system files for a console. They count as
 /// dropped then; false if nothing was chosen.
 #[tauri::command(async)]
@@ -590,7 +596,9 @@ fn play(
         #[cfg(target_os = "macos")]
         {
             let (session, leave) = (session.clone(), leave.clone());
-            std::thread::spawn(move || game_window::watch_keys(|| session.process().is_some(), leave));
+            std::thread::spawn(move || {
+                game_window::watch_keys(|| session.process().is_some(), leave)
+            });
         }
         std::thread::spawn(move || {
             pad::watch(
@@ -659,9 +667,7 @@ fn ask_to_leave(window: &WebviewWindow) {
 fn return_to_game(shell: State<'_, Shell>) -> bool {
     let session = shell.session();
     session.resume();
-    session
-        .process()
-        .is_some_and(game_window::bring_forward)
+    session.process().is_some_and(game_window::bring_forward)
 }
 
 /// Ends the running game.
@@ -745,7 +751,12 @@ fn expert_restore(shell: State<'_, Shell>, game: String, path: PathBuf) -> Resul
 /// Shows a settings file of a game in the file manager, or opens it in the
 /// editor of the system.
 #[tauri::command(async)]
-fn expert_open(shell: State<'_, Shell>, game: String, path: PathBuf, edit: bool) -> Result<(), ErrorInfo> {
+fn expert_open(
+    shell: State<'_, Shell>,
+    game: String,
+    path: PathBuf,
+    edit: bool,
+) -> Result<(), ErrorInfo> {
     if !shell.is_expert_file(&game, &path) {
         return Err(ErrorInfo {
             code: "not-allowed",
@@ -863,7 +874,9 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
     let name = path.trim_start_matches('/');
     // The pictures of the mods of ModDB come with the app, beside the index.
     if let Some(file) = name.strip_prefix(MODDB_PICTURES) {
-        let found = shell.art(&format!("mods/moddb/{file}")).ok_or(StatusCode::NOT_FOUND);
+        let found = shell
+            .art(&format!("mods/moddb/{file}"))
+            .ok_or(StatusCode::NOT_FOUND);
         return answer(found);
     }
     let found = match name.strip_prefix(VAULT_PREFIX) {
@@ -1037,6 +1050,7 @@ pub fn run() {
             cancel_dropped,
             consoles,
             choose_console,
+            choose_console_way,
             show_game,
             free_space,
             storage,

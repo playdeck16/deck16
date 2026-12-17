@@ -61,10 +61,22 @@ pub fn fetch(
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
 ) -> Result<PathBuf, InstallError> {
+    fetch_from((size, sha256, &[url]), downloads, step, cancel, tell)
+}
+
+/// The same from several places, best first: where its makers put it, then
+/// mirrors that keep the very same file. The checksum decides, not the place.
+pub fn fetch_from(
+    (size, sha256, urls): (u64, &str, &[&str]),
+    downloads: &Path,
+    step: Step,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<PathBuf, InstallError> {
     let wanted = Wanted {
         size,
         sha256,
-        urls: vec![url],
+        urls: urls.to_vec(),
     };
     let mut tell = |stage, done| {
         let (step, part) = match stage {

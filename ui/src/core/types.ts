@@ -296,6 +296,10 @@ export interface ConsoleTitle {
   system_software?: boolean;
   /** The key that opens the emulator's own menu while the game runs. */
   menu_key?: string;
+  /** It runs as a port for Windows, built from the user's disc. */
+  port?: boolean;
+  /** The other way to play it, which the user may try instead. */
+  also?: string;
 }
 
 export type Extra = "napali" | "xmp";
@@ -353,7 +357,7 @@ export interface VersionOffer {
 // ------------------------------------------------------------- installing
 // Defined in crates/core/src/install.
 
-export type InstallStep = "load-patch" | "load-data" | "load-emulator" | "load-wine" | "set-up-wine" | "check" | "unpack" | "maps" | "finish";
+export type InstallStep = "load-patch" | "load-data" | "load-emulator" | "load-wine" | "set-up-wine" | "load-port" | "build-port" | "check" | "unpack" | "maps" | "finish";
 
 export interface InstallProgress {
   step: InstallStep;

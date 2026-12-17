@@ -400,6 +400,12 @@ export class App {
       commands.chooseConsole(this.text("console.prompt", { game: this.nameOf(title) })));
   }
 
+  /** Plays a title with its port, or with its emulator after all. */
+  async chooseConsoleWay(title: string, port: boolean): Promise<void> {
+    await commands.chooseConsoleWay(title, port);
+    await this.refreshInstalled();
+  }
+
   /** There is something new for a console. If that was all, it goes on. */
   #brought(title: string, show: boolean): void {
     const state = this.state.consoles[title];

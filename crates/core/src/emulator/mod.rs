@@ -10,6 +10,7 @@
 //! where they are, and says what is missing. It neither offers nor copies
 //! them.
 
+pub mod port;
 pub mod recognise;
 pub mod remove;
 pub(crate) mod set_up;
@@ -30,6 +31,10 @@ pub struct Build {
     /// Where the program runs. Two for one that has both in it.
     pub arch: Vec<Arch>,
     pub url: String,
+    /// Other places that keep the very same file, tried in turn when the
+    /// first does not answer.
+    #[serde(default)]
+    pub mirrors: Vec<String>,
     pub size: u64,
     pub sha256: String,
     /// The program in it, or the name a file that is the program itself gets.
@@ -55,6 +60,9 @@ pub struct Supplement {
     /// The file in the archive.
     pub name: String,
     pub url: String,
+    /// Other places that keep the very same file.
+    #[serde(default)]
+    pub mirrors: Vec<String>,
     pub size: u64,
     pub sha256: String,
 }

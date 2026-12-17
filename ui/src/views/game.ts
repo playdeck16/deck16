@@ -221,7 +221,9 @@ export function gameView(app: App): View {
       progress.update();
       notes.push(
         installing.waiting ? waitingNote(app) : app.text("install.note"),
-        title ? app.text("console.thanks", program) : app.text(wine ? "wine.thanks" : "install.thanks"),
+        title
+          ? app.text(title.port ? "console.portThanks" : "console.thanks", program)
+          : app.text(wine ? "wine.thanks" : "install.thanks"),
       );
     } else if (installed) {
       if (installed.version) facts.push([app.text("game.yourVersion"), installed.version]);
@@ -258,11 +260,12 @@ export function gameView(app: App): View {
       );
       notes.push(
         title && !running
-          ? app.text("console.playText", program)
+          ? app.text(title.port ? "console.portPlayText" : "console.playText", program)
           : app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
       if (title?.menu_key && !running) {
-        notes.push(app.text("console.menuKey", { name: title.emulator, key: title.menu_key }));
+        const key = title.port ? "console.portMenuKey" : "console.menuKey";
+        notes.push(app.text(key, { name: title.emulator, key: title.menu_key }));
       }
       if (wine && !running) notes.push(app.text("wine.text"));
       // Rosetta is slow with the old arithmetic of this game; UT2004 runs
@@ -343,7 +346,7 @@ export function gameView(app: App): View {
           onClick: () => app.install(game.id),
         }),
       );
-      notes.push(app.text("console.setUpText", program));
+      notes.push(app.text(title.port ? "console.portSetUpText" : "console.setUpText", program));
       if (title.system_software) notes.push(app.text("console.systemSoftware"));
     } else if (availability.kind === "available") {
       const { build } = availability;
@@ -439,6 +442,22 @@ export function gameView(app: App): View {
             "button",
             { type: "button", class: "link", on: { click: () => void app.showGame(game.id) } },
             app.text("console.show"),
+          ),
+        ),
+      );
+    }
+    // A port is the way it runs best; its emulator is there to be tried.
+    if (title?.also && !installing && !running) {
+      const port = !title.port;
+      notes.push(
+        h(
+          "span",
+          {},
+          `${app.text(port ? "console.backToPort" : "console.alsoEmulator")} `,
+          h(
+            "button",
+            { type: "button", class: "link", on: { click: () => void app.chooseConsoleWay(game.id, port) } },
+            app.text("console.otherWay", { name: title.also }),
           ),
         ),
       );

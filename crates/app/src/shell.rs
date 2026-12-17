@@ -8,7 +8,6 @@
 
 use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
-use deck16_core::vault::{Vault, VaultError};
 use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
 use deck16_core::dropped::{self, Find};
@@ -16,8 +15,8 @@ use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
 use deck16_core::known;
-use deck16_core::mods::{self, Mods};
 use deck16_core::log::{Level, Log};
+use deck16_core::mods::{self, Mods};
 use deck16_core::online;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
@@ -28,6 +27,7 @@ use deck16_core::servers::{
 };
 use deck16_core::settings::{self, Settings};
 use deck16_core::style::{self, Offer, Profile, Style, Styles, Tuning, Wish};
+use deck16_core::vault::{Vault, VaultError};
 use deck16_core::versions;
 use serde::Serialize;
 use std::borrow::Cow;
@@ -281,7 +281,10 @@ impl Shell {
 
     fn change_styles(&self, change: impl FnOnce(&mut Styles)) -> Result<(), ErrorInfo> {
         // A change that broke off left the file whole, so the lock is good.
-        let _one = self.styles.lock().unwrap_or_else(|broken| broken.into_inner());
+        let _one = self
+            .styles
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
         let mut styles = Styles::load(&self.data_dir);
         change(&mut styles);
         styles.save(&self.data_dir).map_err(|error| {
@@ -295,8 +298,15 @@ impl Shell {
     }
 
     /// The settings files of a game, for changing them by hand.
-    pub fn expert_files(&self, game: &str) -> Result<Vec<deck16_core::expert::ExpertFile>, ErrorInfo> {
-        Ok(deck16_core::expert::files(self.catalog()?, &self.data_dir, game))
+    pub fn expert_files(
+        &self,
+        game: &str,
+    ) -> Result<Vec<deck16_core::expert::ExpertFile>, ErrorInfo> {
+        Ok(deck16_core::expert::files(
+            self.catalog()?,
+            &self.data_dir,
+            game,
+        ))
     }
 
     fn expert_error(&self, error: std::io::Error) -> ErrorInfo {
@@ -320,7 +330,11 @@ impl Shell {
     pub fn expert_save(&self, game: &str, path: &Path, text: &str) -> Result<(), ErrorInfo> {
         deck16_core::expert::save(self.catalog()?, &self.data_dir, game, path, text)
             .map_err(|error| self.expert_error(error))?;
-        self.write(Level::Info, "expert-saved", &format!("{game}: {}", path.display()));
+        self.write(
+            Level::Info,
+            "expert-saved",
+            &format!("{game}: {}", path.display()),
+        );
         Ok(())
     }
 
@@ -346,7 +360,10 @@ impl Shell {
         game: Option<String>,
         profile: Option<deck16_core::controls::Profile>,
     ) -> Result<deck16_core::controls::Controls, ErrorInfo> {
-        let _one = self.styles.lock().unwrap_or_else(|broken| broken.into_inner());
+        let _one = self
+            .styles
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
         let mut controls = self.controls();
         controls.set(game.as_deref(), profile);
         controls.save(&self.data_dir).map_err(|error| {
@@ -534,8 +551,8 @@ impl Shell {
                 .map_err(|error| self.logged("mods-not-off", ErrorInfo::from(&error)))?;
             remove::remove(&installed, &self.data_dir, keep_settings)
         };
-        let freed = freed
-            .map_err(|error| self.logged("game-not-removed", ErrorInfo::from(&error)))?;
+        let freed =
+            freed.map_err(|error| self.logged("game-not-removed", ErrorInfo::from(&error)))?;
         let how = if keep_settings {
             "settings kept"
         } else {
@@ -717,6 +734,17 @@ impl Shell {
         Consoles::load(&self.data_dir).titles(&self.data_dir)
     }
 
+    /// Plays a title that has a port with the port, or with its emulator.
+    pub fn choose_console_way(&self, title: &str, port: bool) -> Result<(), ErrorInfo> {
+        let mut consoles = Consoles::load(&self.data_dir);
+        consoles.choose_port(title, port);
+        consoles.save(&self.data_dir).map_err(|error| ErrorInfo {
+            code: "io-error",
+            message: format!("the choice cannot be kept: {error}"),
+            details: Vec::new(),
+        })
+    }
+
     pub(crate) fn note_dropped(&self, files: Vec<PathBuf>) {
         *self.dropped.lock().unwrap_or_else(|e| e.into_inner()) = files;
     }
@@ -885,11 +913,14 @@ impl Shell {
             let screen = screen
                 .or_else(|| settings::load_at_start(&self.data_dir).settings.screen)
                 .unwrap_or(Screen::Window);
-            let child = Consoles::load(&self.data_dir)
+            let consoles = Consoles::load(&self.data_dir);
+            let child = consoles
                 .play(game, &self.data_dir, screen)
                 .map_err(refused)?;
-            let version = emulator.version_here();
-            let message = format!("{game} with {} {version}", emulator.name);
+            let message = match consoles.port_of(game) {
+                Some(port) => format!("{game} with {} {}", port.name, port.version),
+                None => format!("{game} with {} {}", emulator.name, emulator.version_here()),
+            };
             self.write(Level::Info, "game-started", &message);
             self.follow(game, child, PATIENCE_EMULATOR);
             self.session.may_pause();
@@ -965,7 +996,11 @@ impl Shell {
         if ready && !apart {
             let index = screens.and_then(|screens| screens.here_index);
             if let Err(error) = screen::prepare_sdl(game, &installed.place, index, raw_input) {
-                self.write(Level::Warning, "screen-not-set", &format!("{game}: {error}"));
+                self.write(
+                    Level::Warning,
+                    "screen-not-set",
+                    &format!("{game}: {error}"),
+                );
             }
         }
         if ready {
@@ -974,7 +1009,11 @@ impl Shell {
         let frame = screen.and_then(|screen| screen::frame(screen, display));
         if let (Some((_, _, width, height)), true) = (frame, ready && !apart) {
             if let Err(error) = screen::lay_window(game, &installed.place, (width, height)) {
-                self.write(Level::Warning, "screen-not-set", &format!("{game}: {error}"));
+                self.write(
+                    Level::Warning,
+                    "screen-not-set",
+                    &format!("{game}: {error}"),
+                );
             }
         }
         if let Some(display) = display {
@@ -1480,7 +1519,9 @@ mod tests {
     fn a_setup_starts_only_for_games_that_need_it() {
         let dir = tempfile::tempdir().unwrap();
         let shell = shell(&dir);
-        assert!(shell.look_dropped(Some("ut2003".into()), &mut |_| ()).is_empty());
+        assert!(shell
+            .look_dropped(Some("ut2003".into()), &mut |_| ())
+            .is_empty());
         // What is not there is nothing, whatever it is called.
         shell.note_dropped(vec!["a.rar".into()]);
         assert!(shell.look_dropped(None, &mut |_| ()).is_empty());

@@ -32,6 +32,7 @@ const COMMANDS: &[&str] = &[
     "cancel_dropped",
     "consoles",
     "choose_console",
+    "choose_console_way",
     "show_game",
     "free_space",
     "storage",

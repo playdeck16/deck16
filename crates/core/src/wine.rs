@@ -19,7 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::install::common::{can_translate, fetch, write_error, Scratch, Turn};
+use crate::emulator::port::Port;
+use crate::install::common::{can_translate, fetch, fetch_from, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::paths::data_dir_for;
 use crate::platform::Os;
@@ -97,9 +98,48 @@ const DXMT_VERSION: &str = "v0.81";
 /// Written into a Wine and a Windows folder that have DXMT.
 const DXMT_READY: &str = "deck16-dxmt";
 
+/// A file of others that Deck16 never ships. It is taken from this machine
+/// if it lies here already, else fetched from its maker, else from mirrors
+/// that keep the very same file; and once here it stays in Deck16's folder.
+struct Borrowed {
+    /// Its name in Windows.
+    name: &'static str,
+    /// The checksums the file itself may have: the one in the archive, and
+    /// others of the same maker that work as well.
+    accepted: &'static [&'static str],
+    /// The archive it is in: size, checksum and the places, best first.
+    archive: (u64, &'static str, &'static [&'static str]),
+    /// Its name in the archive.
+    inside: &'static str,
+}
+
+/// Microsoft's compiler for the shaders of Direct3D, out of the Windows SDK,
+/// where winetricks gets it too. Wine's own makes the picture of games that
+/// ports built for Windows noisy and too bright.
+const SHADER_COMPILER: Borrowed = Borrowed {
+    name: "d3dcompiler_47.dll",
+    accepted: &[
+        "e994847e01a6f1e4cbdc5a864616ac262f67ee4f14db194984661a8d927ab7f4",
+        // A later one, which Unreal Tournament 4 brings along.
+        "9a51c58fdd256d77cccab99b12b4c7110aa6610f1493002f293c699ed2c25822",
+    ],
+    archive: (
+        1_776_364,
+        "f736e161547095bb8d98c636b85fdfeb4070fefeee3c3745db3ce88f6eb1d9de",
+        &[
+            "https://download.microsoft.com/download/B/0/C/B0C80BA3-8AD6-4958-810B-6882485230B5/standalonesdk/Installers/61d57a7a82309cd161a854a6f4619e52.cab",
+            "https://web.archive.org/web/20260401102448id_/https://download.microsoft.com/download/B/0/C/B0C80BA3-8AD6-4958-810B-6882485230B5/standalonesdk/Installers/61d57a7a82309cd161a854a6f4619e52.cab",
+        ],
+    ),
+    inside: "fil3585cb2ea5db13cc0838f8d06b5c9679",
+};
+/// In the folder for Wine, where borrowed files stay.
+const BORROWED: &str = "borrowed";
+
 /// Every file that is fetched for Wine, with the name of what it is.
 pub(crate) fn files() -> Vec<(&'static str, (u64, &'static str, &'static str))> {
-    let mut files = vec![("DXMT", DXMT)];
+    let (size, sha256, urls) = SHADER_COMPILER.archive;
+    let mut files = vec![("DXMT", DXMT), ("Microsoft", (size, sha256, urls[0]))];
     for build in [&PLAIN, &METAL] {
         files.push(("Wine", build.file));
         files.extend(build.libraries.map(|(file, _)| ("Wine", file)));
@@ -109,7 +149,7 @@ pub(crate) fn files() -> Vec<(&'static str, (u64, &'static str, &'static str))> 
 
 /// The Wine a game runs with, by the name of its Windows folder.
 fn build(game: &str) -> &'static Build {
-    if game == "ut4" {
+    if game == "ut4" || Port::known(game).is_some() {
         &METAL
     } else {
         &PLAIN
@@ -137,11 +177,16 @@ const QUIET: &str = "winemenubuilder.exe,mscoree,mshtml=";
 
 /// Whether a game is played this way here.
 pub fn runs(game: &str) -> bool {
-    cfg!(target_os = "macos") && play::own_program(game).is_some()
+    cfg!(target_os = "macos") && (play::own_program(game).is_some() || Port::known(game).is_some())
 }
 
 fn root(env: Env) -> Option<PathBuf> {
     Some(data_dir_for(Os::Macos, env).ok()?.path.join(DIR_NAME))
+}
+
+/// The Windows folder of a game, in a data directory of Deck16.
+pub(crate) fn folder_in(data_dir: &Path, game: &str) -> PathBuf {
+    data_dir.join(DIR_NAME).join(game)
 }
 
 /// The drive C: of a game.
@@ -394,7 +439,10 @@ pub fn end_all(game: &str) {
         return;
     }
     let mut command = Command::new(server);
-    command.envs(wine.get_envs().filter_map(|(key, value)| Some((key, value?))));
+    command.envs(
+        wine.get_envs()
+            .filter_map(|(key, value)| Some((key, value?))),
+    );
     command
         .arg("-k")
         .stdin(Stdio::null())
@@ -411,6 +459,133 @@ pub fn end_all(game: &str) {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+/// A program of a port, in the Windows folder of its title. Wine prefers its
+/// own compiler for shaders to the one beside the program.
+pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
+    let prefix = root(&play::environment)?.join(game);
+    if !prefix.join(READY).is_file() {
+        return None;
+    }
+    fit(&prefix);
+    set_sharp(&prefix, !COARSE.load(Ordering::Relaxed));
+    let mut command = wine(&prefix);
+    command
+        .env("WINEDLLOVERRIDES", format!("{QUIET};d3dcompiler_47=n,b"))
+        .arg(program);
+    Some(command)
+}
+
+/// The game of a port. It ends and starts itself again for every map, so
+/// what Deck16 follows waits afterwards until nothing is left in its
+/// Windows folder.
+pub(crate) fn port_game_command(game: &str, program: &Path) -> Option<Command> {
+    let wine = port_command(game, program)?;
+    let server = Path::new(wine.get_program()).parent()?.join("wineserver");
+    // The system's shell is protected, and the Mac takes the places of
+    // libraries out of what it is given; so they go in as words.
+    let libraries = wine
+        .get_envs()
+        .find(|(key, _)| *key == "DYLD_FALLBACK_LIBRARY_PATH")
+        .and_then(|(_, value)| value)
+        .unwrap_or_default()
+        .to_owned();
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg(r#"[ -n "$3" ] && export DYLD_FALLBACK_LIBRARY_PATH="$3"; "$0" "$1"; exec "$2" -w"#)
+        .arg(wine.get_program())
+        .arg(program)
+        .arg(server)
+        .arg(libraries);
+    for (key, value) in wine.get_envs() {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    Some(command)
+}
+
+/// Lays Microsoft's compiler for shaders into a folder.
+pub(crate) fn add_shader_compiler(into: &Path, cancel: &Cancel) -> Result<(), InstallError> {
+    let root = root(&play::environment).ok_or(InstallError::NoPlace)?;
+    let kept = borrow(&SHADER_COMPILER, &root, cancel)?;
+    let target = into.join(SHADER_COMPILER.name);
+    if !accepted(&SHADER_COMPILER, &target) {
+        fs::create_dir_all(into).map_err(write_error(into))?;
+        let _ = fs::remove_file(&target);
+        fs::copy(&kept, &target).map_err(write_error(&target))?;
+    }
+    Ok(())
+}
+
+/// The file itself, as one of those it may be.
+fn accepted(borrowed: &Borrowed, file: &Path) -> bool {
+    file.is_file()
+        && crate::known::sha256_of(file, &mut || true)
+            .ok()
+            .flatten()
+            .is_some_and(|sum| borrowed.accepted.contains(&sum.as_str()))
+}
+
+/// A borrowed file where it stays: kept from before, found in the Windows
+/// folder of a game, or fetched.
+fn borrow(borrowed: &Borrowed, root: &Path, cancel: &Cancel) -> Result<PathBuf, InstallError> {
+    let kept = root.join(BORROWED).join(borrowed.name);
+    if accepted(borrowed, &kept) {
+        return Ok(kept);
+    }
+    let folder = root.join(BORROWED);
+    fs::create_dir_all(&folder).map_err(write_error(&folder))?;
+    let _ = fs::remove_file(&kept);
+    if let Some(found) = find_on_drives(borrowed, root) {
+        fs::copy(&found, &kept).map_err(write_error(&kept))?;
+        return Ok(kept);
+    }
+    let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
+    let file = fetch_from(
+        borrowed.archive,
+        &downloads,
+        Step::LoadPort,
+        cancel,
+        &mut |_| {},
+    )?;
+    let scratch = Scratch::beside(&kept, "borrowed")?;
+    unpack(&file, &scratch.0, Some(borrowed.inside), cancel)?;
+    let from = scratch.0.join(borrowed.inside);
+    if !accepted(borrowed, &from) {
+        return Err(InstallError::WrongFile("download.microsoft.com".to_owned()));
+    }
+    fs::rename(&from, &kept).map_err(write_error(&kept))?;
+    let _ = fs::remove_file(file);
+    Ok(kept)
+}
+
+/// The file in a game on one of the drives of our Windows folders, such as
+/// the one Unreal Tournament 4 brings. Not Wine's own of that name.
+fn find_on_drives(borrowed: &Borrowed, root: &Path) -> Option<PathBuf> {
+    let prefixes = fs::read_dir(root).ok()?.flatten();
+    let mut open: Vec<(PathBuf, u8)> = prefixes.map(|p| (p.path().join(DRIVE), 0)).collect();
+    while let Some((folder, depth)) = open.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let windows = depth == 0 && name == "windows";
+                if depth < 8 && !windows && !name.starts_with('.') {
+                    open.push((path, depth + 1));
+                }
+            } else if kind.is_file() && name == borrowed.name && accepted(borrowed, &path) {
+                return Some(path);
+            }
+        }
+    }
+    None
 }
 
 /// The same for a setup anywhere on the Mac, in the Windows folder of `game`.

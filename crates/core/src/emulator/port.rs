@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Titles for a console that fans have made into a program for Windows.
+//!
+//! Such a port brings no game with it. It is built on the user's machine
+//! from the user's own disc: its setup copies the files of the disc, turns
+//! the program of the console into C and compiles that, with a Python and a
+//! compiler that come in its own release. Deck16 fetches that release from
+//! where its makers put it, with the size and checksum fixed here, and lets
+//! the setup of the port do the rest. On a Mac all of it runs in Wine, in a
+//! Windows folder of its own; on Windows as it is.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use crate::extract::{extract_archive_watched, ExtractLimits};
+use crate::install::common::{fetch, write_error, Scratch, Turn};
+use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
+use crate::play::{launch, PlayError};
+use crate::screen::Screen;
+
+/// In Deck16's data directory.
+pub const DIR_NAME: &str = "ports";
+/// Written when a port is built and can be played.
+const READY: &str = "deck16-ready";
+/// The little program of ours that has the setup of the port do its work
+/// and tells Deck16 how far it is.
+const DRIVER: &str = "deck16_setup.py";
+
+/// A port, as one of its releases has it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Port {
+    /// The page of the title.
+    pub title: &'static str,
+    pub name: &'static str,
+    pub version: &'static str,
+    pub licence: &'static str,
+    /// The release: size, SHA-256 and address.
+    file: (u64, &'static str, &'static str),
+    /// The folder the archive has everything in.
+    top: &'static str,
+    /// In that folder, what its setup and the game take as their root.
+    root: &'static str,
+    /// In the root, the setup's own Python.
+    python: &'static str,
+    /// In the root, the program that is built.
+    program: &'static str,
+    /// In the root, the module of its own setup with `run_setup`.
+    setup: &'static str,
+    /// In the root, what only the build needs: its Python, the compiler
+    /// and the code. Taken away once the game is built.
+    only_for_building: &'static [&'static str],
+    /// What the disc, the release and the build take on the disk.
+    space: u64,
+    /// Asked of the game with every start, as its own launcher does.
+    switches: &'static [(&'static str, &'static str)],
+    /// Only under Wine: Wine keeps memory apart in a way the game has to be
+    /// told of, and the game hangs when it waits for its own turns there.
+    in_wine: &'static [(&'static str, &'static str)],
+}
+
+/// Every port Deck16 knows.
+pub static PORTS: &[Port] = &[Port {
+    title: "uc",
+    name: "UnrealChampionshipPC",
+    version: "1.0.1",
+    licence: "MIT",
+    file: (
+        99_743_121,
+        "0b99164f2eaf775d6e74f6c616b054963e84876312672d5d8809b7286b73b6a4",
+        "https://github.com/Grabisoft/UnrealChampionshipPC/releases/download/v1.0.1/UnrealChampionshipPC-1.0.1.zip",
+    ),
+    top: "UnrealChampionshipPC-1.0.1",
+    root: "files",
+    python: "runtime/python/python.exe",
+    program: "build/game/uc_recomp.exe",
+    setup: "tools/launcher",
+    only_for_building: &["runtime", "src", "tools", "scripts"],
+    space: 5 * 1024 * 1024 * 1024,
+    switches: &[
+        ("RECOMP_EXT_VMA", "1"),
+        ("RECOMP_AC97_READY", "1"),
+        ("RECOMP_PB_EXEC", "1"),
+        ("RECOMP_VBLANK", "paced"),
+        ("RECOMP_PB_WALK", "dma"),
+        ("RECOMP_GUEST_CPUS", "2"),
+        ("RECOMP_HEAP_RECLAIM", "1"),
+        ("RECOMP_FB_WINDOW", "1"),
+        ("RECOMP_USB", "1"),
+        ("RECOMP_KEYBOARD", "1"),
+        ("RECOMP_D3D_PRESENT", "1"),
+        ("RECOMP_SKIP_INTRO", "1"),
+        ("RECOMP_MKB", "1"),
+        // The keys of its launcher's defaults: weapons 1 to 0, E, G, Tab,
+        // Q, T and the wheel.
+        (
+            "RECOMP_UC_KEYS",
+            "0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x39,0x30,wheel,0x45,0x47,0x9,0x51,0x54",
+        ),
+        ("RECOMP_MKB_DZ", "0.42"),
+        ("RECOMP_UC_MOUSE_SENS", "1.00"),
+        ("RECOMP_UC_MOUSE_INVERT", "0"),
+        ("RECOMP_PS_PADS", "1"),
+        ("RECOMP_WINDOW_SCALE", "2"),
+        ("RECOMP_CRT", "off"),
+        ("RECOMP_NET", "0"),
+        ("RECOMP_APU_MIXDOWN_ALL", "1"),
+    ],
+    in_wine: &[("RECOMP_WIN_PLACEHOLDER", "1")],
+}];
+
+impl Port {
+    /// The port of a title, where one runs on this system.
+    pub fn for_title(title: &str) -> Option<&'static Port> {
+        Self::known(title).filter(|_| here())
+    }
+
+    /// The port of a title, wherever it runs.
+    pub(crate) fn known(title: &str) -> Option<&'static Port> {
+        PORTS.iter().find(|port| port.title == title)
+    }
+
+    /// The release as [`fetch`] wants it.
+    pub(crate) fn file(&self) -> (u64, &'static str, &'static str) {
+        self.file
+    }
+
+    pub(crate) fn space(&self) -> u64 {
+        self.space
+    }
+
+    /// Everything of the port.
+    pub fn folder(&self, data_dir: &Path) -> PathBuf {
+        folder(self.title, data_dir)
+    }
+
+    fn root(&self, data_dir: &Path) -> PathBuf {
+        self.folder(data_dir).join(self.root)
+    }
+
+    fn program(&self, data_dir: &Path) -> PathBuf {
+        in_folder(&self.root(data_dir), self.program)
+    }
+
+    /// Built from the user's disc and ready to play.
+    pub fn is_ready(&self, data_dir: &Path) -> bool {
+        self.folder(data_dir).join(READY).is_file() && self.program(data_dir).is_file()
+    }
+
+    /// Fetches the port and builds the game from the user's disc. Takes
+    /// half an hour and more; every part that is done stays done.
+    pub fn set_up(
+        &self,
+        disc: &Path,
+        data_dir: &Path,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<(), InstallError> {
+        if !here() {
+            return Err(InstallError::NotPossible(self.title.to_owned()));
+        }
+        if self.is_ready(data_dir) {
+            return Ok(());
+        }
+        let _turn = Turn::wait(&format!("port-{}", self.title), cancel)?;
+        if cfg!(target_os = "macos") {
+            crate::wine::set_up(self.title, cancel, &mut |now| {
+                tell(Progress {
+                    overall: now.overall / 10,
+                    ..now
+                });
+            })?;
+        }
+        let folder = self.folder(data_dir);
+        let parent = folder.parent().unwrap_or(&folder);
+        fs::create_dir_all(parent).map_err(write_error(parent))?;
+        if let Some(free) = crate::install::free_space(parent).filter(|free| *free < self.space) {
+            return Err(InstallError::NoSpace {
+                needed: self.space,
+                free,
+            });
+        }
+        let root = self.root(data_dir);
+        let python = in_folder(&root, self.python);
+        if !python.is_file() {
+            let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
+            let archive = fetch(self.file, &downloads, Step::LoadPort, cancel, &mut |now| {
+                tell(Progress {
+                    overall: 100 + now.overall / 10,
+                    ..now
+                });
+            })?;
+            tell(at(Step::Unpack, 200, 0, 0));
+            let scratch = Scratch::beside(&folder, self.title)?;
+            let limits = ExtractLimits {
+                max_total_bytes: 1024 * 1024 * 1024,
+                max_entries: 20_000,
+            };
+            let done = extract_archive_watched(&archive, &scratch.0, &limits, &mut |_| {
+                cancel.check().is_ok()
+            });
+            cancel.check()?;
+            done?;
+            let content = scratch.0.join(self.top);
+            if !in_folder(&content.join(self.root), self.python).is_file() {
+                return Err(InstallError::WrongFile("github.com".to_owned()));
+            }
+            if folder.symlink_metadata().is_ok() {
+                fs::remove_dir_all(&folder).map_err(write_error(&folder))?;
+            }
+            fs::rename(&content, &folder).map_err(write_error(&folder))?;
+            let _ = fs::remove_file(archive);
+        }
+        let program = self.program(data_dir);
+        if let Some(beside) = program.parent().filter(|_| cfg!(target_os = "macos")) {
+            tell(at(Step::LoadPort, 230, 0, 0));
+            crate::wine::add_shader_compiler(beside, cancel)?;
+        }
+        self.build(disc, &root, &python, cancel, tell)?;
+        if !program.is_file() {
+            return Err(InstallError::NotSetUp(program));
+        }
+        let ready = folder.join(READY);
+        fs::write(&ready, self.version).map_err(write_error(&ready))?;
+        // Built is built: what made it takes room nobody needs.
+        for part in self.only_for_building {
+            let _ = fs::remove_dir_all(in_folder(&root, part));
+        }
+        tell(at(Step::Finish, 1000, 0, 0));
+        Ok(())
+    }
+
+    /// Has the setup of the port copy the disc and build the game.
+    fn build(
+        &self,
+        disc: &Path,
+        root: &Path,
+        python: &Path,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<(), InstallError> {
+        let driver = root.join(DRIVER);
+        fs::write(&driver, driver_text(self.setup)).map_err(write_error(&driver))?;
+        let mut command = host(self.title, python).ok_or(InstallError::NoPlace)?;
+        command
+            .arg("-u")
+            .arg(windows_path(&driver))
+            .arg(windows_path(disc))
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().map_err(write_error(python))?;
+        let Some(out) = child.stdout.take() else {
+            return Err(InstallError::NotSetUp(python.to_owned()));
+        };
+        // The lines come in a thread, so that a cancel is heard in between.
+        let (send, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut refused = false;
+        let stop = |child: &mut Child| {
+            let _ = child.kill();
+            let _ = child.wait();
+            crate::wine::end_all(self.title);
+        };
+        loop {
+            if let Err(stopped) = cancel.check() {
+                stop(&mut child);
+                return Err(stopped);
+            }
+            match lines.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(line) => {
+                    if let Some(now) = progress(&line) {
+                        tell(now);
+                    }
+                    refused |= line.starts_with("deck16-refused");
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let status = child.wait().map_err(write_error(python))?;
+        crate::wine::end_all(self.title);
+        let _ = fs::remove_file(&driver);
+        if refused {
+            Err(InstallError::WrongDisc(disc.to_owned()))
+        } else if status.success() {
+            Ok(())
+        } else {
+            Err(InstallError::NotSetUp(root.to_owned()))
+        }
+    }
+
+    /// Starts the game. It starts itself again for every map; what Deck16
+    /// follows lasts until the last of them is over.
+    pub fn play(&self, data_dir: &Path, screen: Screen) -> Result<Child, PlayError> {
+        let missing = || PlayError::NotInstalled(self.title.to_owned());
+        if !self.is_ready(data_dir) {
+            return Err(missing());
+        }
+        let root = self.root(data_dir);
+        let program = self.program(data_dir);
+        let log = root.join("play_log.txt");
+        let mut command = game_command(self.title, &program).ok_or_else(missing)?;
+        command.current_dir(&root);
+        for (name, value) in self.switches {
+            command.env(name, value);
+        }
+        if cfg!(target_os = "macos") {
+            for (name, value) in self.in_wine {
+                command.env(name, value);
+            }
+        } else {
+            command.env("RECOMP_DISPATCH_GATE", "1");
+        }
+        let fullscreen = if screen == Screen::Window { "0" } else { "1" };
+        command
+            .env("RECOMP_FULLSCREEN", fullscreen)
+            .env("RECOMP_LOG", windows_path(&log));
+        for name in [
+            "RECOMP_RELAUNCH_PAGE",
+            "RECOMP_RELAUNCH_COUNT",
+            "RECOMP_LOG_BASE",
+        ] {
+            command.env_remove(name);
+        }
+        launch(command)
+    }
+}
+
+/// Where the port of a title is kept.
+pub(crate) fn folder(title: &str, data_dir: &Path) -> PathBuf {
+    data_dir.join(DIR_NAME).join(title)
+}
+
+/// Ports run on Windows, and with Wine on a Mac.
+fn here() -> bool {
+    cfg!(any(target_os = "macos", windows))
+}
+
+fn in_folder(root: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(root.to_owned(), |at, part| at.join(part))
+}
+
+fn at(step: Step, overall: u32, done: u64, total: u64) -> Progress {
+    Progress {
+        step,
+        done,
+        total,
+        overall,
+    }
+}
+
+/// A Windows program, on Windows as it is, on a Mac in Wine.
+fn host(title: &str, program: &Path) -> Option<Command> {
+    if cfg!(target_os = "macos") {
+        crate::wine::port_command(title, program)
+    } else {
+        Some(Command::new(program))
+    }
+}
+
+/// The game, and on a Mac after it a wait for whatever it started of itself.
+fn game_command(title: &str, program: &Path) -> Option<Command> {
+    if cfg!(target_os = "macos") {
+        crate::wine::port_game_command(title, program)
+    } else {
+        host(title, program)
+    }
+}
+
+/// How a Windows program in Wine sees a path of the Mac: on its drive Z:.
+fn windows_path(path: &Path) -> String {
+    if cfg!(windows) {
+        path.to_string_lossy().into_owned()
+    } else {
+        format!("Z:{}", path.to_string_lossy().replace('/', "\\"))
+    }
+}
+
+/// How far the setup is, out of what [`driver_text`] writes.
+fn progress(line: &str) -> Option<Progress> {
+    let mut words = line.split(' ');
+    if words.next()? != "deck16-step" {
+        return None;
+    }
+    let part = words.next()?;
+    let share: f64 = words.next()?.parse().ok()?;
+    let share = share.clamp(0.0, 1.0);
+    // Measured on a Mac: copying is quick, translating takes nine minutes,
+    // compiling twelve.
+    let (step, from, width) = match part {
+        "extract" => (Step::Unpack, 250.0, 50.0),
+        "translate" => (Step::BuildPort, 300.0, 300.0),
+        "compile" => (Step::BuildPort, 600.0, 390.0),
+        _ => return None,
+    };
+    // Whole numbers between 0 and 1000.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let overall = (from + width * share) as u32;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let done = (share * 1000.0) as u64;
+    Some(at(step, overall, done, 1000))
+}
+
+/// The driver: it runs the setup of the port's own launcher, without its
+/// window, and says how far it is in lines of its own.
+fn driver_text(setup: &str) -> String {
+    format!(
+        r#"# Written by Deck16. Runs the setup of the port's own launcher.
+import os, sys
+root = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(root, *"{setup}".split("/"))]
+import uc_launcher as port
+
+
+def step(part, share):
+    print(f"deck16-step {{part}} {{share:.4f}}", flush=True)
+
+
+def log(line):
+    print("deck16-log", line.replace("\n", " "), flush=True)
+
+
+try:
+    port.run_setup(sys.argv[1], log, step)
+except port.SetupError as error:
+    print("deck16-refused", str(error).replace("\n", " "), flush=True)
+    sys.exit(3)
+"#
+    )
+}
+
+/// The places where a launcher of a port keeps the user's settings, for
+/// the user who wants to change them by hand.
+pub(crate) fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
+    let Some(port) = Port::known(title) else {
+        return Vec::new();
+    };
+    let assets = port.root(data_dir).join("assets").join("System");
+    ["DefUser.ini", "Default.ini"]
+        .into_iter()
+        .map(|name| assets.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_setup_tells_how_far_it_is() {
+        let start = progress("deck16-step extract 0.0000").unwrap();
+        assert_eq!((start.step, start.overall), (Step::Unpack, 250));
+        let half = progress("deck16-step translate 0.5").unwrap();
+        assert_eq!((half.step, half.overall), (Step::BuildPort, 450));
+        let end = progress("deck16-step compile 1.0").unwrap();
+        assert_eq!((end.step, end.overall), (Step::BuildPort, 990));
+        assert!(progress("deck16-log Copying the game's files...").is_none());
+        assert!(progress("deck16-step unknown 0.5").is_none());
+    }
+
+    #[test]
+    fn a_windows_program_finds_the_files_of_the_mac_on_drive_z() {
+        if !cfg!(windows) {
+            let path = Path::new("/Users/someone/Library/Application Support/Deck16/ports/uc");
+            assert_eq!(
+                windows_path(path),
+                r"Z:\Users\someone\Library\Application Support\Deck16\ports\uc"
+            );
+        }
+    }
+
+    #[test]
+    fn every_port_has_a_page_and_a_fixed_release() {
+        for port in PORTS {
+            assert!(Port::known(port.title).is_some());
+            let (size, sha256, url) = port.file;
+            assert!(size > 0 && sha256.len() == 64 && url.starts_with("https://github.com/"));
+            assert!(driver_text(port.setup).contains("run_setup"));
+        }
+    }
+}

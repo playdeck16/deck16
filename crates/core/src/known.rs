@@ -130,6 +130,10 @@ pub fn all(catalog: &Catalog) -> Vec<Known> {
             );
         }
     }
+    for port in crate::emulator::port::PORTS {
+        let (size, sha256, url) = port.file();
+        add(name_in(url), size, sha256, Part::Emulator, port.name, None);
+    }
     for (name, (size, sha256, url)) in crate::wine::files() {
         add(
             name_in(url),

@@ -10,6 +10,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use super::port::Port;
 use super::recognise::{playstation3_folder, tracks};
 use super::set_up::{program_home, program_in_use, saves_dir, Consoles, DIR_NAME, GAMES_DIR_NAME};
 use super::Emulator;
@@ -31,6 +32,8 @@ struct Job {
     saves: Option<PathBuf>,
     /// The user's own file or folder.
     stays: Vec<PathBuf>,
+    /// The Windows folder of a port, with its settings and saves.
+    port_saves: Option<PathBuf>,
 }
 
 impl Job {
@@ -79,8 +82,17 @@ impl Job {
             }
             saves = Some(data).filter(|data| data.is_dir());
         }
+        // A port is built for this title alone.
+        let mut port_saves = None;
+        if Port::known(title).is_some() {
+            copies.push(super::port::folder(title, data_dir));
+            if cfg!(target_os = "macos") {
+                port_saves = Some(crate::wine::folder_in(data_dir, title)).filter(|f| f.is_dir());
+            }
+        }
         let job = Job {
             emulator,
+            port_saves,
             copies: copies.into_iter().filter(|path| path.exists()).collect(),
             programs,
             saves_inside,
@@ -100,6 +112,7 @@ impl Job {
         }
         if !keep_saves {
             places.extend(self.saves.clone());
+            places.extend(self.port_saves.clone());
         }
         places
     }
@@ -212,6 +225,9 @@ pub fn remove(title: &str, data_dir: &Path, keep_saves: bool) -> Result<u64, Rem
     }
     if job.programs.iter().all(|folder| !folder.exists()) && !job.programs.is_empty() {
         versions::forget(data_dir, &job.emulator.id);
+    }
+    if job.port_saves.is_some() && !keep_saves {
+        crate::wine::tidy(&play::environment);
     }
     Ok(freed)
 }

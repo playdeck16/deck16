@@ -7,19 +7,20 @@
 //! read; Deck16 remembers their places.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use super::port::Port;
 use super::recognise::{identify, playstation2_region, Found, SystemFile};
 use super::{emulators, Build, Emulator};
-use crate::extract::{extract_archive_watched, ExtractLimits};
-use crate::install::common::{can_translate, fetch, write_error, Scratch, Turn};
-use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::controls::{flycast_mapping, Profile};
+use crate::extract::{extract_archive_watched, ExtractLimits};
+use crate::install::common::{can_translate, fetch_from, write_error, Scratch, Turn};
+use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::platform::{Arch, Os};
 use crate::play::{launch, PlayError};
 use crate::screen::{with_value, Screen};
@@ -50,6 +51,9 @@ pub struct Consoles {
     games: BTreeMap<String, Game>,
     #[serde(default)]
     files: BTreeMap<SystemFile, PathBuf>,
+    /// Titles with a port that the user plays with the emulator instead.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    emulator_rather: BTreeSet<String>,
 }
 
 /// What came of the files a user brought.
@@ -80,6 +84,12 @@ pub struct TitleState {
     /// The key that opens the emulator's own menu while the game runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub menu_key: Option<&'static str>,
+    /// It runs as a port for Windows, built from the user's disc.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub port: bool,
+    /// The other way to play it, which the user may try instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also: Option<&'static str>,
 }
 
 impl TitleState {
@@ -185,6 +195,21 @@ impl Consoles {
         self.games.remove(title);
     }
 
+    /// The port a title is played with here, unless the user chose its
+    /// emulator.
+    pub fn port_of(&self, title: &str) -> Option<&'static Port> {
+        Port::for_title(title).filter(|_| !self.emulator_rather.contains(title))
+    }
+
+    /// Plays a title that has a port with the port, or with its emulator.
+    pub fn choose_port(&mut self, title: &str, port: bool) {
+        if port {
+            self.emulator_rather.remove(title);
+        } else if Port::for_title(title).is_some() {
+            self.emulator_rather.insert(title.to_owned());
+        }
+    }
+
     /// The user's game for a title, as they know it: the file, or the
     /// folder if the game is one. To show it to them where it lies.
     pub fn place_of(&self, title: &str) -> Option<PathBuf> {
@@ -202,27 +227,47 @@ impl Consoles {
             })
             .flat_map(|(emulator, build)| {
                 let ready = is_ready(emulator, build, data_dir);
-                emulator.titles.iter().map(move |title| TitleState {
-                    title,
-                    emulator: &emulator.name,
-                    game: self
-                        .games
-                        .get(title)
-                        .filter(|game| game.path.is_file())
-                        .and_then(|game| {
-                            // A game that is a folder is called like it.
-                            let folder = super::recognise::playstation3_folder(&game.path);
-                            folder.unwrap_or(&game.path).file_name()
-                        })
-                        .map(|name| name.to_string_lossy().into_owned()),
-                    files: emulator
-                        .needs
-                        .iter()
-                        .map(|file| (*file, self.file(*file).is_some()))
-                        .collect(),
-                    ready,
-                    system_software: emulator.firmware.is_some(),
-                    menu_key: emulator.menu_key.as_deref(),
+                emulator.titles.iter().map(move |title| {
+                    let port = Port::for_title(title);
+                    let used = self.port_of(title);
+                    let state = TitleState {
+                        title,
+                        emulator: &emulator.name,
+                        game: self
+                            .games
+                            .get(title)
+                            .filter(|game| game.path.is_file())
+                            .and_then(|game| {
+                                // A game that is a folder is called like it.
+                                let folder = super::recognise::playstation3_folder(&game.path);
+                                folder.unwrap_or(&game.path).file_name()
+                            })
+                            .map(|name| name.to_string_lossy().into_owned()),
+                        files: emulator
+                            .needs
+                            .iter()
+                            .map(|file| (*file, self.file(*file).is_some()))
+                            .collect(),
+                        ready,
+                        system_software: emulator.firmware.is_some(),
+                        menu_key: emulator.menu_key.as_deref(),
+                        port: false,
+                        also: port.map(|port| port.name),
+                    };
+                    match used {
+                        Some(port) => TitleState {
+                            emulator: port.name,
+                            files: Vec::new(),
+                            ready: port.is_ready(data_dir),
+                            system_software: false,
+                            // Its own settings, in the game.
+                            menu_key: Some("F1"),
+                            port: true,
+                            also: Some(&emulator.name),
+                            ..state
+                        },
+                        None => state,
+                    }
                 })
             })
             .collect()
@@ -238,6 +283,16 @@ impl Consoles {
     /// Starts a title. Its emulator has to be set up.
     pub fn play(&self, title: &str, data_dir: &Path, screen: Screen) -> Result<Child, PlayError> {
         let missing = || PlayError::NotInstalled(title.to_owned());
+        if let Some(port) = self.port_of(title) {
+            if !self
+                .games
+                .get(title)
+                .is_some_and(|game| game.path.is_file())
+            {
+                return Err(PlayError::NoData(title.to_owned()));
+            }
+            return port.play(data_dir, screen);
+        }
         let emulator = Emulator::for_title(title).ok_or_else(missing)?;
         let build = emulator
             .build(Os::current(), Arch::current())
@@ -498,7 +553,11 @@ fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     let mut written = Written::load(&folder.join("mappings"));
     let mut lay = |file: PathBuf, text: Option<String>, first: Option<String>| -> io::Result<()> {
-        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let now = fs::read_to_string(&file).ok();
         // Before Deck16 noted what it wrote, its own was the first version.
         let ours = match (&now, written.values.get(&name)) {
@@ -529,7 +588,11 @@ fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
         for game in FLYCAST_UT_GAMES {
             let plain = FLYCAST_UT.replace("{name}", pad);
             let text = flycast_mapping(&plain, profile);
-            lay(folder.join(format!("SDL_{pad}_{game}.cfg")), Some(text), Some(plain))?;
+            lay(
+                folder.join(format!("SDL_{pad}_{game}.cfg")),
+                Some(text),
+                Some(plain),
+            )?;
         }
         // Flycast's own controls suit every other game, unless the profile
         // lays them elsewhere.
@@ -861,6 +924,9 @@ pub(crate) fn update(id: &str, data_dir: &Path, cancel: &Cancel) -> Result<(), I
 /// The emulator a title still has to fetch before it runs here, by its
 /// name, and the room that takes. Nothing where it is set up already.
 pub(crate) fn to_fetch(title: &str, data_dir: &Path) -> Option<(String, u64)> {
+    if let Some(port) = Consoles::load(data_dir).port_of(title) {
+        return (!port.is_ready(data_dir)).then(|| (port.name.to_owned(), port.space()));
+    }
     let emulator = Emulator::for_title(title)?;
     let build = emulator.build(Os::current(), Arch::current())?;
     if is_ready(emulator, build, data_dir) {
@@ -908,6 +974,9 @@ fn rpcs3_home(os: Os, data: &Path, program: &Path) -> PathBuf {
 /// The settings files of the emulator of a title, those there are, for
 /// the user who wants to change them by hand.
 pub fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
+    if Consoles::load(data_dir).port_of(title).is_some() {
+        return super::port::settings_files(title, data_dir);
+    }
     let Some(emulator) = Emulator::for_title(title) else {
         return Vec::new();
     };
@@ -1019,6 +1088,12 @@ pub fn set_up(
     tell: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
     let not_possible = || InstallError::NotPossible(title.to_owned());
+    let consoles = Consoles::load(data_dir);
+    if let Some(port) = consoles.port_of(title) {
+        let disc = consoles.games.get(title).filter(|game| game.path.is_file());
+        let disc = disc.ok_or_else(not_possible)?;
+        return port.set_up(&disc.path, data_dir, cancel, tell);
+    }
     let emulator = Emulator::for_title(title).ok_or_else(not_possible)?;
     fetch_emulator(emulator, data_dir, cancel, tell)
 }
@@ -1040,10 +1115,20 @@ fn fetch_emulator(
     // the same folder. The second one waits, and finds it there.
     let _turn = Turn::wait(&emulator.id, cancel)?;
     let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
-    let fetch = |size: u64, sha256: &str, url: &str, tell: &mut dyn FnMut(Progress)| {
-        let file = (size, sha256, url);
-        fetch(file, &downloads, Step::LoadEmulator, cancel, tell)
-    };
+    // Where the project put it first, then the mirrors of the same file.
+    let fetch =
+        |size: u64, sha256: &str, url: &str, mirrors: &[String], tell: &mut dyn FnMut(Progress)| {
+            let urls: Vec<&str> = std::iter::once(url)
+                .chain(mirrors.iter().map(String::as_str))
+                .collect();
+            fetch_from(
+                (size, sha256, &urls),
+                &downloads,
+                Step::LoadEmulator,
+                cancel,
+                tell,
+            )
+        };
     let saves = saves_dir(emulator, data_dir);
     fs::create_dir_all(&saves).map_err(write_error(&saves))?;
     for file in &emulator.files {
@@ -1052,7 +1137,7 @@ fn fetch_emulator(
             // May hold saves by now.
             continue;
         }
-        let archive = fetch(file.size, &file.sha256, &file.url, tell)?;
+        let archive = fetch(file.size, &file.sha256, &file.url, &file.mirrors, tell)?;
         let scratch = Scratch::beside(&target, &file.name)?;
         unpack(&archive, &scratch.0.join("content"), cancel)?;
         let from = scratch.0.join("content").join(&file.name);
@@ -1061,7 +1146,7 @@ fn fetch_emulator(
     }
     let target = program_dir(emulator, data_dir);
     if !target.join(&build.program).is_file() {
-        let file = fetch(build.size, &build.sha256, &build.url, tell)?;
+        let file = fetch(build.size, &build.sha256, &build.url, &build.mirrors, tell)?;
         tell(Progress {
             step: Step::Unpack,
             done: 0,
@@ -1099,7 +1184,13 @@ fn fetch_emulator(
         let program = target.join(&build.program);
         let home = rpcs3_home(Os::current(), &saves, &program);
         if !firmware_mark(&home).is_file() {
-            let file = fetch(firmware.size, &firmware.sha256, &firmware.url, tell)?;
+            let file = fetch(
+                firmware.size,
+                &firmware.sha256,
+                &firmware.url,
+                &firmware.mirrors,
+                tell,
+            )?;
             tell(Progress {
                 step: Step::Unpack,
                 done: 0,
@@ -1303,7 +1394,11 @@ mod tests {
         assert!(!folder.join("SDL_PS4 Controller.cfg").exists());
         // A profile of the user's own lays the buttons elsewhere.
         let swapped = Profile {
-            buttons: [(crate::controls::Control::South, crate::controls::Control::East)].into(),
+            buttons: [(
+                crate::controls::Control::South,
+                crate::controls::Control::East,
+            )]
+            .into(),
             invert_look: false,
         };
         flycast_controls(&folder, &swapped).unwrap();
@@ -1386,7 +1481,10 @@ mod tests {
         fs::write(&file, "[general.updates]\ncheck = false\n").unwrap();
         let values = [("general.updates", "check", "true".to_owned())];
         change(&file, "", &values).unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(), "[general.updates]\ncheck=true\n");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "[general.updates]\ncheck=true\n"
+        );
     }
 
     #[cfg(unix)]

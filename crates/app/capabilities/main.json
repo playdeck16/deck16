@@ -29,6 +29,7 @@
     "allow-cancel-dropped",
     "allow-consoles",
     "allow-choose-console",
+    "allow-choose-console-way",
     "allow-show-game",
     "allow-free-space",
     "allow-storage",

@@ -171,6 +171,10 @@ pub enum Step {
     LoadWine,
     /// Its first start, which takes a while.
     SetUpWine,
+    /// A port of a game for a console to Windows, from its makers.
+    LoadPort,
+    /// That port builds the game from the user's own disc.
+    BuildPort,
     Check,
     Unpack,
     /// The maps are compressed on the disc.

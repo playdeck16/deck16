@@ -85,7 +85,12 @@ export const COMING: Record<string, Coming> = {
   },
   uc: {
     platform: "Xbox", text: "coming.uc", ownDisc: true,
-    ways: emulated("xemu", "partly", "open", "open"),
+    // The port of fans, built from the user's disc; tried on a Mac in Wine.
+    ways: {
+      ...emulated("xemu", "partly", "open", "open"),
+      macos: { level: "good", how: "coming.port" },
+      windows: { level: "good", how: "coming.port" },
+    },
     look: {
       name: "Unreal Championship", year: "2002", logo: "logo/uc.webp", backdrop: "uc",
       editions: [{

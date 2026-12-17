@@ -19,6 +19,8 @@ export const STEPS: Record<InstallStep, TextKey> = {
   "load-emulator": "install.loadEmulator",
   "load-wine": "install.loadWine",
   "set-up-wine": "install.setUpWine",
+  "load-port": "install.loadPort",
+  "build-port": "install.buildPort",
   check: "install.check",
   unpack: "install.unpack",
   maps: "install.maps",

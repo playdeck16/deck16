@@ -26,6 +26,7 @@ use deck16_core::catalog::{
 };
 use deck16_core::diagnostics::{diagnostics, Diagnostics, Part};
 use deck16_core::dropped;
+use deck16_core::emulator::{self, Emulator};
 use deck16_core::extract::{
     extract_archive, extract_installshield_cab, extract_installshield_groups, ExpectedFile,
     ExtractError, ExtractLimits, ExtractReport, VerifiedCabinetSet,
@@ -36,7 +37,6 @@ use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
 use deck16_core::play::{self, Installed, PlayError, Visitor};
 use deck16_core::remove;
-use deck16_core::emulator::{self, Emulator};
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{Answer, SavedServers, ServerBook, ServerError, Visit};
 use deck16_core::settings::{self, Settings};
@@ -1327,8 +1327,10 @@ fn install_command(app: &App, game: &str, disc: Option<&Path>, plan: bool, json:
     if let Some(emulator) = deck16_core::emulator::Emulator::for_title(game) {
         // A title for a console: what is set up is the program that runs it.
         let done = deck16_core::emulator::set_up(game, &data_dir, &Cancel::default(), &mut tell);
-        return report(done.map_err(|e| ErrorInfo::from(&e)), json, |()| {
-            println!("set up: {} {}", emulator.name, emulator.version_here());
+        let port = deck16_core::emulator::Consoles::load(&data_dir).port_of(game);
+        return report(done.map_err(|e| ErrorInfo::from(&e)), json, |()| match port {
+            Some(port) => println!("set up: {} {} (a port)", port.name, port.version),
+            None => println!("set up: {} {}", emulator.name, emulator.version_here()),
         });
     }
     if install::own::fetched(game).is_some() {

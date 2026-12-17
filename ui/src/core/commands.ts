@@ -100,6 +100,10 @@ export const cancelDropped = () => call<void>("cancel_dropped");
 /** The titles for consoles that can be played here. */
 export const consoles = () => call<ConsoleTitle[]>("consoles");
 
+/** Plays a title that has a port with the port, or with its emulator. */
+export const chooseConsoleWay = (title: string, port: boolean) =>
+  call<void>("choose_console_way", { title, port });
+
 /** Lets the user choose files for a console. They count as dropped then. */
 export const chooseConsole = (prompt: string) => call<boolean>("choose_console", { prompt });
 /** The bytes free on the disk where Deck16 keeps its things, if known. */

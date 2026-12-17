@@ -3,8 +3,11 @@
 //! What the last steps have in common on every system: a scratch directory
 //! next to the final place, unpacking the disc and unpacking its maps.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use super::download::{download, Stage, Wanted};
 use super::{take, uz, Cancel, InstallError, Progress, Reporter, Step};
@@ -82,6 +85,41 @@ pub fn fetch(
 pub fn can_translate() -> bool {
     Arch::current() != Arch::Arm64
         || Path::new("/Library/Apple/usr/libexec/oah/libRosettaRuntime").exists()
+}
+
+/// Work that only one installation does at a time. Two games that need the
+/// same Wine or the same emulator would fetch it into the same file and
+/// unpack it into the same folder, each clearing away what the other has
+/// just made. So the second waits, and then finds the work done.
+pub struct Turn(String);
+
+static TAKEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static FREE: Condvar = Condvar::new();
+
+impl Turn {
+    /// Waits until nobody else is at `what`. Stopping ends the wait too.
+    pub fn wait(what: &str, cancel: &Cancel) -> Result<Turn, InstallError> {
+        let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+        while taken.contains(what) {
+            cancel.check()?;
+            taken = FREE
+                .wait_timeout(taken, Duration::from_millis(200))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        taken.insert(what.to_owned());
+        Ok(Turn(what.to_owned()))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        TAKEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+        FREE.notify_all();
+    }
 }
 
 /// A directory of ours that is gone in the end, whatever happens.
@@ -210,6 +248,40 @@ pub(super) fn unpack_maps(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_second_waits_for_its_turn_and_stopping_ends_the_wait() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        let at_once = Arc::new(AtomicU32::new(0));
+        let most = Arc::new(AtomicU32::new(0));
+        let work: Vec<_> = (0..4)
+            .map(|_| {
+                let (at_once, most) = (at_once.clone(), most.clone());
+                std::thread::spawn(move || {
+                    let _turn = Turn::wait("test-wine", &Cancel::default()).unwrap();
+                    let now = at_once.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                    at_once.fetch_sub(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        // Something else is free all the while.
+        drop(Turn::wait("test-emulator", &Cancel::default()).unwrap());
+        for thread in work {
+            thread.join().unwrap();
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+
+        let held = Turn::wait("test-wine", &Cancel::default()).unwrap();
+        let cancel = Cancel::default();
+        cancel.now();
+        let stopped = Turn::wait("test-wine", &cancel);
+        assert!(matches!(stopped, Err(InstallError::Cancelled)));
+        drop(held);
+        assert!(Turn::wait("test-wine", &cancel).is_ok());
+    }
 
     #[test]
     fn scratch_directories_disappear() {

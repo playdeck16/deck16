@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::install::common::{can_translate, fetch, write_error, Scratch};
+use crate::install::common::{can_translate, fetch, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::paths::data_dir_for;
 use crate::platform::Os;
@@ -120,6 +120,8 @@ fn build_of(prefix: &Path) -> &'static Build {
 
 /// In Deck16's data directory.
 const DIR_NAME: &str = "windows";
+/// One Wine is fetched and unpacked at a time: they share a working folder.
+const TURN: &str = "wine";
 const DRIVE: &str = "drive_c";
 /// There while programs get every pixel of the screen.
 const SHARP: &str = "deck16-sharp";
@@ -260,6 +262,7 @@ pub(crate) fn update(id: &str, cancel: &Cancel) -> Result<(), InstallError> {
     let root = root(&play::environment).ok_or(InstallError::NoPlace)?;
     let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
     let target = root.join(build.folder);
+    let _turn = Turn::wait(TURN, cancel)?;
     let there = target.join(build.program).is_file()
         && (build.libraries.is_none() || target.join(LIBRARIES).is_dir());
     if !there {
@@ -368,14 +371,19 @@ pub fn set_up(
     let target = root.join(build.folder);
     let prefix = root.join(game);
     let complete = |folder: &Path| !metal || folder.join(DXMT_READY).is_file();
-    let whole = target.join(build.program).is_file()
-        && (build.libraries.is_none() || target.join(LIBRARIES).is_dir());
-    if prefix.join(READY).is_file() && whole && complete(&target) && complete(&prefix) {
+    let whole = || {
+        target.join(build.program).is_file()
+            && (build.libraries.is_none() || target.join(LIBRARIES).is_dir())
+    };
+    if prefix.join(READY).is_file() && whole() && complete(&target) && complete(&prefix) {
         return Ok(());
     }
     if !can_translate() {
         return Err(InstallError::NoRosetta("Wine".to_owned()));
     }
+    // Two games at once would fetch the same Wine into the same folder.
+    // The second one waits here, and finds it there afterwards.
+    let _turn = Turn::wait(TURN, cancel)?;
     fs::create_dir_all(&root).map_err(write_error(&root))?;
     if let Some(free) = crate::install::free_space(&root).filter(|free| *free < SPACE) {
         return Err(InstallError::NoSpace {
@@ -384,7 +392,7 @@ pub fn set_up(
         });
     }
     let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
-    if !whole {
+    if !whole() {
         fetch_wine(build, &target, &downloads, cancel, tell)?;
     }
     tell(at(Step::SetUpWine, 620));

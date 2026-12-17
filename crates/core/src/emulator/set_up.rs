@@ -17,7 +17,7 @@ use std::process::{Child, Command, Stdio};
 use super::recognise::{identify, playstation2_region, Found, SystemFile};
 use super::{emulators, Build, Emulator};
 use crate::extract::{extract_archive_watched, ExtractLimits};
-use crate::install::common::{can_translate, fetch, write_error, Scratch};
+use crate::install::common::{can_translate, fetch, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::platform::{Arch, Os};
 use crate::play::{launch, PlayError};
@@ -725,6 +725,9 @@ fn fetch_emulator(
     if build.rosetta && !can_translate() {
         return Err(InstallError::NoRosetta(emulator.name.clone()));
     }
+    // Two titles of one console at once would fetch the same emulator into
+    // the same folder. The second one waits, and finds it there.
+    let _turn = Turn::wait(&emulator.id, cancel)?;
     let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
     let fetch = |size: u64, sha256: &str, url: &str, tell: &mut dyn FnMut(Progress)| {
         let file = (size, sha256, url);

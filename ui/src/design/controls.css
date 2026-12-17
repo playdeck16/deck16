@@ -846,6 +846,14 @@
   font: 600 clamp(30px, 4.4vw, 54px) / 1.05 var(--display);
 }
 
+.curtain img {
+  max-width: min(620px, 72vw);
+  max-height: 34vh;
+  margin-bottom: 14px;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 30px rgb(0 0 0 / 0.6));
+}
+
 .curtain span {
   color: var(--mute);
   letter-spacing: 0.08em;

@@ -11,13 +11,20 @@ import { h } from "../design/dom.ts";
 const LONGEST = 25_000;
 const FADE = 260;
 
-/** Lowers the curtain for a game. The answer lifts it again. */
-export function lowerCurtain(app: App, name: string): () => void {
+/**
+ * Lowers the curtain for a game. It shows the logo of the game, the one
+ * from its box, and its name in letters only where Deck16 has no logo. The
+ * answer lifts it again.
+ */
+export function lowerCurtain(app: App, name: string, logo?: string | null): () => void {
   document.querySelector(".curtain")?.remove();
+  const title = logo
+    ? h("img", { src: logo, alt: name, draggable: "false" })
+    : h("b", {}, name);
   const curtain = h(
     "div",
     { class: "curtain", role: "status" },
-    h("div", {}, h("b", {}, name), h("span", {}, app.text("game.curtain")), h("i", {})),
+    h("div", {}, title, h("span", {}, app.text("game.curtain")), h("i", {})),
   );
   const life = new AbortController();
   const on = { signal: life.signal };

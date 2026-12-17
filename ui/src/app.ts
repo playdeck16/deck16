@@ -241,7 +241,9 @@ export class App {
     if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
     this.store.set({ playing: game });
-    const lift = lowerCurtain(this, name);
+    // An extra like XMP has no logo of its own; the game's would be wrong.
+    const look = extra ? undefined : this.games.find((known) => known.id === game)?.look;
+    const lift = lowerCurtain(this, name, look && this.picture(look.logo));
     try {
       await commands.play(game, server, watch, screen, this.styleOf(game), extra);
       toast(this.text("game.starting", { game: name }));

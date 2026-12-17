@@ -101,6 +101,8 @@ export const consoles = () => call<ConsoleTitle[]>("consoles");
 
 /** Lets the user choose files for a console. They count as dropped then. */
 export const chooseConsole = (prompt: string) => call<boolean>("choose_console", { prompt });
+/** The bytes free on the disk where Deck16 keeps its things, if known. */
+export const freeSpace = () => call<number | null>("free_space");
 /** How much room Deck16's own folder takes, and how much of it can go. */
 export const storage = () => call<Storage>("storage");
 /** Removes what was fetched and is not in use. Answers like `storage`. */

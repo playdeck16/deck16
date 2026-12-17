@@ -13,7 +13,7 @@ import type { Game } from "../data/games.ts";
 import { h } from "../design/dom.ts";
 import type { TextKey } from "../i18n/index.ts";
 
-const STEPS: Record<InstallStep, TextKey> = {
+export const STEPS: Record<InstallStep, TextKey> = {
   "load-patch": "install.loadPatch",
   "load-data": "install.loadData",
   "load-emulator": "install.loadEmulator",

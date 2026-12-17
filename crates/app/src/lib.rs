@@ -85,6 +85,13 @@ fn open_link(shell: State<'_, Shell>, name: String) -> Result<(), ErrorInfo> {
     shell.open_link(&name, |address| open::that_detached(address))
 }
 
+/// The bytes that are free on the disk where Deck16 keeps its things, if
+/// the system says.
+#[tauri::command(async)]
+fn free_space(shell: State<'_, Shell>) -> Option<u64> {
+    shell.free_space()
+}
+
 /// How much room Deck16's own folder takes, and how much of it can go.
 #[tauri::command(async)]
 fn storage(shell: State<'_, Shell>) -> deck16_core::tidy::Storage {
@@ -692,6 +699,7 @@ pub fn run() {
             consoles,
             choose_console,
             show_game,
+            free_space,
             storage,
             clear_storage,
             install,

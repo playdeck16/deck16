@@ -645,11 +645,19 @@
 }
 
 /* The sign that work goes on while its window is set aside. */
-.work-chip {
+/* The corner where Deck16 says what it is doing meanwhile. */
+.work-chips {
   position: fixed;
   right: 20px;
   bottom: 20px;
   z-index: 800;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.work-chip {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -657,7 +665,7 @@
   font: inherit;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-  color: var(--text);
+  color: var(--ink);
   cursor: pointer;
   background: rgb(16 23 29 / 0.97);
   border: 1px solid var(--line);
@@ -672,6 +680,76 @@
 
 .work-chip:hover {
   border-color: var(--accent);
+}
+
+.work-chip.problem {
+  border-left-color: #ffb4a8;
+}
+
+.work-spin[hidden] {
+  display: none;
+}
+
+/* The overview of everything that is being installed. */
+.activity-list {
+  display: grid;
+  gap: 2px;
+  max-height: min(52vh, 460px);
+  padding: 0;
+  margin: 14px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.activity-row {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  background: rgb(255 255 255 / 0.03);
+}
+
+.activity-text {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.activity-text > span {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+}
+
+.activity-mark {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+
+.activity-row.failed .activity-mark,
+.activity-row.failed .activity-text > span {
+  color: #ffb4a8;
+}
+
+.activity-row.waiting b {
+  color: var(--mute);
+}
+
+.find-needs {
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+.find-room {
+  margin: 12px 0 0;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-room.problem {
+  color: #ffb4a8;
 }
 
 .work-spin {

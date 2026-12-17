@@ -30,6 +30,7 @@
     "allow-consoles",
     "allow-choose-console",
     "allow-show-game",
+    "allow-free-space",
     "allow-storage",
     "allow-clear-storage",
     "allow-styles",

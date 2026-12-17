@@ -259,6 +259,10 @@ export interface Find {
   note?: FindNote;
   /** Where it goes. Without one it stays where it is. */
   target?: string;
+  /** The bytes that have to be free for bringing it; an estimate for games. */
+  needs: number;
+  /** What it needs besides, fetched once for all finds that need it. */
+  with?: { name: string; bytes: number };
 }
 
 /** What became of the dropped things the user chose. */

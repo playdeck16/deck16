@@ -141,8 +141,26 @@ pub struct Find {
     /// place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<PathBuf>,
+    /// The room that has to be free on the disk for bringing it, in bytes.
+    /// Nothing where it stays where it is. For a game it is an estimate:
+    /// what is unpacked on the way counts, and goes again afterwards.
+    pub needs: u64,
+    /// What it needs besides and is fetched once, however many of the
+    /// finds need it: a Wine or an emulator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<Shared>,
+    /// What is in the archive, unpacked. Nothing for files as they lie there.
+    #[serde(skip)]
+    unpacked: u64,
     #[serde(skip)]
     source: Source,
+}
+
+/// Something that is fetched once for all the finds that need it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shared {
+    pub name: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +286,9 @@ pub fn look_and_tell(
         usable: false,
         note: None,
         target: None,
+        needs: 0,
+        with: None,
+        unpacked: 0,
         what,
         source,
     };
@@ -571,6 +592,9 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         usable: false,
         note: None,
         target: None,
+        needs: 0,
+        with: None,
+        unpacked: 0,
         what,
         source: Source::Packed {
             archive: archive.to_owned(),
@@ -597,6 +621,12 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         return vec![whole(What::Unknown)];
     };
     listed.retain(|file| !own::is_crack(&file.path));
+    // Now it is known how much is in it.
+    let unpacked: u64 = listed.iter().map(|file| file.size).sum();
+    let whole = |what: What| Find {
+        unpacked,
+        ..whole(what)
+    };
     // Games and system files for consoles, each one by itself.
     let mut finds = Vec::new();
     let mut labels = Vec::new();
@@ -612,6 +642,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
             find.name = inner.to_owned();
             find.inside = Some(name.clone());
             find.size = *size;
+            find.unpacked = *size;
             find.more = 0;
             let mut entries = vec![path.clone()];
             if folder {
@@ -626,6 +657,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
                     .map(|entry| entry.path.clone())
                     .collect();
                 find.size = listed.iter().filter(inside).map(|entry| entry.size).sum();
+                find.unpacked = find.size;
                 find.more = entries.len() as u32 - 1;
                 let last = folder
                     .trim_end_matches(['/', '\\'])
@@ -817,12 +849,39 @@ fn packed_folder(description: &str, listed: &[Listed]) -> Option<String> {
 fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
     let mut all: Vec<Find> = Vec::new();
     for mut find in finds {
+        let packed = matches!(find.source, Source::Packed { .. });
+        // What is in an archive is larger than the archive; where that is
+        // not known, the archive is the least it can be.
+        let content = if packed {
+            find.unpacked.max(find.size)
+        } else {
+            find.size
+        };
+        let (needs, with) = match &find.what {
+            What::Game { game, .. } => {
+                // Unpacked first if it is packed, and then set up, which
+                // takes its size and half of it again for a while.
+                let unpacking = if packed { content } else { 0 };
+                let wine = crate::wine::to_fetch(game, &play::environment);
+                (unpacking + content + content / 2, wine)
+            }
+            What::Textures { .. } | What::Additions { .. } => (content, None),
+            What::ConsoleGame { title, .. } => {
+                let emulator = crate::emulator::set_up::to_fetch(title, &context.data_dir);
+                (if packed { content } else { 0 }, emulator)
+            }
+            What::Disc | What::System { .. } if packed => (content, None),
+            _ => (0, None),
+        };
+        find.needs = needs;
+        find.with = with.map(|(name, bytes)| Shared { name, bytes });
         // Several archives with the discs of one game are one game.
         if let What::Game { game, sure } = &find.what {
             let same = all.iter_mut().find(
                 |before| matches!(&before.what, What::Game { game: theirs, .. } if theirs == game),
             );
             if let Some(before) = same {
+                before.needs += find.needs;
                 before.size += find.size;
                 before.more += find.more + 1;
                 if let What::Game { sure: theirs, .. } = &mut before.what {
@@ -834,7 +893,6 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
                 continue;
             }
         }
-        let packed = matches!(find.source, Source::Packed { .. });
         (find.usable, find.target) = match &find.what {
             What::Game { game, .. } => (
                 context.can_bring(game) && context.place(game).is_none(),
@@ -1632,6 +1690,31 @@ mod tests {
         assert!(game.join("Textures/First.utx").is_file());
         assert!(!context.data_dir.join("dropped").exists());
         assert!(archive.is_file(), "the user's archive stays");
+    }
+
+    #[test]
+    fn a_find_says_how_much_room_it_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let disc = dreamcast_disc();
+        let packed = dir.path().join("packed");
+        put(&packed.join("Unreal Tournament/disc.bin"), &disc);
+        let archive = dir.path().join("things.zip");
+        pack(&packed, &archive, "zip");
+        let context = context(dir.path(), None, &[]);
+        let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
+        // What is in the archive, not the archive, which is far smaller.
+        assert_eq!(finds[0].needs, disc.len() as u64);
+        assert!(finds[0].needs > fs::metadata(&archive).unwrap().len());
+        // And its emulator, which is fetched once for all its titles.
+        let shared = finds[0].with.as_ref().unwrap();
+        assert_eq!(shared.name, "Flycast");
+        assert!(shared.bytes > 0);
+
+        // As it lies there it stays where it is and needs nothing.
+        let loose = packed.join("Unreal Tournament/disc.bin");
+        let finds = look(std::slice::from_ref(&loose), &context, &mut || true);
+        assert!(matches!(finds[0].what, What::ConsoleGame { .. }));
+        assert_eq!(finds[0].needs, 0);
     }
 
     #[test]

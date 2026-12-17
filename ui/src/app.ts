@@ -7,7 +7,7 @@
 import { artAddress } from "./core/bridge.ts";
 import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
-import { type Install, type Installs, nextInLine, without } from "./core/queue.ts";
+import { type Finished, type Install, type Installs, nextInLine, without } from "./core/queue.ts";
 import { Store } from "./core/store.ts";
 import type { ConsoleTitle, Extra, Installed, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
 import { COMING_GAMES } from "./data/coming.ts";
@@ -37,6 +37,8 @@ export interface State extends Preferences {
   playing: string | null;
   /** The installations that are running or waiting, and how far they are. */
   installing: Installs;
+  /** What became of the ones that ended since the line last was empty. */
+  finished: readonly Finished[];
   /** "Original" and "Remastered", for the games that have both. */
   styles: Styles;
   /** The full server a free place is wanted on. */
@@ -90,6 +92,7 @@ export class App {
       consoles: byTitle(start.consoles),
       playing: null,
       installing: {},
+      finished: [],
       styles: { profile: { name: null, team: null }, last: {}, games: {} },
       wanted: null,
       fullscreen: false,
@@ -360,7 +363,12 @@ export class App {
   /** Puts a game in line for installing. It begins as soon as there is room. */
   install(game: string): void {
     if (this.state.installing[game]) return;
-    this.store.set({ installing: { ...this.state.installing, [game]: { waiting: true } } });
+    // A new line begins: what the last one came to has been seen or not.
+    const fresh = Object.keys(this.state.installing).length === 0;
+    this.store.set({
+      installing: { ...this.state.installing, [game]: { waiting: true } },
+      ...(fresh && { finished: [] }),
+    });
     this.#installNext();
   }
 
@@ -375,16 +383,24 @@ export class App {
   /** Installs a game and keeps `installing` up to date on the way. */
   async #install(game: string): Promise<void> {
     const textures = Boolean(this.state.installed[game]);
+    let end: Finished | null = null;
     try {
       const done = await commands.install(game, (progress) => this.#installing(game, progress));
       const ready = done || this.state.consoles[game];
       const text = textures ? "style.hdDone" : ready ? "install.done" : "disc.started";
-      toast(this.text(text, { game: this.nameOf(game) }));
+      end = { game, ok: true, text: this.text(text, { game: this.nameOf(game) }) };
+      toast(end.text);
       if (textures) await this.refreshStyles();
     } catch (thrown) {
-      toast(this.errorText(thrown));
+      const text = this.errorText(thrown);
+      // Stopped by the user: that is no failure, and nothing to keep.
+      if (commands.asErrorInfo(thrown).code !== "install-cancelled") end = { game, ok: false, text };
+      toast(text);
     }
-    this.store.set({ installing: without(this.state.installing, game) });
+    this.store.set({
+      installing: without(this.state.installing, game),
+      finished: [...this.state.finished.filter((before) => before.game !== game), ...(end ? [end] : [])],
+    });
     this.#installNext();
     await this.refreshInstalled();
   }
@@ -403,6 +419,11 @@ export class App {
       this.#installing(game, { stopping: true });
       void commands.cancelInstall(game);
     }
+  }
+
+  /** What the last line of installations came to has been looked at. */
+  forgetFinished(): void {
+    if (this.state.finished.length > 0) this.store.set({ finished: [] });
   }
 
   async openLink(name: string): Promise<void> {

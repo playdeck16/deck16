@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "consoles",
     "choose_console",
     "show_game",
+    "free_space",
     "storage",
     "clear_storage",
     "styles",

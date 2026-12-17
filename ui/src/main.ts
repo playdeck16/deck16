@@ -16,6 +16,7 @@ import "./views/pages.css";
 import "./views/servers.css";
 
 import { App, type Page, type State } from "./app.ts";
+import { showActivity } from "./components/activity.ts";
 import { backdrop } from "./components/backdrop.ts";
 import { preparePictures } from "./components/pictures.ts";
 import { installTips } from "./components/tips.ts";
@@ -269,6 +270,7 @@ async function main(): Promise<void> {
   new Window(app);
   followWindow(app);
   watchGames(app);
+  showActivity(app);
 
   const problem = start.settings_problem;
   if (problem) toast(i18n.code("error", problem.code) ?? problem.message);

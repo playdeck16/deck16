@@ -83,6 +83,12 @@ pub fn storage(data_dir: &Path) -> Storage {
     }
 }
 
+/// The room that is free on the disk where Deck16 keeps its things, in
+/// bytes. Nothing if the system does not say.
+pub fn free(data_dir: &Path) -> Option<u64> {
+    crate::install::free_space(data_dir)
+}
+
 /// Removes what was fetched and is not in use. Not while something is being
 /// installed: that is for the caller to see to. Gives back the bytes that
 /// went.

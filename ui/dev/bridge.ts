@@ -184,6 +184,8 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return consoles() as T;
     case "choose_console":
       return true as T;
+    case "free_space":
+      return FREE as T;
     case "storage":
       return { ...spare } as T;
     case "clear_storage":
@@ -226,14 +228,17 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
 const FINDS = [
         { id: 0, name: "Unreal II CD1.iso", size: 2_041_000_000, more: 2, usable: true,
           what: { kind: "game", game: "unreal2", sure: true },
+          needs: 3_061_500_000, with: { name: "Wine 11.0", bytes: 1_677_721_600 },
           target: "/Users/you/Library/Application Support/Deck16/windows/unreal2/drive_c/Games/Unreal2" },
         { id: 1, name: "Unreal Tournament (USA).bin", inside: "PS2 Sammlung.7z", size: 687_000_000, more: 0, usable: true,
           what: { kind: "console-game", title: "ps2", console: "playstation2" },
+          needs: 687_000_000, with: { name: "PCSX2", bytes: 168_000_000 },
           target: "/Users/you/Library/Application Support/Deck16/emulators/games" },
         { id: 2, name: "scph39001.bin", size: 4_194_304, more: 0, usable: true,
           what: { kind: "system", file: "playstation2-bios" } },
         { id: 3, name: "CTF-BT-Pack.zip", size: 48_200_000, more: 0, usable: true,
           what: { kind: "additions", game: "ut99", maps: 12, files: 31, installed: true },
+          needs: 131_400_000,
           target: "/Users/you/Library/Application Support/Unreal Tournament" },
         { id: 4, name: "Halo.iso", size: 3_900_000_000, more: 0, usable: false,
           what: { kind: "other-game", console: "xbox", name: "Halo" } },
@@ -256,6 +261,8 @@ const FINDS = [
         { id: 14, name: "meta.xml", size: 8008, more: 0, usable: false, what: { kind: "unknown" } },
         { id: 15, name: "notes.sqlite", size: 48128, more: 0, usable: false, what: { kind: "unknown" } },
       ];
+/** ?free=2 for a disk with two gigabytes left. */
+const FREE = Number(wishes.get("free") ?? 67) * 1024 ** 3;
 
 export async function callAndFollow<T, P>(
   command: string,
@@ -279,7 +286,7 @@ export async function callAndFollow<T, P>(
         onProgress({ file: file + 1, files: names.length, name: names[file], overall } as P);
       }
     }
-    return FINDS as T;
+    return FINDS.map((find) => ({ needs: 0, ...find })) as T;
   }
   if (command === "bring_dropped") {
     for (let part = 1; part <= 20; part += 1) {

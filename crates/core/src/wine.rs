@@ -227,6 +227,17 @@ fn place(root: &Path, build: &Build) -> (PathBuf, String) {
     versions::place(data_dir, build.id, build.version).unwrap_or((wanted, build.program.to_owned()))
 }
 
+/// The Wine a game still has to fetch before it runs here, by its name, and
+/// the room that takes. Nothing where the game needs none or it is there.
+pub(crate) fn to_fetch(game: &str, env: Env) -> Option<(String, u64)> {
+    if !runs(game) {
+        return None;
+    }
+    let build = build(game);
+    let there = root(env).is_some_and(|root| is_whole(&root.join(build.folder), build));
+    (!there).then(|| (format!("{} {}", build.name, build.version), SPACE))
+}
+
 fn is_whole(folder: &Path, build: &Build) -> bool {
     folder.join(build.program).is_file()
         && (build.libraries.is_none() || folder.join(LIBRARIES).is_dir())

@@ -345,6 +345,11 @@ impl Shell {
         Ok(self.catalog.get_or_init(|| start.verified.catalog))
     }
 
+    /// The room that is free on the disk where Deck16 keeps its things.
+    pub fn free_space(&self) -> Option<u64> {
+        deck16_core::tidy::free(&self.data_dir)
+    }
+
     /// How much room Deck16's own folder takes and how much of it can go.
     pub fn storage(&self) -> deck16_core::tidy::Storage {
         deck16_core::tidy::storage(&self.data_dir)

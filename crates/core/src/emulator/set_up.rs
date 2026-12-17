@@ -624,6 +624,21 @@ pub(crate) fn update(id: &str, data_dir: &Path, cancel: &Cancel) -> Result<(), I
     fetch_emulator(emulator, data_dir, cancel, &mut |_| {})
 }
 
+/// The emulator a title still has to fetch before it runs here, by its
+/// name, and the room that takes. Nothing where it is set up already.
+pub(crate) fn to_fetch(title: &str, data_dir: &Path) -> Option<(String, u64)> {
+    let emulator = Emulator::for_title(title)?;
+    let build = emulator.build(Os::current(), Arch::current())?;
+    if is_ready(emulator, build, data_dir) {
+        return None;
+    }
+    let more = emulator.files.iter().chain(&emulator.firmware);
+    let fetched = build.size + more.map(|file| file.size).sum::<u64>();
+    // Each archive, and beside it for a moment what is in it, which is
+    // two to three times as much.
+    Some((emulator.name.clone(), fetched * 4))
+}
+
 fn is_ready(emulator: &Emulator, build: &Build, data_dir: &Path) -> bool {
     let saves = saves_dir(emulator, data_dir);
     let program = program_in_use(emulator, build, data_dir);

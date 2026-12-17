@@ -26,6 +26,50 @@ export function nextInLine(installs: Installs): string | undefined {
   return Object.keys(installs).find((game) => installs[game]!.waiting);
 }
 
+/** What became of an installation that has ended. */
+export interface Finished {
+  game: string;
+  ok: boolean;
+  /** What to say about it: that it is there, or what went wrong. */
+  text: string;
+}
+
+/** Where the whole line is, for one sign that says it all. */
+export interface Line {
+  /** The game at work that is furthest; none if all are waiting. */
+  game: string | undefined;
+  /** Its place in the line, counted from 1, and how long the line was. */
+  place: number;
+  count: number;
+  /** How much of everything is done, out of 1000. */
+  overall: number;
+}
+
+/** The state of the line. `finished` is how many have ended since it began. */
+export function lineOf(installs: Installs, finished: number): Line {
+  const part = (game: string) => installs[game]!.overall ?? 0;
+  const games = Object.keys(installs);
+  const count = finished + games.length;
+  const done = finished * 1000 + games.reduce((sum, game) => sum + part(game), 0);
+  return {
+    game: atWork(installs).sort((a, b) => part(b) - part(a))[0],
+    place: Math.min(finished + 1, count),
+    count,
+    overall: count === 0 ? 0 : Math.floor(done / count),
+  };
+}
+
+/**
+ * The room the chosen finds need together. What several of them need once,
+ * a Wine or an emulator, counts once.
+ */
+export function roomFor(finds: readonly { needs: number; with?: { name: string; bytes: number } }[]): number {
+  const once = new Map<string, number>();
+  for (const { with: shared } of finds) if (shared) once.set(shared.name, shared.bytes);
+  const own = finds.reduce((sum, find) => sum + find.needs, 0);
+  return own + [...once.values()].reduce((sum, bytes) => sum + bytes, 0);
+}
+
 export function without(installs: Installs, game: string): Installs {
   return Object.fromEntries(Object.entries(installs).filter(([id]) => id !== game));
 }

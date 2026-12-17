@@ -5,10 +5,12 @@
 // nothing.
 
 import type { App } from "../app.ts";
+import { chipCorner } from "./activity.ts";
 import { button } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 import * as commands from "../core/commands.ts";
+import { roomFor } from "../core/queue.ts";
 import type { Brought, Find, InstallProgress, Looking } from "../core/types.ts";
 import { COMING } from "../data/coming.ts";
 import { h } from "../design/dom.ts";
@@ -115,6 +117,13 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
   ].filter(Boolean);
   const where = whereText(app, find);
   const note = noteText(app, find);
+  const size = (bytes: number) => app.state.i18n.size(bytes);
+  const shared = find.with && { name: find.with.name, extra: size(find.with.bytes) };
+  const needs = !find.usable
+    ? ""
+    : find.needs > 0
+      ? app.text(shared ? "finds.needsWith" : "finds.needs", { size: size(find.needs), ...shared })
+      : shared ? app.text("finds.onlyWith", shared) : "";
   const element = h(
     "label",
     { class: `find check${find.usable ? "" : " off"}` },
@@ -125,6 +134,7 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
       h("b", {}, whatText(app, find)),
       h("span", { class: "find-name" }, [find.name, ...from].join(" · ")),
       where ? h("span", { class: "find-where", tip: find.usable && find.target ? find.target : undefined }, where) : null,
+      needs ? h("span", { class: "find-needs" }, needs) : null,
       note ? h("span", { class: "find-note" }, note) : null,
     ),
   );
@@ -218,7 +228,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       },
       body,
     );
-    document.body.append(chip);
+    chipCorner().append(chip);
     going = back;
 
     const show = (finds: Find[]) => {
@@ -238,7 +248,27 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       const others = shown.length < finds.length
         ? h("p", { class: "find-rest" }, app.text("finds.unknownMore", { count: rest.length }))
         : null;
-      const chosen = () => rows.filter(({ box, find }) => find.usable && box.checked).map(({ find }) => find.id);
+      const taken = () => rows.filter(({ box, find }) => find.usable && box.checked).map(({ find }) => find);
+      const chosen = () => taken().map((find) => find.id);
+      // How much room the choice needs, beside how much there is.
+      const room = h("p", { class: "find-room" });
+      let free: number | null = null;
+      const sayRoom = () => {
+        const size = (bytes: number) => app.state.i18n.size(bytes);
+        const needs = roomFor(taken());
+        const short = free !== null && needs > free;
+        room.classList.toggle("problem", short);
+        room.setAttribute("role", short ? "alert" : "status");
+        room.textContent = needs === 0
+          ? app.text("finds.roomNone")
+          : free === null
+            ? app.text("finds.roomUnknown", { needs: size(needs) })
+            : app.text(short ? "finds.noRoom" : "finds.room", { needs: size(needs), free: size(free) });
+      };
+      commands.freeSpace().then((bytes) => {
+        free = bytes;
+        sayRoom();
+      }, () => undefined);
       const problem = h("p", { class: "note problem", role: "alert", hidden: true });
       const go = button({
         label: app.text("finds.all"),
@@ -253,6 +283,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
           count === usable.length ? "finds.all" : "finds.some", { count },
         );
         go.toggleAttribute("aria-disabled", count === 0);
+        sayRoom();
       };
       const bring = async () => {
         const ids = chosen();
@@ -291,6 +322,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       body.replaceChildren(
         h("p", { class: "lead" }, app.text(usable.length > 0 ? "finds.lead" : "finds.none")),
         h("div", { class: "find-list" }, ...rows.map(({ element }) => element), others),
+        ...(usable.length > 0 ? [room] : []),
         bar,
         where,
         problem,

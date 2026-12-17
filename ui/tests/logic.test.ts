@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readPreferences } from "../src/core/preferences.ts";
-import { atWork, type Installs, nextInLine, without } from "../src/core/queue.ts";
+import { atWork, type Installs, lineOf, nextInLine, roomFor, without } from "../src/core/queue.ts";
 import { Store } from "../src/core/store.ts";
 import type { GameOverview, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
@@ -156,6 +156,28 @@ test("the carousel is even and a swipe stays inside the row", () => {
   assert.equal(swipeTarget(1, -60, -2, 312, 3), 2);
   assert.equal(swipeTarget(0, 900, 5, 312, 3), 0);
   assert.equal(swipeTarget(3, -900, -5, 312, 3), 3);
+});
+
+test("one sign says where the whole line of installations is", () => {
+  const installs: Installs = { ut99: { overall: 500 }, unreal: { overall: 100 }, ut2004: { waiting: true } };
+  // Two have ended before these three: the one at work is the third of five.
+  assert.deepEqual(lineOf(installs, 2), { game: "ut99", place: 3, count: 5, overall: 520 });
+  assert.deepEqual(lineOf({ unreal: { waiting: true } }, 0), { game: undefined, place: 1, count: 1, overall: 0 });
+  assert.deepEqual(lineOf({}, 3), { game: undefined, place: 3, count: 3, overall: 1000 });
+  assert.deepEqual(lineOf({}, 0), { game: undefined, place: 0, count: 0, overall: 0 });
+});
+
+test("what two finds need once between them counts once", () => {
+  const wine = { name: "Wine 11.0", bytes: 1600 };
+  const finds = [
+    { needs: 300, with: wine },
+    { needs: 200, with: wine },
+    { needs: 50, with: { name: "xemu", bytes: 80 } },
+    { needs: 0 },
+  ];
+  assert.equal(roomFor(finds), 550 + 1600 + 80);
+  assert.equal(roomFor(finds.slice(1, 2)), 200 + 1600);
+  assert.equal(roomFor([]), 0);
 });
 
 test("two games load at once, the others wait for their turn", () => {

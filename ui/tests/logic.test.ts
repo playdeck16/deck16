@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { readPreferences } from "../src/core/preferences.ts";
@@ -8,7 +9,10 @@ import { atWork, canMoveUp, type Installs, lineOf, nextInLine, roomFor, toFront,
 import { Store } from "../src/core/store.ts";
 import type { GameOverview, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
+import { picturesOf } from "../src/components/exhibit.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
+import { listTitles } from "../src/data/titles.ts";
+import { ROOMS } from "../src/data/vault.ts";
 import { loadLanguage, pickLanguage } from "../src/i18n/index.ts";
 import { anglesOf,
   approach, carouselPlace, nearestTurn, nearness, shortestTo, springStep, swipeTarget,
@@ -213,4 +217,40 @@ test("the pose of a box is read from its matrix, whichever way it is turned", ()
     });
     assert.ok(Math.abs(found.x - x) < 1e-6 && Math.abs(found.y - y) < 1e-6, JSON.stringify(found));
   }
+});
+
+test("the rooms of The Vault fit what the core can fetch", () => {
+  const list = JSON.parse(
+    readFileSync(new URL("../../crates/core/src/vault.json", import.meta.url), "utf8"),
+  ) as { pictures: Record<string, unknown>; books: Record<string, { pages: number }> };
+  assert.deepEqual(
+    Object.keys(ROOMS).sort(),
+    listTitles(listGames({ os: "macos", arch: "arm64", games: [] }))
+      .map((title) => title.id)
+      .sort(),
+  );
+  const seen = new Set<string>();
+  for (const [id, room] of Object.entries(ROOMS)) {
+    assert.ok(room.stories.length > 1, `${id} tells nothing`);
+    for (const { piece } of room.exhibits.flatMap((exhibit) => exhibit.looks)) {
+      for (const name of picturesOf(piece)) {
+        assert.ok(name in list.pictures, name);
+        seen.add(name);
+      }
+    }
+    for (const book of room.books) {
+      const { pages } = list.books[book.id]!;
+      seen.add(book.id);
+      assert.equal(book.papers.length % 2, 0, `${book.id}: a sheet has two sides`);
+      book.papers.forEach((paper, i) => {
+        if (!paper) return;
+        assert.ok(paper.page < pages, `${book.id}/${paper.page}`);
+        // The left page of an open booklet is the back of a sheet. The
+        // scan of a whole cover has its back on the left, too.
+        if (paper.part === "left") assert.equal(i % 2, 1, `${book.id}/${paper.page}`);
+      });
+    }
+  }
+  // Nothing in the list that nobody ever sees.
+  assert.deepEqual([...seen].sort(), [...Object.keys(list.pictures), ...Object.keys(list.books)].sort());
 });

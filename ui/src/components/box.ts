@@ -18,8 +18,12 @@ const INLAY = "var(--around)";
  * `room` is the height of a DVD case or a carton. A lower case stands on the
  * same ground: the space it leaves is above it.
  */
-export function createBox(app: App, game: Game, room: number): HTMLElement {
-  const edition = app.edition(game);
+export function createBox(
+  app: App,
+  game: Game,
+  room: number,
+  edition = app.edition(game),
+): HTMLElement {
   const height = Math.round(room * (edition.scale ?? 1));
   const thin = isCase(edition);
   const name = app.editionTitle(edition);

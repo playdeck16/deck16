@@ -334,6 +334,19 @@ address, which reaches nothing but pictures in those folders. For trying
 things out, `assets/app-art` (never committed) is used by the browser
 preview.
 
+### The Vault
+
+The scans and manuals in The Vault belong to others and are not part of
+Deck16. `crates/core/src/vault.json` lists them by name with their place at
+the Internet Archive; `crates/core/src/vault.rs` fetches one when somebody
+looks at it and keeps it in `vault/` inside the data directory, where
+"Clean up" in the settings may remove it again. Scans are held to their
+checksum. The pages of manuals are made by the archive in the size asked for,
+so they only have to be pictures. The window gets them through the same
+address as the artwork, below `vault/`, and can ask for nothing that is not
+in the list. What is told about them is in `ui/src/data/vault.ts` and in the
+texts, each with the source it was read at.
+
 ### Safe graphics
 
 Some Linux systems show an empty window because of the graphics driver. The

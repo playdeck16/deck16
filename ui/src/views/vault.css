@@ -1,0 +1,592 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+
+.vault .room {
+  margin: 8px 0 0;
+  font: 600 13px/1 var(--display);
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.vault .link {
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------- showcase */
+
+.showcase {
+  --cut: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(270px, 0.8fr);
+}
+
+.stand {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(340px, 58vh, 520px);
+  overflow: hidden;
+  background:
+    radial-gradient(52% 62% at 50% 34%, rgb(255 255 255 / 0.13), transparent 72%),
+    linear-gradient(180deg, rgb(0 0 0 / 0.1) 60%, rgb(0 0 0 / 0.5));
+}
+
+.stand .float {
+  margin-top: -26px;
+  animation: none;
+}
+
+/* The light on the ground and what the piece takes of it. */
+.plinth {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 18px;
+  height: 46px;
+  background:
+    radial-gradient(34% 40% at 50% 46%, rgb(0 0 0 / 0.75), transparent),
+    radial-gradient(50% 50% at 50% 50%, rgb(255 255 255 / 0.13), transparent);
+}
+
+.face canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.box.disc .face {
+  border-radius: 50%;
+}
+
+.box.disc .face canvas {
+  border-radius: 50%;
+}
+
+.face.mirror {
+  background:
+    radial-gradient(circle, #0c1014 0 7%, #b9c3ca 7.5% 18%, transparent 18.5%),
+    conic-gradient(from 40deg, #8b98a3, #dfe9ee, #9fb9d8, #e9d6ef, #93a2ad, #c8ece2, #f2e6c3, #8b98a3);
+}
+
+.face.paper {
+  background: #d8d6cf;
+}
+
+.caption {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 28px 26px 22px;
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  max-height: clamp(340px, 58vh, 520px);
+}
+
+.caption > * {
+  flex: none;
+}
+
+.caption small {
+  font: 600 12px/1.3 var(--display);
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.caption b {
+  font: 600 24px/1.15 var(--display);
+}
+
+.caption p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--soft);
+}
+
+.caption .seen {
+  padding-left: 12px;
+  border-left: 2px solid var(--accent);
+  color: var(--ink);
+}
+
+.looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.looks button,
+.pieces button {
+  width: 54px;
+  height: 54px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.05) center / cover no-repeat;
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+
+.looks button.round,
+.pieces button.round {
+  border-radius: 50%;
+}
+
+.looks button:hover,
+.looks button[aria-pressed="true"],
+.pieces button:hover,
+.pieces .on button {
+  opacity: 1;
+}
+
+.looks button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.looks button span,
+.pieces button span {
+  font-size: 10px;
+}
+
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.pieces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 26px;
+  margin-top: 18px;
+}
+
+.piece {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  max-width: 250px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--mute);
+}
+
+.piece.on {
+  color: var(--ink);
+}
+
+.piece > span {
+  pointer-events: none;
+}
+
+.piece > button {
+  flex: none;
+  width: 60px;
+  height: 60px;
+}
+
+/* The words belong to the button. */
+.piece > button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.piece.on > button {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.far-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--mute);
+}
+
+.far-note p {
+  margin: 0;
+}
+
+/* -------------------------------------------------------------- manuals */
+
+.booklets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 28px 24px;
+  align-items: end;
+}
+
+.booklet {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  text-align: left;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.booklet b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.booklet .open {
+  color: var(--accent);
+}
+
+/* A booklet that lifts its cover when somebody is near. */
+.booklet-cover {
+  position: relative;
+  height: 210px;
+  margin-bottom: 12px;
+  aspect-ratio: var(--ratio);
+  max-width: 100%;
+  background: #d9d7d0;
+  box-shadow: 0 18px 30px rgb(0 0 0 / 0.5), 2px 2px 0 #b9b7b0, 4px 4px 0 #8f8d87;
+  perspective: 900px;
+}
+
+.booklet-cover .paper {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transition: transform 0.45s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+.booklet:hover .paper,
+.booklet:focus-visible .paper {
+  transform: rotateY(-24deg);
+}
+
+.paper {
+  overflow: hidden;
+  background: #ece9e1 0 0 / 100% 100% no-repeat;
+  color: #2a2c2e;
+}
+
+.paper.left,
+.paper.right {
+  background-size: 200% 100%;
+}
+
+.paper.right {
+  background-position: 100% 0;
+}
+
+.paper.coming {
+  animation: paper-waits 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes paper-waits {
+  to {
+    background-color: #cfccc3;
+  }
+}
+
+.at-rest .paper.coming {
+  animation-play-state: paused;
+}
+
+.paper.missing {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  padding: 10%;
+  text-align: center;
+}
+
+.paper.missing .btn {
+  color: inherit;
+  background: rgb(0 0 0 / 0.1);
+}
+
+.plain-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12%;
+  text-align: left;
+  color: #e6ebee;
+  background: linear-gradient(160deg, #27313a, #0d1216);
+}
+
+.plain-cover b {
+  font: 700 clamp(17px, 2.6vh, 30px) / 1.15 var(--display);
+  color: inherit;
+}
+
+.plain-cover span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mute);
+}
+
+/* -------------------------------------------------------------- stories */
+
+.stories {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr));
+  gap: 34px 48px;
+}
+
+.story {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 18px;
+}
+
+.story .when {
+  padding-top: 2px;
+  font: 600 22px/1.1 var(--display);
+  color: var(--accent);
+}
+
+.story h4 {
+  margin: 0 0 8px;
+  font: 600 20px/1.25 var(--display);
+}
+
+.story p {
+  max-width: 56ch;
+  margin: 0 0 8px;
+  line-height: 1.6;
+  color: var(--soft);
+}
+
+.vault > .note {
+  max-width: 1100px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+/* ------------------------------------- what takes the whole window */
+
+.stage-window {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  margin: 0;
+  padding: var(--title, 0px) 0 0;
+  border: 0;
+  color: var(--ink);
+  background: rgb(6 8 11 / 0.97);
+  overflow: hidden;
+  animation: appear 0.25s ease;
+}
+
+.stage-window[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.stage-window::backdrop {
+  background: none;
+}
+
+.stage-window > header {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 14px 22px 8px 28px;
+}
+
+.stage-window h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 600 18px/1.3 var(--display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stage-window h2:focus-visible {
+  outline: none;
+}
+
+.closer {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.closer img {
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 100px);
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.closer.near {
+  display: block;
+  overflow: auto;
+}
+
+.closer.near img {
+  display: block;
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  cursor: grab;
+}
+
+/* --------------------------------------------------------------- reader */
+
+.desk {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+}
+
+.table {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+}
+
+/* A page in the air reaches over the edge, so only this one is cut off. */
+.table.near {
+  overflow: hidden;
+}
+
+.volume {
+  position: relative;
+  width: calc(var(--page-w) * 2);
+  height: var(--page-h);
+  perspective: 2400px;
+  cursor: pointer;
+  transform: translate(var(--over-x, 0), var(--over-y, 0)) scale(var(--near, 1));
+  transition: transform 0.55s cubic-bezier(0.3, 0.75, 0.3, 1);
+}
+
+.volume.shut {
+  transform: translate(calc(var(--over-x, 0px) - var(--page-w) / 2 * var(--near, 1)), var(--over-y, 0)) scale(var(--near, 1));
+}
+
+.volume.done {
+  transform: translate(calc(var(--over-x, 0px) + var(--page-w) / 2 * var(--near, 1)), var(--over-y, 0)) scale(var(--near, 1));
+}
+
+.table.near .volume {
+  transition-duration: 0.2s;
+}
+
+.leaf {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: var(--page-w);
+  height: var(--page-h);
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  transition: transform 0.7s cubic-bezier(0.4, 0.1, 0.25, 1) var(--late, 0ms);
+}
+
+.leaf.over {
+  transform: rotateY(-180deg);
+}
+
+.leaf .paper {
+  position: absolute;
+  inset: 0;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+.leaf .verso {
+  transform: rotateY(180deg);
+}
+
+/* The fold in the middle. */
+.leaf .paper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.32), rgb(0 0 0 / 0.07) 5%, transparent 14%);
+  pointer-events: none;
+}
+
+.leaf .verso::after {
+  background: linear-gradient(270deg, rgb(0 0 0 / 0.32), rgb(0 0 0 / 0.07) 5%, transparent 14%);
+}
+
+.turn {
+  position: absolute;
+  top: calc(50% - 60px);
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 80px;
+  color: var(--mute);
+}
+
+.turn:hover {
+  color: var(--ink);
+}
+
+.turn:disabled {
+  opacity: 0.2;
+}
+
+.turn.left {
+  left: 10px;
+}
+
+.turn.right {
+  right: 10px;
+}
+
+.desk footer {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 28px 20px;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.desk input[type="range"] {
+  width: min(420px, 46vw);
+  accent-color: var(--accent);
+}
+
+.where {
+  min-width: 130px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .leaf,
+  .volume,
+  .booklet-cover .paper {
+    transition: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .showcase {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .caption {
+    max-height: none;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}

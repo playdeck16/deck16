@@ -26,8 +26,3 @@ const soon =
   });
 
 export const mods = soon("nav.mods", "soon.modsLead", ["soon.mods1", "soon.mods2", "soon.mods3"]);
-export const vault = soon("nav.vault", "soon.vaultLead", [
-  "soon.vault1",
-  "soon.vault2",
-  "soon.vault3",
-]);

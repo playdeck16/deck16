@@ -8,6 +8,7 @@
 
 use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
+use deck16_core::vault::{Vault, VaultError};
 use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
 use deck16_core::dropped::{self, Find};
@@ -121,6 +122,7 @@ pub struct Shell {
     data_dir: PathBuf,
     built_in_catalog: Cow<'static, [u8]>,
     art: ArtLibrary,
+    vault: Vault,
     log: Log,
     reported: AtomicU32,
     /// The catalog in use since the start.
@@ -168,6 +170,7 @@ impl Shell {
             alone,
             log: Log::in_data_dir(&data_dir),
             art: ArtLibrary::new(art_folders),
+            vault: Vault::new(&data_dir),
             servers: ServerBook::new(&data_dir),
             session: Arc::default(),
             installing: Mutex::default(),
@@ -947,6 +950,13 @@ impl Shell {
 
     pub fn art(&self, name: &str) -> Option<Art> {
         self.art.read(name)
+    }
+
+    /// A picture of The Vault, which may have to come from far away first.
+    pub fn vault_picture(&self, name: &str) -> Result<Art, VaultError> {
+        self.vault.picture(name).inspect_err(|error| {
+            self.write(Level::Warning, "vault-picture-missing", &error.to_string());
+        })
     }
 
     pub fn report_problem(&self, message: &str) {

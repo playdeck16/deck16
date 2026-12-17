@@ -35,11 +35,13 @@ export function railLayout(app: App): Layout {
 
   // ---------------------------------------------------------------- games
   const covers = h("nav", { class: "covers", "aria-label": app.text("nav.games") });
-  // A box leads to its game. Only the servers stay, to look at those of the
-  // other games too; a second click on the same box leaves them as well.
+  // A box leads to its game. Only the servers and The Vault stay, to look
+  // at those of the other games too; a second click on the same box leaves
+  // them as well.
   const pick = (title: Title) => {
-    const stay = app.state.page === "servers" && title !== app.title;
-    const listed = title.versions.find(({ id }) => app.start.server_games.includes(id));
+    const { page } = app.state;
+    const stay = (page === "servers" || page === "vault") && title !== app.title;
+    const listed = page === "servers" && title.versions.find(({ id }) => app.start.server_games.includes(id));
     app.choose(((stay && listed) || app.entrance(title)).id, stay ? undefined : "play");
   };
   const drawCovers = () => {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { readFileSync } from "node:fs";
+
 import { defineConfig, type Plugin } from "vite";
 
 /**
@@ -24,6 +26,26 @@ const recordedCore: Plugin = {
       : null,
 };
 
+/** The pictures of The Vault straight from where the core gets them. */
+const recordedVault: Plugin = {
+  name: "recorded-vault",
+  configureServer(server) {
+    server.middlewares.use("/vault/", (request, response) => {
+      const [name = "", page] = new URL(request.url ?? "", "http://x").pathname.slice(1).split("/");
+      const { pictures, books } = JSON.parse(readFileSync("../crates/core/src/vault.json", "utf8"));
+      const at = "https://archive.org/download/";
+      const picture = pictures[name];
+      const book = books[name];
+      const address = picture
+        ? `${at}${picture.item}/${page === "small" ? picture.file.replace(/\.\w+$/, "_thumb.jpg") : picture.file}`
+        : book && `${at}${book.item}/page/n${page}_w${book.width}.jpg`;
+      response.statusCode = address ? 302 : 404;
+      if (address) response.setHeader("Location", address);
+      response.end();
+    });
+  },
+};
+
 export default defineConfig(({ command, mode }) => {
   // `npm run preview-browser` shows the interface in a normal browser, with
   // recorded answers of the core instead of the app (see dev/bridge.ts).
@@ -34,7 +56,7 @@ export default defineConfig(({ command, mode }) => {
     base: "./",
     clearScreen: false,
     server: { port: 5173, strictPort: true, host: "localhost" },
-    plugins: [jsonImports, ...(inBrowser ? [recordedCore] : [])],
+    plugins: [jsonImports, ...(inBrowser ? [recordedCore, recordedVault] : [])],
     publicDir: inBrowser ? "../assets/app-art" : false,
     build: {
       // WebKit of macOS 13, and what WebView2 and current WebKitGTK understand.

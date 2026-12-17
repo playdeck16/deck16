@@ -26,6 +26,7 @@ pub use shell::{links, BroughtView, How, Shell, Start, StylesView, ERROR_CODES};
 
 use deck16_core::api::ErrorInfo;
 use deck16_core::art::ART_DIR_NAME;
+use deck16_core::vault::VaultError;
 use deck16_core::catalog::{bundled_catalog, test_key_trusted};
 use deck16_core::diagnostics::Diagnostics;
 use deck16_core::dropped::Find;
@@ -50,6 +51,8 @@ use window_mode::{Mode, News};
 
 /// The address scheme of the pictures: `deck16-art://localhost/box/x.jpg`.
 const ART_SCHEME: &str = "deck16-art";
+/// Below this the pictures of The Vault, `deck16-art://localhost/vault/x`.
+const VAULT_PREFIX: &str = "vault/";
 const WINDOW: &str = "main";
 
 /// Every piece of foreign software in the app, with its license text.
@@ -593,9 +596,23 @@ fn is_own_page(url: &Url) -> bool {
 
 fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
     let name = path.trim_start_matches('/');
-    let (status, media_type, bytes) = match shell.art(name) {
-        Some(art) => (StatusCode::OK, art.media_type, art.bytes),
-        None => (StatusCode::NOT_FOUND, "text/plain", Vec::new()),
+    let found = match name.strip_prefix(VAULT_PREFIX) {
+        Some(name) => shell.vault_picture(name).map_err(|error| match error {
+            VaultError::Unknown(_) => StatusCode::NOT_FOUND,
+            // Another try may bring it.
+            _ => StatusCode::BAD_GATEWAY,
+        }),
+        None => shell.art(name).ok_or(StatusCode::NOT_FOUND),
+    };
+    let (status, media_type, bytes) = match found {
+        Ok(art) => (StatusCode::OK, art.media_type, art.bytes),
+        Err(status) => (status, "text/plain", Vec::new()),
+    };
+    // What did not come may come the next time.
+    let keep = if status == StatusCode::OK {
+        "max-age=3600"
+    } else {
+        "no-store"
     };
     Response::builder()
         .status(status)
@@ -604,7 +621,7 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
         // The page may look at the pixels, to turn a platform. No other page
         // runs in this window.
         .header("Access-Control-Allow-Origin", "*")
-        .header("Cache-Control", "max-age=3600")
+        .header("Cache-Control", keep)
         .body(bytes)
         .expect("the parts of this response are valid")
 }

@@ -22,6 +22,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::catalog::Catalog;
 use crate::install::DOWNLOADS_DIR_NAME;
+use crate::vault;
 use crate::platform::{Arch, Os};
 use crate::play::{self, Env};
 
@@ -71,15 +72,19 @@ pub struct Storage {
     pub all: u64,
     /// What was fetched and is not in use: files that were not needed in
     /// the end because an installation failed or was closed, and ones that
-    /// are not whole yet.
+    /// are not whole yet. And the pictures of The Vault, which come again
+    /// when somebody looks at them.
     pub spare: u64,
 }
+
+/// The folders in Deck16's own that are free to go.
+const SPARE: [&str; 2] = [DOWNLOADS_DIR_NAME, vault::DIR_NAME];
 
 /// Looks how much there is. Takes a moment with many files.
 pub fn storage(data_dir: &Path) -> Storage {
     Storage {
         all: size(data_dir),
-        spare: size(&data_dir.join(DOWNLOADS_DIR_NAME)),
+        spare: SPARE.iter().map(|name| size(&data_dir.join(name))).sum(),
     }
 }
 
@@ -93,10 +98,13 @@ pub fn free(data_dir: &Path) -> Option<u64> {
 /// installed: that is for the caller to see to. Gives back the bytes that
 /// went.
 pub fn clear(data_dir: &Path) -> u64 {
-    let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
-    let before = size(&downloads);
-    remove(&downloads);
-    before.saturating_sub(size(&downloads))
+    let clear = |name: &&str| {
+        let folder = data_dir.join(name);
+        let before = size(&folder);
+        remove(&folder);
+        before.saturating_sub(size(&folder))
+    };
+    SPARE.iter().map(clear).sum()
 }
 
 /// What a sweep took away.

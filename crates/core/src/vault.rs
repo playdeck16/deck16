@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The pictures of The Vault: scans of rare editions and whole manuals.
+//!
+//! They belong to others, so Deck16 does not bring them along. Each comes
+//! from the Internet Archive when somebody looks at it, and is kept for the
+//! next time. What can be fetched is in a list; nothing else is.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::art::Art;
+use crate::web::{self, WebError};
+
+/// Directory of these pictures inside the Deck16 data directory.
+pub const DIR_NAME: &str = "vault";
+
+/// Upper bound for one page. The archive makes them in the size asked for,
+/// so there is no checksum to hold them to.
+const MAX_PAGE_BYTES: u64 = 6 * 1024 * 1024;
+
+/// How many are fetched at once. The archive is a gift; be gentle with it.
+const AT_ONCE: usize = 4;
+
+#[derive(Debug, thiserror::Error)]
+pub enum VaultError {
+    #[error("there is no picture \"{0}\" in the vault")]
+    Unknown(String),
+    #[error(transparent)]
+    Web(#[from] WebError),
+    #[error("the picture \"{0}\" is not what was expected")]
+    Wrong(String),
+}
+
+#[derive(Debug, Deserialize)]
+struct Picture {
+    item: String,
+    file: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Book {
+    item: String,
+    pages: u32,
+    /// The width the pages are asked for in, in pixels.
+    width: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct List {
+    pictures: BTreeMap<String, Picture>,
+    books: BTreeMap<String, Book>,
+}
+
+static LIST: LazyLock<List> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("vault.json")).expect("vault.json lists pictures and books")
+});
+
+/// One thing to fetch.
+struct Wanted<'a> {
+    address: String,
+    limit: u64,
+    sha256: Option<&'a str>,
+}
+
+/// `anthology-front` is a picture, `anthology-front/small` the same for a
+/// button, and `unreal-de/3` the fourth page of a book.
+fn wanted(name: &str) -> Option<Wanted<'static>> {
+    let list = &*LIST;
+    if let Some(name) = name.strip_suffix("/small") {
+        let Picture { item, file, .. } = list.pictures.get(name)?;
+        let (stem, _) = file.rsplit_once('.')?;
+        return Some(Wanted {
+            address: format!("https://archive.org/download/{item}/{stem}_thumb.jpg"),
+            limit: MAX_PAGE_BYTES,
+            sha256: None,
+        });
+    }
+    if let Some((book, page)) = name.split_once('/') {
+        let book = list.books.get(book)?;
+        // Written the one way it is kept on the disk: no "+1", no "01".
+        let number: u32 = page.parse().ok()?;
+        if number >= book.pages || number.to_string() != page {
+            return None;
+        }
+        let Book { item, width, .. } = book;
+        return Some(Wanted {
+            address: format!("https://archive.org/download/{item}/page/n{page}_w{width}.jpg"),
+            limit: MAX_PAGE_BYTES,
+            sha256: None,
+        });
+    }
+    let Picture {
+        item,
+        file,
+        size,
+        sha256,
+    } = list.pictures.get(name)?;
+    Some(Wanted {
+        address: format!("https://archive.org/download/{item}/{file}"),
+        limit: *size,
+        sha256: Some(sha256),
+    })
+}
+
+fn media_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        _ => None,
+    }
+}
+
+/// Gives out the pictures and keeps them.
+#[derive(Debug)]
+pub struct Vault {
+    folder: PathBuf,
+    /// What is being fetched right now.
+    busy: Mutex<HashSet<String>>,
+    done: Condvar,
+}
+
+impl Vault {
+    pub fn new(data_dir: &Path) -> Self {
+        Vault {
+            folder: data_dir.join(DIR_NAME),
+            busy: Mutex::default(),
+            done: Condvar::new(),
+        }
+    }
+
+    /// The picture with this name, from the disk or else from the archive.
+    /// Takes as long as the archive takes.
+    pub fn picture(&self, name: &str) -> Result<Art, VaultError> {
+        self.picture_with(name, |wanted| web::fetch(&wanted.address, wanted.limit))
+    }
+
+    fn picture_with(
+        &self,
+        name: &str,
+        fetch: impl FnOnce(&Wanted) -> Result<Vec<u8>, WebError>,
+    ) -> Result<Art, VaultError> {
+        let wanted = wanted(name).ok_or_else(|| VaultError::Unknown(name.to_owned()))?;
+        // The name is from the list, so it is a plain one.
+        let file = self.folder.join(name.replace('/', "_"));
+        if let Some(art) = kept(&file) {
+            return Ok(art);
+        }
+        let _turn = self.turn(name);
+        // Somebody else may just have fetched it.
+        if let Some(art) = kept(&file) {
+            return Ok(art);
+        }
+        let bytes = fetch(&wanted)?;
+        let right = wanted
+            .sha256
+            .is_none_or(|sha256| format!("{:x}", Sha256::digest(&bytes)) == sha256);
+        let media_type = media_type(&bytes)
+            .filter(|_| right)
+            .ok_or_else(|| VaultError::Wrong(name.to_owned()))?;
+        // A full disk is no reason not to show it.
+        let half = file.with_extension("half");
+        let _ = fs::create_dir_all(&self.folder)
+            .and_then(|()| fs::write(&half, &bytes))
+            .and_then(|()| fs::rename(&half, &file));
+        Ok(Art { bytes, media_type })
+    }
+
+    /// Waits until nobody fetches the same and not too many fetch at all.
+    fn turn(&self, name: &str) -> Turn<'_> {
+        let busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut busy = self
+            .done
+            .wait_while(busy, |busy| busy.len() >= AT_ONCE || busy.contains(name))
+            .unwrap_or_else(PoisonError::into_inner);
+        busy.insert(name.to_owned());
+        Turn {
+            vault: self,
+            name: name.to_owned(),
+        }
+    }
+}
+
+struct Turn<'a> {
+    vault: &'a Vault,
+    name: String,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let busy = &self.vault.busy;
+        busy.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.name);
+        self.vault.done.notify_all();
+    }
+}
+
+fn kept(file: &Path) -> Option<Art> {
+    let bytes = fs::read(file).ok()?;
+    let media_type = media_type(&bytes)?;
+    Some(Art { bytes, media_type })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+
+    #[test]
+    fn only_what_is_in_the_list_is_fetched() {
+        for name in [
+            "",
+            "nothing",
+            "unreal-de",
+            "unreal-de/",
+            "unreal-de/32",
+            "unreal-de/-1",
+            "unreal-de/+1",
+            "unreal-de/01",
+            "unreal-de/1/2",
+            "unreal-de/../x",
+            "../anthology-front",
+            "anthology-front/0",
+            "anthology-front/",
+            "unreal-de/small",
+            "/small",
+        ] {
+            assert!(wanted(name).is_none(), "{name}");
+        }
+        let page = wanted("unreal-de/31").unwrap();
+        assert_eq!(
+            page.address,
+            "https://archive.org/download/unreal-1998-german-manual/page/n31_w1000.jpg"
+        );
+        let front = wanted("anthology-front").unwrap();
+        assert_eq!(
+            front.address,
+            "https://archive.org/download/Unreal_Anthology_USA/01.%20Box%20Front.jpg"
+        );
+        assert_eq!(front.sha256.unwrap().len(), 64);
+        let small = wanted("fansite-kit/small").unwrap();
+        assert_eq!(
+            small.address,
+            "https://archive.org/download/UT2004fansitekit/UT2004_Kit_Cover_thumb.jpg"
+        );
+    }
+
+    #[test]
+    fn a_picture_is_fetched_once_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        let art = vault
+            .picture_with("unreal-de/3", |_| Ok(PAGE.to_vec()))
+            .unwrap();
+        assert_eq!((art.bytes.as_slice(), art.media_type), (PAGE, "image/jpeg"));
+        let again = vault.picture_with("unreal-de/3", |_| panic!("it is there already"));
+        assert_eq!(again.unwrap(), art);
+        assert_eq!(fs::read_dir(dir.path().join(DIR_NAME)).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn what_is_not_the_right_picture_is_neither_shown_nor_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        // A page that says "try again later", and another picture.
+        for (name, bytes) in [("unreal-de/3", &b"<html>"[..]), ("anthology-front", PAGE)] {
+            let answer = vault.picture_with(name, |_| Ok(bytes.to_vec()));
+            assert!(matches!(answer, Err(VaultError::Wrong(_))));
+        }
+        assert!(!dir.path().join(DIR_NAME).exists());
+    }
+}

@@ -668,9 +668,39 @@ fn place_window(
                 &values,
             )
         }
+        "xenia" if cfg!(target_os = "macos") => {
+            // XeniOS keeps only where its window was, and opens it in the
+            // size of the game's picture with its bar above. Left to
+            // itself, it puts it into the upper left corner, partly off
+            // the screen.
+            let (width, height) = XENIOS_WINDOW;
+            let aside =
+                |room: u32, taken: u32| i32::try_from(room.saturating_sub(taken) / 2).unwrap_or(0);
+            let values = [
+                ("window", "maximized", "0".to_owned()),
+                (
+                    "window",
+                    "x",
+                    (area.left + aside(area.width, width)).to_string(),
+                ),
+                (
+                    "window",
+                    "y",
+                    (area.top + aside(area.height, height)).to_string(),
+                ),
+            ];
+            change(
+                &data.join("Library/Preferences/xenia_edge Preferences"),
+                "",
+                &values,
+            )
+        }
         _ => Ok(()),
     }
 }
+
+/// The size in points XeniOS opens its window in: 720p and its bar.
+const XENIOS_WINDOW: (u32, u32) = (1280, 794);
 
 /// A window's place as Qt keeps it (`QWidget::saveGeometry`, version 3),
 /// written out as PCSX2 does: Base64. The frame has the title bar above.

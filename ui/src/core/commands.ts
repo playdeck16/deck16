@@ -121,6 +121,9 @@ export const install = (game: string, onProgress: (progress: InstallProgress) =>
 
 export const cancelInstall = (game: string) => call<void>("cancel_install", { game });
 
+/** Whether the setup of a game is still at work. */
+export const setupOpen = () => call<boolean>("setup_open");
+
 export const styles = () => call<Styles>("styles");
 
 export const setStyle = (game: string, style: Style) => call<void>("set_style", { game, style });

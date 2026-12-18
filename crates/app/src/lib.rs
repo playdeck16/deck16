@@ -513,6 +513,12 @@ fn cancel_install(shell: State<'_, Shell>, game: String) {
     shell.cancel_install(&game);
 }
 
+/// Whether the setup of a game is still at work.
+#[tauri::command(async)]
+fn setup_open() -> bool {
+    deck16_core::disc::setup_is_open()
+}
+
 /// A screen in its own pixels, which is how the games count that Deck16
 /// has to tell a size.
 fn display_of(monitor: &tauri::Monitor) -> Display {
@@ -1057,6 +1063,7 @@ pub fn run() {
             clear_storage,
             install,
             cancel_install,
+            setup_open,
             mods_search,
             mods_news,
             mod_details,

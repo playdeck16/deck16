@@ -277,6 +277,7 @@
   "disc.install": "Install from my own files",
   "disc.prompt": "Choose the ISO or the archive of {game}, all of them if there are several discs",
   "disc.started": "The setup of {game} is open. Enter your key there and choose a folder such as C:\\Games. If it asks for another disc, drop that here too. Deck16 then finds the game by itself.",
+  "disc.setupEnded": "The setup of {game} has closed, but the game is not there. If you stopped it, just drop the disc here once more. If it closed by itself, the disc is probably not the maker's own: Deck16 then needs the original disc or the installed game folder, from Steam for instance.",
   "disc.text": "Just drag your game into the window: RAR, ZIP, 7Z, ISO or BIN. Deck16 unpacks it and leaves your file as it is. A complete game is ready to start right away; a disc starts its installation. If the game is already there, Deck16 finds it by itself.",
   "disc.patch": "The old copy protection often causes trouble on new versions of Windows. The last patch usually helps.",
   "disc.patchLink": "Get the patch",

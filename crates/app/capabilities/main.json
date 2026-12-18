@@ -51,6 +51,7 @@
     "allow-set-profile",
     "allow-install",
     "allow-cancel-install",
+    "allow-setup-open",
     "allow-play",
     "allow-wait-for-game",
     "allow-return-to-game",

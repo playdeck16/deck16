@@ -277,6 +277,7 @@
   "disc.install": "Zainstaluj z własnych plików",
   "disc.prompt": "Wybierz ISO lub archiwum gry {game}, a jeśli płyt jest kilka, wszystkie naraz",
   "disc.started": "Instalator gry {game} jest otwarty. Wpisz tam swój klucz i wybierz folder, na przykład C:\\Games. Jeśli poprosi o kolejną płytę, też ją tu przeciągnij. Potem Deck16 sam znajdzie grę.",
+  "disc.setupEnded": "Instalator gry {game} się zamknął, ale gry nie ma. Jeśli go przerwałeś, po prostu przeciągnij płytę tu jeszcze raz. Jeśli zamknął się sam, płyta prawdopodobnie nie pochodzi od wydawcy: Deck16 potrzebuje wtedy oryginalnej płyty albo folderu zainstalowanej gry, na przykład ze Steam.",
   "disc.text": "Po prostu przeciągnij grę do okna: RAR, ZIP, 7Z, ISO lub BIN. Deck16 ją rozpakuje, a twój plik zostanie bez zmian. Kompletna gra jest od razu gotowa, a płyta uruchamia instalację. Jeśli gra już jest, Deck16 sam ją znajdzie.",
   "disc.patch": "Stare zabezpieczenie przed kopiowaniem często sprawia kłopoty w nowym Windowsie. Zwykle pomaga ostatnia łatka.",
   "disc.patchLink": "Przejdź do łatki",

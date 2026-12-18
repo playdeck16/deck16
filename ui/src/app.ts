@@ -473,6 +473,7 @@ export class App {
       const text = textures ? "style.hdDone" : ready ? "install.done" : "disc.started";
       end = { game, ok: true, text: this.text(text, { game: this.nameOf(game) }) };
       toast(end.text);
+      if (text === "disc.started") this.#watchSetup(game);
       if (textures) await this.refreshStyles();
     } catch (thrown) {
       const text = this.errorText(thrown);
@@ -487,6 +488,30 @@ export class App {
     this.#installNext();
     this.#keepLine();
     await this.refreshInstalled();
+  }
+
+  /** A setup can close without installing anything, perhaps because the
+   *  disc was changed by someone. Then the user hears so instead of waiting. */
+  #watchSetup(game: string): void {
+    let seen = false;
+    let looks = 0;
+    const look = async (): Promise<void> => {
+      looks += 1;
+      const open = await commands.setupOpen().catch(() => true);
+      if (open) seen = true;
+      // Under Wine the setup takes a moment to show up.
+      if (open || (!seen && looks < 6)) {
+        setTimeout(() => void look(), 5000);
+        return;
+      }
+      await this.refreshInstalled();
+      const ok = Boolean(this.state.installed[game]);
+      const text = this.text(ok ? "install.done" : "disc.setupEnded", { game: this.nameOf(game) });
+      const others = this.state.finished.filter((before) => before.game !== game);
+      this.store.set({ finished: [...others, { game, ok, text }] });
+      toast(text);
+    };
+    setTimeout(() => void look(), 5000);
   }
 
   #installing(game: string, change: Install): void {

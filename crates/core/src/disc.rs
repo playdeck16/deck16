@@ -126,7 +126,7 @@ fn run(_: &str, setup: &Path) -> bool {
 }
 
 /// Whether a setup is at work, perhaps waiting for another disc.
-pub(crate) fn setup_is_open() -> bool {
+pub fn setup_is_open() -> bool {
     #[cfg(windows)]
     return crate::windows::is_running("setup.exe".as_ref());
     #[cfg(not(windows))]

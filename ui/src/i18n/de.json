@@ -277,6 +277,7 @@
   "disc.install": "Aus eigenen Dateien installieren",
   "disc.prompt": "Wähle die ISO oder das Archiv von {game}, bei mehreren Discs alle zusammen",
   "disc.started": "Das Setup von {game} ist offen. Gib dort deinen Key ein und wähl einen Ordner wie C:\\Games. Fragt es nach einer weiteren Disc, zieh sie auch hierher. Danach findet Deck16 das Spiel von selbst.",
+  "disc.setupEnded": "Das Setup von {game} ist zu, aber das Spiel ist nicht da. Hast du es abgebrochen, zieh die Disc einfach noch einmal hierher. Ging es von selbst zu, stammt die Disc vermutlich nicht vom Hersteller: Dann braucht Deck16 die Original-Disc oder den fertigen Spielordner, etwa aus Steam.",
   "disc.text": "Zieh dein Spiel einfach ins Fenster: RAR, ZIP, 7Z, ISO oder BIN. Deck16 entpackt es, deine Datei bleibt, wie sie ist. Ein fertiges Spiel ist danach sofort startbar, von einer Disc startet die Installation. Ist das Spiel schon da, findet Deck16 es von selbst.",
   "disc.patch": "Der alte Kopierschutz macht auf neuem Windows oft Ärger. Dann hilft meist der letzte Patch.",
   "disc.patchLink": "Zum Patch",

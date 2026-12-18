@@ -563,10 +563,16 @@ pub fn start(
         command.current_dir(directory);
     }
     command.args(first_arguments(game));
+    let to_server = visitor.is_some();
     if let Some(visitor) = visitor {
         command.arg(address(game, visitor));
     }
     command.args(more).args(last_arguments(game));
+    if game == "ut4" && !to_server && !crate::online::ut4_signed_in(place) {
+        // Nobody signed in: straight to the menu instead of the window that
+        // asks for a password. Its "Sign In" stays there for going online.
+        command.arg("-playoffline");
+    }
     if game == "ut4" && !cfg!(windows) {
         // Asked for its own address, the game looks up the name of the
         // machine, once for every server it pings. Under Wine on a Mac that

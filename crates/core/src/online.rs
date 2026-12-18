@@ -213,6 +213,22 @@ fn hash(bytes: &[u8]) -> String {
     crate::extract::hex(&sha2::Sha256::digest(bytes))
 }
 
+/// Whether somebody signed in to UT4 at this place and asked it to keep
+/// that: the game then signs in by itself at its start.
+pub(crate) fn ut4_signed_in(place: &Place) -> bool {
+    ut4_settings(place).iter().any(|file| {
+        fs::read(file).is_ok_and(|bytes| {
+            let text = String::from_utf8_lossy(&bytes);
+            screen::value_of(
+                &text,
+                "/Script/UnrealTournament.UTLocalPlayer",
+                "LastEpicRememberMeToken",
+            )
+            .is_some_and(|token| !token.trim().is_empty())
+        })
+    })
+}
+
 /// Where the game keeps the settings of its user: in their documents.
 fn ut4_settings(place: &Place) -> Vec<PathBuf> {
     documents(place)
@@ -332,5 +348,23 @@ mod tests {
         assert_eq!(hash(&new), WRAP_OAL_FOR_WINE);
         let differ = bytes.iter().zip(&new).filter(|(a, b)| a != b).count();
         assert_eq!(differ, 4);
+    }
+
+    #[test]
+    fn ut4_knows_whether_somebody_stays_signed_in() {
+        let place = Place {
+            install_dir: "/nowhere".into(),
+            data_dir: "/nowhere".into(),
+            executable: "/nowhere/UE4-Win64-Shipping.exe".into(),
+            settings: None,
+        };
+        assert!(!ut4_signed_in(&place));
+        let text = "[/Script/UnrealTournament.UTLocalPlayer]\nLastEpicIDLogin=Deck16\nLastEpicRememberMeToken=\n";
+        assert!(screen::value_of(
+            text,
+            "/Script/UnrealTournament.UTLocalPlayer",
+            "LastEpicRememberMeToken"
+        )
+        .is_some_and(str::is_empty));
     }
 }

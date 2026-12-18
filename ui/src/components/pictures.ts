@@ -42,9 +42,26 @@ export async function preparePictures(app: App): Promise<void> {
     pads.set(name, copy(image, image.naturalWidth, image.naturalHeight));
   });
   const patience = new Promise((done) => setTimeout(done, PATIENCE));
-  await Promise.race([Promise.allSettled(loading), patience]);
+  await Promise.race([Promise.allSettled([...loading, ...fonts(), ...fronts(app)]), patience]);
   void holdBoxes(app);
 }
+
+/** The letters of the start screen: with them it finds its measures once. */
+const fonts = (): Promise<unknown>[] =>
+  [400, 500, 600]
+    .flatMap((weight) => [`${weight} 14px Inter`, `${weight + 100} 14px "Chakra Petch"`])
+    .map((font) => document.fonts.load(font));
+
+/** The boxes that are seen first, so that none appears empty. */
+const fronts = (app: App): Promise<unknown>[] => {
+  const first = app.titles.indexOf(app.title);
+  return app.titles
+    .slice(Math.max(0, first - 2), first + 4)
+    .flatMap(({ versions: [game] }) => [app.edition(game).front, game.look.logo])
+    .map((name) => app.picture(name))
+    .filter((address) => address !== null)
+    .map((address) => load(address, false).then((image) => held.push(image)));
+};
 
 async function holdBoxes(app: App): Promise<void> {
   for (const game of app.games) {

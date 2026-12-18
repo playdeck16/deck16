@@ -199,9 +199,19 @@ function padInDialog(button: PadButton): void {
   next?.focus({ focusVisible: true } as FocusOptions);
 }
 
-/** The window itself: how much of the top is taken, and its keys. */
-function followWindow(app: App): void {
+/**
+ * The window itself: how much of the top is taken, and its keys. Done when
+ * the first is known: a screen made before would be made anew with it, which
+ * shows as a twitch.
+ */
+function followWindow(app: App): Promise<void> {
   const root = document.documentElement;
+  let measured = () => {};
+  const known = new Promise<void>((resolve) => {
+    measured = resolve;
+    // Better a twitch than no window.
+    setTimeout(resolve, 500);
+  });
   commands
     .followWindow((news) => {
       if (news.kind === "ask-to-leave") {
@@ -227,6 +237,7 @@ function followWindow(app: App): void {
       }
       css(root, { "--notch": `${news.notch}px`, "--title": `${news.title}px` });
       if (news.fullscreen !== app.state.fullscreen) app.store.set({ fullscreen: news.fullscreen });
+      measured();
     })
     .catch((thrown: unknown) => {
       commands.reportProblem(commands.asErrorInfo(thrown).message).catch(() => {});
@@ -246,6 +257,7 @@ function followWindow(app: App): void {
     if (event.button !== 0 || event.clientY >= height || target.closest("button,a,input,select,dialog")) return;
     void commands.dragWindow();
   });
+  return known;
 }
 
 /** A desktop app, not a web page: no browser menu, no dragging of pictures. */
@@ -303,10 +315,9 @@ async function main(): Promise<void> {
   }
   installTips();
   restWhileAway(app);
-  await preparePictures(app);
+  await Promise.all([preparePictures(app), followWindow(app)]);
   new Window(app);
   document.body.append(windowControls(app));
-  followWindow(app);
   watchGames(app);
   showActivity(app);
   // The pictures of The Vault and of the picks come from far away; a little

@@ -144,6 +144,9 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
       });
       return { element: item, body, box, pad };
     });
+    // In their places before they are in the window: otherwise all of them
+    // would travel there from the middle.
+    place(index);
     stage.replaceChildren(...items.map((item) => item.element));
     arrange();
     lightFront(0);

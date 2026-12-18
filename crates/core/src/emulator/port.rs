@@ -223,7 +223,8 @@ Port {
     // at 30 to 45 pictures a second at the Xbox's 480 lines: the pool's work is
     // handed over without the wineserver, a vertex program runs a block of
     // vertices at a time, and each combiner set-up has a pixel program of its
-    // own, where one program took the set-up as data.
+    // own, where one program took the set-up as data. With those it renders
+    // 1080 lines until the owner chooses otherwise in the port's panel.
     patches: &[
         (
             "src/gpu_d3d11.c",
@@ -248,6 +249,10 @@ Port {
         (
             "src/gpu_d3d11.c",
             include_str!("patches/uc2-pixel-programs-made-to-measure.patch"),
+        ),
+        (
+            "src/gpu_d3d11.c",
+            include_str!("patches/uc2-render-1080-lines.patch"),
         ),
     ],
 }];

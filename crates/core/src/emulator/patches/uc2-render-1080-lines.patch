@@ -1,0 +1,24 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port before it builds it: until the owner
+chooses a resolution in the port's panel (F1), it renders 1080 lines and not
+the Xbox's 480.
+
+--- a/src/gpu_d3d11.c
++++ b/src/gpu_d3d11.c
+@@ -2139,9 +2139,13 @@
+         CreateDirectoryA(dir, NULL);
+         _snprintf(s_ini, sizeof s_ini, "%s\\ucc2_video.ini", dir);
+         s_ini[sizeof s_ini - 1] = 0;
+-        /* Older files have only a whole scale. */
++        /* Older files have only a whole scale. A file with neither has no
++         * choice of the owner's in it yet: then 1080 lines, where this stood at
++         * the Xbox's 480 until the panel was found. */
+         s_cfg.height = (int)GetPrivateProfileIntA("video", "height",
+-                                                  480 * (int)GetPrivateProfileIntA("video", "scale", 1, s_ini), s_ini);
++                                                  480 * (int)GetPrivateProfileIntA("video", "scale", 0, s_ini), s_ini);
++        if (s_cfg.height <= 0)
++            s_cfg.height = 1080;
+         s_cfg.wide = (int)GetPrivateProfileIntA("video", "widescreen", 0, s_ini);
+         s_cfg.view = (int)GetPrivateProfileIntA("video", "wide_view", 0, s_ini);
+         s_cfg.limit = (int)GetPrivateProfileIntA("video", "fps_limit", 0, s_ini);

@@ -15,6 +15,8 @@
 //! the game's, and set some lines in the settings. Nothing of it is run. The
 //! program from the disc stays beside the new one as `UT2003_backup.exe`.
 //!
+//! Unreal Tournament 3 gets its 2.1 the same way, see [`apply_ut3`].
+//!
 //! Nothing else ever takes the place of a game's program: not a file from a
 //! folder `Crack` on a disc, and not a program that lies beside the images.
 
@@ -44,9 +46,100 @@ const BEFORE: &str = "UT2003_backup.exe";
 /// What the patch's own setup is made of. Deck16 does its work.
 const NOT_FOR_THE_GAME: [&str; 3] = ["Setup.exe", "Manifest.ini", "Manifest.int"];
 
+/// Epic's last patch for Unreal Tournament 3, 2.1 of March 2009 with the
+/// Titan Pack: size, SHA-256, and where the Unreal Archive keeps it.
+pub(crate) const UT3_FILE: (u64, &str, &[&str]) = (
+    343_926_484,
+    "b66b8264a87c3ce63d5d39b18fed593cb40ab62e3cf1fd7df84352d8becd99f5",
+    &[
+        "https://unreal-archive-files-eu.s3.de.io.cloud.ovh.net/managed/Unreal%20Tournament%203/patches-updates/patches/UT3Patch5.exe",
+        "https://unreal-archive-files-na.s3.ca-east-tor.io.cloud.ovh.net/managed/Unreal%20Tournament%203/patches-updates/patches/UT3Patch5.exe",
+        "https://unrealarchiveusa.blob.core.windows.net/files/patches-updates/Unreal%20Tournament%203/Patches/UT3Patch5.exe",
+        "https://unrealarchivesgp.blob.core.windows.net/files/patches-updates/Unreal%20Tournament%203/Patches/UT3Patch5.exe",
+    ],
+);
+pub(crate) const UT3_FILE_NAME: &str = "UT3Patch5.exe";
+/// The program of 2.1.
+const UT3_PROGRAM: (u64, &str) = (
+    28_505_368,
+    "92182d30b254bda3d4f7d71337976964d51568cf8644f96751e64adc3424d021",
+);
+/// The program from the disc, kept.
+const UT3_BEFORE: &str = "UT3_backup.exe";
+
 /// Whether a game gets a patch laid over it.
 pub fn needed(game: &str) -> bool {
-    game == "ut2003"
+    matches!(game, "ut2003" | "ut3")
+}
+
+/// Lays 2.1 over Unreal Tournament 3. The patch is an archive that unpacks
+/// itself and starts a little program, which asks for the licence and then
+/// copies its folder `Patch` over the game. Deck16 unpacks it itself and
+/// does the copying; nothing of it is run. Answers whether anything had to
+/// be done. Not to be called while the game is running.
+pub fn apply_ut3(
+    place: &Place,
+    data_directory: &Path,
+    cancel: &Cancel,
+) -> Result<bool, InstallError> {
+    let (size, sha256) = UT3_PROGRAM;
+    let program = &place.executable;
+    let is_patched = fs::metadata(program).is_ok_and(|file| file.len() == size)
+        && fs::read(program).is_ok_and(|bytes| hash(&bytes) == sha256);
+    // Binaries/UT3.exe: the game is the folder above.
+    let Some(game) = program.parent().and_then(Path::parent) else {
+        return Ok(false);
+    };
+    if is_patched || !program.is_file() {
+        return Ok(false);
+    }
+    let downloads = data_directory.join(DOWNLOADS_DIR_NAME);
+    let file = crate::install::common::fetch_from(
+        UT3_FILE,
+        &downloads,
+        Step::LoadPatch,
+        cancel,
+        &mut |_| (),
+    )?;
+    let work = game.join(".deck16-patch");
+    let _ = fs::remove_dir_all(&work);
+    let done = lay_ut3(&file, &work, game, program, cancel);
+    let _ = fs::remove_dir_all(&work);
+    done?;
+    let _ = fs::remove_file(file);
+    Ok(true)
+}
+
+fn lay_ut3(
+    file: &Path,
+    work: &Path,
+    game: &Path,
+    program: &Path,
+    cancel: &Cancel,
+) -> Result<(), InstallError> {
+    let limits = ExtractLimits {
+        max_total_bytes: 1024 * 1024 * 1024,
+        max_entries: 2_000,
+    };
+    extract_archive(file, work, &limits)?;
+    cancel.check()?;
+    let patch = Some(within(work, "Patch"))
+        .filter(|patch| within(patch, "Binaries/UT3.exe").is_file())
+        .ok_or_else(|| InstallError::WrongFile(crate::web::host(UT3_FILE.2[0])))?;
+    let before = program.with_file_name(UT3_BEFORE);
+    if !before.exists() {
+        fs::copy(program, &before).map_err(write_error(&before))?;
+    }
+    let mut all = Vec::new();
+    files_below(&patch, "", &mut all);
+    for name in &all {
+        let to = within(game, name);
+        if let Some(folder) = to.parent() {
+            fs::create_dir_all(folder).map_err(write_error(folder))?;
+        }
+        fs::copy(patch.join(name), &to).map_err(write_error(&to))?;
+    }
+    Ok(())
 }
 
 fn is_patched(place: &Place) -> bool {
@@ -456,7 +549,7 @@ mod tests {
             executable: dir.path().join("System/UT2003.exe"),
             settings: None,
         };
-        assert!(needed("ut2003") && !needed("ut2004"));
+        assert!(needed("ut2003") && needed("ut3") && !needed("ut2004"));
         // Nothing there: nothing to do, and nothing is fetched.
         let cancel = Cancel::default();
         assert!(!apply(&place, dir.path(), &cancel).unwrap());
@@ -464,5 +557,25 @@ mod tests {
         assert!(!is_patched(&place));
         assert!(UT2003_FILE.2.starts_with("https://"));
         assert_eq!(UT2003_FILE.1.len(), 64);
+    }
+}
+
+#[cfg(test)]
+mod by_hand {
+    /// `DECK16_UT3=<…/Binaries/UT3.exe> DECK16_DATA=<data dir> cargo test -- --ignored ut3_by_hand`
+    #[test]
+    #[ignore = "changes a real install"]
+    fn ut3_by_hand() {
+        let program = std::path::PathBuf::from(std::env::var_os("DECK16_UT3").unwrap());
+        let data = std::path::PathBuf::from(std::env::var_os("DECK16_DATA").unwrap());
+        let place = crate::play::Place {
+            install_dir: program.parent().unwrap().parent().unwrap().to_owned(),
+            data_dir: program.parent().unwrap().parent().unwrap().to_owned(),
+            executable: program,
+            settings: None,
+        };
+        let done = super::apply_ut3(&place, &data, &crate::install::Cancel::default());
+        eprintln!("{done:?}");
+        assert!(done.is_ok());
     }
 }

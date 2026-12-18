@@ -150,6 +150,9 @@ pub fn all(catalog: &Catalog) -> Vec<Known> {
     let (size, sha256, _) = crate::patch::UT2003_FILE;
     let name = crate::patch::UT2003_FILE_NAME.to_owned();
     add(name, size, sha256, Part::Patch, "ut2003", None);
+    let (size, sha256, _) = crate::patch::UT3_FILE;
+    let name = crate::patch::UT3_FILE_NAME.to_owned();
+    add(name, size, sha256, Part::Patch, "ut3", None);
     all
 }
 

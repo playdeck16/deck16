@@ -60,7 +60,9 @@ pub fn set_up(
     cancel: &Cancel,
 ) -> Result<bool, InstallError> {
     match game {
-        "ut3" => set_up_ut3(place, data_directory, cancel),
+        // Epic's last patch first: the servers of today want 2.1.
+        "ut3" => Ok(crate::patch::apply_ut3(place, data_directory, cancel)?
+            | set_up_ut3(place, data_directory, cancel)?),
         // Its servers are still found. What it needs is Epic's last patch.
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {

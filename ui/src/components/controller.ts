@@ -76,6 +76,8 @@ export function controllerRows(app: App, game?: string): HTMLElement {
   const shown = (): PadProfile => own() ?? profiles.all;
   const editable = () => !game || own() !== undefined;
 
+  // Changed in a game that follows the profile for everything, this and the
+  // way of looking make it one of its own.
   const speed = () => {
     const said = h("output", {});
     const range = h("input", {
@@ -83,7 +85,6 @@ export function controllerRows(app: App, game?: string): HTMLElement {
       min: "30",
       max: "250",
       step: "10",
-      disabled: !editable(),
       "aria-label": app.text("pad.speed"),
       on: {
         input: () => draw(),
@@ -195,9 +196,7 @@ export function controllerRows(app: App, game?: string): HTMLElement {
             { value: "on", label: app.text("pad.on") },
           ],
           shown().invertLook ? "on" : "off",
-          (value) => {
-            if (editable()) void save({ ...shown(), invertLook: value === "on" });
-          },
+          (value) => void save({ ...shown(), invertLook: value === "on" }),
         ),
       ),
       !game || LOOK_SPEED_GAMES.includes(game) ? row(app.text("pad.speed"), app.text("pad.speedText"), speed()) : null,

@@ -391,10 +391,6 @@
   border: 0;
 }
 
-.pad-speed input:disabled {
-  opacity: 0.25;
-}
-
 .pad-speed output {
   min-width: 48px;
   font-size: 13px;

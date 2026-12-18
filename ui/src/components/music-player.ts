@@ -113,6 +113,7 @@ export function musicPlayer(app: App): View {
       }),
     );
     volume.value = String(Math.round(state.volume * 100));
+    volume.style.setProperty("--level", `${Math.round(state.volume * 100)}%`);
   };
 
   const element = h("div", { class: "music" }, listButton, previous, toggle, next, mute, menu);
@@ -133,7 +134,7 @@ export function musicPlayer(app: App): View {
     mute.setAttribute("aria-label", muteLabel);
     mute.setAttribute("data-tip", muteLabel);
     mute.setAttribute("aria-pressed", String(state.muted));
-    quiet.replaceChildren(icon(state.muted ? "muted" : "sound", 13));
+    quiet.replaceChildren(icon(state.muted ? "muted" : "sound", 15));
     quiet.setAttribute("aria-label", muteLabel);
     quiet.setAttribute("data-tip", muteLabel);
     quiet.setAttribute("aria-pressed", String(state.muted));

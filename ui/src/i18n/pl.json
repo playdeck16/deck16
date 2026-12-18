@@ -975,5 +975,6 @@
   "music.intro.unreal": "Muzykę do Unreal napisali w formacie trackerowym Alexander Brandon i Michiel van den Bos, a gościnnie muzycy demosceny, tacy jak Andrew Sega (Necros) i Dan Gardopée. Silnik odtwarza moduły na bieżąco i przełącza części utworu, gdy zmienia się akcja.",
   "music.intro.ut99": "Unreal Tournament pozostał przy formacie trackerowym i zespole Alexandra Brandona i Michiela van den Bosa. Gościnne utwory napisali muzycy demosceny: Peter Hajba (Skaven), Andrew Sega (Necros), Dan Gardopée oraz Tero Kostermaa z Kai-Eerikiem Komppą. Foregone Destruction, Mechanism Eight i Go Down doczekały się od tamtej pory wielu remiksów, m.in. na albumie Tournament Rematch.",
   "music.intro.ut2004": "UT2004 porzucił moduły trackerowe i odtwarza muzykę jako Ogg Vorbis. Większość napisał Kevin Riepl, przejmując ją z UT2003 i rozszerzając. Starsky Partridge napisał utwory Level, a Will Nevins utwory do Onslaught.",
-  "music.intro.ut3": "Muzykę do UT3 napisali Rom Di Prisco, Jesper Kyd i Kevin Riepl. Obok nowych utworów wracają przerobione klasyki serii, takie jak Foregone Destruction, Go Down, Skyward Fire i Mechanism Eight."
+  "music.intro.ut3": "Muzykę do UT3 napisali Rom Di Prisco, Jesper Kyd i Kevin Riepl. Obok nowych utworów wracają przerobione klasyki serii, takie jak Foregone Destruction, Go Down, Skyward Fire i Mechanism Eight.",
+  "music.intro.ut2003": "UT2003 wprowadził do serii muzykę odtwarzaną jako Ogg Vorbis. Większość napisał Kevin Riepl, a numerowane utwory Level Starsky Partridge. Wiele z niej wróciło w UT2004."
 }

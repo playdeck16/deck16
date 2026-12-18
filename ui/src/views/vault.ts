@@ -40,6 +40,7 @@ interface Item {
 const INTROS: Record<string, TextKey> = {
   unreal: "music.intro.unreal",
   ut99: "music.intro.ut99",
+  ut2003: "music.intro.ut2003",
   ut2004: "music.intro.ut2004",
   ut3: "music.intro.ut3",
 };

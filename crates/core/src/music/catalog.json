@@ -878,6 +878,167 @@
    "format": "pak (SoundWave, extract via UModel)",
    "intro": "The UT4 pre-alpha music is read from your own installation. Track names come directly from the game files.",
    "tracks": []
+  },
+  "ut2003": {
+   "format": "ogg",
+   "intro": "UT2003 introduced streamed Ogg Vorbis music to the series. Kevin Riepl wrote most of the score; Starsky Partridge composed the numbered Level tracks. Much of it returned in UT2004.",
+   "tracks": [
+    {
+     "file": "KR-Assault",
+     "title": "Assault",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-ChemicalBurn",
+     "title": "Chemical Burn",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-DM1",
+     "title": "DeathMatch 1",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-EndingSequence",
+     "title": "Ending Sequence",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-FromBelow-v2",
+     "title": "From Below (V2)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-GhostsOfAnubis",
+     "title": "Ghosts of Anubis",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-HELL",
+     "title": "Hell",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-InfernalRealm",
+     "title": "Infernal Realm",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-PharaohsRevenge",
+     "title": "Pharaoh's Revenge",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Sniper-Time",
+     "title": "Sniper Time",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-TombOfHorus",
+     "title": "Tomb of Horus",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-WasteLand",
+     "title": "Wasteland",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-UT2003-Menu",
+     "title": "UT2003 Menu",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-MenuMusic",
+     "title": "Menu Music",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Jugs-Entrance",
+     "title": "Jug's Entrance",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Mercs-Entrance",
+     "title": "Merc's Entrance",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Stage Music",
+     "title": "Stage Music",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Menu1",
+     "title": "Menu 1",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Level1",
+     "title": "Level 1",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level2",
+     "title": "Level 2",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level3",
+     "title": "Level 3",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level4",
+     "title": "Level 4",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level5",
+     "title": "Level 5",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level6",
+     "title": "Level 6",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level7",
+     "title": "Level 7",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level8",
+     "title": "Level 8",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level9",
+     "title": "Level 9",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level10",
+     "title": "Level 10",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level11",
+     "title": "Level 11",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level12",
+     "title": "Level 12",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level13",
+     "title": "Level 13",
+     "composer": "Starsky Partridge"
+    }
+   ]
   }
  }
 }

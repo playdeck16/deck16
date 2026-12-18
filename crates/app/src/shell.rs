@@ -914,8 +914,10 @@ impl Shell {
                 .or_else(|| settings::load_at_start(&self.data_dir).settings.screen)
                 .unwrap_or(Screen::Window);
             let consoles = Consoles::load(&self.data_dir);
+            // On the screen Deck16 is on.
+            let on = screens.and_then(|screens| screens.here.area());
             let child = consoles
-                .play(game, &self.data_dir, screen)
+                .play(game, &self.data_dir, screen, on)
                 .map_err(refused)?;
             let message = match consoles.port_of(game) {
                 Some(port) => format!("{game} with {} {}", port.name, port.version),

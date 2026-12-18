@@ -127,6 +127,44 @@ pub struct Display {
     pub sharp: bool,
 }
 
+/// A part of the screens in the system's points, from the upper left corner
+/// of the main screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Display {
+    /// Where it lies in points, if that is known.
+    pub fn area(&self) -> Option<Area> {
+        let scale = if self.sharp { 2 } else { 1 };
+        let (left, top) = self.origin?;
+        Some(Area {
+            left: left / scale as i32,
+            top: top / scale as i32,
+            width: self.size.0 / scale,
+            height: self.size.1 / scale,
+        })
+    }
+}
+
+/// The window of a console game on a screen: in the shape of the consoles'
+/// own 4 by 3, three quarters of the screen high, in the middle of it.
+pub fn console_window(screen: Area) -> Area {
+    let height = screen.height / 4 * 3;
+    let width = (height / 3 * 4).min(screen.width);
+    let aside = |room: u32, taken: u32| i32::try_from(room.saturating_sub(taken) / 2).unwrap_or(0);
+    Area {
+        left: screen.left + aside(screen.width, width),
+        top: screen.top + aside(screen.height, height),
+        width,
+        height,
+    }
+}
+
 /// The screens that matter when a game starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Screens {

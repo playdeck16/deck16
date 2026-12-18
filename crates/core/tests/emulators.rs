@@ -36,7 +36,9 @@ fn each_emulator_is_fetched_and_starts() {
             }
         })
         .unwrap();
-        let mut child = consoles.play(state.title, &data, Screen::Window).unwrap();
+        let mut child = consoles
+            .play(state.title, &data, Screen::Window, None)
+            .unwrap();
         println!("  started as {}", child.id());
         std::thread::sleep(Duration::from_secs(15));
         let ended = child.try_wait().unwrap();

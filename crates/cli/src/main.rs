@@ -222,6 +222,10 @@ enum Command {
         /// the window of the games of the third and fourth engine
         #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size)]
         size: Option<(u32, u32)>,
+        /// The screen to open a console game on, in points from the upper
+        /// left corner of the main screen, as the app passes the one it is on
+        #[arg(long, value_name = "LEFT,TOP,WIDTHxHEIGHT", value_parser = parse_area)]
+        on: Option<deck16_core::screen::Area>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -437,12 +441,14 @@ fn main() -> ExitCode {
             screen,
             style,
             size,
+            on,
             json,
         } => {
             let opening = Opening {
                 screen,
                 style,
                 size,
+                on,
             };
             play_command(&app, &game, server.as_deref(), watch, opening, json)
         }
@@ -1648,11 +1654,30 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
         .ok_or_else(|| "write it like 1920x1080".to_owned())
 }
 
+fn parse_area(text: &str) -> Result<deck16_core::screen::Area, String> {
+    let mut parts = text.splitn(3, ',');
+    let (left, top, size) = (parts.next(), parts.next(), parts.next());
+    left.zip(top)
+        .zip(size)
+        .and_then(|((left, top), size)| {
+            let (width, height) = parse_size(size).ok()?;
+            Some(deck16_core::screen::Area {
+                left: left.trim().parse().ok()?,
+                top: top.trim().parse().ok()?,
+                width,
+                height,
+            })
+        })
+        .ok_or_else(|| "write it like 1728,0,1920x1080".to_owned())
+}
+
 /// How a game is to be opened, as far as the command line says.
 struct Opening {
     screen: Option<Screen>,
     style: Option<Style>,
     size: Option<(u32, u32)>,
+    /// The screen a console game opens on.
+    on: Option<deck16_core::screen::Area>,
 }
 
 fn play_command(
@@ -1674,7 +1699,7 @@ fn play_command(
             let directory = app.data_dir()?;
             let screen = opening.screen.unwrap_or(Screen::Fullscreen);
             let child = deck16_core::emulator::Consoles::load(&directory)
-                .play(game, &directory, screen)
+                .play(game, &directory, screen, opening.on)
                 .map_err(|error| ErrorInfo::from(&error))?;
             // Some emulators get the game only once they run.
             deck16_core::emulator::wait_for_hand_overs();

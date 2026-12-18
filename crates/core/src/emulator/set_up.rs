@@ -23,7 +23,7 @@ use crate::install::common::{can_translate, fetch_from, write_error, Scratch, Tu
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::platform::{Arch, Os};
 use crate::play::{launch, PlayError};
-use crate::screen::{with_value, Screen};
+use crate::screen::{with_value, Area, Screen};
 use crate::versions;
 
 /// Where the places of the user's files are kept.
@@ -281,7 +281,15 @@ impl Consoles {
     }
 
     /// Starts a title. Its emulator has to be set up.
-    pub fn play(&self, title: &str, data_dir: &Path, screen: Screen) -> Result<Child, PlayError> {
+    /// `on` is the screen its window goes on, and with it the full screen:
+    /// the one Deck16 is on. `None`: where the emulator likes.
+    pub fn play(
+        &self,
+        title: &str,
+        data_dir: &Path,
+        screen: Screen,
+        on: Option<Area>,
+    ) -> Result<Child, PlayError> {
         let missing = || PlayError::NotInstalled(title.to_owned());
         if let Some(port) = self.port_of(title) {
             if !self
@@ -311,6 +319,7 @@ impl Consoles {
         let controls = crate::controls::Controls::load(data_dir);
         let player = Self::player_name(data_dir);
         self.write_settings(emulator, &data, &program, controls.for_game(title), &player)
+            .and_then(|()| place_window(emulator, &data, on))
             .map_err(|source| PlayError::CannotStart {
                 path: data.clone(),
                 source,
@@ -587,6 +596,74 @@ impl Consoles {
             }
         }
     }
+}
+
+/// Lays the window of the emulator where it belongs before it starts. A
+/// full screen comes up on the screen of the window.
+fn place_window(emulator: &Emulator, data: &Path, on: Option<Area>) -> io::Result<()> {
+    let Some(on) = on else {
+        return Ok(());
+    };
+    let window = crate::screen::console_window(on);
+    // Its upper left corner is that of the main screen.
+    let main = on.left == 0 && on.top == 0;
+    match emulator.id.as_str() {
+        "pcsx2" => {
+            let file = data.join("PCSX2").join("inis").join("PCSX2.ini");
+            // Its game window opens where its main window was, which is
+            // never shown here.
+            let place = qt_geometry(window, main);
+            let values = [
+                ("UI", "DisplayWindowGeometry", place.clone()),
+                ("UI", "MainWindowGeometry", place),
+            ];
+            change(&file, PCSX2_CONTROLS, &values)
+        }
+        "flycast" => {
+            let values = [
+                ("window", "left", window.left.to_string()),
+                ("window", "top", window.top.to_string()),
+                ("window", "width", window.width.to_string()),
+                ("window", "height", window.height.to_string()),
+                ("window", "maximized", "no".to_owned()),
+            ];
+            for folder in ["Library/Application Support/Flycast", "flycast"] {
+                if cfg!(target_os = "macos") == folder.contains('/') {
+                    change(&data.join(folder).join("emu.cfg"), "", &values)?;
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A window's place as Qt keeps it (`QWidget::saveGeometry`, version 3),
+/// written out as PCSX2 does: Base64. The frame has the title bar above.
+fn qt_geometry(window: Area, main: bool) -> String {
+    use base64::Engine;
+    const TITLE: i32 = 32;
+    let (left, top) = (window.left, window.top + TITLE);
+    let right = left + window.width as i32 - 1;
+    let bottom = top + window.height as i32 - 1;
+    let mut bytes = Vec::with_capacity(66);
+    bytes.extend(0x01D9_D0CB_u32.to_be_bytes());
+    bytes.extend(3_u16.to_be_bytes());
+    bytes.extend(0_u16.to_be_bytes());
+    for value in [left, top - TITLE, right, bottom, left, top, right, bottom] {
+        bytes.extend(value.to_be_bytes());
+    }
+    // The screen by Qt's count, and Qt moves the window onto that one. A
+    // number past the last stands for the main screen; the others were
+    // found to be 1 on a Mac with two (Qt does not count them as macOS).
+    let screen: i32 = if main { 99 } else { 1 };
+    bytes.extend(screen.to_be_bytes());
+    bytes.extend([0, 0]);
+    bytes.extend(0_i32.to_be_bytes());
+    for value in [left, top, right, bottom] {
+        bytes.extend(value.to_be_bytes());
+    }
+    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 /// Xenia's keys for the buttons of the pad (Windows key codes, `_` only

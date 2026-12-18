@@ -139,7 +139,13 @@ pub static PORTS: &[Port] = &[Port {
         ("RECOMP_NET", "0"),
         ("RECOMP_APU_MIXDOWN_ALL", "1"),
     ],
-    in_wine: &[("RECOMP_WIN_PLACEHOLDER", "1")],
+    // Wine on a Mac counts two pixels for every point: three times the
+    // Xbox's picture is a window of 960 by 720 points, as large as the
+    // window of the other console games.
+    in_wine: &[
+        ("RECOMP_WIN_PLACEHOLDER", "1"),
+        ("RECOMP_WINDOW_SCALE", "3"),
+    ],
     // The port's hitch sampler stops the game's main thread now and then;
     // under Wine on a Mac such a thread can end silently and the game
     // stands still. Found and measured with Unreal Championship 2, whose
@@ -203,7 +209,13 @@ Port {
         ("RECOMP_D3D_PRESENT", "1"),
         ("RECOMP_MKB", "1"),
     ],
-    in_wine: &[("RECOMP_WIN_PLACEHOLDER", "1")],
+    // Wine on a Mac counts two pixels for every point: three times the
+    // Xbox's picture is a window of 960 by 720 points, as large as the
+    // window of the other console games.
+    in_wine: &[
+        ("RECOMP_WIN_PLACEHOLDER", "1"),
+        ("RECOMP_WINDOW_SCALE", "3"),
+    ],
     // The same hitch sampler as in the first one; here it was found.
     patches: &[(
         "src/gpu_d3d11.c",

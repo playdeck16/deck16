@@ -905,10 +905,16 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
         if track == "theme" {
             return answer(shell.theme_music().ok_or(StatusCode::NOT_FOUND));
         }
-        let found = track
-            .split_once('/')
-            .and_then(|(game, number)| shell.music(game, number.parse().ok()?))
-            .ok_or(StatusCode::NOT_FOUND);
+        // `<game>/<number>`, or `<game>/<number>/<part>` for a piece in parts.
+        let mut steps = track.split('/');
+        let found = (|| {
+            let game = steps.next()?;
+            let number = steps.next()?.parse().ok()?;
+            let part = steps.next().map_or(Some(0), |part| part.parse().ok())?;
+            steps.next().is_none().then_some(())?;
+            shell.music(game, number, part)
+        })()
+        .ok_or(StatusCode::NOT_FOUND);
         return answer(found);
     }
     let found = match name.strip_prefix(VAULT_PREFIX) {

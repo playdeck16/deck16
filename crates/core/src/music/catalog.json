@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "generated": "2026-12-18",
- "note": "Playback only from the user's own installation. Never bundle audio. 'verify': attribution marked uncertain in the source. UT3/UT4: file names are mapped at extraction time (UModel list) by title.",
+ "note": "Playback only from the user's own installation. Never bundle audio. 'verify': attribution marked uncertain in the source. UT3: 'file' is the package (A_Music_…) or, in A_Music, the recording; matched by the maps each plays on.",
  "credits_sources": [
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal.html",
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament.html",
@@ -659,7 +659,7 @@
    "todo": "Album also has 'Menu UT2K4 Version 2' and 'Intro UT2K4 Version 2'; file names unknown, use file name as fallback."
   },
   "ut3": {
-   "format": "upk (SoundNodeWave, extract via UModel)",
+   "format": "upk",
    "intro": "UT3's soundtrack was composed by Rom Di Prisco, Jesper Kyd and Kevin Riepl. Alongside new music it includes reworked versions of classic UT tracks such as Foregone Destruction, Go Down, Skyward Fire and Mechanism Eight.",
    "tracks": [
     {
@@ -668,17 +668,17 @@
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "UT2007Menu01Remix",
      "title": "Unreal Tournament Title (UT3 Remix)",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "UT2007MissionBriefing",
      "title": "Tactical Agenda",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_ONS01",
      "title": "Onslaught 1 (UT3 Remix)",
      "composer": "Rom Di Prisco"
     },
@@ -688,22 +688,22 @@
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_Skyward",
      "title": "Skyward Fire (UT3 Remix)",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomUT02",
      "title": "Afterburn",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_GoDown",
      "title": "Go Down (UT3 Remix)",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomUT03",
      "title": "Quantum Velocity",
      "composer": "Rom Di Prisco"
     },
@@ -718,7 +718,7 @@
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_SpaceDnB",
      "title": "Skylab 9000",
      "composer": "Rom Di Prisco"
     },
@@ -728,57 +728,57 @@
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomUT07",
      "title": "Defector",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomUT06",
      "title": "Firestorm",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_Mech8",
      "title": "Mechanism Eight (UT3 Remix)",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomUT04",
      "title": "Plasma Oscillator",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomUT05",
      "title": "Frozen Babylon",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "UT2007MenuKyd",
      "title": "Unreal Tournament Title (UT3 Reconstruction)",
      "composer": "Jesper Kyd"
     },
     {
-     "file": null,
+     "file": "A_Music_Lockdown",
      "title": "Lockdown",
      "composer": "Jesper Kyd"
     },
     {
-     "file": null,
+     "file": "A_Music_ToTheDeath",
      "title": "To the Death",
      "composer": "Jesper Kyd"
     },
     {
-     "file": null,
+     "file": "A_Music_RoboMall",
      "title": "Robo Mall",
      "composer": "Jesper Kyd"
     },
     {
-     "file": null,
+     "file": "A_Music_JesperNecris01",
      "title": "Necris Attacks",
      "composer": "Jesper Kyd"
     },
     {
-     "file": null,
+     "file": "A_Music_Outpost",
      "title": "Outpost",
      "composer": "Jesper Kyd"
     },
@@ -788,12 +788,12 @@
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomNecris01",
      "title": "Nekrimanci",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomNecris02",
      "title": "Sanktuary",
      "composer": "Rom Di Prisco"
     },
@@ -813,17 +813,17 @@
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomAsia02",
      "title": "Bushido",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_RomAsia01",
      "title": "Temple of Shambala",
      "composer": "Rom Di Prisco"
     },
     {
-     "file": null,
+     "file": "A_Music_JesperAsia01",
      "title": "World of Liandri",
      "composer": "Jesper Kyd"
     },
@@ -863,12 +863,12 @@
      "composer": "Kevin Riepl"
     },
     {
-     "file": null,
+     "file": "A_Music_Coret",
      "title": "Coret",
      "composer": "Kevin Riepl"
     },
     {
-     "file": null,
+     "file": "A_Music_Strident",
      "title": "Strident",
      "composer": "Kevin Riepl"
     }

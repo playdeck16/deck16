@@ -37,6 +37,14 @@ interface Item {
 }
 
 /** A word about the music of each game, in the user's language. */
+/** Where the titles and makers of each game's music come from. */
+const CREDITS: Record<string, { link: string }> = {
+  unreal: { link: "music-unreal" },
+  ut99: { link: "music-ut99" },
+  ut2004: { link: "music-ut2004" },
+  ut3: { link: "music-ut3" },
+};
+
 const INTROS: Record<string, TextKey> = {
   unreal: "music.intro.unreal",
   ut99: "music.intro.ut99",
@@ -282,7 +290,7 @@ export function vault(app: App): View {
       mark();
       return { row, mark };
     });
-    const credits = `music-${list.game}`;
+    const credits = CREDITS[list.game]?.link;
     const block = h(
       "section",
       { class: "block soundtrack" },
@@ -297,11 +305,13 @@ export function vault(app: App): View {
       h(
         "div",
         { class: "ways" },
-        h(
-          "button",
-          { type: "button", class: "link", on: { click: () => void app.openLink(credits) } },
-          `${app.text("vault.soundtrackCredits")}: The Liandri Archives`,
-        ),
+        credits
+          ? h(
+              "button",
+              { type: "button", class: "link", on: { click: () => void app.openLink(credits) } },
+              `${app.text("vault.soundtrackCredits")}: The Liandri Archives`,
+            )
+          : null,
         ...list.albums.map((album) =>
           h(
             "button",

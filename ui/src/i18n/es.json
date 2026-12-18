@@ -964,6 +964,7 @@
   "music.next": "Pista siguiente",
   "music.mute": "Silenciar",
   "music.unmute": "Activar sonido",
+  "music.position": "Posición en la pista",
   "music.volume": "Volumen",
   "vault.soundtrack": "Banda sonora",
   "vault.soundtrackInstall": "Instala el juego para escucharla. Deck16 reproduce la música de tu propia instalación y no trae ninguna consigo.",

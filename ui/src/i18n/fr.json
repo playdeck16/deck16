@@ -964,6 +964,7 @@
   "music.next": "Morceau suivant",
   "music.mute": "Couper le son",
   "music.unmute": "Remettre le son",
+  "music.position": "Position dans le morceau",
   "music.volume": "Volume",
   "vault.soundtrack": "Bande originale",
   "vault.soundtrackInstall": "Installe le jeu pour l'écouter. Deck16 joue la musique depuis ta propre installation et n'en fournit aucune.",

@@ -16,6 +16,8 @@ use std::sync::LazyLock;
 
 use crate::play::Place;
 
+mod ue3;
+
 /// The tracks of each game, their names and makers, and a word about them.
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!("catalog.json")).expect("the music catalog is valid")
@@ -70,6 +72,10 @@ pub struct Track {
     /// How it is played: `module` (a tracker module) or `stream`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<&'static str>,
+    /// Recordings played one after the other, if more than one: the game
+    /// has the piece in parts, for its music that follows the match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parts: Option<usize>,
 }
 
 /// What there is of a game's music.
@@ -95,13 +101,14 @@ pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
     let files = place
         .map(|place| found(place, &music.format))
         .unwrap_or_default();
+    let parts = |at: usize| Some(files[at].parts.len()).filter(|&count| count > 1);
     let mut taken = BTreeSet::new();
     let mut tracks: Vec<Track> = music
         .tracks
         .iter()
         .map(|known| {
             let file = known.file.as_deref().and_then(|name| {
-                let at = files.iter().position(|file| same(stem(file), name))?;
+                let at = files.iter().position(|piece| same(&piece.name, name))?;
                 taken.insert(at);
                 Some(at)
             });
@@ -111,6 +118,7 @@ pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
                 uncertain: known.verify,
                 number: file,
                 kind: file.map(|_| kind(&music.format)),
+                parts: file.and_then(parts),
             }
         })
         .collect();
@@ -119,11 +127,12 @@ pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
         (0..files.len())
             .filter(|at| !taken.contains(at))
             .map(|at| Track {
-                title: stem(&files[at]).to_owned(),
+                title: files[at].name.clone(),
                 composer: None,
                 uncertain: false,
                 number: Some(at),
                 kind: Some(kind(&music.format)),
+                parts: parts(at),
             }),
     );
     // Not playable at all comes last, in the order of the list.
@@ -141,12 +150,60 @@ pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
     })
 }
 
-/// The file of track `number` of a game, from [`soundtrack`].
-pub fn file(game: &str, place: &Place, number: usize) -> Option<PathBuf> {
-    let music = CATALOG.games.get(game)?;
-    found(place, &music.format).into_iter().nth(number)
+/// A recording to be played, and its media type.
+pub struct Recording {
+    pub bytes: Vec<u8>,
+    pub media_type: &'static str,
 }
 
+/// Part `part` of track `number` of a game, from [`soundtrack`]. Only from
+/// the game's music, never any other file.
+pub fn recording(
+    game: &str,
+    place: &Place,
+    number: usize,
+    part: usize,
+) -> std::io::Result<Recording> {
+    let missing = || {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("{game} {number}.{part}"),
+        )
+    };
+    let music = CATALOG.games.get(game).ok_or_else(missing)?;
+    let piece = found(place, &music.format)
+        .into_iter()
+        .nth(number)
+        .ok_or_else(missing)?;
+    match piece.parts.into_iter().nth(part).ok_or_else(missing)? {
+        Source::Whole(path) => Ok(Recording {
+            media_type: match music.format.as_str() {
+                "ogg" => "audio/ogg",
+                _ => "application/octet-stream",
+            },
+            bytes: fs::read(path)?,
+        }),
+        Source::Wave(path, wave) => Ok(Recording {
+            bytes: ue3::recording(&path, &wave)?,
+            media_type: "audio/ogg",
+        }),
+    }
+}
+
+/// Where a recording is.
+enum Source {
+    Whole(PathBuf),
+    Wave(PathBuf, ue3::Wave),
+}
+
+/// One piece of a game's music, under the name the game gives it.
+struct Piece {
+    name: String,
+    parts: Vec<Source>,
+}
+
+/// Tracker modules go to their own player; Ogg recordings, those in UT3's
+/// packages too, are streams.
 fn kind(format: &str) -> &'static str {
     if format == "umx" {
         "module"
@@ -155,19 +212,115 @@ fn kind(format: &str) -> &'static str {
     }
 }
 
-/// The music files of an installed game, in one order that stays: by name.
-/// Only those of the right kind, from the folders the game keeps them in.
-fn found(place: &Place, format: &str) -> Vec<PathBuf> {
-    if !matches!(format, "umx" | "ogg") {
-        return Vec::new();
+/// The music of an installed game, in one order that stays: by name.
+fn found(place: &Place, format: &str) -> Vec<Piece> {
+    match format {
+        "umx" | "ogg" => files(place, format)
+            .into_iter()
+            .map(|path| Piece {
+                name: stem(&path).to_owned(),
+                parts: vec![Source::Whole(path)],
+            })
+            .collect(),
+        "upk" => packages(place),
+        _ => Vec::new(),
     }
+}
+
+/// The folders a game may keep its music below.
+fn roots(place: &Place) -> Vec<PathBuf> {
     let program = place.executable.parent();
     let mut folders = vec![place.data_dir.clone(), place.install_dir.clone()];
     folders.extend(program.map(Path::to_path_buf));
     folders.extend(program.and_then(Path::parent).map(Path::to_path_buf));
+    folders
+}
+
+/// The music of Unreal Tournament 3: a package per piece in its folder of
+/// sounds, `A_Music_GoDown.upk`, with the whole piece in it or only its
+/// parts. One package, `A_Music.upk`, holds the menus' pieces, each whole.
+fn packages(place: &Place) -> Vec<Piece> {
+    let Some(sounds) = roots(place).iter().find_map(|root| {
+        ["UTGame", "CookedPC", "Sounds"]
+            .iter()
+            .try_fold(root.clone(), |folder, name| child(&folder, name))
+    }) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(&sounds) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            key(stem(path)).starts_with("amusic")
+                && path
+                    .extension()
+                    .is_some_and(|ending| ending.eq_ignore_ascii_case("upk"))
+        })
+        .collect();
+    paths.sort_by_key(|path| key(stem(path)));
+    let mut pieces = Vec::new();
+    for path in paths {
+        // The short calls for a kill or a death are not music to listen to.
+        let Ok(waves) = ue3::waves(&path) else {
+            continue;
+        };
+        let mut waves: Vec<ue3::Wave> = waves
+            .into_iter()
+            .filter(|wave| !key(&wave.name).starts_with("astinger"))
+            .collect();
+        if waves.is_empty() {
+            continue;
+        }
+        let source = |wave: ue3::Wave| Source::Wave(path.clone(), wave);
+        if key(stem(&path)) == "amusic" {
+            pieces.extend(waves.into_iter().map(|wave| Piece {
+                name: wave.name.clone(),
+                parts: vec![source(wave)],
+            }));
+            continue;
+        }
+        // The whole piece if the game has it, else its parts in the order
+        // a match goes through them.
+        let mix = waves
+            .iter()
+            .position(|wave| key(&wave.name).ends_with("mix"));
+        let waves = match mix {
+            Some(at) => vec![waves.swap_remove(at)],
+            None => {
+                waves.sort_by_key(|wave| (stage(&wave.name), key(&wave.name)));
+                waves
+            }
+        };
+        pieces.push(Piece {
+            name: stem(&path).to_owned(),
+            parts: waves.into_iter().map(source).collect(),
+        });
+    }
+    pieces.sort_by_key(|piece| key(&piece.name));
+    pieces
+}
+
+/// Where in a match a part of UT3's music plays: `…_Intro01`, `…_Action02`.
+fn stage(name: &str) -> usize {
+    const ORDER: [&str; 6] = [
+        "intro", "ambient", "action", "suspense", "tension", "victory",
+    ];
+    let last = name.rsplit('_').next().map(key).unwrap_or_default();
+    ORDER
+        .iter()
+        .position(|stage| last.starts_with(stage))
+        .unwrap_or(ORDER.len())
+}
+
+/// The music files of an installed game. Only those of the right kind,
+/// from the folders the game keeps them in.
+fn files(place: &Place, format: &str) -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
     let mut files = Vec::new();
-    for folder in folders {
+    for folder in roots(place) {
         let Some(music) = child(&folder, "Music") else {
             continue;
         };
@@ -214,7 +367,7 @@ fn theme_copy(data_dir: &Path) -> PathBuf {
 pub fn theme(own: Option<&Place>, data_dir: &Path) -> Option<PathBuf> {
     let format = &CATALOG.games.get(THEME_GAME)?.format;
     own.and_then(|place| {
-        found(place, format)
+        files(place, format)
             .into_iter()
             .find(|file| same(stem(file), THEME_FILE))
     })
@@ -340,16 +493,15 @@ mod tests {
             .find(|t| t.title == "Unreal Tournament Title")
             .unwrap();
         assert_eq!(title.kind, Some("module"));
-        assert_eq!(
-            file("ut99", &place, title.number.unwrap()).unwrap(),
-            music.join("Uttitle.umx")
-        );
+        let title_music = recording("ut99", &place, title.number.unwrap(), 0).unwrap();
+        assert_eq!(title_music.bytes, b"Uttitle.umx");
+        assert!(recording("ut99", &place, title.number.unwrap(), 1).is_err());
         // A file the list does not know keeps its own name.
         assert!(playable.iter().any(|t| t.title == "Unknown"));
         // The rest of the list follows, not playable.
         assert!(soundtrack.tracks.len() > 3);
         assert!(soundtrack.tracks.last().unwrap().number.is_none());
-        assert!(file("ut99", &place, 3).is_none());
+        assert!(recording("ut99", &place, 3, 0).is_err());
     }
 
     #[test]

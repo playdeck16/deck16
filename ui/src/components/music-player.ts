@@ -14,6 +14,87 @@ import type { View } from "../views/view.ts";
 /** Short names, for the tabs of the list. */
 const SHORT: Record<string, string> = { unreal: "Unreal", ut99: "UT", ut2003: "UT2003", ut2004: "UT2004", ut3: "UT3", ut4: "UT4" };
 
+/** Seconds as the time of a track: 3:07. */
+const clock = (seconds: number) => {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+};
+
+/**
+ * Where the track is, to be clicked or dragged to any place in it. Shows
+ * where the pointer would go while it is over it.
+ */
+function seekBar(app: App, className: string, onAim: (seconds: number | null) => void) {
+  const { music } = app;
+  const fill = h("span", { class: "music-seek-fill" });
+  const element = h(
+    "div",
+    {
+      class: `music-seek ${className}`,
+      role: "slider",
+      tabindex: "0",
+      "aria-label": app.text("music.position"),
+    },
+    h("span", { class: "music-seek-line" }, fill),
+  );
+  let dragging = false;
+  const fraction = (event: PointerEvent) => {
+    const box = element.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (event.clientX - box.left) / Math.max(1, box.width)));
+  };
+  const aim = (event: PointerEvent) => {
+    const length = music.progress()?.length ?? 0;
+    if (length <= 0) return null;
+    const share = fraction(event);
+    onAim(share * length);
+    return share;
+  };
+  element.addEventListener("pointermove", (event) => {
+    const share = aim(event);
+    if (dragging && share !== null) fill.style.width = `${share * 100}%`;
+  });
+  element.addEventListener("pointerleave", () => dragging || onAim(null));
+  element.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || aim(event) === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragging = true;
+    element.setPointerCapture(event.pointerId);
+    fill.style.width = `${fraction(event) * 100}%`;
+  });
+  const end = (event: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    const length = music.progress()?.length ?? 0;
+    if (length > 0) void music.seek(fraction(event) * length);
+    onAim(null);
+  };
+  element.addEventListener("pointerup", end);
+  element.addEventListener("pointercancel", () => {
+    dragging = false;
+    onAim(null);
+  });
+  element.addEventListener("keydown", (event) => {
+    const now = music.progress();
+    if (!now) return;
+    const step = event.key === "ArrowRight" ? 5 : event.key === "ArrowLeft" ? -5 : 0;
+    if (!step) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void music.seek(Math.min(now.length, Math.max(0, now.at + step)));
+  });
+  /** Shows where the track is; nothing while it is dragged. */
+  const draw = () => {
+    const now = music.progress();
+    element.toggleAttribute("data-idle", !now);
+    if (dragging) return now;
+    fill.style.width = now && now.length > 0 ? `${(now.at / now.length) * 100}%` : "0%";
+    element.setAttribute("aria-valuetext", now ? `${clock(now.at)} / ${clock(now.length)}` : "");
+    return now;
+  };
+  return { element, draw };
+}
+
 export function musicPlayer(app: App): View {
   const { music } = app;
   const listeners = new AbortController();
@@ -116,13 +197,37 @@ export function musicPlayer(app: App): View {
     volume.style.setProperty("--level", `${Math.round(state.volume * 100)}%`);
   };
 
-  const element = h("div", { class: "music" }, listButton, previous, toggle, next, mute, menu);
+  /** The time where the pointer aims, in place of the title meanwhile. */
+  let aimed: number | null = null;
+  const showAim = (seconds: number | null) => {
+    aimed = seconds;
+    drawTime();
+  };
+  const seek = seekBar(app, "music-seek-small", showAim);
+  const bigSeek = seekBar(app, "music-seek-big", showAim);
+  const [timeAt, timeLength] = [h("span", { class: "music-time" }), h("span", { class: "music-time" })];
+  const seekRow = h("div", { class: "music-seek-row" }, timeAt, bigSeek.element, timeLength);
+  const drawTime = () => {
+    const now = seek.draw();
+    bigSeek.draw();
+    seekRow.toggleAttribute("data-idle", !now);
+    timeAt.textContent = now ? clock(aimed ?? now.at) : "";
+    timeLength.textContent = now ? clock(now.length) : "";
+    title.textContent = aimed !== null && now ? `${clock(aimed)} / ${clock(now.length)}` : (music.track?.title ?? "");
+  };
+  const ticking = window.setInterval(() => {
+    if (!element.hidden && (music.state.playing || aimed !== null)) drawTime();
+  }, 250);
+  tabs.after(seekRow);
+
+  const element = h("div", { class: "music" }, listButton, previous, toggle, next, mute, seek.element, menu);
 
   const draw = (state: MusicState) => {
     element.hidden = state.lists.length === 0;
     element.toggleAttribute("data-playing", state.playing);
     const track = music.track;
     title.textContent = track?.title ?? "";
+    drawTime();
     listButton.setAttribute("aria-label", `${app.text("music.list")}${track ? `: ${track.title}` : ""}`);
     const label = app.text(state.playing ? "music.pause" : "music.play");
     toggle.replaceChildren(icon(state.playing ? "pause" : "play", 14));
@@ -155,6 +260,7 @@ export function musicPlayer(app: App): View {
     element,
     destroy: () => {
       stop();
+      clearInterval(ticking);
       listeners.abort();
     },
   };

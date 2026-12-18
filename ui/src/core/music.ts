@@ -53,6 +53,37 @@ export function audible(buffer: AudioBuffer): [number, number] {
   return [Math.max(0, first - margin) / buffer.sampleRate, Math.min(buffer.length, last + margin) / buffer.sampleRate];
 }
 
+/** A recording that plays, in one part or in several after each other. */
+interface Stream {
+  turn: number;
+  /** Each part as it came, not yet decoded. */
+  parts: ArrayBuffer[];
+  buffers: (Promise<AudioBuffer> | undefined)[];
+  /** How long each part is heard, and where in it that begins. */
+  lengths: number[];
+  starts: number[];
+  part: number;
+  /** The time of the sound when the part that plays was at its start. */
+  zero: number;
+}
+
+/** How long an Ogg Vorbis recording is, from its last page; 0 if unknown. */
+export function oggSeconds(bytes: ArrayBuffer): number {
+  const view = new DataView(bytes);
+  const at = (offset: number, text: string) => [...text].every((c, i) => view.getUint8(offset + i) === c.charCodeAt(0));
+  let rate = 0;
+  for (let i = 0; i + 16 < view.byteLength && i < 512; i += 1) {
+    if (view.getUint8(i) === 1 && at(i + 1, "vorbis")) {
+      rate = view.getUint32(i + 12, true);
+      break;
+    }
+  }
+  for (let i = view.byteLength - 27; i >= 0 && rate > 0; i -= 1) {
+    if (at(i, "OggS")) return Number(view.getBigInt64(i + 6, true)) / rate;
+  }
+  return 0;
+}
+
 export class Music {
   #state: MusicState;
   #listeners = new Set<Listener>();
@@ -61,6 +92,11 @@ export class Music {
   #modules: Promise<AudioWorkletNode> | null = null;
   #worklet: Promise<void> | null = null;
   #source: AudioBufferSourceNode | null = null;
+  /** The recording that plays, if one does. */
+  #stream: Stream | null = null;
+  /** Where the module that plays is, and how long it is, in seconds. */
+  #modulePosition = 0;
+  #moduleLength = 0;
   /** Counts the tracks started; what belongs to an older one is ignored. */
   #turn = 0;
   /** Tracks that failed one after the other: past all, it stops. */
@@ -126,25 +162,38 @@ export class Music {
     try {
       const context = this.#ready();
       if (context.state === "suspended") await context.resume();
-      const bytes = await fetch(artAddress(`music/${game}/${track.number}`)).then((answer) => {
-        if (!answer.ok) throw new Error(`no music: ${answer.status}`);
-        return answer.arrayBuffer();
-      });
+      const count = track.parts ?? 1;
+      const parts = await Promise.all(
+        Array.from({ length: count }, (_, part) =>
+          fetch(artAddress(`music/${game}/${track.number}${count > 1 ? `/${part}` : ""}`)).then((answer) => {
+            if (!answer.ok) throw new Error(`no music: ${answer.status}`);
+            return answer.arrayBuffer();
+          }),
+        ),
+      );
       if (turn !== this.#turn) return;
       if (track.kind === "module") {
         const node = await this.#moduleNode();
         if (turn !== this.#turn) return;
-        node.port.postMessage({ cmd: "play", val: bytes }, [bytes]);
+        this.#modulePosition = 0;
+        this.#moduleLength = 0;
+        const [bytes] = parts;
+        node.port.postMessage({ cmd: "play", val: bytes }, [bytes!]);
       } else {
-        const buffer = await context.decodeAudioData(bytes);
+        const stream: Stream = { turn, parts, buffers: [], lengths: [], starts: [], part: 0, zero: 0 };
+        if (count === 1) {
+          // One recording: what can be heard of it.
+          const buffer = await this.#decode(stream, 0);
+          const [from, to] = audible(buffer);
+          stream.starts = [from];
+          stream.lengths = [to - from];
+        } else {
+          stream.starts = parts.map(() => 0);
+          stream.lengths = parts.map((bytes) => oggSeconds(bytes));
+        }
         if (turn !== this.#turn) return;
-        const source = context.createBufferSource();
-        source.buffer = buffer;
-        source.connect(this.#gain!);
-        source.onended = () => turn === this.#turn && this.#source === source && this.#ended();
-        const [from, to] = audible(buffer);
-        source.start(0, from, to - from);
-        this.#source = source;
+        this.#stream = stream;
+        await this.#startPart(stream, 0, 0);
       }
       this.#failed = 0;
       this.#set({ waiting: false });
@@ -165,6 +214,40 @@ export class Music {
     }
     const game = this.#state.game;
     if (game) await this.play(game, this.#state.index);
+  }
+
+  /** Where the track that plays is, and how long it is, in seconds. */
+  progress(): { at: number; length: number } | null {
+    const context = this.#context;
+    if (!context || (!this.#state.playing && !this.#held)) return null;
+    const stream = this.#stream;
+    if (stream) {
+      const before = stream.lengths.slice(0, stream.part).reduce((sum, length) => sum + length, 0);
+      const here = Math.min(Math.max(0, context.currentTime - stream.zero), stream.lengths[stream.part] ?? 0);
+      return { at: before + here, length: stream.lengths.reduce((sum, length) => sum + length, 0) };
+    }
+    if (this.#moduleLength > 0) return { at: Math.min(this.#modulePosition, this.#moduleLength), length: this.#moduleLength };
+    return null;
+  }
+
+  /** Goes to a place in the track that plays. */
+  async seek(seconds: number): Promise<void> {
+    const stream = this.#stream;
+    if (stream) {
+      let part = 0;
+      let at = Math.max(0, seconds);
+      while (part < stream.lengths.length - 1 && at >= stream.lengths[part]!) {
+        at -= stream.lengths[part]!;
+        part += 1;
+      }
+      await this.#startPart(stream, part, Math.min(at, Math.max(0, stream.lengths[part]! - 0.05)));
+      return;
+    }
+    if (this.#moduleLength > 0 && this.#modules) {
+      const node = await this.#modules;
+      this.#modulePosition = Math.max(0, seconds);
+      node.port.postMessage({ cmd: "setPos", val: this.#modulePosition });
+    }
   }
 
   pause(): void {
@@ -307,15 +390,55 @@ export class Music {
     void this.next();
   }
 
+  /** A part of a recording, decoded once it is wanted. */
+  #decode(stream: Stream, part: number): Promise<AudioBuffer> {
+    const context = this.#ready();
+    stream.buffers[part] ??= context.decodeAudioData(stream.parts[part]!.slice(0));
+    return stream.buffers[part];
+  }
+
+  /** Plays part `part` of a recording from `offset` seconds on. */
+  async #startPart(stream: Stream, part: number, offset: number): Promise<void> {
+    const buffer = await this.#decode(stream, part);
+    if (stream !== this.#stream || stream.turn !== this.#turn) return;
+    const context = this.#context!;
+    this.#stopSource();
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.#gain!);
+    const begin = stream.starts[part]! + offset;
+    const length = Math.min(stream.lengths[part]! - offset, buffer.duration - begin);
+    source.onended = () => {
+      if (this.#source !== source || this.#stream !== stream) return;
+      if (part + 1 < stream.parts.length) void this.#startPart(stream, part + 1, 0).catch(() => this.#broken());
+      else this.#ended();
+    };
+    source.start(0, begin, Math.max(0, length));
+    this.#source = source;
+    stream.part = part;
+    stream.zero = context.currentTime - offset;
+    // The next part ready in time, the ones before let go.
+    if (part + 1 < stream.parts.length) void this.#decode(stream, part + 1).catch(() => undefined);
+    stream.buffers.forEach((_, at) => {
+      if (at < part) stream.buffers[at] = undefined;
+    });
+  }
+
+  #stopSource(): void {
+    if (!this.#source) return;
+    this.#source.onended = null;
+    this.#source.stop();
+    this.#source.disconnect();
+    this.#source = null;
+  }
+
   /** Stops whatever sounds, without changing what is chosen. */
   #halt(): void {
     this.#held = false;
-    if (this.#source) {
-      this.#source.onended = null;
-      this.#source.stop();
-      this.#source.disconnect();
-      this.#source = null;
-    }
+    this.#stream = null;
+    this.#modulePosition = 0;
+    this.#moduleLength = 0;
+    this.#stopSource();
     void this.#modules?.then((node) => node.port.postMessage({ cmd: "stop" }));
   }
 
@@ -343,7 +466,9 @@ export class Music {
       });
       // Once through: the next track follows, as in a playlist.
       node.port.postMessage({ cmd: "config", val: { repeatCount: 0, stereoSeparation: 100, interpolationFilter: 0 } });
-      node.port.onmessage = ({ data }: MessageEvent<{ cmd: string }>) => {
+      node.port.onmessage = ({ data }: MessageEvent<{ cmd: string; pos?: number; meta?: { dur?: number } }>) => {
+        if (data.cmd === "pos") this.#modulePosition = data.pos ?? 0;
+        if (data.cmd === "meta") this.#moduleLength = data.meta?.dur ?? 0;
         if (data.cmd !== "end" && data.cmd !== "err") return;
         node.port.postMessage({ cmd: "stop" });
         // The worklet says it more than once; only the first counts.

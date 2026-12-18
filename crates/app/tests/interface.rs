@@ -168,6 +168,12 @@ fn links_are_names_from_the_fixed_list() {
             }
         }
     }
+    // The records of the games' music name their page in the core's list.
+    let music: serde_json::Value =
+        serde_json::from_str(include_str!("../../core/src/music/catalog.json")).unwrap();
+    for album in music["official_releases"].as_array().unwrap() {
+        used.insert(album["link"].as_str().unwrap().to_owned());
+    }
     assert_eq!(used, links.keys().cloned().collect());
 }
 

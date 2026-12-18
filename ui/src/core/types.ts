@@ -515,6 +515,8 @@ export interface Track {
   number?: number;
   /** A tracker module, or a recording. */
   kind?: "module" | "stream";
+  /** Recordings played one after the other, if more than one. */
+  parts?: number;
 }
 
 /** What there is of a game's music, and what of it is here. */

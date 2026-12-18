@@ -6,7 +6,7 @@
   display: flex;
   align-items: center;
   height: 34px;
-  padding: 0 4px 0 2px;
+  padding: 0 4px 3px 2px;
   background: rgb(255 255 255 / 0.05);
   clip-path: var(--cut-shape);
   opacity: 0.5;
@@ -33,7 +33,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
+  height: 31px;
   padding: 0 8px 0 10px;
   font-size: 12px;
   font-weight: 600;
@@ -225,6 +225,114 @@
   border: 0;
   border-radius: 0;
   background: var(--ink);
+}
+
+/* -------------------------------------------- where the track is, to seek */
+
+/*
+ * A hair-thin line along the bottom of the player, with room above it to
+ * be hit; over it, it grows a little. In the open list a larger one, below
+ * the games and far from the volume.
+ */
+.music-seek {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.music-seek[data-idle] {
+  visibility: hidden;
+}
+
+.music-seek-line {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: rgb(255 255 255 / 0.1);
+  transition: height 0.15s;
+}
+
+.music-seek-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: var(--accent);
+}
+
+/* The narrow upright handle of the volume, at the end of the fill. */
+.music-seek-fill::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -3px;
+  width: 4px;
+  height: calc(100% + 6px);
+  background: var(--ink);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 calc(100% - 3px));
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.music-seek:hover .music-seek-fill::after,
+.music-seek:focus-visible .music-seek-fill::after {
+  opacity: 1;
+}
+
+.music-seek:focus-visible {
+  outline: none;
+}
+
+.music-seek-small {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 7px;
+}
+
+.music-seek-small:hover .music-seek-line,
+.music-seek-small:focus-visible .music-seek-line {
+  height: 4px;
+}
+
+.music-seek-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 6px 8px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.07);
+}
+
+.music-seek-row[data-idle] {
+  display: none;
+}
+
+.music-seek-big {
+  flex: 1;
+  height: 16px;
+  align-items: center;
+}
+
+.music-seek-big .music-seek-line {
+  height: 3px;
+}
+
+.music-seek-big:hover .music-seek-line {
+  height: 5px;
+}
+
+.music-time {
+  min-width: 30px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.music-time:last-child {
+  text-align: right;
 }
 
 @media (prefers-reduced-motion: reduce) {

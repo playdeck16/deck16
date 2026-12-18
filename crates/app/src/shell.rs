@@ -1272,19 +1272,18 @@ impl Shell {
         deck16_core::music::soundtrack(game, installed.as_ref().map(|found| &found.place))
     }
 
-    /// A piece of music from the user's own installation, to be played.
-    /// Only from the game's music folders, never any other file.
-    pub fn music(&self, game: &str, number: usize) -> Option<Art> {
+    /// A piece of music from the user's own installation, to be played: part
+    /// `part` of track `number`. Only from the game's music, never any other
+    /// file.
+    pub fn music(&self, game: &str, number: usize, part: usize) -> Option<Art> {
         let installed = play::find(self.catalog().ok()?, game)?;
-        let file = deck16_core::music::file(game, &installed.place, number)?;
-        let media_type = match file.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "ogg" => "audio/ogg",
-            _ => "application/octet-stream",
-        };
-        let bytes = std::fs::read(&file)
+        let found = deck16_core::music::recording(game, &installed.place, number, part)
             .inspect_err(|error| self.write(Level::Warning, "music-missing", &error.to_string()))
             .ok()?;
-        Some(Art { bytes, media_type })
+        Some(Art {
+            bytes: found.bytes,
+            media_type: found.media_type,
+        })
     }
 
     /// The title for the start screen: from the user's own game, or the

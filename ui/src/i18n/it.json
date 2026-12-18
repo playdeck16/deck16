@@ -964,6 +964,7 @@
   "music.next": "Brano successivo",
   "music.mute": "Silenzia",
   "music.unmute": "Riattiva audio",
+  "music.position": "Posizione nel brano",
   "music.volume": "Volume",
   "vault.soundtrack": "Colonna sonora",
   "vault.soundtrackInstall": "Installa il gioco per ascoltarla. Deck16 riproduce la musica dalla tua installazione e non ne porta con sé.",

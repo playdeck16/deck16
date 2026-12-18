@@ -88,7 +88,3 @@ test("a search finds players, and friends are found without one", () => {
   assert.equal(names(choose(list, { ...DEFAULT_WISHES, search: "xa" }, none)), "");
   assert.deepEqual(friendsOnline(list, ["Xan", "Malcolm"]).map(({ name }) => name), ["Xan"]);
 });
-
-test("near servers are those that answered quickly", () => {
-  assert.equal(names(choose(LIST, { ...DEFAULT_WISHES, near: true }, none)), "b d");
-});

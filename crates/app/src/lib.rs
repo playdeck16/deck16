@@ -65,6 +65,13 @@ const THIRD_PARTY_LICENSES: &str = include_str!("../../../licenses/THIRD-PARTY-A
 
 // ------------------------------------------------------------------ commands
 
+/// Whether the start screen's title can be played; fetches it once first
+/// if the game is not here.
+#[tauri::command(async)]
+fn start_theme(shell: State<'_, Shell>) -> bool {
+    shell.start_theme()
+}
+
 #[tauri::command(async)]
 fn start(shell: State<'_, Shell>) -> Result<Start, ErrorInfo> {
     shell.start()
@@ -895,6 +902,9 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
         return answer(found);
     }
     if let Some(track) = name.strip_prefix(MUSIC_PREFIX) {
+        if track == "theme" {
+            return answer(shell.theme_music().ok_or(StatusCode::NOT_FOUND));
+        }
         let found = track
             .split_once('/')
             .and_then(|(game, number)| shell.music(game, number.parse().ok()?))
@@ -1056,6 +1066,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             soundtrack,
+            start_theme,
             start,
             set_setting,
             diagnostics_report,
@@ -1191,10 +1202,13 @@ mod tests {
         assert_eq!(package["version"], deck16_core::APP_VERSION);
 
         // The rules for the page: nothing from elsewhere, nothing inline.
+        // WebAssembly may be compiled, for the player of the games' music;
+        // JavaScript from text may not.
         let csp = config["app"]["security"]["csp"].as_object().unwrap();
         assert_eq!(csp["default-src"], "'none'");
+        assert_eq!(csp["script-src"], "'self' 'wasm-unsafe-eval'");
         for (directive, sources) in csp {
-            let sources = sources.as_str().unwrap();
+            let sources = sources.as_str().unwrap().replace("'wasm-unsafe-eval'", "");
             for word in ["unsafe", "*", "https:", "data:", "blob:"] {
                 assert!(!sources.contains(word), "{directive} {sources}");
             }

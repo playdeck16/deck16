@@ -3,6 +3,10 @@
 //! The music of the games, played from the user's own installation. Deck16
 //! brings none of it along: it knows the titles, who made them and a word
 //! about them, and finds the files where the game keeps them.
+//!
+//! One piece is the exception, the title of Unreal Tournament for the start
+//! screen: without the game it is fetched once from the same download
+//! Deck16 installs the game from, and checked like it.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -191,6 +195,72 @@ fn found(place: &Place, format: &str) -> Vec<PathBuf> {
     files
 }
 
+/// The game whose title plays on the start screen.
+pub const THEME_GAME: &str = "ut99";
+/// The title of Unreal Tournament, as it is on the first disc of the Game of
+/// the Year Edition that Deck16 installs the game from.
+const THEME_FILE: &str = "Uttitle";
+const THEME_URL: &str = "https://archive.org/download/ut-goty/UT_GOTY_CD1.iso/Music%2FUttitle.umx";
+const THEME_SIZE: u64 = 2_868_444;
+const THEME_SHA256: &str = "4f0ab8f7f6cee7c51bfa80e24313fef235517afc50b10927e00792baa88663c5";
+
+/// Where the fetched title is kept, in Deck16's own data.
+fn theme_copy(data_dir: &Path) -> PathBuf {
+    data_dir.join("music").join(format!("{THEME_FILE}.umx"))
+}
+
+/// The title for the start screen: from the user's own game if it is here,
+/// otherwise the copy fetched before. None if there is neither yet.
+pub fn theme(own: Option<&Place>, data_dir: &Path) -> Option<PathBuf> {
+    let format = &CATALOG.games.get(THEME_GAME)?.format;
+    own.and_then(|place| {
+        found(place, format)
+            .into_iter()
+            .find(|file| same(stem(file), THEME_FILE))
+    })
+    .or_else(|| {
+        let copy = theme_copy(data_dir);
+        fs::metadata(&copy)
+            .is_ok_and(|file| file.len() == THEME_SIZE)
+            .then_some(copy)
+    })
+}
+
+/// Why the title could not be fetched.
+#[derive(Debug, thiserror::Error)]
+pub enum ThemeError {
+    #[error(transparent)]
+    Web(#[from] crate::web::WebError),
+    #[error("the title that came is not the one of the disc")]
+    Wrong,
+    #[error("cannot keep the title: {0}")]
+    Write(#[from] std::io::Error),
+}
+
+/// Fetches the title once and keeps it, if it is the file of the disc.
+pub fn fetch_theme(data_dir: &Path) -> Result<PathBuf, ThemeError> {
+    fetch_theme_with(data_dir, &|address, limit| {
+        crate::web::fetch(address, limit)
+    })
+}
+
+type Fetch<'a> = &'a dyn Fn(&str, u64) -> Result<Vec<u8>, crate::web::WebError>;
+
+fn fetch_theme_with(data_dir: &Path, fetch: Fetch) -> Result<PathBuf, ThemeError> {
+    use sha2::{Digest, Sha256};
+    let copy = theme_copy(data_dir);
+    let bytes = fetch(THEME_URL, THEME_SIZE)?;
+    if bytes.len() as u64 != THEME_SIZE || format!("{:x}", Sha256::digest(&bytes)) != THEME_SHA256 {
+        return Err(ThemeError::Wrong);
+    }
+    let folder = copy.parent().expect("the copy is in a folder");
+    fs::create_dir_all(folder)?;
+    let part = folder.join(format!("{THEME_FILE}.part"));
+    fs::write(&part, &bytes)?;
+    fs::rename(&part, &copy)?;
+    Ok(copy)
+}
+
 /// A folder of this name in `folder`, however it is written.
 fn child(folder: &Path, name: &str) -> Option<PathBuf> {
     fs::read_dir(folder)
@@ -280,6 +350,35 @@ mod tests {
         assert!(soundtrack.tracks.len() > 3);
         assert!(soundtrack.tracks.last().unwrap().number.is_none());
         assert!(file("ut99", &place, 3).is_none());
+    }
+
+    #[test]
+    fn the_title_comes_from_the_game_or_from_the_disc_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("deck16");
+        assert_eq!(theme(None, &data), None);
+
+        let wrong = |_: &str, _: u64| Ok(vec![0; THEME_SIZE as usize]);
+        assert!(matches!(
+            fetch_theme_with(&data, &wrong),
+            Err(ThemeError::Wrong)
+        ));
+        assert_eq!(theme(None, &data), None, "nothing wrong is kept");
+
+        // A copy of the right size counts; what it holds was checked when it came.
+        let copy = theme_copy(&data);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(&copy, vec![1; THEME_SIZE as usize]).unwrap();
+        assert_eq!(theme(None, &data), Some(copy.clone()));
+
+        // The user's own game comes first.
+        let root = dir.path().join("ut");
+        fs::create_dir_all(root.join("data/Music")).unwrap();
+        fs::write(root.join("data/Music/UTTitle.umx"), b"theirs").unwrap();
+        assert_eq!(
+            theme(Some(&place(&root)), &data),
+            Some(root.join("data/Music/UTTitle.umx"))
+        );
     }
 
     #[test]

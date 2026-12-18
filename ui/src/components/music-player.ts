@@ -159,3 +159,33 @@ export function musicPlayer(app: App): View {
     },
   };
 }
+
+/**
+ * Sound on or off and how loud, for the start screen's title: the same
+ * setting as the player's.
+ */
+export function soundControl(app: App): View {
+  const { music } = app;
+  const quiet = h("button", { type: "button", class: "music-quiet", on: { click: () => music.toggleMute() } });
+  const volume = h("input", {
+    type: "range",
+    min: "0",
+    max: "100",
+    "aria-label": app.text("music.volume"),
+    on: { input: () => music.setVolume(Number(volume.value) / 100) },
+  }) as HTMLInputElement;
+  const element = h("div", { class: "music-volume music-sound" }, quiet, volume);
+  const draw = (state: MusicState) => {
+    const label = app.text(state.muted ? "music.unmute" : "music.mute");
+    quiet.replaceChildren(icon(state.muted ? "muted" : "sound", 16));
+    quiet.setAttribute("aria-label", label);
+    quiet.setAttribute("data-tip", label);
+    quiet.setAttribute("aria-pressed", String(state.muted));
+    element.toggleAttribute("data-muted", state.muted);
+    volume.value = String(Math.round(state.volume * 100));
+    volume.style.setProperty("--level", `${Math.round(state.volume * 100)}%`);
+  };
+  draw(music.state);
+  const stop = music.subscribe(draw);
+  return { element, destroy: stop };
+}

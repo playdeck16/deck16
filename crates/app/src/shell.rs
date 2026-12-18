@@ -174,6 +174,9 @@ pub struct Shell {
     alone: Option<std::fs::File>,
     /// Another Deck16 runs with this folder.
     elsewhere: bool,
+    /// One fetch of the start screen's title at a time, and one try a run:
+    /// true once it was tried.
+    theme_tried: Mutex<bool>,
 }
 
 /// The file every Deck16 with the same folder tries to hold for itself.
@@ -221,6 +224,7 @@ impl Shell {
         Shell {
             alone,
             elsewhere,
+            theme_tried: Mutex::default(),
             log: Log::in_data_dir(&data_dir),
             art: ArtLibrary::new(art_folders),
             vault: Vault::new(&data_dir),
@@ -1281,6 +1285,45 @@ impl Shell {
             .inspect_err(|error| self.write(Level::Warning, "music-missing", &error.to_string()))
             .ok()?;
         Some(Art { bytes, media_type })
+    }
+
+    /// The title for the start screen: from the user's own game, or the
+    /// copy fetched before.
+    fn theme_file(&self) -> Option<PathBuf> {
+        let game = deck16_core::music::THEME_GAME;
+        let own = self
+            .catalog()
+            .ok()
+            .and_then(|catalog| play::find(catalog, game))
+            .filter(|installed| installed.complete);
+        deck16_core::music::theme(own.as_ref().map(|found| &found.place), &self.data_dir)
+    }
+
+    /// Whether the start screen's title can be played. Without the game it
+    /// is fetched first, once: a failed try waits for the next start.
+    pub fn start_theme(&self) -> bool {
+        let mut tried = self
+            .theme_tried
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        if self.theme_file().is_some() {
+            return true;
+        }
+        if std::mem::replace(&mut *tried, true) {
+            return false;
+        }
+        deck16_core::music::fetch_theme(&self.data_dir)
+            .inspect_err(|error| self.write(Level::Warning, "theme-missing", &error.to_string()))
+            .is_ok()
+    }
+
+    /// The start screen's title, to be played.
+    pub fn theme_music(&self) -> Option<Art> {
+        let bytes = std::fs::read(self.theme_file()?).ok()?;
+        Some(Art {
+            bytes,
+            media_type: "application/octet-stream",
+        })
     }
 
     /// A picture of The Vault, which may have to come from far away first.

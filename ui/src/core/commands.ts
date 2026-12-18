@@ -245,3 +245,5 @@ export const modsEverywhere = () => call<boolean>("mods_everywhere");
 /** The music of a game, with what of it can be played here; null if
  *  Deck16 knows none. */
 export const soundtrack = (game: string) => call<Soundtrack | null>("soundtrack", { game });
+/** Whether the start screen's title can be played; fetches it once first. */
+export const startTheme = () => call<boolean>("start_theme");

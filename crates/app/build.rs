@@ -36,6 +36,7 @@ const COMMANDS: &[&str] = &[
     "show_game",
     "free_space",
     "soundtrack",
+    "start_theme",
     "storage",
     "clear_storage",
     "mods_search",

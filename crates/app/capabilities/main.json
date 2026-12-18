@@ -33,6 +33,7 @@
     "allow-show-game",
     "allow-free-space",
     "allow-soundtrack",
+    "allow-start-theme",
     "allow-storage",
     "allow-clear-storage",
     "allow-mods-search",

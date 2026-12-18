@@ -629,9 +629,20 @@ pub(crate) fn unpack_package(
 
 /// A path of this machine as Windows programs under Wine see it: everything
 /// is on drive Z.
+/// How Wine calls a file of the Mac. One in the Windows folder of a game
+/// goes by its drive C: the Windows Installer refuses to unpack from and to
+/// Wine's drive Z:, the whole Mac.
 fn windows_path(path: &Path) -> std::ffi::OsString {
-    let mut windows = std::ffi::OsString::from("Z:");
-    windows.push(path.to_string_lossy().replace('/', "\\"));
+    let inside = path
+        .ancestors()
+        .find(|folder| folder.file_name().is_some_and(|name| name == DRIVE))
+        .and_then(|drive| path.strip_prefix(drive).ok());
+    let (letter, rest) = match inside {
+        Some(rest) => ("C:\\", rest),
+        None => ("Z:", path),
+    };
+    let mut windows = std::ffi::OsString::from(letter);
+    windows.push(rest.to_string_lossy().replace('/', "\\"));
     windows
 }
 
@@ -1032,6 +1043,16 @@ fn run(mut command: Command, cancel: &Cancel) -> Result<bool, InstallError> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_in_the_windows_folder_go_by_drive_c() {
+        let inside = Path::new("/h/windows/ut3/drive_c/Games/.deck16-UT3/disc/UT3.msi");
+        assert_eq!(
+            windows_path(inside),
+            "C:\\Games\\.deck16-UT3\\disc\\UT3.msi"
+        );
+        assert_eq!(windows_path(Path::new("/Users/a b/x")), "Z:\\Users\\a b\\x");
+    }
 
     #[test]
     fn only_the_known_wow64cpu_is_changed() {

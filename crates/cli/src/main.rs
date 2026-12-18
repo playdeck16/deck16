@@ -1723,17 +1723,15 @@ fn play_command(
                 message: format!("the settings for Remastered cannot be written: {error}"),
                 details: Vec::new(),
             })?;
-        } else if let Some(arguments) =
-            screen.and_then(|screen| {
-                // With the size of a screen, as the app tells it.
-                let display = size.map(|size| screen::Display {
-                    size,
-                    origin: None,
-                    sharp: true,
-                });
-                screen::arguments(game, screen, display)
-            })
-        {
+        } else if let Some(arguments) = screen.and_then(|screen| {
+            // With the size of a screen, as the app tells it.
+            let display = size.map(|size| screen::Display {
+                size,
+                origin: None,
+                sharp: true,
+            });
+            screen::arguments(game, screen, display)
+        }) {
             more = arguments;
         } else if let Some(screen) = screen.filter(|_| ready) {
             if let Err(error) = screen::prepare(&installed.place, screen, None) {

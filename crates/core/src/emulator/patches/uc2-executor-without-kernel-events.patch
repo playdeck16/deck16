@@ -1,0 +1,430 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port's toolkit before it builds it. The executor
+hands its work to the raster pool inside the process (a lock and a condition
+variable) where it set and waited for kernel events: under Wine each of those
+is a round trip to the wineserver, about 630 of them a frame in UC2, a third
+of the pushbuffer thread's time. The transform of a batch is claimed in
+blocks by whoever is awake and run a block at a time, an input the program
+never reads is not fetched, a run of 16-bit indices is taken at once, and the
+triangle that goes to a back end is no longer cleared first.
+
+--- a/third_party/xboxrecomp/src/kernel/nv2a_pb_exec.c
++++ b/third_party/xboxrecomp/src/kernel/nv2a_pb_exec.c
+@@ -42,6 +42,7 @@
+ #include "nv2a_backend.h"
+ #if defined(_WIN32)
+ #include <windows.h>
++#include <intrin.h>   /* __rdtsc */
+ #define NV_TLS __declspec(thread)
+ #else
+ #define NV_TLS __thread
+@@ -2592,19 +2593,119 @@
+ #if defined(_WIN32)
+ static struct {
+     int n;                                  /* threads incl. the caller */
+-    HANDLE start[NV_RASTER_MAX_THREADS], done;
++    /* What wakes worker k, and the caller when the last worker is done. */
++    struct { SRWLOCK lock; CONDITION_VARIABLE cv; } gate[NV_RASTER_MAX_THREADS], done_gate;
++    volatile LONG go[NV_RASTER_MAX_THREADS];        /* POOL_ROWS or POOL_XF: a job for worker k */
++    uint64_t spin;                                  /* cycle counts a wait looks before it sleeps */
+     volatile LONG pending;
+     const XfTri *tris;
+     int ntris;
+     XfCount cnt[NV_RASTER_MAX_THREADS];
+-    /* Non-zero: this wake is a vertex transform job (xf_transform_batch), split
+-     * over xf_n threads. */
++    /* A vertex transform job (xf_transform_batch): xf_unique vertices, claimed
++     * a few at a time from xf_next by whoever is free, while xf_open is set;
++     * xf_active counts the workers that may be in one. */
+     uint32_t xf_unique;
+-    int xf_n;
++    volatile LONG xf_next, xf_open, xf_active;
+     volatile LONG xf_failed;
+ } s_pool;
+ 
+-static int xf_transform_share(uint32_t unique, int k, int n);
++enum { POOL_ROWS = 1, POOL_XF = 2 };
++
++static int xf_transform_claim(void);
++
++/* A job starts and ends a few hundred times a frame. It was handed over with
++ * events, and an event is a kernel object: setting one and waiting on one are
++ * system calls, and under Wine each is a round trip to its server process,
++ * about 40 microseconds measured on a Mac, more than the share of a transform
++ * it hands over. In a UC2 match there the pushbuffer thread spent over a third
++ * of its time in these calls, 630 SetEvent in one frame of the lobby, and the
++ * title's thread waited for it most of the frame. A condition variable sleeps
++ * and wakes inside the process, on Windows as under Wine; the flag and the
++ * count it guards are what the events stood for. RECOMP_POOL_SPIN_US lets a
++ * wait look at its flag for so many microseconds before it sleeps. */
++static void pool_wake(int k, LONG job)
++{
++    AcquireSRWLockExclusive(&s_pool.gate[k].lock);
++    s_pool.go[k] = job;
++    ReleaseSRWLockExclusive(&s_pool.gate[k].lock);
++    WakeConditionVariable(&s_pool.gate[k].cv);
++}
++
++/* Looks at *flag while it is zero (with until_zero: while it is not), at most
++ * the pool's spin time. */
++static void pool_spin(const volatile LONG *flag, int until_zero)
++{
++    uint64_t t0;
++    unsigned n = 0;
++
++    if (!s_pool.spin)
++        return;
++    t0 = __rdtsc();
++    while ((*flag != 0) == (until_zero != 0)) {
++        YieldProcessor();
++        if ((++n & 15) == 0 && __rdtsc() - t0 > s_pool.spin)
++            return;
++    }
++}
++
++/* Worker k's next job: POOL_ROWS or POOL_XF. */
++static LONG pool_take(int k)
++{
++    LONG job;
++
++    pool_spin(&s_pool.go[k], 0);
++    AcquireSRWLockExclusive(&s_pool.gate[k].lock);
++    while (!s_pool.go[k])
++        SleepConditionVariableSRW(&s_pool.gate[k].cv, &s_pool.gate[k].lock, INFINITE, 0);
++    job = s_pool.go[k];
++    s_pool.go[k] = 0;
++    ReleaseSRWLockExclusive(&s_pool.gate[k].lock);
++    return job;
++}
++
++static void pool_finished(void)
++{
++    if (InterlockedDecrement(&s_pool.pending) != 0)
++        return;
++    /* Through the lock, so the caller is either before its look at the count
++     * or asleep already. */
++    AcquireSRWLockExclusive(&s_pool.done_gate.lock);
++    ReleaseSRWLockExclusive(&s_pool.done_gate.lock);
++    WakeConditionVariable(&s_pool.done_gate.cv);
++}
++
++static void pool_join(void)
++{
++    pool_spin(&s_pool.pending, 1);
++    AcquireSRWLockExclusive(&s_pool.done_gate.lock);
++    while (s_pool.pending)
++        SleepConditionVariableSRW(&s_pool.done_gate.cv, &s_pool.done_gate.lock, INFINITE, 0);
++    ReleaseSRWLockExclusive(&s_pool.done_gate.lock);
++}
++
++/* How long a wait looks before it sleeps, in cycle counts: RECOMP_POOL_SPIN_US
++ * microseconds (unset: POOL_SPIN_US), measured against the clock once. */
++#define POOL_SPIN_US 0
++static uint64_t pool_spin_cycles(void)
++{
++    const char *e = getenv("RECOMP_POOL_SPIN_US");
++    long us = e && *e ? atol(e) : POOL_SPIN_US;
++    LARGE_INTEGER f, q0, q1;
++    uint64_t c0, c1;
++
++    if (us <= 0 || !QueryPerformanceFrequency(&f))
++        return 0;
++    QueryPerformanceCounter(&q0);
++    c0 = __rdtsc();
++    do
++        QueryPerformanceCounter(&q1);
++    while ((q1.QuadPart - q0.QuadPart) * 1000 < f.QuadPart * 2);      /* 2 ms */
++    c1 = __rdtsc();
++    if (c1 <= c0)
++        return 0;
++    return (uint64_t)((double)(c1 - c0) * (double)f.QuadPart / (double)(q1.QuadPart - q0.QuadPart)
++                      / 1e6 * (double)us);
++}
+ 
+ /* Worker k owns the rows y with y % n == k, for every triangle of the run,
+  * in submission order. Each pixel therefore sees its triangles in the order
+@@ -2623,18 +2724,21 @@
+ {
+     int k = (int)(intptr_t)arg;
+     for (;;) {
+-        WaitForSingleObject(s_pool.start[k], INFINITE);
+-        if (s_pool.xf_unique) {
+-            if (!xf_transform_share(s_pool.xf_unique, k, s_pool.xf_n))
++        if (pool_take(k) == POOL_XF) {
++            /* Nobody waits for this worker to wake: it says that it is in,
++             * and only then looks whether the job is still open. The caller
++             * closes the job first and then waits for those who are in, so
++             * one of the two always sees the other. A worker that wakes
++             * after the job is over finds it closed. */
++            InterlockedIncrement(&s_pool.xf_active);
++            if (InterlockedCompareExchange(&s_pool.xf_open, 1, 1) && !xf_transform_claim())
+                 InterlockedExchange(&s_pool.xf_failed, 1);
+-            if (InterlockedDecrement(&s_pool.pending) == 0)
+-                SetEvent(s_pool.done);
++            InterlockedDecrement(&s_pool.xf_active);
+             continue;
+         }
+         memset(&s_pool.cnt[k], 0, sizeof s_pool.cnt[k]);
+         xf_rows_owned(s_pool.tris, s_pool.ntris, k, s_pool.n, &s_pool.cnt[k]);
+-        if (InterlockedDecrement(&s_pool.pending) == 0)
+-            SetEvent(s_pool.done);
++        pool_finished();
+     }
+     return 0;
+ }
+@@ -2653,9 +2757,12 @@
+         if (n > NV_RASTER_MAX_THREADS) n = NV_RASTER_MAX_THREADS;
+         s_pool.n = n;
+         if (n > 1) {
+-            s_pool.done = CreateEventA(NULL, FALSE, FALSE, NULL);
++            s_pool.spin = pool_spin_cycles();
++            InitializeSRWLock(&s_pool.done_gate.lock);
++            InitializeConditionVariable(&s_pool.done_gate.cv);
+             for (k = 0; k < n - 1; k++) {
+-                s_pool.start[k] = CreateEventA(NULL, FALSE, FALSE, NULL);
++                InitializeSRWLock(&s_pool.gate[k].lock);
++                InitializeConditionVariable(&s_pool.gate[k].cv);
+                 CloseHandle(CreateThread(NULL, 0, raster_worker,
+                                          (LPVOID)(intptr_t)k, 0, NULL));
+             }
+@@ -2678,11 +2785,11 @@
+     s_pool.ntris = ntris;
+     s_pool.pending = n - 1;
+     for (k = 0; k < n - 1; k++)
+-        SetEvent(s_pool.start[k]);
++        pool_wake(k, POOL_ROWS);
+     {
+         XfCount mine = {0, 0, 0};
+         xf_rows_owned(T, ntris, n - 1, n, &mine);
+-        WaitForSingleObject(s_pool.done, INFINITE);
++        pool_join();
+         total->depth_fail += mine.depth_fail;
+         total->pixels += mine.pixels;
+         total->zpass += mine.zpass;
+@@ -2771,7 +2878,10 @@
+ 
+     if (no_rc < 0)
+         no_rc = getenv("RECOMP_NO_COMBINERS") != NULL;
+-    memset(&T, 0, sizeof T);
++    /* Cleared for the rows only: a back end that takes the outputs reads none
++     * of it but bpp, and 350 bytes for each triangle of a frame add up. */
++    if (!(backend_draws() && s_backend->wants_outputs))
++        memset(&T, 0, sizeof T);
+     T.mem = (uint8_t *)xbox_GetMemoryOffset();
+     T.bpp = surface_bpp();
+     T.textured = s_gpu.texs[0].valid && !s_xf_no_tex;
+@@ -3028,6 +3138,10 @@
+     return (s_gpu.xf_mode & 3) == 2 && !no_vsh;
+ }
+ 
++/* The inputs the batch's program reads (nv2a_vsh_inputs_read), set by
++ * xf_transform_batch before any vertex of the batch is transformed. */
++static uint32_t s_xf_inputs = 0xFFFFu;
++
+ static int transform_vertex(uint32_t index, Nv2aVshOutput *out)
+ {
+     float in[NV2A_VSH_INPUTS][4];
+@@ -3036,6 +3150,10 @@
+     if (!batch_uses_program())
+         return ffp_vertex(index, out);
+     for (a = 0; a < NV2A_VSH_INPUTS; a++) {
++        /* An input the program never reads is not fetched: sixteen fetches
++         * for the four or five in use were most of this function's time. */
++        if (!(s_xf_inputs >> a & 1))
++            continue;
+         /* An attribute with no array (size 0) reads its current value, the
+          * one the SET_VERTEX_DATA* methods left -- as the hardware does --
+          * not a fixed 0,0,0,1. SSX 3's sprite program passes its 4x4
+@@ -3082,6 +3200,8 @@
+  * minimum gave each of 16 about 8 vertices: in a UC2 match the walker spent a
+  * fifth of its time in SetEvent and the wait for them, and the workers 3 cores. */
+ #define XF_PER_THREAD 64
++/* Vertices a thread claims at a time. */
++#define XF_CHUNK 32
+ #define XF_MAP_SLOTS    (NV_MAX_INDICES * 2)
+ 
+ static Nv2aVshOutput *s_xf_unique;
+@@ -3089,6 +3209,10 @@
+ static uint32_t s_xf_slot_of[NV_MAX_INDICES];       /* batch position -> unique slot */
+ static uint32_t s_xf_map_key[XF_MAP_SLOTS], s_xf_map_val[XF_MAP_SLOTS], s_xf_map_gen[XF_MAP_SLOTS];
+ static uint32_t s_xf_gen;
++/* An index below this has its slot at its own place, without the hash: the
++ * indices of a 16-bit index buffer all are. */
++#define XF_DIRECT 65536u
++static struct { uint32_t gen, val; } s_xf_direct[XF_DIRECT];
+ 
+ static uint32_t xf_dedupe(uint32_t n)
+ {
+@@ -3099,6 +3223,15 @@
+         uint32_t index = s_gpu.idx[i];
+         uint32_t h = (index * 2654435761u) >> 15;          /* 17 bits: XF_MAP_SLOTS */
+ 
++        if (index < XF_DIRECT) {
++            if (s_xf_direct[index].gen != s_xf_gen) {
++                s_xf_direct[index].gen = s_xf_gen;
++                s_xf_direct[index].val = unique;
++                s_xf_unique_idx[unique++] = index;
++            }
++            s_xf_slot_of[i] = s_xf_direct[index].val;
++            continue;
++        }
+         for (;;) {
+             if (s_xf_map_gen[h] != s_xf_gen) {
+                 s_xf_map_gen[h] = s_xf_gen;
+@@ -3116,17 +3249,71 @@
+     return unique;
+ }
+ 
++/* The batch's unique vertices from i up to end; 0 if one had no program to
++ * run. A program takes them a block at a time (nv2a_vsh_run_n): the inputs of
++ * a block are fetched attribute by attribute, as transform_vertex reads them,
++ * and then the program runs over all of them. */
++static int xf_transform_span(uint32_t i, uint32_t end)
++{
++    int ok = 1;
++
++    if (!batch_uses_program()) {
++        for (; i < end; i++)
++            if (!transform_vertex(s_xf_unique_idx[i], &s_xf_unique[i]))
++                ok = 0;
++        return ok;
++    }
++    while (i < end) {
++        float in[NV2A_VSH_BLOCK][NV2A_VSH_INPUTS][4];
++        uint32_t n = end - i < NV2A_VSH_BLOCK ? end - i : NV2A_VSH_BLOCK, a, v;
++
++        for (a = 0; a < NV2A_VSH_INPUTS; a++) {
++            if (!(s_xf_inputs >> a & 1))
++                continue;
++            if (!s_gpu.attr[a].size && a < NV_VERTEX_ATTRS) {
++                for (v = 0; v < n; v++)
++                    memcpy(in[v][a], s_gpu.imm_attr[a], sizeof in[v][a]);
++            } else {
++                for (v = 0; v < n; v++)
++                    fetch_attr(&s_gpu.attr[a], s_xf_unique_idx[i + v], in[v][a]);
++            }
++        }
++        if (!nv2a_vsh_run_n((const float (*)[NV2A_VSH_INPUTS][4])in, n, &s_xf_unique[i]))
++            return 0;
++        for (v = 0; v < n; v++) {
++            Nv2aVshOutput *out = &s_xf_unique[i + v];
++
++            /* As transform_vertex leaves it. */
++            if (out->pos[3] == 0.0f && !signbit(out->pos[3]))
++                out->pos[3] = 1.0f;
++            out->pos[0] *= s_gpu.aa_sx;
++            out->pos[1] *= s_gpu.aa_sy;
++        }
++        i += n;
++    }
++    return ok;
++}
++
+ #if defined(_WIN32)
+-/* Worker k's share of a transform job; 0 if a vertex had no program to run. */
+-static int xf_transform_share(uint32_t unique, int k, int n)
+-{
+-    uint32_t i;
++/* Transforms vertices of the open job, a few at a time, until none is left;
++ * 0 if a vertex had no program to run. The caller and the workers all take
++ * from the one counter, so a worker that wakes late finds less to do and the
++ * caller never waits for it: with a fixed share for each thread, the batch
++ * was as slow as its slowest waking. */
++static int xf_transform_claim(void)
++{
++    uint32_t unique = s_pool.xf_unique, chunk = XF_CHUNK;
+     int ok = 1;
+ 
+-    for (i = (uint32_t)k; i < unique; i += (uint32_t)n)
+-        if (!transform_vertex(s_xf_unique_idx[i], &s_xf_unique[i]))
++    for (;;) {
++        uint32_t i = (uint32_t)InterlockedExchangeAdd(&s_pool.xf_next, (LONG)chunk), end;
++
++        if (i >= unique)
++            return ok;
++        end = unique - i > chunk ? i + chunk : unique;
++        if (!xf_transform_span(i, end))
+             ok = 0;
+-    return ok;
++    }
+ }
+ #endif
+ 
+@@ -3136,6 +3323,7 @@
+ 
+     /* Decoded here, before any worker runs it. */
+     nv2a_vsh_prepare();
++    s_xf_inputs = batch_uses_program() ? nv2a_vsh_inputs_read() : 0xFFFFu;
+     /* A program that writes constants (_CXT_WRITE_EN) depends on the order: as it was. */
+     if (s_reg[0x1E98 / 4]) {
+         for (i = 0; i < n; i++) {
+@@ -3152,27 +3340,34 @@
+ #if defined(_WIN32)
+     if (unique >= XF_PARALLEL_MIN && raster_pool_size() > 1) {
+         int k, pool = (int)(unique / XF_PER_THREAD), ok;
++        unsigned spins = 0;
+ 
+         if (pool > s_pool.n)
+             pool = s_pool.n;
+         if (pool < 2)
+             pool = 2;
+         s_pool.xf_unique = unique;
+-        s_pool.xf_n = pool;
+         s_pool.xf_failed = 0;
+-        s_pool.pending = pool - 1;
++        s_pool.xf_next = 0;
++        InterlockedExchange(&s_pool.xf_open, 1);
+         for (k = 0; k < pool - 1; k++)
+-            SetEvent(s_pool.start[k]);
+-        ok = xf_transform_share(unique, pool - 1, pool);
+-        WaitForSingleObject(s_pool.done, INFINITE);
+-        s_pool.xf_unique = 0;
++            pool_wake(k, POOL_XF);
++        ok = xf_transform_claim();
++        /* Closed, then those who are in finish what they claimed: at most
++         * XF_CHUNK vertices each, so this looks rather than sleeps. */
++        InterlockedExchange(&s_pool.xf_open, 0);
++        while (InterlockedCompareExchange(&s_pool.xf_active, 0, 0)) {
++            if (++spins & 0xFF)
++                YieldProcessor();
++            else
++                SwitchToThread();
++        }
+         if (!ok || s_pool.xf_failed)
+             return 0;
+     } else
+ #endif
+-    for (i = 0; i < unique; i++)
+-        if (!transform_vertex(s_xf_unique_idx[i], &s_xf_unique[i]))
+-            return 0;                                  /* no program loaded */
++    if (!xf_transform_span(0, unique))
++        return 0;                                      /* no program loaded */
+     for (i = 0; i < n; i++)
+         s_xp[i] = &s_xf_unique[s_xf_slot_of[i]];
+     return 1;
+@@ -4030,6 +4225,24 @@
+     h->held_ns = 0;
+ }
+ 
++/* A run of ARRAY_ELEMENT16 words on the 3D subchannel, all at once: what
++ * nv2a_pb_exec_method does with each of them, without the way through it for
++ * every two indices. A frame of a UC2 match has about 50,000 such words. */
++void nv2a_pb_exec_elements16(const uint32_t *words, uint32_t n)
++{
++    uint32_t i;
++
++    if (!n)
++        return;
++    s_reg[NV097_ARRAY_ELEMENT16 / 4] = words[n - 1];
++    if (!s_gpu.prim)
++        return;
++    for (i = 0; i < n && s_gpu.idx_count + 2 <= NV_MAX_INDICES; i++) {
++        s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(words[i] & 0xFFFF);
++        s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(words[i] >> 16);
++    }
++}
++
+ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+ {
+     static int inited;

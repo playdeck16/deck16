@@ -218,11 +218,32 @@ Port {
         ("RECOMP_WIN_PLACEHOLDER", "1"),
         ("RECOMP_WINDOW_SCALE", "3"),
     ],
-    // The same hitch sampler as in the first one; here it was found.
-    patches: &[(
-        "src/gpu_d3d11.c",
-        include_str!("patches/hitch-sampler-off-under-wine.patch"),
-    )],
+    // The same hitch sampler as in the first one; here it was found. The
+    // others are for the speed of a match on an Apple-Silicon Mac, which stood
+    // at 30 to 45 pictures a second: the pool's work is handed over without the
+    // wineserver, and a vertex program runs a block of vertices at a time.
+    patches: &[
+        (
+            "src/gpu_d3d11.c",
+            include_str!("patches/hitch-sampler-off-under-wine.patch"),
+        ),
+        (
+            "third_party/xboxrecomp/src/kernel/nv2a_vsh_interp.c",
+            include_str!("patches/uc2-vertex-programs-in-blocks.patch"),
+        ),
+        (
+            "third_party/xboxrecomp/src/kernel/nv2a_vsh_interp.h",
+            include_str!("patches/uc2-vertex-programs-in-blocks-header.patch"),
+        ),
+        (
+            "third_party/xboxrecomp/src/kernel/nv2a_pb_exec.c",
+            include_str!("patches/uc2-executor-without-kernel-events.patch"),
+        ),
+        (
+            "third_party/xboxrecomp/src/kernel/nv2a_pb_scan.c",
+            include_str!("patches/uc2-index-runs-at-once.patch"),
+        ),
+    ],
 }];
 
 impl Port {
@@ -885,6 +906,31 @@ mod tests {
             assert!(fs::read_to_string(&copy)
                 .unwrap()
                 .contains("hitch_sampler_ms"));
+        }
+    }
+
+    /// With uc2-recomp's code as it is when Deck16's own changes are laid:
+    /// DECK16_UC2_CODE=<the release, with its patches applied to its toolkit
+    /// in third_party/xboxrecomp>.
+    #[test]
+    #[ignore]
+    fn the_changes_to_the_second_port_fit_its_code() {
+        let root = PathBuf::from(std::env::var_os("DECK16_UC2_CODE").unwrap());
+        let copy = tempfile::tempdir().unwrap();
+        let port = Port::known("uc2").unwrap();
+        for (file, diff) in port.patches {
+            let laid = copy.path().join(file.replace('/', "_"));
+            if !laid.is_file() {
+                fs::copy(root.join(file), &laid).unwrap();
+            }
+            patch(&laid, diff).unwrap_or_else(|error| panic!("{file}: {error}"));
+        }
+        // All of them again changes nothing: a build that stopped goes on.
+        for (file, diff) in port.patches {
+            let laid = copy.path().join(file.replace('/', "_"));
+            let once = fs::read(&laid).unwrap();
+            patch(&laid, diff).unwrap_or_else(|error| panic!("{file} again: {error}"));
+            assert_eq!(fs::read(&laid).unwrap(), once, "{file}");
         }
     }
 

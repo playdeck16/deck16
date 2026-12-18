@@ -586,6 +586,12 @@ impl Consoles {
                         .iter()
                         .map(|(key, keys)| ("HID.Key", *key, format!("\"{keys}\""))),
                 );
+                // Unreal Tournament III at the pace of the computer, not of
+                // the console. Beside the patches somebody keeps, not over them.
+                let patches = home.join("patches");
+                fs::create_dir_all(&patches)?;
+                fs::write(patches.join(XENIA_UT3_PATCH.0), XENIA_UT3_PATCH.1)?;
+                values.push(("General", "apply_patches", "true".to_owned()));
                 change(&home.join(name), "", &values)
             }
             _ => {
@@ -697,6 +703,13 @@ fn qt_geometry(window: Area, index: u32) -> String {
     }
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
+
+/// The patch that lets Unreal Tournament III on the Xbox 360 run at 60
+/// frames a second, and the name it is kept under in Xenia's `patches`.
+const XENIA_UT3_PATCH: (&str, &str) = (
+    "4D5707DB - Unreal Tournament 3 (Deck16).patch.toml",
+    include_str!("patches/xenia-ut3-60-fps.patch.toml"),
+);
 
 /// Xenia's keys for the buttons of the pad (Windows key codes, `_` only
 /// without Shift), laid out for a shooter: the left hand on W A S D with the
@@ -1648,6 +1661,16 @@ mod tests {
         assert!(fs::read_to_string(&fresh)
             .unwrap()
             .starts_with("Miscellaneous:\n  Exit"));
+    }
+
+    #[test]
+    fn unreal_tournament_iii_on_the_xbox_360_runs_past_30() {
+        let (name, text) = XENIA_UT3_PATCH;
+        assert!(name.starts_with("4D5707DB ") && name.ends_with(".patch.toml"));
+        // The one release of the game there is, the only one it fits.
+        assert!(text.contains("title_id = \"4D5707DB\""));
+        assert!(text.contains("hash = \"5E6434A23E7BA4AE\""));
+        assert!(text.contains("is_enabled = true"));
     }
 
     fn xbox() -> &'static Emulator {

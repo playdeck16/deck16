@@ -96,10 +96,13 @@ def extract(iso):
 
 def translate():
     done = BUILD / "translated.ok"
-    if done.exists():
-        return
-    BUILD.mkdir(parents=True, exist_ok=True)
     generated = ROOT / "src" / "recomp" / "gen"
+    # Done only while what it made is there: Deck16 removes a built port's
+    # code, and a port that is built again has to be translated again.
+    if done.exists() and any(generated.glob("*.c")):
+        return
+    done.unlink(missing_ok=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
     generated.mkdir(parents=True, exist_ok=True)
     functions = BUILD / "functions_eh.json"
     xbe = str(XBE)

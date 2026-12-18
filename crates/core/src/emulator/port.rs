@@ -25,6 +25,8 @@ use crate::screen::Screen;
 pub const DIR_NAME: &str = "ports";
 /// Written when a port is built and can be played.
 const READY: &str = "deck16-ready";
+/// In a toolkit: the release's own patches are laid in it.
+const OWN_PATCHES_LAID: &str = "deck16-patches-laid";
 /// The little program of ours that has the setup of the port do its work
 /// and tells Deck16 how far it is.
 const DRIVER: &str = "deck16_setup.py";
@@ -335,6 +337,37 @@ impl Port {
             ..
         } = self.build
         {
+            // What only the build needs goes away after it, the port's own
+            // code with it (only_for_building), while the rest of the release
+            // stays: a port that is built again, because Deck16 changes more
+            // of it by now, takes its code from the release once more.
+            let own = ["src", "tools", own_patches];
+            if own.iter().any(|part| !in_folder(&root, part).is_dir()) {
+                let places: Vec<(String, PathBuf)> = own
+                    .iter()
+                    .map(|part| {
+                        let from = format!("{}/{}/{part}", self.top, self.root);
+                        (from, in_folder(&root, part))
+                    })
+                    .collect();
+                let parts: Vec<(&str, &Path)> = places
+                    .iter()
+                    .map(|(from, to)| (from.as_str(), to.as_path()))
+                    .collect();
+                unpack(
+                    self.file,
+                    &parts,
+                    "main.c",
+                    &downloads,
+                    cancel,
+                    &mut |now| {
+                        tell(Progress {
+                            overall: 125 + now.overall / 40,
+                            ..now
+                        });
+                    },
+                )?;
+            }
             let kit = in_folder(&root, into);
             if !kit.join("CMakeLists.txt").is_file() {
                 unpack(
@@ -380,15 +413,23 @@ impl Port {
                 )?;
                 find_toolkit_here(runtime, into)?;
             }
-            for entry in fs::read_dir(root.join(own_patches)).map_err(write_error(&root))? {
-                let path = entry.map_err(write_error(&root))?.path();
-                if path
-                    .extension()
-                    .is_some_and(|extension| extension == "patch")
-                {
-                    let diff = fs::read_to_string(&path).map_err(write_error(&path))?;
-                    patch_tree(&kit, &diff).map_err(write_error(&kit))?;
+            // Once, and the toolkit says so: Deck16's own changes come on top
+            // of these, some in the same files, and after them the release's
+            // patches no longer find their places. A build that stopped
+            // half-way goes on from here.
+            let laid = kit.join(OWN_PATCHES_LAID);
+            if !laid.is_file() {
+                for entry in fs::read_dir(root.join(own_patches)).map_err(write_error(&root))? {
+                    let path = entry.map_err(write_error(&root))?.path();
+                    if path
+                        .extension()
+                        .is_some_and(|extension| extension == "patch")
+                    {
+                        let diff = fs::read_to_string(&path).map_err(write_error(&path))?;
+                        patch_tree(&kit, &diff).map_err(write_error(&kit))?;
+                    }
                 }
+                fs::write(&laid, "").map_err(write_error(&laid))?;
             }
         }
         let program = self.program(data_dir);

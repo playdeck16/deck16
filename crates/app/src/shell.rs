@@ -172,27 +172,55 @@ pub struct Shell {
     styles: Mutex<()>,
     /// Held while this Deck16 runs, if it is the only one with this folder.
     alone: Option<std::fs::File>,
+    /// Another Deck16 runs with this folder.
+    elsewhere: bool,
 }
 
 /// The file every Deck16 with the same folder tries to hold for itself.
 const IN_USE: &str = "in-use.lock";
 
 impl Shell {
+    /// Another Deck16 runs with the same folder: its process, if it said.
+    /// `None` if this is the only one.
+    pub fn other_deck16(&self) -> Option<Option<u32>> {
+        self.elsewhere.then(|| {
+            std::fs::read_to_string(self.data_dir.join(IN_USE))
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+        })
+    }
+
     pub fn new(
         data_dir: PathBuf,
         built_in_catalog: Cow<'static, [u8]>,
         art_folders: Vec<PathBuf>,
     ) -> Self {
         let _ = std::fs::create_dir_all(&data_dir);
+        let mut elsewhere = false;
         let alone = std::fs::File::options()
             .create(true)
             .truncate(false)
+            .read(true)
             .write(true)
             .open(data_dir.join(IN_USE))
             .ok()
-            .filter(|file| file.try_lock().is_ok());
+            .filter(|file| match file.try_lock() {
+                Ok(()) => true,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    elsewhere = true;
+                    false
+                }
+                Err(_) => false,
+            });
+        // Which process holds it, for another Deck16 that would start.
+        if let Some(mut file) = alone.as_ref() {
+            use std::io::Write;
+            let _ = file.set_len(0);
+            let _ = write!(file, "{}", std::process::id());
+        }
         Shell {
             alone,
+            elsewhere,
             log: Log::in_data_dir(&data_dir),
             art: ArtLibrary::new(art_folders),
             vault: Vault::new(&data_dir),

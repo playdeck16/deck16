@@ -150,14 +150,71 @@
 .music-volume {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 2px;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 6px 6px 0;
+  border-top: 1px solid rgb(255 255 255 / 0.05);
+}
+
+.music-quiet {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   color: var(--dim);
 }
 
+.music-quiet:hover {
+  color: var(--ink);
+}
+
+/* A thin line with a small dot: there, but not in the way. */
 .music-volume input {
   flex: 1;
-  accent-color: var(--accent);
+  height: 14px;
+  margin: 0;
+  background: transparent;
+  opacity: 0.55;
+  transition: opacity 0.2s;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.music-volume:hover input,
+.music-volume input:focus-visible {
+  opacity: 1;
+}
+
+.music[data-muted] .music-volume input {
+  opacity: 0.25;
+}
+
+.music-volume input::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgb(255 255 255 / 0.18);
+}
+
+.music-volume input::-webkit-slider-thumb {
+  width: 8px;
+  height: 8px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.music-volume input::-moz-range-track {
+  height: 2px;
+  background: rgb(255 255 255 / 0.18);
+}
+
+.music-volume input::-moz-range-thumb {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 @media (prefers-reduced-motion: reduce) {

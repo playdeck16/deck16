@@ -40,6 +40,8 @@ export function musicPlayer(app: App): View {
   const next = control("next", app.text("music.next"), () => void music.next());
   const mute = control("sound", app.text("music.mute"), () => music.toggleMute());
 
+  /** The same as the mute button above, beside the volume. */
+  const quiet = h("button", { type: "button", class: "music-quiet", on: { click: () => music.toggleMute() } });
   const tabs = h("div", { class: "music-games", role: "group", "aria-label": app.text("music.games") });
   const tracks = h("ol", { class: "music-tracks" });
   const volume = h("input", {
@@ -54,7 +56,7 @@ export function musicPlayer(app: App): View {
     { class: "glass music-menu", hidden: true },
     tabs,
     tracks,
-    h("label", { class: "music-volume" }, icon("sound", 14), volume),
+    h("div", { class: "music-volume" }, quiet, volume),
   );
   /** The game whose list is open; not necessarily the one that plays. */
   let shown: string | null = null;
@@ -131,6 +133,11 @@ export function musicPlayer(app: App): View {
     mute.setAttribute("aria-label", muteLabel);
     mute.setAttribute("data-tip", muteLabel);
     mute.setAttribute("aria-pressed", String(state.muted));
+    quiet.replaceChildren(icon(state.muted ? "muted" : "sound", 13));
+    quiet.setAttribute("aria-label", muteLabel);
+    quiet.setAttribute("data-tip", muteLabel);
+    quiet.setAttribute("aria-pressed", String(state.muted));
+    element.toggleAttribute("data-muted", state.muted);
     if (!menu.hidden) drawMenu(state);
   };
   draw(music.state);

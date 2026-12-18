@@ -956,7 +956,15 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         deck16_core::wine::set_nearer(resources.join("near.dll"));
     }
     deck16_core::mods::index::open_in(&art_folders);
-    app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));
+    let shell = Shell::new(data_dir.clone(), built_in_catalog, art_folders);
+    // Deck16 runs once: a second start brings the first to the front.
+    if let Some(other) = shell.other_deck16() {
+        if let Some(process) = other {
+            game_window::bring_forward(process);
+        }
+        std::process::exit(0);
+    }
+    app.manage(shell);
     // A setup from last time has ended by now, and what a run that was
     // killed left lies there for nothing. Large folders take a while.
     let left = app.state::<Shell>().set_aside_what_was_left();

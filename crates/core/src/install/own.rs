@@ -173,14 +173,93 @@ pub fn bring(
     let there = disc::find_setup(&discs_in(&target)).is_some();
     let brought = unpack(program, files, &target, cancel, tell)?;
     if let Unpacked::Discs { setup, unread, .. } = brought {
+        let waiting = there && disc::setup_is_open();
+        if !cfg!(windows) && !waiting && from_package(game, program, &target, cancel)? {
+            return Ok(Brought::Game);
+        }
         // A setup that asked for this disc goes on by itself.
-        if !(there && disc::setup_is_open()) {
+        if !waiting {
             let start: Vec<PathBuf> = setup.into_iter().chain(unread).collect();
             disc::start_setup(game, &start)?;
         }
         return Ok(Brought::Setup);
     }
     Ok(Brought::Game)
+}
+
+/// Puts the game into `target` from the Windows Installer package its setup
+/// brings along, without that setup. Under Wine the setups of InstallShield
+/// around a package hang for some games, Unreal Tournament 3 among them,
+/// while the package itself unpacks. Answers whether the game is in place.
+fn from_package(
+    game: &str,
+    program: &str,
+    target: &Path,
+    cancel: &Cancel,
+) -> Result<bool, InstallError> {
+    let discs = discs_in(target);
+    let Some(package) = package_of(&discs) else {
+        return Ok(false);
+    };
+    let unpacked = workshop(target).join("package");
+    clear(&unpacked)?;
+    let mut disc_size = 0;
+    all_sizes(&discs, &mut disc_size);
+    enough_space(&unpacked, disc_size)?;
+    let worked = wine::unpack_package(game, &package, &unpacked, &play::environment, cancel)?;
+    let mut found = Found::default();
+    if worked {
+        look(&unpacked, program, DEPTH, &mut found);
+    }
+    let Some(folder) = found.game else {
+        let _ = fs::remove_dir_all(&unpacked);
+        return Ok(false);
+    };
+    // Goes only if it is empty.
+    let _ = fs::remove_dir(target);
+    if in_the_way(target, target) {
+        return Err(InstallError::InTheWay(target.to_owned()));
+    }
+    move_into(&folder, target).map_err(write_error(target))?;
+    let _ = fs::remove_dir_all(workshop(target));
+    Ok(true)
+}
+
+/// The package a setup of InstallShield installs, as its Setup.ini names it.
+fn package_of(disc: &Path) -> Option<PathBuf> {
+    let settings = fs::read(disc::entry(disc, "setup.ini")?).ok()?;
+    let text = match settings.as_slice() {
+        [0xff, 0xfe, rest @ ..] => String::from_utf16_lossy(
+            &rest
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>(),
+        ),
+        _ => String::from_utf8_lossy(&settings).into_owned(),
+    };
+    let name = text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        key.trim()
+            .eq_ignore_ascii_case("PackageName")
+            .then(|| value.trim().to_owned())
+    })?;
+    // Only a name in the same folder.
+    if name.contains(['/', '\\']) || !has_ending(Path::new(&name), &["msi"]) {
+        return None;
+    }
+    disc::entry(disc, &name)
+}
+
+/// Adds up the sizes of all files in a folder.
+fn all_sizes(folder: &Path, total: &mut u64) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => all_sizes(&path, total),
+            Ok(kind) if kind.is_file() => *total += entry.metadata().map_or(0, |file| file.len()),
+            _ => {}
+        }
+    }
 }
 
 /// Where everything is unpacked. The discs in it stay while the setup reads
@@ -701,6 +780,38 @@ mod tests {
     fn put(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn the_package_is_the_one_setup_ini_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let disc = dir.path();
+        assert_eq!(package_of(disc), None);
+        put(&disc.join("Unreal Tournament 3.msi"), b"");
+        put(
+            &disc.join("Setup.ini"),
+            b"[Startup]\r\nScriptDriven=1\r\nPackageName=Unreal Tournament 3.msi\r\n",
+        );
+        assert_eq!(package_of(disc), Some(disc.join("Unreal Tournament 3.msi")));
+        // The same, as Windows writes it at times.
+        let wide: Vec<u8> = [0xff, 0xfe]
+            .into_iter()
+            .chain(
+                "PackageName = Unreal Tournament 3.msi"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect();
+        put(&disc.join("Setup.ini"), &wide);
+        assert_eq!(package_of(disc), Some(disc.join("Unreal Tournament 3.msi")));
+        // Nothing outside the disc, and only packages.
+        for name in ["..\\other.msi", "setup.exe", "missing.msi"] {
+            put(
+                &disc.join("Setup.ini"),
+                format!("PackageName={name}").as_bytes(),
+            );
+            assert_eq!(package_of(disc), None, "{name}");
+        }
     }
 
     #[test]

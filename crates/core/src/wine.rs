@@ -360,6 +360,8 @@ pub fn screen_is_sharp(sharp: bool) {
 pub(crate) fn command(program: &Path) -> Option<Command> {
     let prefix = prefix_of(program)?;
     fit(prefix);
+    let (folder, name) = place(prefix.parent().unwrap_or(prefix), build_of(prefix));
+    steady(&folder.join(name));
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let mut command = wine(prefix);
     command.arg(program);
@@ -599,6 +601,40 @@ pub(crate) fn setup_command(game: &str, setup: &Path, env: Env) -> Option<Comman
     Some(command)
 }
 
+/// Unpacks the Windows Installer package of a setup into `into`, as an
+/// administrator would for a network: only the files of the game, without
+/// the setup's own program around the package. That program hangs under
+/// Wine for some games, the package itself does not. Answers whether it
+/// worked.
+pub(crate) fn unpack_package(
+    game: &str,
+    package: &Path,
+    into: &Path,
+    env: Env,
+    cancel: &Cancel,
+) -> Result<bool, InstallError> {
+    let Some(prefix) = drive(game, env).and_then(|drive| drive.parent().map(Path::to_owned)) else {
+        return Ok(false);
+    };
+    let mut target = std::ffi::OsString::from("TARGETDIR=");
+    target.push(windows_path(into));
+    let mut command = wine(&prefix);
+    command
+        .args(["msiexec", "/a"])
+        .arg(windows_path(package))
+        .arg(target)
+        .arg("/qn");
+    run(command, cancel)
+}
+
+/// A path of this machine as Windows programs under Wine see it: everything
+/// is on drive Z.
+fn windows_path(path: &Path) -> std::ffi::OsString {
+    let mut windows = std::ffi::OsString::from("Z:");
+    windows.push(path.to_string_lossy().replace('/', "\\"));
+    windows
+}
+
 fn wine(prefix: &Path) -> Command {
     let root = prefix.parent().unwrap_or(prefix);
     let build = build_of(prefix);
@@ -685,6 +721,7 @@ pub fn set_up(
     if !whole() {
         fetch_wine(build, &target, &downloads, cancel, tell)?;
     }
+    steady(&target.join(build.program));
     tell(at(Step::SetUpWine, 620));
     let home = prefix.join("home");
     fs::create_dir_all(&home).map_err(write_error(&home))?;
@@ -809,6 +846,104 @@ fn fit(prefix: &Path) -> bool {
     fs::copy(&from, &to).is_ok() && fs::write(mark, wanted).is_ok()
 }
 
+/// The part of Wine that switches a 32-bit Windows program to 64-bit code
+/// and back, for every call into the system. It does so with far jumps, and
+/// Rosetta, which runs Wine on a Mac with Apple's own chips, now and then
+/// misses such a jump: the program then crashes, Unreal Tournament 3 at
+/// three of four starts. Far calls and far returns it does not miss, and
+/// CodeWeavers' Wine takes those on such a Mac too. So the file of the one
+/// Wine build this is known for is changed to do the same, 72 bytes.
+const WOW64CPU: &str = "lib/wine/x86_64-windows/wow64cpu.dll";
+const WOW64CPU_SHA256: (&str, &str) = (
+    "cbbf4d054d5488e19d82ea24e7c280c3408ee43b00fce708d1b559acada9d21e",
+    "4c52ab1f84e5fcf0b0c9bf6bc0cbd563ac2c4910627bdb66213daa542074a899",
+);
+
+/// Makes 32-bit programs steady in the Wine whose program is `wine`, where
+/// that is needed and known. Changes nothing anywhere else.
+fn steady(wine: &Path) {
+    if crate::platform::Arch::current() != crate::platform::Arch::Arm64 {
+        return;
+    }
+    // From bin/wine to lib/wine/x86_64-windows.
+    let Some(file) = wine
+        .parent()
+        .and_then(Path::parent)
+        .map(|root| root.join(WOW64CPU))
+    else {
+        return;
+    };
+    let Ok(bytes) = fs::read(&file) else {
+        return;
+    };
+    if let Some(changed) = far_calls(bytes) {
+        // Beside it first, so that a half written file is never the one used.
+        let new = file.with_extension("dll.deck16");
+        if fs::write(&new, changed).is_ok() {
+            let _ = fs::rename(&new, &file);
+        }
+    }
+}
+
+/// The changed file, if `bytes` is the one it is known for.
+fn far_calls(mut bytes: Vec<u8>) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let (before, after) = WOW64CPU_SHA256;
+    if crate::extract::hex(&Sha256::digest(&bytes)) != before {
+        return None;
+    }
+    // Offsets in the file, which are those in .text as well.
+    let relative = |from: i64, to: i64| ((to - from) as i32).to_le_bytes();
+    let mut change = |at: usize, old: &[u8], new: &[u8]| -> Option<()> {
+        (bytes.get(at..at + old.len())? == old && old.len() == new.len()).then(|| {
+            bytes[at..at + new.len()].copy_from_slice(new);
+        })
+    };
+    // 1. Where 64-bit code is entered: take off what the far call put on
+    //    the stack, in the room before the entry of system calls.
+    let mut entry = vec![0x83, 0xc4, 0x08, 0xe9];
+    entry.extend(relative(0x110c, 0x1214));
+    entry.extend([0x90, 0x83, 0xc4, 0x08]);
+    change(0x1104, &[0x90; 12], &entry)?;
+    // 2. The two ways in, built at start: far call instead of far jump.
+    change(0x14c2, &[0xb9, 0xff, 0x2d, 0, 0], &[0xb9, 0xff, 0x1d, 0, 0])?;
+    change(0x14f9, &[0xc6, 0x40, 0x01, 0x2d], &[0xc6, 0x40, 0x01, 0x1d])?;
+    // 3. Where they lead: system calls to 0x110d, calls of Wine to 0x1104.
+    let mut syscall = vec![0x48, 0x8d, 0x1d];
+    syscall.extend(relative(0x13f6, 0x110d));
+    change(
+        0x13ef,
+        &[0x48, 0x8d, 0x1d, 0x1a, 0xfd, 0xff, 0xff],
+        &syscall,
+    )?;
+    let mut unix = vec![0x48, 0x8d, 0x0d];
+    unix.extend(relative(0x152c, 0x1104));
+    change(0x1525, &[0x48, 0x8d, 0x0d, 0xe8, 0xfc, 0xff, 0xff], &unix)?;
+    // 4. Back to 32-bit with a far return, from a piece of code in the
+    //    room after BTCpuResetToConsistentState.
+    let back: [u8; 32] = [
+        0x45, 0x8b, 0xb5, 0xc4, 0, 0, 0, // mov r14d, [r13+0xc4]
+        0x4c, 0x87, 0xf4, // xchg rsp, r14
+        0x48, 0x83, 0xec, 0x10, // sub rsp, 16
+        0x41, 0x8b, 0x56, 0x04, // mov edx, [r14+4]
+        0x48, 0x89, 0x54, 0x24, 0x08, // mov [rsp+8], rdx
+        0x41, 0x8b, 0x16, // mov edx, [r14]
+        0x48, 0x89, 0x14, 0x24, // mov [rsp], rdx
+        0x48, 0xcb, // retfq
+    ];
+    change(0x1898, &[0x90; 32], &back)?;
+    for at in [0x11a6, 0x128f] {
+        let mut jump = vec![0xe9];
+        jump.extend(relative(at as i64 + 5, 0x1898));
+        jump.extend([0x90; 8]);
+        let old = [
+            0x45, 0x8b, 0xb5, 0xc4, 0, 0, 0, 0x4c, 0x87, 0xf4, 0x41, 0xff, 0x2e,
+        ];
+        change(at, &old, &jump)?;
+    }
+    (crate::extract::hex(&Sha256::digest(&bytes)) == after).then_some(bytes)
+}
+
 /// Puts DXMT where its makers say: its files take the place of Wine's own
 /// Direct3D 11 in this Wine, which no other game uses. The one of them that
 /// goes into the Windows folder of the game as well is laid by [`fit`].
@@ -897,6 +1032,17 @@ fn run(mut command: Command, cancel: &Cancel) -> Result<bool, InstallError> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_known_wow64cpu_is_changed() {
+        assert_eq!(far_calls(Vec::new()), None);
+        assert_eq!(far_calls(vec![0x90; 0x2000]), None);
+        // The real one, where a test machine has it.
+        if let Some(file) = std::env::var_os("DECK16_WOW64CPU") {
+            let changed = far_calls(fs::read(file).unwrap()).unwrap();
+            assert_eq!(changed.len() % 512, 0);
+        }
+    }
     use std::ffi::OsString;
 
     #[test]

@@ -69,8 +69,12 @@ pub fn set_up(
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {
             let mut changed = false;
+            let on_metal = cfg!(target_os = "macos") && wine::prefix(&place.executable).is_some();
             for file in ut4_settings(place) {
                 changed |= with_master(&file).map_err(write_error(&file))?;
+                if on_metal {
+                    changed |= drawn_once(&file).map_err(write_error(&file))?;
+                }
             }
             Ok(changed)
         }
@@ -267,9 +271,61 @@ fn with_master(file: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// What keeps the game from drawing its world twice, in its settings.
+const UT4_DRAWN_ONCE: [(&str, &str); 2] = [("r.EarlyZPass", "0"), ("r.DBuffer", "0")];
+
+/// The game draws its world twice: first only how far everything is, then
+/// the picture, of which it keeps a pixel only where it is as near as the
+/// first time. For walls and floors the two passes use two programs that do
+/// the same sums in the same order. Under DXMT on a Mac they still differ in
+/// the last digit, so about every second pixel of every wall and floor is
+/// thrown away and stays black. Drawn once, nothing can differ. The first
+/// pass cannot be left out while the game keeps a buffer for decals that are
+/// laid under the light, so that buffer goes too, and the decals made for it
+/// (arrows, stains) are not drawn. A line that is there already stays as
+/// its owner wrote it.
+fn drawn_once(file: &Path) -> io::Result<bool> {
+    let (text, encoding) = screen::read(file)?;
+    let mut after = text.clone();
+    for (key, value) in UT4_DRAWN_ONCE {
+        let start = format!("{key}=").to_ascii_lowercase();
+        let there = |line: &str| line.trim_start().to_ascii_lowercase().starts_with(&start);
+        if !after.lines().any(there) {
+            after = with_added(&after, "SystemSettings", key, value);
+        }
+    }
+    if after == text {
+        return Ok(false);
+    }
+    screen::write(file, &after, encoding)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ut4_is_drawn_once_and_a_line_of_its_owner_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Engine.ini");
+        fs::write(&file, "[Core.System]\r\nPaths=x\r\n").unwrap();
+        assert!(drawn_once(&file).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("[Core.System]\r\nPaths=x\r\n"));
+        let ours = text.split_once("[SystemSettings]\r\n").unwrap().1;
+        assert!(ours.contains("r.EarlyZPass=0\r\n") && ours.contains("r.DBuffer=0\r\n"));
+        assert!(!drawn_once(&file).unwrap());
+
+        fs::write(&file, "[SystemSettings]\nr.DBuffer=1\nr.SSR.Quality=0\n").unwrap();
+        assert!(drawn_once(&file).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("r.DBuffer=1\n"));
+        assert!(text.contains("r.SSR.Quality=0\n"));
+        assert_eq!(text.matches("r.EarlyZPass=0").count(), 1);
+        assert_eq!(text.matches("r.DBuffer").count(), 1);
+        assert_eq!(text.matches("[SystemSettings]").count(), 1);
+    }
 
     #[test]
     fn the_master_server_is_written_once_and_the_rest_stays() {

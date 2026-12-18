@@ -1095,8 +1095,10 @@ impl Shell {
             deck16_core::wine::screen_is_sharp(display.sharp);
         }
         let mut started = installed.clone();
-        if !installed.running && crate::pad::buttons().is_some() {
-            match early_pads::program(game, &installed.place, &self.data_dir) {
+        if let (false, Some(pad)) = (installed.running, crate::pad::buttons()) {
+            let controls = self.controls();
+            let profile = controls.for_game(game);
+            match early_pads::program(game, &installed.place, &self.data_dir, profile, &pad) {
                 Ok(Some(program)) => started.place.executable = program,
                 Ok(None) => {}
                 // Better without the controller than no game.

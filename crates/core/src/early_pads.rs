@@ -19,6 +19,7 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
+use crate::controls::Profile;
 use crate::play::Place;
 use crate::remove::program_of;
 
@@ -37,12 +38,26 @@ pub fn set_library(library: PathBuf) {
 }
 
 /// The program to start in place of the game's own, if it is one of those
-/// games. Not to be called while the game is running.
-pub fn program(game: &str, place: &Place, data_dir: &Path) -> io::Result<Option<PathBuf>> {
+/// games. `pad` are the names of the buttons of the controller, see
+/// [`crate::classic::button_names`]. Not to be called while the game is
+/// running.
+pub fn program(
+    game: &str,
+    place: &Place,
+    data_dir: &Path,
+    profile: &Profile,
+    pad: &[String],
+) -> io::Result<Option<PathBuf>> {
     if !cfg!(target_os = "macos") || !matches!(game, "ut99" | "ut2004") || LIBRARY.get().is_none() {
         return Ok(None);
     }
-    copy(place, &data_dir.join(FOLDER).join(game)).map(Some)
+    let program = copy(place, &data_dir.join(FOLDER).join(game))?;
+    let copy = Place {
+        executable: program.clone(),
+        ..place.clone()
+    };
+    crate::classic::lay_defaults(&copy, place, game, profile, pad)?;
+    Ok(Some(program))
 }
 
 /// The game is being removed, and its copy goes with it.
@@ -186,6 +201,8 @@ mod tests {
             settings: None,
         };
         let folder = Path::new("/nowhere");
-        assert!(program("ut3", &place, folder).unwrap().is_none());
+        assert!(program("ut3", &place, folder, &Profile::default(), &[])
+            .unwrap()
+            .is_none());
     }
 }

@@ -381,6 +381,39 @@ fn bindings(game: &str, profile: &Profile, buttons: &[String]) -> Vec<(String, S
     keys
 }
 
+/// "Reset" in the menu of the games lays their own keys over the ones in use,
+/// and the controller would be as it was in 1999. In the copy they are
+/// started from, see [`crate::early_pads`], what they come with is therefore
+/// Deck16's controller beside their own keys. Never called with the
+/// application of the user.
+pub(crate) fn lay_defaults(
+    copy: &Place,
+    original: &Place,
+    game: &str,
+    profile: &Profile,
+    pad: &[String],
+) -> io::Result<()> {
+    let find = |place: &Place| {
+        let file = screen::defaults(place, place.settings.as_deref()?)?;
+        Some(file.with_file_name("DefUser.ini"))
+    };
+    let (Some(target), Some(source)) = (find(copy), find(original)) else {
+        return Ok(());
+    };
+    if target == source {
+        return Ok(());
+    }
+    let (mut text, encoding) = screen::read(&source)?;
+    for (key, command) in bindings(game, profile, pad) {
+        text = with_added(&text, INPUT, &key, &command);
+    }
+    let same = screen::read(&target).is_ok_and(|(now, _)| now == text);
+    if same {
+        return Ok(());
+    }
+    screen::write_as_is(&target, &text, encoding)
+}
+
 /// The controller beside mouse and keyboard: the games read all three at any
 /// time.
 fn lay_pad(game: &mut File, user: &mut File, wish: &Wish) {
@@ -514,6 +547,31 @@ mod tests {
         assert_eq!(key("JoyV"), "");
         // The seventeenth button is none for this game.
         assert_eq!(key("UnknownD8"), "-");
+    }
+
+    #[test]
+    fn reset_in_the_menu_brings_the_controller_back_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = place(&dir.path().join("game"), "UnrealTournament");
+        let mut copy = place(&dir.path().join("copy"), "UnrealTournament");
+        // Settings are the same for both.
+        copy.settings = original.settings.clone();
+        let (profile, pad) = (Profile::default(), dualshock());
+        let file = |place: &Place| place.executable.with_file_name("DefUser.ini");
+        let before = fs::read(file(&original)).unwrap();
+
+        lay_defaults(&copy, &original, "ut99", &profile, &pad).unwrap();
+        let text = fs::read_to_string(file(&copy)).unwrap();
+        assert_eq!(value_of(&text, INPUT, "Joy1"), Some("Jump"));
+        assert_eq!(
+            value_of(&text, INPUT, "JoyX"),
+            Some("Axis aStrafe Speed=600.0")
+        );
+        assert_eq!(fs::read(file(&original)).unwrap(), before);
+
+        // Without a copy nothing of the user's is touched.
+        lay_defaults(&original, &original, "ut99", &profile, &pad).unwrap();
+        assert_eq!(fs::read(file(&original)).unwrap(), before);
     }
 
     #[test]

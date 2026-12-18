@@ -1083,9 +1083,7 @@ impl Shell {
             deck16_core::wine::screen_is_sharp(display.sharp);
         }
         let child = play::start(&installed, visitor, &first).map_err(refused)?;
-        if let Some(frame) = frame {
-            deck16_core::wine::place_window(&installed.place.executable, frame);
-        }
+        deck16_core::wine::look_after(&installed.place.executable, frame);
         if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }

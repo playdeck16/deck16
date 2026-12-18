@@ -7,10 +7,16 @@
  *
  *   place.exe <program.exe> <left> <top> <width> <height>
  *
+ * And puts right what UT3 gets wrong on a Mac, in its memory only; its file
+ * stays as it is. Without the four numbers that is all it does:
+ *
+ *   place.exe <program.exe>
+ *
  * Built by scripts/build-dmg.sh, started by crates/core/src/wine.rs. */
 
 #include <windows.h>
 #include <stdlib.h>
+#include <string.h>
 #include <tlhelp32.h>
 
 /* A slow Mac takes its time until the first window of a large game. */
@@ -18,6 +24,33 @@
 /* The game sizes its window once more when it has read its settings. Later
  * than this it is the player who does it, and that is left alone. */
 #define KEEP_IT 20000
+
+/* A few bytes of a game that are changed once it is loaded, found by what
+ * stands around them, so that another edition is left alone. */
+struct mend {
+    const char *program;
+    BYTE old[10];
+    BYTE new[10];
+    /* Only for a window that is laid over the screen. */
+    BOOL laid;
+    BOOL done;
+};
+
+static struct mend mends[] = {
+    /* UT3 gives its window a frame again whenever its size changes, and the
+     * two would take turns: it asks for a window without one. */
+    {"UT3.exe",
+     {0x25, 0x00, 0x00, 0xFC, 0xFF, 0x05, 0x00, 0x00, 0xCF, 0x00},
+     {0x25, 0x00, 0x00, 0xFC, 0xFF, 0xB8, 0x00, 0x00, 0x08, 0x80},
+     TRUE, FALSE},
+    /* It has room for sixteen network adapters and a Mac has more. Asking
+     * for them fails then, and it empties the saved password it has just
+     * read: it keeps it. */
+    {"UT3.exe",
+     {0x85, 0xDB, 0x75, 0x0F, 0x8B, 0x0E, 0x51, 0x53, 0x55, 0xE8},
+     {0x85, 0xDB, 0xEB, 0x0F, 0x8B, 0x0E, 0x51, 0x53, 0x55, 0xE8},
+     FALSE, FALSE},
+};
 
 static DWORD process;
 static HWND window;
@@ -59,11 +92,74 @@ static DWORD running(const char *program)
     return found;
 }
 
+/* Changes what there is to change in the program, once it can be read.
+ * Nothing is written where the bytes are not found exactly once. */
+static void mend(const char *program, BOOL laid)
+{
+    const size_t all = sizeof mends / sizeof *mends, length = sizeof mends->old;
+    HANDLE game = NULL;
+    MEMORY_BASIC_INFORMATION part;
+    BYTE *text = NULL, *at;
+    SIZE_T got = 0;
+    size_t i, k;
+    static int tries;
+    if (tries == 50)
+        return;
+    for (i = 0; i < all; i++)
+        if (!mends[i].done && !lstrcmpiA(program, mends[i].program) && (laid || !mends[i].laid))
+            break;
+    if (i == all)
+        return;
+    tries++;
+    game = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
+                           PROCESS_VM_OPERATION, FALSE, process);
+    if (!game)
+        return;
+    /* The code of a program of that time lies where it was built for. */
+    at = (BYTE *)0x401000;
+    if (VirtualQueryEx(game, at, &part, sizeof part) && part.State == MEM_COMMIT &&
+        part.RegionSize < 64 << 20 && (text = malloc(part.RegionSize)) &&
+        ReadProcessMemory(game, part.BaseAddress, text, part.RegionSize, &got)) {
+        for (i = 0; i < all; i++) {
+            size_t found = 0, where = 0;
+            if (mends[i].done || lstrcmpiA(program, mends[i].program) || (mends[i].laid && !laid))
+                continue;
+            for (k = 0; k + length <= got; k++)
+                if (text[k] == mends[i].old[0] && !memcmp(text + k, mends[i].old, length)) {
+                    found++;
+                    where = k;
+                }
+            if (found == 1) {
+                DWORD before;
+                at = (BYTE *)part.BaseAddress + where;
+                VirtualProtectEx(game, at, length, PAGE_EXECUTE_READWRITE, &before);
+                WriteProcessMemory(game, at, mends[i].new, length, NULL);
+                VirtualProtectEx(game, at, length, before, &before);
+                FlushInstructionCache(game, at, length);
+            }
+            /* Not there: perhaps not loaded yet. */
+            mends[i].done = found > 0;
+        }
+    }
+    free(text);
+    CloseHandle(game);
+}
+
 int main(int count, char **words)
 {
     const LONG frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     DWORD began = GetTickCount(), first = 0;
     int left, top, width, height;
+    if (count == 2) {
+        for (; GetTickCount() - began < WAIT_FOR_IT; Sleep(100))
+            if ((process = running(words[1]))) {
+                /* Tried a few times: its code may not be there yet. */
+                for (first = 0; first < 50; first++, Sleep(100))
+                    mend(words[1], FALSE);
+                return 0;
+            }
+        return 1;
+    }
     if (count != 6)
         return 2;
     left = atoi(words[2]);
@@ -82,6 +178,7 @@ int main(int count, char **words)
                 return 0;
             continue;
         }
+        mend(words[1], TRUE);
         window = NULL;
         /* Smaller ones only say that the game is loading. */
         largest = 640 * 360;

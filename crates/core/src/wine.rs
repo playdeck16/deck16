@@ -448,20 +448,31 @@ pub(crate) fn can_place() -> bool {
     PLACER.get().is_some()
 }
 
-/// Lays the window of a game that is starting over a whole screen: left,
-/// top, width and height. Goes on beside the game and ends by itself.
-pub fn place_window(game: &Path, (left, top, width, height): (i32, i32, u32, u32)) {
+/// Lays the window of a game that is starting over a whole screen, if
+/// `frame` says so: left, top, width and height. Also puts right what UT3
+/// gets wrong on a Mac, see packaging/wine/place.c. Goes on beside the game
+/// and ends by itself.
+pub fn look_after(game: &Path, frame: Option<(i32, i32, u32, u32)>) {
     let (Some(placer), Some(prefix), Some(name)) =
         (PLACER.get(), prefix_of(game), game.file_name())
     else {
         return;
     };
+    if frame.is_none() && !name.eq_ignore_ascii_case("UT3.exe") {
+        return;
+    }
     let mut command = wine(prefix);
     command
         .arg(placer)
         .arg(name)
-        .args([left.to_string(), top.to_string()])
-        .args([width.to_string(), height.to_string()])
+        .args(frame.into_iter().flat_map(|(left, top, width, height)| {
+            [
+                left.to_string(),
+                top.to_string(),
+                width.to_string(),
+                height.to_string(),
+            ]
+        }))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

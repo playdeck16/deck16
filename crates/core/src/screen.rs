@@ -204,7 +204,7 @@ const LAID_BY_SETTINGS: [&str; 2] = ["ut2003", "unreal2"];
 
 /// A game whose full screen is a window laid over the screen: it opens as
 /// a window of the size of the whole screen, and the helper of
-/// [`wine::place_window`] takes its frame away. Called after everything
+/// [`wine::look_after`] takes its frame away. Called after everything
 /// else has written the settings; does nothing for other games.
 pub fn lay_window(game: &str, place: &Place, size: (u32, u32)) -> io::Result<()> {
     if !LAID_BY_SETTINGS.contains(&game) {

@@ -328,7 +328,7 @@
   "servers.allModes": "Todos los modos",
   "servers.free": "Sitio libre",
   "servers.freeTip": "Ocultar servidores llenos",
-  "servers.near": "Cerca",
+  "servers.near": "Ping bajo",
   "servers.nearTip": "Solo servidores cercanos, hasta 80 ms. Se sienten directos",
   "servers.real": "Sin bots",
   "servers.realTip": "Oculta los servidores con bots. Deck16 pregunta quién está dentro; en UT99 y Unreal no es del todo seguro",

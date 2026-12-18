@@ -223,9 +223,10 @@ enum Command {
         #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size)]
         size: Option<(u32, u32)>,
         /// The screen to open a console game on, in points from the upper
-        /// left corner of the main screen, as the app passes the one it is on
-        #[arg(long, value_name = "LEFT,TOP,WIDTHxHEIGHT", value_parser = parse_area)]
-        on: Option<deck16_core::screen::Area>,
+        /// left corner of the main screen, and its number with the main
+        /// screen as 0, as the app passes the one it is on
+        #[arg(long, value_name = "LEFT,TOP,WIDTHxHEIGHT,NUMBER", value_parser = parse_area)]
+        on: Option<deck16_core::screen::OnScreen>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -1654,21 +1655,24 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
         .ok_or_else(|| "write it like 1920x1080".to_owned())
 }
 
-fn parse_area(text: &str) -> Result<deck16_core::screen::Area, String> {
-    let mut parts = text.splitn(3, ',');
-    let (left, top, size) = (parts.next(), parts.next(), parts.next());
-    left.zip(top)
-        .zip(size)
-        .and_then(|((left, top), size)| {
-            let (width, height) = parse_size(size).ok()?;
-            Some(deck16_core::screen::Area {
-                left: left.trim().parse().ok()?,
-                top: top.trim().parse().ok()?,
-                width,
-                height,
-            })
-        })
-        .ok_or_else(|| "write it like 1728,0,1920x1080".to_owned())
+fn parse_area(text: &str) -> Result<deck16_core::screen::OnScreen, String> {
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    let [left, top, size, index] = parts.as_slice() else {
+        return Err("write it like 1728,0,1920x1080,1".to_owned());
+    };
+    let (width, height) = parse_size(size)?;
+    let number = |text: &str| text.parse().map_err(|_| format!("not a number: {text}"));
+    Ok(deck16_core::screen::OnScreen {
+        area: deck16_core::screen::Area {
+            left: number(left)?,
+            top: number(top)?,
+            width,
+            height,
+        },
+        index: index
+            .parse()
+            .map_err(|_| format!("not a number: {index}"))?,
+    })
 }
 
 /// How a game is to be opened, as far as the command line says.
@@ -1677,7 +1681,7 @@ struct Opening {
     style: Option<Style>,
     size: Option<(u32, u32)>,
     /// The screen a console game opens on.
-    on: Option<deck16_core::screen::Area>,
+    on: Option<deck16_core::screen::OnScreen>,
 }
 
 fn play_command(

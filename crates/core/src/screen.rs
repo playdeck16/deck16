@@ -137,6 +137,14 @@ pub struct Area {
     pub height: u32,
 }
 
+/// The screen a console game opens on: where it lies, and its place in the
+/// list of screens with the main screen first, as Qt counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnScreen {
+    pub area: Area,
+    pub index: u32,
+}
+
 impl Display {
     /// Where it lies in points, if that is known.
     pub fn area(&self) -> Option<Area> {

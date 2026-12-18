@@ -23,7 +23,7 @@ use crate::install::common::{can_translate, fetch_from, write_error, Scratch, Tu
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::platform::{Arch, Os};
 use crate::play::{launch, PlayError};
-use crate::screen::{with_value, Area, Screen};
+use crate::screen::{with_value, Area, OnScreen, Screen};
 use crate::versions;
 
 /// Where the places of the user's files are kept.
@@ -288,7 +288,7 @@ impl Consoles {
         title: &str,
         data_dir: &Path,
         screen: Screen,
-        on: Option<Area>,
+        on: Option<OnScreen>,
     ) -> Result<Child, PlayError> {
         let missing = || PlayError::NotInstalled(title.to_owned());
         if let Some(port) = self.port_of(title) {
@@ -319,7 +319,7 @@ impl Consoles {
         let controls = crate::controls::Controls::load(data_dir);
         let player = Self::player_name(data_dir);
         self.write_settings(emulator, &data, &program, controls.for_game(title), &player)
-            .and_then(|()| place_window(emulator, &data, on))
+            .and_then(|()| place_window(emulator, &data, &program, on))
             .map_err(|source| PlayError::CannotStart {
                 path: data.clone(),
                 source,
@@ -600,19 +600,22 @@ impl Consoles {
 
 /// Lays the window of the emulator where it belongs before it starts. A
 /// full screen comes up on the screen of the window.
-fn place_window(emulator: &Emulator, data: &Path, on: Option<Area>) -> io::Result<()> {
-    let Some(on) = on else {
+fn place_window(
+    emulator: &Emulator,
+    data: &Path,
+    program: &Path,
+    on: Option<OnScreen>,
+) -> io::Result<()> {
+    let Some(OnScreen { area, index }) = on else {
         return Ok(());
     };
-    let window = crate::screen::console_window(on);
-    // Its upper left corner is that of the main screen.
-    let main = on.left == 0 && on.top == 0;
+    let window = crate::screen::console_window(area);
     match emulator.id.as_str() {
         "pcsx2" => {
             let file = data.join("PCSX2").join("inis").join("PCSX2.ini");
             // Its game window opens where its main window was, which is
             // never shown here.
-            let place = qt_geometry(window, main);
+            let place = qt_geometry(window, index);
             let values = [
                 ("UI", "DisplayWindowGeometry", place.clone()),
                 ("UI", "MainWindowGeometry", place),
@@ -634,13 +637,24 @@ fn place_window(emulator: &Emulator, data: &Path, on: Option<Area>) -> io::Resul
             }
             Ok(())
         }
+        "rpcs3" => {
+            // Its game window goes on the screen of this number, in the
+            // middle; a full screen as well.
+            let home = rpcs3_home(Os::current(), data, program);
+            let values = [("GSFrame", "screen", index.to_string())];
+            change(
+                &home.join("GuiConfigs").join("CurrentSettings.ini"),
+                "",
+                &values,
+            )
+        }
         _ => Ok(()),
     }
 }
 
 /// A window's place as Qt keeps it (`QWidget::saveGeometry`, version 3),
 /// written out as PCSX2 does: Base64. The frame has the title bar above.
-fn qt_geometry(window: Area, main: bool) -> String {
+fn qt_geometry(window: Area, index: u32) -> String {
     use base64::Engine;
     const TITLE: i32 = 32;
     let (left, top) = (window.left, window.top + TITLE);
@@ -653,10 +667,14 @@ fn qt_geometry(window: Area, main: bool) -> String {
     for value in [left, top - TITLE, right, bottom, left, top, right, bottom] {
         bytes.extend(value.to_be_bytes());
     }
-    // The screen by Qt's count, and Qt moves the window onto that one. A
-    // number past the last stands for the main screen; the others were
-    // found to be 1 on a Mac with two (Qt does not count them as macOS).
-    let screen: i32 = if main { 99 } else { 1 };
+    // The screen by Qt's count, and Qt moves the window onto that one. For
+    // the main screen a number past the last, which Qt takes for it: PCSX2
+    // was found to move a window with 0 onto the other screen.
+    let screen = if index == 0 {
+        99
+    } else {
+        i32::try_from(index).unwrap_or(99)
+    };
     bytes.extend(screen.to_be_bytes());
     bytes.extend([0, 0]);
     bytes.extend(0_i32.to_be_bytes());

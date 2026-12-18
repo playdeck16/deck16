@@ -915,7 +915,12 @@ impl Shell {
                 .unwrap_or(Screen::Window);
             let consoles = Consoles::load(&self.data_dir);
             // On the screen Deck16 is on.
-            let on = screens.and_then(|screens| screens.here.area());
+            let on = screens.and_then(|screens| {
+                Some(screen::OnScreen {
+                    area: screens.here.area()?,
+                    index: screens.here_index.unwrap_or(0),
+                })
+            });
             let child = consoles
                 .play(game, &self.data_dir, screen, on)
                 .map_err(refused)?;

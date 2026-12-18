@@ -139,6 +139,9 @@ pub struct How {
     /// macOS asks for "Input Monitoring" once before it allows that.
     #[serde(default)]
     pub raw_input: bool,
+    /// The game may open the microphone, for its voice chat.
+    #[serde(default)]
+    pub voice_chat: bool,
 }
 
 pub struct Shell {
@@ -940,6 +943,7 @@ impl Shell {
             map,
             own,
             raw_input,
+            voice_chat,
         } = how;
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
         if let Some(emulator) = Emulator::for_title(game) {
@@ -1068,6 +1072,13 @@ impl Shell {
         }
         if ready {
             self.go_online(&installed, &Cancel::default());
+        }
+        if ready
+            && game == "ut3"
+            && Os::current() == Os::Macos
+            && remove::is_ours(&installed, &self.data_dir)
+        {
+            online::voice_chat(&installed.place, voice_chat);
         }
         let frame = screen.and_then(|screen| screen::frame(screen, display));
         if let (Some((_, _, width, height)), true) = (frame, ready && !apart) {

@@ -59,7 +59,8 @@ else
     echo "no x86_64-w64-mingw32-gcc: building without packaging/wine/place.c and near.c" >&2
 fi
 # Seals everything, the pictures included.
-codesign --force --sign - --options runtime "$work/image/Deck16.app"
+codesign --force --sign - --options runtime --entitlements crates/app/entitlements.plist \
+    "$work/image/Deck16.app"
 codesign --verify --deep --strict "$work/image/Deck16.app"
 
 # The window in the look of Deck16. dmgbuild writes what the Finder would

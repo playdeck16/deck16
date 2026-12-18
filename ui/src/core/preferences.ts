@@ -22,6 +22,8 @@ export interface Preferences {
   gameScreens: Record<string, Screen>;
   /** The games that may read mouse and keyboard past the system. */
   rawInput: Record<string, boolean>;
+  /** The games that may open the microphone for their voice chat. */
+  voiceChat: Record<string, boolean>;
   /** Players the user wants to find again, by name. */
   friends: readonly string[];
   /** The games that were in line when Deck16 was closed. */
@@ -36,6 +38,7 @@ const names = (value: unknown): string[] =>
 const BOX = "box.";
 const SCREEN = "screen.";
 const RAW = "raw-input.";
+const VOICE = "voice-chat.";
 
 /** Every stored value whose name begins with `prefix`, by the rest of it. */
 function byGame<T>(stored: Record<string, unknown>, prefix: string, take: (value: unknown) => T | undefined) {
@@ -66,6 +69,7 @@ export function readPreferences(settings: Settings, os: Start["build"]["os"]): P
     gameScreens: byGame(stored, SCREEN, (value) =>
       value === "fullscreen" || value === "window" ? (value as Screen) : undefined),
     rawInput: byGame(stored, RAW, (value) => (value === true || value === "true" ? true : undefined)),
+    voiceChat: byGame(stored, VOICE, (value) => (value === true || value === "true" ? true : undefined)),
     friends: names(stored["friends"]),
     interrupted: names(stored["line"]),
     hideAdult: stored["hide-adult"] === true || stored["hide-adult"] === "true",
@@ -84,4 +88,5 @@ export const SETTING = {
   box: (game: string) => `interface.${BOX}${game}`,
   gameScreen: (game: string) => `interface.${SCREEN}${game}`,
   rawInput: (game: string) => `interface.${RAW}${game}`,
+  voiceChat: (game: string) => `interface.${VOICE}${game}`,
 } as const;

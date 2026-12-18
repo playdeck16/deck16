@@ -885,6 +885,8 @@
   "gameSettings.rawInputText": "Legge mouse e tastiera direttamente dal dispositivo, un po' più preciso. macOS chiede poi una volta se UT2004 può usare il «Monitoraggio input»: consentilo nelle Impostazioni di Sistema e riavvia il gioco. Spento, il gioco non chiede nulla.",
   "gameSettings.rawInputOff": "Spento",
   "gameSettings.rawInputOn": "Acceso",
+  "gameSettings.voiceChat": "Chat vocale",
+  "gameSettings.voiceChatText": "Parla con gli altri nel gioco. Per questo UT3 apre il microfono appena parte, e macOS chiede una volta se può farlo. Le cuffie Bluetooth passano allora al suono da telefono finché il gioco è aperto.",
   "gameSettings.here": "Su questo computer",
   "gameSettings.removeText": "Solo ciò che ha installato Deck16. Scegli tu se le impostazioni restano.",
   "gameSettings.appText": "Lingua, aspetto e tutto per tutti i giochi:",

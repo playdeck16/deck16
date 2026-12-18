@@ -18,6 +18,8 @@ import type { View } from "./view.ts";
 
 /** The games whose own driver can read the mouse past the system. */
 const RAW_INPUT = ["ut2004"];
+/** The games that open the microphone as soon as they start. */
+const VOICE_CHAT = ["ut3"];
 
 const block = (title: string, ...content: (HTMLElement | null | false)[]) =>
   h("section", { class: "block" }, h("h3", {}, title), ...content);
@@ -102,6 +104,24 @@ export function gameSettingsView(app: App): View {
       );
     }
 
+    if (app.start.build.os === "macos" && VOICE_CHAT.includes(game.id)) {
+      start.push(
+        row(
+          app.text("gameSettings.voiceChat"),
+          app.text("gameSettings.voiceChatText"),
+          segment<"off" | "on">(
+            app.text("gameSettings.voiceChat"),
+            [
+              { value: "off", label: app.text("gameSettings.rawInputOff") },
+              { value: "on", label: app.text("gameSettings.rawInputOn") },
+            ],
+            app.state.voiceChat[game.id] ? "on" : "off",
+            (value) => app.setVoiceChat(game.id, value === "on"),
+          ),
+        ),
+      );
+    }
+
     // ------------------------------------------------- on this computer
     const here = installed
       ? block(
@@ -159,7 +179,7 @@ export function gameSettingsView(app: App): View {
   return {
     element,
     update: (_, changed) => {
-      const watched = ["game", "boxes", "styles", "installed", "playing", "gameScreens", "rawInput"] as const;
+      const watched = ["game", "boxes", "styles", "installed", "playing", "gameScreens", "rawInput", "voiceChat"] as const;
       if (watched.some((key) => changed.has(key))) {
         const scrolled = element.scrollTop;
         draw();

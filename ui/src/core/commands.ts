@@ -138,12 +138,14 @@ export interface First {
   own?: string;
   /** Mouse and keyboard straight from the devices, where the game can. */
   rawInput?: boolean;
+  /** The game may open the microphone, for its voice chat. */
+  voiceChat?: boolean;
 }
 
 export const play = (
   game: string, server: string | null, watch: boolean, screen: Screen | null, style: Style,
-  extra: Extra | null, { rawInput = false, ...first }: First = {},
-) => call<void>("play", { game, server, how: { watch, screen, style, extra, raw_input: rawInput, ...first } });
+  extra: Extra | null, { rawInput = false, voiceChat = false, ...first }: First = {},
+) => call<void>("play", { game, server, how: { watch, screen, style, extra, raw_input: rawInput, voice_chat: voiceChat, ...first } });
 
 /** Answers when the game Deck16 started has ended. */
 export const waitForGame = () => call<GameEnd | null>("wait_for_game");

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri adds this to the app's own. macOS asks in the name of Deck16 when a
+     game it started opens the microphone; without a reason here it refuses. -->
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>For the voice chat of a game you start. Deck16 itself never listens.</string>
+</dict>
+</plist>

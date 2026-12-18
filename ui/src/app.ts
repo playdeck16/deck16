@@ -234,6 +234,14 @@ export class App {
     void this.#save(SETTING.gameScreen(game), screen);
   }
 
+  setVoiceChat(game: string, on: boolean): void {
+    const voiceChat = { ...this.state.voiceChat };
+    if (on) voiceChat[game] = true;
+    else delete voiceChat[game];
+    this.store.set({ voiceChat });
+    void this.#save(SETTING.voiceChat(game), on ? "true" : null);
+  }
+
   setRawInput(game: string, on: boolean): void {
     const rawInput = { ...this.state.rawInput };
     if (on) rawInput[game] = true;
@@ -312,7 +320,8 @@ export class App {
     const lift = lowerCurtain(this, name, look && this.picture(look.logo));
     try {
       const rawInput = this.state.rawInput[game] === true;
-      await commands.play(game, server, watch, screen, this.styleOf(game), extra, { ...first, rawInput });
+      const voiceChat = this.state.voiceChat[game] === true;
+      await commands.play(game, server, watch, screen, this.styleOf(game), extra, { ...first, rawInput, voiceChat });
       toast(this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
       if (end?.back) {

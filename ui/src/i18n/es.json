@@ -885,6 +885,8 @@
   "gameSettings.rawInputText": "Lee el ratón y el teclado directamente del dispositivo, algo más preciso. macOS pregunta entonces una vez si UT2004 puede usar la «Monitorización de entrada»: permítelo en Ajustes del Sistema y vuelve a iniciar el juego. Desactivado, el juego no pregunta nada.",
   "gameSettings.rawInputOff": "Desactivado",
   "gameSettings.rawInputOn": "Activado",
+  "gameSettings.voiceChat": "Chat de voz",
+  "gameSettings.voiceChatText": "Habla con otros en el juego. Para ello UT3 abre el micrófono nada más empezar, y macOS pregunta una vez si puede. Los auriculares Bluetooth pasan entonces a sonido de teléfono mientras el juego está abierto.",
   "gameSettings.here": "En este equipo",
   "gameSettings.removeText": "Solo lo que instaló Deck16. Tú decides si tus ajustes se quedan.",
   "gameSettings.appText": "Idioma, aspecto y todo para todos los juegos:",

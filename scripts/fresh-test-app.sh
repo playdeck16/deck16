@@ -55,8 +55,9 @@ set_text CFBundleExecutable "$program-fresh"
 
 # The seal covers what was changed. The program itself was sealed as the
 # one the app starts, which it no longer is: it gets a seal of its own first.
-codesign --force --sign - --options runtime "$app/Contents/MacOS/$program"
-codesign --force --sign - --options runtime "$app"
+rights="$(dirname "$0")/../crates/app/entitlements.plist"
+codesign --force --sign - --options runtime --entitlements "$rights" "$app/Contents/MacOS/$program"
+codesign --force --sign - --options runtime --entitlements "$rights" "$app"
 codesign --verify --deep --strict "$app"
 echo "$app"
 echo "its home: $home"

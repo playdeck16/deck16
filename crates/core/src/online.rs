@@ -64,8 +64,7 @@ pub fn set_up(
         "ut3" => Ok(crate::patch::apply_ut3(place, data_directory, cancel)?
             | set_up_ut3(place, data_directory, cancel)?
             | unsmoothed(place)
-            | mixed_by_wine(place)
-            | (cfg!(target_os = "macos") && without_microphone(place))),
+            | mixed_by_wine(place)),
         // Its servers are still found. What it needs is Epic's last patch.
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {
@@ -172,14 +171,16 @@ fn mixed_by_wine(place: &Place) -> bool {
     changed
 }
 
-/// UT3 opens the microphone as soon as it starts, whether anybody talks or
-/// not. On a Mac wireless headphones then change to the sound of a telephone
-/// for everything, the music of Deck16 and the game's own sound included. So
-/// its voice chat stays off there.
-fn without_microphone(place: &Place) -> bool {
+/// UT3 with or without its voice chat. With it, the game opens the microphone
+/// as soon as it starts, whether anybody talks or not. On a Mac wireless
+/// headphones then change to the sound of a telephone for everything, the
+/// music of Deck16 and the game's own sound included. So there it is off
+/// until its player wants it. Answers whether anything had to be changed.
+pub fn voice_chat(place: &Place, on: bool) -> bool {
+    let value = if on { "true" } else { "false" };
     let mut changed = false;
     for file in ut3_settings(place) {
-        changed |= with_setting(&file, "VoIP", "bHasVoiceEnabled", "false");
+        changed |= with_setting(&file, "VoIP", "bHasVoiceEnabled", value);
     }
     changed
 }
@@ -349,6 +350,27 @@ fn drawn_once(file: &Path, once: bool) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_voice_chat_of_ut3_goes_off_and_on_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("UTGame/Config/DefaultEngine.ini");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let own = "[VoIP]\r\nbHasVoiceEnabled=true\r\nVolumeThreshold=0.2\r\n";
+        fs::write(&file, own).unwrap();
+        let place = Place {
+            install_dir: folder.path().to_owned(),
+            data_dir: folder.path().to_owned(),
+            executable: folder.path().join("Binaries/UT3.exe"),
+            settings: None,
+        };
+        assert!(!voice_chat(&place, true));
+        assert!(voice_chat(&place, false));
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text, own.replace("=true", "=false"));
+        assert!(voice_chat(&place, true));
+        assert_eq!(fs::read_to_string(&file).unwrap(), own);
+    }
 
     #[test]
     fn ut4_is_drawn_once_and_a_line_of_its_owner_stays() {

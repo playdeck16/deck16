@@ -184,6 +184,25 @@ static int16_t steadied(int axis, int16_t said) {
 extern int16_t SDL_JoystickGetAxis(void *stick, int axis) __attribute__((weak_import));
 extern int16_t SDL_GetJoystickAxis(void *stick, int axis) __attribute__((weak_import));
 
+// Deck16 says which two buttons change places: the games do nothing with
+// those after the sixteenth.
+static int changed[2] = { -1, -1 };
+
+static int button_for(int asked) {
+    return asked == changed[0] ? changed[1] : asked == changed[1] ? changed[0] : asked;
+}
+
+extern uint8_t SDL_JoystickGetButton(void *stick, int button) __attribute__((weak_import));
+extern bool SDL_GetJoystickButton(void *stick, int button) __attribute__((weak_import));
+
+static uint8_t button2(void *stick, int button) {
+    return SDL_JoystickGetButton(stick, button_for(button));
+}
+
+static bool button3(void *stick, int button) {
+    return SDL_GetJoystickButton(stick, button_for(button));
+}
+
 #ifdef DECK16_TEST
 // "axis value" in this file is what the stick says.
 static int16_t made_up(int axis, int16_t said) {
@@ -212,6 +231,8 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 } exchanges[] = {
     { (const void *)axis2, (const void *)SDL_JoystickGetAxis },
     { (const void *)axis3, (const void *)SDL_GetJoystickAxis },
+    { (const void *)button2, (const void *)SDL_JoystickGetButton },
+    { (const void *)button3, (const void *)SDL_GetJoystickButton },
 };
 
 // The place of the pointer, kept here in parts of a point.
@@ -372,6 +393,10 @@ static void in_menu(CFRunLoopTimerRef timer, void *info) {
 __attribute__((constructor)) static void begin(void) {
     // The game's own children have no use for it.
     unsetenv("DYLD_INSERT_LIBRARIES");
+    const char *two = getenv("DECK16_BUTTONS");
+    if (two && sscanf(two, "%d %d", &changed[0], &changed[1]) != 2) {
+        changed[0] = changed[1] = -1;
+    }
     @autoreleasepool {
         CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + LONGEST;
         while (GCController.controllers.count == 0 && CFAbsoluteTimeGetCurrent() < until) {

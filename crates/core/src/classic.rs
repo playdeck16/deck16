@@ -315,6 +315,24 @@ fn key_of(game: &str, index: usize) -> Option<String> {
 
 type Doing = (Control, &'static str);
 
+/// Neither game does anything with the seventeenth button and those after it.
+/// On some controllers that is the right trigger. It then changes places with
+/// one that has nothing to do.
+pub(crate) fn within_reach(buttons: &[String]) -> Option<(usize, usize)> {
+    const REACH: usize = 16;
+    let has_work = |name: &String| {
+        UT2004
+            .iter()
+            .any(|(control, _)| name_of(*control) == name.as_str())
+    };
+    let far = (REACH..buttons.len()).find(|index| has_work(&buttons[*index]))?;
+    let idle = buttons
+        .iter()
+        .take(REACH)
+        .position(|name| !has_work(name))?;
+    Some((idle, far))
+}
+
 /// What a button does. The right trigger comes last of nearly all, after the
 /// sixteen Unreal Tournament reads, so there the shoulders fire.
 const UT99: [Doing; 15] = [
@@ -455,7 +473,8 @@ fn lay_pad(game: &mut File, user: &mut File, wish: &Wish) {
         return;
     };
     game.set(CLIENT, switch, "True", Some("False"));
-    for (key, command) in bindings(wish.game, wish.profile, buttons) {
+    let buttons = crate::early_pads::seen(buttons);
+    for (key, command) in bindings(wish.game, wish.profile, &buttons) {
         user.set(INPUT, &key, &command, Some(""));
     }
 }
@@ -569,6 +588,17 @@ mod tests {
         assert_eq!(key("JoyV"), "");
         // The seventeenth button is none for this game.
         assert_eq!(key("UnknownD8"), "-");
+    }
+
+    #[test]
+    fn the_right_trigger_comes_within_reach() {
+        let mut buttons = dualshock();
+        let (idle, far) = within_reach(&buttons).unwrap();
+        assert_eq!((buttons[idle].as_str(), far), ("Button Home", 16));
+        buttons.swap(idle, far);
+        let keys = bindings("ut2004", &Profile::default(), &buttons);
+        assert!(keys.contains(&("Joy3".into(), "Fire".into())));
+        assert_eq!(within_reach(&buttons), None);
     }
 
     #[test]

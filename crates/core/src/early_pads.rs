@@ -16,7 +16,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use crate::controls::Profile;
@@ -29,6 +29,21 @@ const FOLDER: &str = "with-controller";
 const STAMP: &str = "made-from.txt";
 
 static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
+/// Two buttons that change places in the game started next.
+static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+
+/// The buttons as the games get to see them. Only with the library, which
+/// lets two of them change places, see [`crate::classic::within_reach`].
+pub(crate) fn seen(pad: &[String]) -> Vec<String> {
+    let mut seen = pad.to_vec();
+    let changed = LIBRARY
+        .get()
+        .and_then(|_| crate::classic::within_reach(pad));
+    if let Some((one, other)) = changed {
+        seen.swap(one, other);
+    }
+    seen
+}
 
 /// Tells where the library is. Left out, the games start as they are.
 pub fn set_library(library: PathBuf) {
@@ -56,7 +71,8 @@ pub fn program(
         executable: program.clone(),
         ..place.clone()
     };
-    crate::classic::lay_defaults(&copy, place, game, profile, pad)?;
+    *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) = crate::classic::within_reach(pad);
+    crate::classic::lay_defaults(&copy, place, game, profile, &seen(pad))?;
     Ok(Some(program))
 }
 
@@ -66,11 +82,17 @@ pub(crate) fn forget(game: &str, data_dir: &Path) {
 }
 
 /// What a program needs in its surroundings, if it is one of the copies.
-pub(crate) fn environment(program: &Path) -> Option<(&'static str, OsString)> {
+pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
     let ours = program.components().any(|part| part.as_os_str() == FOLDER);
     // A program that is to load what is not there does not start at all.
-    let library = LIBRARY.get().filter(|file| ours && file.is_file())?;
-    Some(("DYLD_INSERT_LIBRARIES", library.into()))
+    let Some(library) = LIBRARY.get().filter(|file| ours && file.is_file()) else {
+        return Vec::new();
+    };
+    let mut environment = vec![("DYLD_INSERT_LIBRARIES", library.into())];
+    if let Some((one, other)) = *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) {
+        environment.push(("DECK16_BUTTONS", format!("{one} {other}").into()));
+    }
+    environment
 }
 
 /// Changes with every patch: the program and the list of all files that the
@@ -194,7 +216,7 @@ mod tests {
 
     #[test]
     fn other_programs_are_left_alone() {
-        assert_eq!(environment(Path::new("/Applications/Game")), None);
+        assert!(environment(Path::new("/Applications/Game")).is_empty());
         let place = Place {
             install_dir: "/a".into(),
             data_dir: "/a".into(),

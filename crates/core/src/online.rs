@@ -63,7 +63,8 @@ pub fn set_up(
         // Epic's last patch first: the servers of today want 2.1.
         "ut3" => Ok(crate::patch::apply_ut3(place, data_directory, cancel)?
             | set_up_ut3(place, data_directory, cancel)?
-            | unsmoothed(place)),
+            | unsmoothed(place)
+            | mixed_by_wine(place)),
         // Its servers are still found. What it needs is Epic's last patch.
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {
@@ -99,27 +100,112 @@ fn set_up_ut3(place: &Place, data_directory: &Path, cancel: &Cancel) -> Result<b
 /// game makes its own settings from `DefaultEngine.ini` at its first start;
 /// a game that has started already has them in the documents.
 fn unsmoothed(place: &Place) -> bool {
-    let Some(game) = place.executable.parent().and_then(Path::parent) else {
+    let mut changed = false;
+    for file in ut3_settings(place) {
+        changed |= with_setting(&file, "Engine.GameEngine", "bSmoothFrameRate", "FALSE");
+    }
+    changed
+}
+
+/// Creative's `wrap_oal.dll` of 2007, as the discs and the patches bring it.
+const WRAP_OAL: (u64, &str) = (
+    418_480,
+    "f09de0f22f66ad53c94ae9c94ef39d82a2116d882a4f14d92f06e63b18a40d71",
+);
+/// The same, asking for buffers that Wine gives.
+const WRAP_OAL_FOR_WINE: &str = "0a5297f77ed14c8612d747923154ddafad9e9cca695ac66e3efd254a7c65913c";
+/// Where it asks for sound buffers on the sound card: flags 0x180B4, of
+/// which 0x4 is DSBCAPS_LOCHARDWARE.
+const WRAP_OAL_HARDWARE: [usize; 4] = [0x1B2D1, 0x303C5, 0x3054E, 0x340E4];
+
+/// UT3's sound goes through Creative's OpenAL for DirectSound. Its "Generic
+/// Software" device mixes every sound itself, with the floating point
+/// instructions of the 1980s, which Rosetta translates very slowly; and it
+/// holds the game while it does. A whole match falls to a few frames a
+/// second. Its "Generic Hardware" device leaves the mixing to DirectSound,
+/// here Wine's, but asks for buffers on the sound card, which Wine never
+/// gives, and then falls back. So that one byte at four places goes, and
+/// the game is told to use that device. Reverb is lost; where sounds come
+/// from is kept. Only in a Windows folder of Deck16's own.
+fn mixed_by_wine(place: &Place) -> bool {
+    if wine::prefix(&place.executable).is_none() {
         return false;
+    }
+    let Some(binaries) = place.executable.parent() else {
+        return false;
+    };
+    let file = binaries.join("wrap_oal.dll");
+    let Ok(mut bytes) = fs::read(&file) else {
+        return false;
+    };
+    let mut changed = false;
+    if hash(&bytes) != WRAP_OAL_FOR_WINE {
+        let Some(for_wine) = without_hardware(&bytes) else {
+            return false;
+        };
+        bytes = for_wine;
+        let before = binaries.join("wrap_oal_backup.dll");
+        if !before.exists() && fs::copy(&file, &before).is_err() {
+            return false;
+        }
+        let new = binaries.join("wrap_oal.dll.deck16");
+        if fs::write(&new, &bytes).is_err() || fs::rename(&new, &file).is_err() {
+            let _ = fs::remove_file(new);
+            return false;
+        }
+        changed = true;
+    }
+    for file in ut3_settings(place) {
+        changed |= with_setting(
+            &file,
+            "ALAudio.ALAudioDevice",
+            "DeviceName",
+            "Generic Hardware",
+        );
+    }
+    changed
+}
+
+/// The known `wrap_oal.dll` without its wish for the sound card's buffers.
+fn without_hardware(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (size, sha256) = WRAP_OAL;
+    if bytes.len() as u64 != size || hash(bytes) != sha256 {
+        return None;
+    }
+    let mut bytes = bytes.to_vec();
+    for at in WRAP_OAL_HARDWARE {
+        (bytes[at] == 0xB4).then_some(())?;
+        bytes[at] = 0xB0;
+    }
+    (hash(&bytes) == WRAP_OAL_FOR_WINE).then_some(bytes)
+}
+
+/// The file the game makes its settings from at its first start, and those
+/// of a game that has started already.
+fn ut3_settings(place: &Place) -> Vec<PathBuf> {
+    let Some(game) = place.executable.parent().and_then(Path::parent) else {
+        return Vec::new();
     };
     let mut files = vec![game.join("UTGame/Config/DefaultEngine.ini")];
     for documents in documents(place) {
         files.push(documents.join("My Games/Unreal Tournament 3/UTGame/Config/UTEngine.ini"));
     }
-    let mut changed = false;
-    for file in files {
-        let Ok(bytes) = fs::read(&file) else {
-            continue;
-        };
-        // One byte for a character, as the game writes them.
-        let text: String = bytes.iter().map(|&byte| byte as char).collect();
-        let new = with_added(&text, "Engine.GameEngine", "bSmoothFrameRate", "FALSE");
-        if new != text {
-            let bytes: Vec<u8> = new.chars().map(|c| c as u32 as u8).collect();
-            changed |= fs::write(&file, bytes).is_ok();
-        }
+    files
+}
+
+/// Sets one line in a settings file that is there. One byte for a
+/// character, as the game writes them.
+fn with_setting(file: &Path, section: &str, key: &str, value: &str) -> bool {
+    let Ok(bytes) = fs::read(file) else {
+        return false;
+    };
+    let text: String = bytes.iter().map(|&byte| byte as char).collect();
+    let new = with_added(&text, section, key, value);
+    if new == text {
+        return false;
     }
-    changed
+    let bytes: Vec<u8> = new.chars().map(|c| c as u32 as u8).collect();
+    fs::write(file, bytes).is_ok()
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -232,5 +318,19 @@ mod tests {
         let text = String::from_utf8_lossy(&after);
         assert_eq!(text.matches("bSmoothFrameRate=FALSE").count(), 1);
         assert!(!unsmoothed(&place));
+    }
+
+    /// `DECK16_WRAP_OAL=<wrap_oal.dll of UT3>` checks the real file.
+    #[test]
+    fn only_the_known_wrap_oal_is_changed() {
+        assert!(without_hardware(b"not it").is_none());
+        let Some(file) = std::env::var_os("DECK16_WRAP_OAL") else {
+            return;
+        };
+        let bytes = fs::read(file).unwrap();
+        let new = without_hardware(&bytes).unwrap();
+        assert_eq!(hash(&new), WRAP_OAL_FOR_WINE);
+        let differ = bytes.iter().zip(&new).filter(|(a, b)| a != b).count();
+        assert_eq!(differ, 4);
     }
 }

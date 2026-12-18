@@ -167,6 +167,8 @@ const TURN: &str = "wine";
 const DRIVE: &str = "drive_c";
 /// There while programs get every pixel of the screen.
 const SHARP: &str = "deck16-sharp";
+/// There once controllers look like those of an Xbox.
+const PADS: &str = "deck16-pads";
 /// Written when a Windows folder is complete.
 const READY: &str = "deck16-ready";
 /// What a Windows folder needs on the disk, and Wine itself.
@@ -362,6 +364,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     fit(prefix);
     let (folder, name) = place(prefix.parent().unwrap_or(prefix), build_of(prefix));
     steady(&folder.join(name));
+    set_pads(prefix);
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let mut command = wine(prefix);
     command.arg(program);
@@ -481,10 +484,14 @@ pub fn end_all(game: &str) {
     else {
         return;
     };
-    if !prefix.is_dir() {
-        return;
+    if prefix.is_dir() {
+        end_in(&prefix);
     }
-    let wine = wine(&prefix);
+}
+
+/// The same for a Windows folder.
+fn end_in(prefix: &Path) {
+    let wine = wine(prefix);
     let Some(server) = Path::new(wine.get_program())
         .parent()
         .map(|bin| bin.join("wineserver"))
@@ -525,6 +532,7 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
         return None;
     }
     fit(&prefix);
+    set_pads(&prefix);
     set_sharp(&prefix, !COARSE.load(Ordering::Relaxed));
     let mut command = wine(&prefix);
     command
@@ -744,6 +752,34 @@ fn set_sharp(prefix: &Path, sharp: bool) {
         } else {
             fs::remove_file(mark)
         };
+    }
+}
+
+/// Lets Windows games see every controller as that of an Xbox, which is the
+/// one they know. Wine hands those of the PlayStation through as they are
+/// otherwise, and the games take no notice of them.
+fn set_pads(prefix: &Path) {
+    let mark = prefix.join(PADS);
+    if mark.exists() || !prefix.join(READY).is_file() {
+        return;
+    }
+    let mut change = wine(prefix);
+    change.args([
+        "reg",
+        "add",
+        r"HKLM\System\CurrentControlSet\Services\winebus",
+        "/v",
+        "DisableHidraw",
+        "/t",
+        "REG_DWORD",
+        "/d",
+        "1",
+        "/f",
+    ]);
+    if run(change, &Cancel::default()).unwrap_or(false) {
+        let _ = fs::write(mark, "");
+        // It is read when Windows starts, and that has just happened.
+        end_in(prefix);
     }
 }
 

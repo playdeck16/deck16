@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What Unreal Tournament and Unreal Tournament 2004 need on today's
+//! machines, whichever way they are started: the controller, menus of a size
+//! that can be read, and a full screen that leaves the other screens alone.
+//!
+//! All of it is written into the game's own settings files, and only where
+//! the game's own values or Deck16's earlier ones are. What the user has
+//! chosen in the game stays.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::controls::{Control, Profile};
+use crate::emulator::set_up::Written;
+use crate::platform::Os;
+use crate::play::Place;
+use crate::screen::{self, value_of, Display, Encoding, Screen};
+use crate::style::with_added;
+
+#[derive(Debug)]
+pub struct Wish<'a> {
+    pub game: &'a str,
+    pub os: Os,
+    /// Whether the game runs with the second pair of settings files, that of
+    /// [`crate::style::prepare`].
+    pub remastered: bool,
+    /// Menus and texts as large as they were meant to be.
+    pub large: bool,
+    pub screen: Option<Screen>,
+    /// The screen the game opens on.
+    pub display: Option<Display>,
+    pub profile: &'a Profile,
+    /// The controller in the hand: the names of its buttons as macOS has
+    /// them, see [`button_names`]. `None`: there is none.
+    pub pad: Option<&'a [String]>,
+}
+
+const USER: &str = "User.ini";
+const CLIENT: &str = "SDLDrv.SDLClient";
+const INPUT: &str = "Engine.Input";
+/// What the game does first when it opens its window, beside its settings.
+const FIRST: &str = "deck16-start.txt";
+
+/// Writes the settings and returns the arguments that go with them. Called
+/// after everything else has written the settings, and not while the game
+/// is running.
+pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
+    if !matches!(wish.game, "ut99" | "ut2004") {
+        return Ok(Vec::new());
+    }
+    let Some(own) = place.settings.as_deref() else {
+        return Ok(Vec::new());
+    };
+    let defaults = screen::defaults(place, own);
+    let user_defaults = defaults
+        .as_deref()
+        .map(|file| file.with_file_name("DefUser.ini"));
+    let mut game = File::open(own, defaults.as_deref(), wish.remastered)?;
+    let mut user = File::open(
+        &own.with_file_name(USER),
+        user_defaults.as_deref(),
+        wish.remastered,
+    )?;
+    let mac = wish.os == Os::Macos;
+    if mac {
+        lay_pad(&mut game, &mut user, wish);
+    }
+    if wish.game == "ut99" && wish.large {
+        lay_size(&mut game, &mut user, wish);
+    }
+    let alone = (mac && wish.game == "ut99" && wish.screen == Some(Screen::Fullscreen))
+        .then(|| wish.display.map(points))
+        .flatten();
+    let mut arguments = Vec::new();
+    if let Some((width, height)) = alone {
+        // Opened on the full screen, the game takes every screen there is
+        // for itself, and all but one go black. Going there from a window it
+        // takes one, if the size asked for is that of the desktop.
+        game.force(CLIENT, "StartupFullscreen", "False");
+        game.force(CLIENT, "FullscreenViewportX", &width.to_string());
+        game.force(CLIENT, "FullscreenViewportY", &height.to_string());
+        let first = own.with_file_name(FIRST);
+        fs::write(first, "togglefullscreen\n")?;
+        arguments.push(format!("-exec={FIRST}"));
+    }
+    game.save()?;
+    user.save()?;
+    Ok(arguments)
+}
+
+/// What the game has to have in its surroundings. Without it SDL reads the
+/// controllers past macOS: the triggers are no buttons then, and sticks that
+/// rest a little beside the middle turn the view all the time.
+pub(crate) fn environment(game: &str) -> Option<(&'static str, &'static str)> {
+    (cfg!(target_os = "macos") && matches!(game, "ut99" | "ut2004"))
+        .then_some(("SDL_JOYSTICK_HIDAPI", "0"))
+}
+
+/// The size of a screen as macOS counts it for windows.
+fn points(display: Display) -> (u32, u32) {
+    let scale = if display.sharp { 2 } else { 1 };
+    (display.size.0 / scale, display.size.1 / scale)
+}
+
+/// One of the two settings files.
+struct File {
+    path: PathBuf,
+    text: String,
+    before: Option<String>,
+    encoding: Encoding,
+    /// What the game comes with.
+    usual: String,
+    /// What Deck16 wrote here last.
+    written: Written,
+    /// What it wrote into the file this one was made from.
+    origin: Option<Written>,
+}
+
+impl File {
+    fn open(own: &Path, defaults: Option<&Path>, remastered: bool) -> io::Result<Self> {
+        let path = if remastered {
+            crate::style::marked(own)
+        } else {
+            own.to_owned()
+        };
+        // Behind a link is the real file; the link stays.
+        let path = fs::canonicalize(&path).unwrap_or(path);
+        let usual = defaults
+            .map(screen::read)
+            .transpose()?
+            .map_or_else(String::new, |(text, _)| text);
+        let (text, before, encoding) = if path.is_file() {
+            let (text, encoding) = screen::read(&path)?;
+            (text.clone(), Some(text), encoding)
+        } else {
+            let source = defaults.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "the game's defaults are missing")
+            })?;
+            let (text, encoding) = screen::read(source)?;
+            (text, None, encoding)
+        };
+        Ok(Self {
+            written: Written::load(&path),
+            origin: remastered.then(|| Written::load(own)),
+            path,
+            text,
+            before,
+            encoding,
+            usual,
+        })
+    }
+
+    fn value(&self, section: &str, key: &str) -> Option<&str> {
+        value_of(&self.text, section, key)
+    }
+
+    /// Whether a value is one Deck16 wrote.
+    fn is_ours(&self, section: &str, key: &str) -> bool {
+        let id = format!("{section}/{key}");
+        self.value(section, key).is_some_and(|now| {
+            [Some(&self.written), self.origin.as_ref()]
+                .into_iter()
+                .flatten()
+                .filter_map(|written| written.last(&id))
+                .any(|last| same(last, now))
+        })
+    }
+
+    /// Sets a value unless the user has chosen another. `usual` is what the
+    /// game takes where its own files do not say.
+    fn set(&mut self, section: &str, key: &str, value: &str, usual: Option<&str>) {
+        let free = match self.value(section, key) {
+            None => true,
+            Some(now) => {
+                self.is_ours(section, key)
+                    || value_of(&self.usual, section, key)
+                        .or(usual)
+                        .is_some_and(|usual| same(usual, now))
+            }
+        };
+        if free {
+            self.force(section, key, value);
+        }
+    }
+
+    fn force(&mut self, section: &str, key: &str, value: &str) {
+        self.text = with_added(&self.text, section, key, value);
+        self.written.note(&format!("{section}/{key}"), value);
+    }
+
+    fn save(&self) -> io::Result<()> {
+        if self.before.as_ref() != Some(&self.text) {
+            screen::write(&self.path, &self.text, self.encoding)?;
+        }
+        self.written.save()
+    }
+}
+
+/// The games write numbers their own way: 3 comes back as 3.000000.
+fn same(one: &str, other: &str) -> bool {
+    let (one, other) = (one.trim(), other.trim());
+    one.eq_ignore_ascii_case(other)
+        || matches!((one.parse::<f64>(), other.parse::<f64>()), (Ok(one), Ok(other)) if one == other)
+}
+
+/// Menus and texts are drawn in pixels of 1999. The patch can draw them
+/// larger, but takes its measure from a system that tells it nothing here.
+fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
+    let Some(display) = wish.display else {
+        return;
+    };
+    let height = match wish.screen {
+        Some(Screen::Window) => display.size.1 / 4 * 3,
+        _ => display.size.1,
+    };
+    let root = "UMenu.UMenuRootWindow";
+    let scale = format!("{:.6}", menu_scale(height));
+    game.set(root, "AutoGUIScale", "False", Some("True"));
+    if game.is_ours(root, "AutoGUIScale") {
+        game.set(root, "ConfiguredGUIScale", &scale, Some("1"));
+    }
+    let fonts = "Botpack.FontInfo";
+    user.set(fonts, "bEnableInGameScaling", "True", Some("False"));
+    if user.is_ours(fonts, "bEnableInGameScaling") {
+        user.set(fonts, "InGameScalingFactor", "1.000000", Some("1"));
+    }
+}
+
+/// How much larger: there are fonts for every quarter from 1 to 3.
+fn menu_scale(height: u32) -> f64 {
+    (f64::from(height) / 540.0 * 4.0).round().clamp(4.0, 12.0) / 4.0
+}
+
+/// What macOS calls the button in a place.
+fn name_of(control: Control) -> &'static str {
+    match control {
+        Control::South => "Button A",
+        Control::East => "Button B",
+        Control::West => "Button X",
+        Control::North => "Button Y",
+        Control::LeftShoulder => "Left Shoulder",
+        Control::RightShoulder => "Right Shoulder",
+        Control::LeftTrigger => "Left Trigger",
+        Control::RightTrigger => "Right Trigger",
+        Control::Back => "Button Options",
+        Control::Start => "Button Menu",
+        Control::LeftStick => "Left Thumbstick Button",
+        Control::RightStick => "Right Thumbstick Button",
+        Control::DpadUp => "Direction Pad Up",
+        Control::DpadDown => "Direction Pad Down",
+        Control::DpadLeft => "Direction Pad Left",
+        Control::DpadRight => "Direction Pad Right",
+    }
+}
+
+/// The buttons of a controller in the order SDL counts them: by their names,
+/// without the sides of the sticks and of the touchpad.
+pub fn button_names(all: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = all
+        .into_iter()
+        .filter(|name| {
+            ["Button ", "Direction Pad ", "Paddle "]
+                .iter()
+                .any(|start| name.starts_with(start))
+                || [
+                    " Shoulder",
+                    " Trigger",
+                    " Thumbstick Button",
+                    "Touchpad Button",
+                ]
+                .iter()
+                .any(|end| name.ends_with(end))
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The name of a button in the settings of the game. Unreal Tournament reads
+/// sixteen, the newer one knows two more by the numbers of their keys.
+fn key_of(game: &str, index: usize) -> Option<String> {
+    match index {
+        0..=15 => Some(format!("Joy{}", index + 1)),
+        16 if game == "ut2004" => Some("UnknownD8".into()),
+        17 if game == "ut2004" => Some("UnknownD9".into()),
+        _ => None,
+    }
+}
+
+type Doing = (Control, &'static str);
+
+/// What a button does. The right trigger comes last of nearly all, after the
+/// sixteen Unreal Tournament reads, so there the shoulders fire.
+const UT99: [Doing; 15] = [
+    (Control::RightTrigger, "Fire"),
+    (Control::RightShoulder, "Fire"),
+    (Control::LeftTrigger, "AltFire"),
+    (Control::LeftShoulder, "AltFire"),
+    (Control::South, "Jump"),
+    (Control::East, "Duck"),
+    (Control::West, "InventoryActivate"),
+    (Control::North, "SwitchToBestWeapon"),
+    (Control::DpadLeft, "PrevWeapon"),
+    (Control::DpadRight, "NextWeapon"),
+    (Control::DpadUp, "GetWeapon BotPack.Translocator"),
+    (Control::DpadDown, "ThrowWeapon"),
+    (Control::Back, "ShowScores"),
+    (Control::RightStick, "SwitchToBestWeapon"),
+    // "ShowMenu" from a controller only stops the game.
+    (Control::Start, "MenuCmd 0 99"),
+];
+
+const UT2004: [Doing; 15] = [
+    (Control::RightTrigger, "Fire"),
+    (Control::LeftTrigger, "AltFire"),
+    (Control::RightShoulder, "NextWeapon"),
+    (Control::LeftShoulder, "PrevWeapon"),
+    (Control::South, "Jump"),
+    (Control::East, "Duck"),
+    (Control::West, "Use"),
+    (Control::North, "SwitchToBestWeapon"),
+    (Control::DpadLeft, "PrevWeapon"),
+    (Control::DpadRight, "NextWeapon"),
+    (Control::DpadUp, "SwitchWeapon 10"),
+    (Control::DpadDown, "ThrowWeapon"),
+    (Control::Back, "ShowScores"),
+    (Control::RightStick, "SwitchToBestWeapon"),
+    (Control::Start, "ShowMenu"),
+];
+
+/// The sticks, in the order of their axes: left, the left trigger, right,
+/// the right trigger. Forward is up on all of them.
+fn axes(game: &str, invert: bool) -> [(&'static str, String); 6] {
+    let (strafe, forward, turn, look) = if game == "ut99" {
+        let look = if invert { "-320.0" } else { "320.0" };
+        (
+            "Axis aStrafe Speed=600.0".to_owned(),
+            "Axis aBaseY Speed=600.0".to_owned(),
+            "Axis aBaseX Speed=480.0".to_owned(),
+            format!("Axis aLookUp Speed={look}"),
+        )
+    } else {
+        let look = if invert { " Invert=-1" } else { "" };
+        (
+            "Axis aStrafe SpeedBase=300.0 DeadZone=0.1".to_owned(),
+            "Axis aBaseY SpeedBase=300.0 DeadZone=0.1".to_owned(),
+            "Axis aBaseX SpeedBase=80.0 DeadZone=0.1".to_owned(),
+            format!("Axis aLookUp SpeedBase=60.0 DeadZone=0.1{look}"),
+        )
+    };
+    [
+        ("JoyX", strafe),
+        ("JoyY", forward),
+        ("JoyZ", String::new()),
+        ("JoyR", turn),
+        ("JoyU", look),
+        ("JoyV", String::new()),
+    ]
+}
+
+/// The keys and what they do, for the controller in the hand.
+fn bindings(game: &str, profile: &Profile, buttons: &[String]) -> Vec<(String, String)> {
+    let doings = if game == "ut99" { UT99 } else { UT2004 };
+    let mut keys: Vec<(String, String)> = (0..18)
+        .filter_map(|index| Some((key_of(game, index)?, String::new())))
+        .collect();
+    for (wanted, command) in doings {
+        let name = name_of(profile.pressed_for(wanted));
+        let key = buttons
+            .iter()
+            .position(|button| button == name)
+            .and_then(|index| key_of(game, index));
+        if let Some(entry) = key.and_then(|key| keys.iter_mut().find(|(name, _)| *name == key)) {
+            entry.1 = command.to_owned();
+        }
+    }
+    keys.extend(axes(game, profile.invert_look).map(|(key, command)| (key.to_owned(), command)));
+    keys
+}
+
+/// The controller beside mouse and keyboard: the games read all three at any
+/// time.
+fn lay_pad(game: &mut File, user: &mut File, wish: &Wish) {
+    let switch = "UseJoystick";
+    let on = game
+        .value(CLIENT, switch)
+        .is_some_and(|value| value.eq_ignore_ascii_case("True"));
+    let ours = game.is_ours(CLIENT, switch);
+    if on && !ours {
+        // Somebody has set it up in the game.
+        return;
+    }
+    let Some(buttons) = wish.pad else {
+        if ours {
+            game.force(CLIENT, switch, "False");
+        }
+        return;
+    };
+    game.set(CLIENT, switch, "True", Some("False"));
+    for (key, command) in bindings(wish.game, wish.profile, buttons) {
+        user.set(INPUT, &key, &command, Some(""));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A DualShock 4, as macOS names its buttons.
+    const DUALSHOCK: [&str; 18] = [
+        "Button A",
+        "Button B",
+        "Button Home",
+        "Button Menu",
+        "Button Options",
+        "Button X",
+        "Button Y",
+        "Direction Pad Down",
+        "Direction Pad Left",
+        "Direction Pad Right",
+        "Direction Pad Up",
+        "Left Shoulder",
+        "Left Thumbstick Button",
+        "Left Trigger",
+        "Right Shoulder",
+        "Right Thumbstick Button",
+        "Right Trigger",
+        "Touchpad Button",
+    ];
+
+    fn dualshock() -> Vec<String> {
+        DUALSHOCK.map(str::to_owned).into()
+    }
+
+    fn place(directory: &Path, program: &str) -> Place {
+        let system = directory.join("System");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(
+            system.join("Default.ini"),
+            "[SDLDrv.SDLClient]\nUseJoystick=False\nStartupFullscreen=True\nFullscreenViewportX=1024\nFullscreenViewportY=768\n",
+        )
+        .unwrap();
+        fs::write(
+            system.join("DefUser.ini"),
+            "[Engine.Input]\nJoy1=Fire\nJoy2=Jump\nJoyX=Axis astrafe speed=2\nJoyV=Axis aLookUp speed=-3\n",
+        )
+        .unwrap();
+        let settings = system.join(format!("{program}.ini"));
+        fs::copy(system.join("Default.ini"), &settings).unwrap();
+        fs::copy(system.join("DefUser.ini"), system.join(USER)).unwrap();
+        Place {
+            install_dir: directory.into(),
+            data_dir: directory.into(),
+            executable: system.join(program),
+            settings: Some(settings),
+        }
+    }
+
+    fn wish<'a>(game: &'a str, profile: &'a Profile, pad: Option<&'a [String]>) -> Wish<'a> {
+        Wish {
+            game,
+            os: Os::Macos,
+            remastered: false,
+            large: true,
+            screen: Some(Screen::Fullscreen),
+            display: Some(Display {
+                size: (3456, 2234),
+                sharp: true,
+                origin: None,
+            }),
+            profile,
+            pad,
+        }
+    }
+
+    fn at(place: &Place, file: &str, section: &str, key: &str) -> String {
+        let path = place.settings.as_ref().unwrap().with_file_name(file);
+        let text = fs::read_to_string(path).unwrap();
+        value_of(&text, section, key).unwrap_or("-").to_owned()
+    }
+
+    #[test]
+    fn the_buttons_are_counted_by_their_names() {
+        let all = DUALSHOCK
+            .iter()
+            .rev()
+            .chain(&["Left Thumbstick Up", "Touchpad 1 Left"])
+            .map(|name| (*name).to_owned());
+        assert_eq!(button_names(all), dualshock());
+    }
+
+    #[test]
+    fn unreal_tournament_gets_one_screen_large_menus_and_the_controller() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UnrealTournament");
+        let (profile, pad) = (Profile::default(), dualshock());
+        let arguments = prepare(&place, &wish("ut99", &profile, Some(&pad))).unwrap();
+        assert_eq!(arguments, ["-exec=deck16-start.txt"]);
+        let game = |key| at(&place, "UnrealTournament.ini", CLIENT, key);
+        assert_eq!(game("StartupFullscreen"), "False");
+        assert_eq!(game("FullscreenViewportX"), "1728");
+        assert_eq!(game("FullscreenViewportY"), "1117");
+        assert_eq!(game("UseJoystick"), "True");
+        let root = |key| at(&place, "UnrealTournament.ini", "UMenu.UMenuRootWindow", key);
+        assert_eq!(root("ConfiguredGUIScale"), "3.000000");
+        assert_eq!(root("AutoGUIScale"), "False");
+        let key = |key| at(&place, USER, INPUT, key);
+        assert_eq!(key("Joy1"), "Jump");
+        assert_eq!(key("Joy15"), "Fire");
+        assert_eq!(key("Joy12"), "AltFire");
+        assert_eq!(key("JoyV"), "");
+        // The seventeenth button is none for this game.
+        assert_eq!(key("UnknownD8"), "-");
+    }
+
+    #[test]
+    fn the_newer_one_fires_with_the_trigger_and_follows_the_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UT2004");
+        let pad = dualshock();
+        let plain = Profile::default();
+        let arguments = prepare(&place, &wish("ut2004", &plain, Some(&pad))).unwrap();
+        assert!(arguments.is_empty());
+        let key = |key| at(&place, USER, INPUT, key);
+        assert_eq!(key("UnknownD8"), "Fire");
+        assert_eq!(key("Joy1"), "Jump");
+        let swapped = Profile {
+            buttons: [
+                (Control::South, Control::East),
+                (Control::East, Control::South),
+            ]
+            .into(),
+            invert_look: true,
+        };
+        prepare(&place, &wish("ut2004", &swapped, Some(&pad))).unwrap();
+        assert_eq!(key("Joy1"), "Duck");
+        assert_eq!(key("Joy2"), "Jump");
+        assert!(key("JoyU").ends_with("Invert=-1"));
+    }
+
+    #[test]
+    fn what_the_user_chose_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UnrealTournament");
+        let (profile, pad) = (Profile::default(), dualshock());
+        let wish = wish("ut99", &profile, Some(&pad));
+        prepare(&place, &wish).unwrap();
+        let change = |file: &str, section: &str, key: &str, value: &str| {
+            let path = place.settings.as_ref().unwrap().with_file_name(file);
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(path, with_added(&text, section, key, value)).unwrap();
+        };
+        change(USER, INPUT, "Joy1", "Duck");
+        change(
+            "UnrealTournament.ini",
+            "UMenu.UMenuRootWindow",
+            "ConfiguredGUIScale",
+            "2.000000",
+        );
+        prepare(&place, &wish).unwrap();
+        assert_eq!(at(&place, USER, INPUT, "Joy1"), "Duck");
+        assert_eq!(
+            at(
+                &place,
+                "UnrealTournament.ini",
+                "UMenu.UMenuRootWindow",
+                "ConfiguredGUIScale"
+            ),
+            "2.000000"
+        );
+    }
+
+    #[test]
+    fn the_controller_is_switched_off_again_only_if_deck16_switched_it_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UT2004");
+        let (profile, pad) = (Profile::default(), dualshock());
+        let now = || at(&place, "UT2004.ini", CLIENT, "UseJoystick");
+        prepare(&place, &wish("ut2004", &profile, Some(&pad))).unwrap();
+        assert_eq!(now(), "True");
+        prepare(&place, &wish("ut2004", &profile, None)).unwrap();
+        assert_eq!(now(), "False");
+
+        let dir = tempfile::tempdir().unwrap();
+        let place = self::place(dir.path(), "UT2004");
+        let file = place.settings.clone().unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace("UseJoystick=False", "UseJoystick=True")).unwrap();
+        prepare(&place, &wish("ut2004", &profile, Some(&pad))).unwrap();
+        assert_eq!(at(&place, USER, INPUT, "Joy1"), "Fire");
+    }
+
+    #[test]
+    fn menus_grow_with_the_screen_in_quarters() {
+        assert_eq!(menu_scale(480), 1.0);
+        assert_eq!(menu_scale(1080), 2.0);
+        assert_eq!(menu_scale(1440), 2.75);
+        assert_eq!(menu_scale(4320), 3.0);
+    }
+}

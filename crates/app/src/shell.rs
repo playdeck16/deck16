@@ -9,6 +9,7 @@
 use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
 use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
+use deck16_core::classic;
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
 use deck16_core::dropped::{self, Find};
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
@@ -1040,6 +1041,29 @@ impl Shell {
                     "screen-not-set",
                     &format!("{game}: {error}"),
                 );
+            }
+        }
+        if ready && !apart {
+            let pad = crate::pad::buttons();
+            let controls = self.controls();
+            let wish = classic::Wish {
+                game,
+                os: Os::current(),
+                remastered,
+                large: !remastered || styles.tuning(game).large_hud,
+                screen,
+                display,
+                profile: controls.for_game(game),
+                pad: pad.as_deref(),
+            };
+            match classic::prepare(&installed.place, &wish) {
+                Ok(arguments) => first.extend(arguments),
+                // Better without them than no game.
+                Err(error) => self.write(
+                    Level::Warning,
+                    "controls-not-set",
+                    &format!("{game}: {error}"),
+                ),
             }
         }
         if ready {

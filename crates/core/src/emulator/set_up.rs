@@ -1031,6 +1031,11 @@ impl Written {
         }
     }
 
+    /// What Deck16 wrote last.
+    pub(crate) fn last(&self, id: &str) -> Option<&str> {
+        self.values.get(id).map(String::as_str)
+    }
+
     /// Whether Deck16 may set something that is `now` there: not if the
     /// user changed it after Deck16 wrote it.
     pub(crate) fn may_write(&self, id: &str, now: Option<&str>) -> bool {

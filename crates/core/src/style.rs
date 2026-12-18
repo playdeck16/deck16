@@ -587,7 +587,8 @@ fn looks(wish: &Wish) -> Vec<Look> {
 }
 
 /// `UT2004.ini` becomes `UT2004-Remastered.ini`.
-fn marked(path: &Path) -> PathBuf {
+/// The second pair of a settings file.
+pub(crate) fn marked(path: &Path) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     path.with_file_name(format!("{stem}{MARK}.ini"))
 }

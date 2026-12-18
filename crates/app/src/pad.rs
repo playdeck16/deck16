@@ -129,6 +129,13 @@ pub fn connected() -> Vec<Pad> {
         .collect()
 }
 
+/// The buttons of the first controller, for the games that count them.
+/// `None` where there is no controller, or where macOS is not the one that
+/// names them.
+pub fn buttons() -> Option<Vec<String>> {
+    system::buttons()
+}
+
 /// The next button that goes down on any controller, within `wait`.
 pub fn next_press(wait: Duration) -> Option<Control> {
     let until = Instant::now() + wait;
@@ -188,6 +195,20 @@ mod system {
                 })
                 .collect()
         }
+    }
+
+    pub fn buttons() -> Option<Vec<String>> {
+        // SAFETY: reading the first controller and the names of its elements.
+        let names: Vec<String> = unsafe {
+            let controller = GCController::controllers().iter().next()?;
+            controller
+                .physicalInputProfile()
+                .buttons()
+                .keys()
+                .map(|name| name.to_string())
+                .collect()
+        };
+        Some(deck16_core::classic::button_names(names))
     }
 
     pub fn pressed() -> Vec<Control> {
@@ -279,6 +300,10 @@ mod system {
             .collect()
     }
 
+    pub fn buttons() -> Option<Vec<String>> {
+        None
+    }
+
     pub fn names() -> Vec<String> {
         states()
             .iter()
@@ -347,6 +372,10 @@ mod system {
     use super::{Control, Held};
 
     pub fn prepare() {}
+
+    pub fn buttons() -> Option<Vec<String>> {
+        None
+    }
 
     pub fn names() -> Vec<String> {
         Vec::new()

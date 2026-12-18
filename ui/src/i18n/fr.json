@@ -84,7 +84,7 @@
   "game.installed": "Installé",
   "game.running": "En cours",
   "game.yourVersion": "Votre version",
-  "game.foundText": "Deck16 a trouvé votre installation. Il n’y change que le plein écran ou la fenêtre, et seulement selon votre choix.",
+  "game.foundText": "Deck16 a trouvé votre installation. Il n’y règle que l’image et la manette. Ce que vous choisissez dans le jeu reste.",
   "game.runningText": "Deck16 se tient tranquille jusqu’à la fin de la partie.",
   "game.incomplete": "Le programme est là, mais il manque les maps. Il faut d’abord installer les données d’origine du jeu.",
   "game.starting": "{game} démarre. Maj+Échap, ou Start et Select maintenus sur la manette, te ramènent ici à tout moment.",

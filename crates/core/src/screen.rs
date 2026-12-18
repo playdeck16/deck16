@@ -64,8 +64,18 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
         })?;
         (defaults, true)
     };
-    let size = size.filter(|_| wine::needed(&place.executable));
+    let size =
+        size.filter(|_| wine::needed(&place.executable) || counts_in_pixels(&place.executable));
     set(&source, fresh.then_some(file), screen, size)
+}
+
+/// Whether a game made for the Mac counts its window in the screen's own
+/// pixels and not in points: UT2004 does, so the 1600 x 900 of a fresh
+/// settings file is a small window on a sharp screen.
+fn counts_in_pixels(program: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && program.file_name().is_some_and(|name| name == "UT2004")
+        && program.components().any(|part| part.as_os_str() == "MacOS")
 }
 
 /// The same for a mod that is a game of its own. It brings its settings
@@ -340,7 +350,10 @@ pub(crate) fn with_size(text: &str, section: &str, (width, height): (u32, u32)) 
     for (name, x, y) in sizes {
         let key = format!("{name}X");
         let old = value_of(&text, section, &key).and_then(|value| value.parse().ok());
-        if old.is_none_or(|old: u32| old < OLD_WIDTH) {
+        // The size of a fresh settings file is Deck16's, not a choice.
+        let ours =
+            name == "WindowedViewport" && value_of(&text, section, &key) == Some(WINDOW[0].1);
+        if ours || old.is_none_or(|old: u32| old < OLD_WIDTH) {
             text = with_value(&text, section, &key, &x.to_string());
             text = with_value(&text, section, &format!("{name}Y"), &y.to_string());
         }
@@ -759,6 +772,9 @@ mod tests {
         );
         assert!(with_size("[A]\n", "A", (3456, 2234)).contains("WindowedViewportX=2592\n"));
         assert_eq!(with_size("[B]\n", "A", (3456, 2234)), "[B]\n");
+        // Deck16's own window of a fresh file gives way to the screen's.
+        let fresh = "[A]\nWindowedViewportX=1600\nWindowedViewportY=900\n";
+        assert!(with_size(fresh, "A", (3456, 2234)).contains("WindowedViewportX=2592\n"));
     }
 
     #[test]

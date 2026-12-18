@@ -1763,7 +1763,8 @@ fn play_command(
         }) {
             more = arguments;
         } else if let Some(screen) = screen.filter(|_| ready) {
-            if let Err(error) = screen::prepare(&installed.place, screen, None) {
+            // With the size of a screen, as the app tells it.
+            if let Err(error) = screen::prepare(&installed.place, screen, size) {
                 eprintln!("The screen mode could not be set: {error}");
             }
         }

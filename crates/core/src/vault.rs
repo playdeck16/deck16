@@ -28,6 +28,12 @@ const MAX_PAGE_BYTES: u64 = 6 * 1024 * 1024;
 
 /// How many are fetched at once. The archive is a gift; be gentle with it.
 const AT_ONCE: usize = 4;
+/// A small page goes ahead while that many large ones are still coming, so
+/// that a page turned to shows something at once.
+const SMALL_AT_ONCE: usize = AT_ONCE + 2;
+/// The width a small page is asked for in: a few kilobytes, sharp enough
+/// to see what is on it.
+const SMALL_PAGE_WIDTH: u32 = 300;
 
 /// Pictures of maps and mods come from the Unreal Archive, under this and
 /// the name they have there. See [`crate::mods`].
@@ -99,6 +105,17 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
     }
     let list = &*LIST;
     if let Some(name) = name.strip_suffix("/small") {
+        if let Some((book, page)) = page_of(name) {
+            return Some(Wanted {
+                address: format!(
+                    "https://archive.org/download/{}/page/n{page}_w{SMALL_PAGE_WIDTH}.jpg",
+                    book.item
+                ),
+                limit: MAX_PAGE_BYTES,
+                sha256: None,
+                at_once: SMALL_AT_ONCE,
+            });
+        }
         let Picture { item, file, .. } = list.pictures.get(name)?;
         let (stem, _) = file.rsplit_once('.')?;
         return Some(Wanted {
@@ -108,14 +125,8 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
             at_once: AT_ONCE,
         });
     }
-    if let Some((book, page)) = name.split_once('/') {
-        let book = list.books.get(book)?;
-        // Written the one way it is kept on the disk: no "+1", no "01".
-        let number: u32 = page.parse().ok()?;
-        if number >= book.pages || number.to_string() != page {
-            return None;
-        }
-        let Book { item, width, .. } = book;
+    if name.contains('/') {
+        let (Book { item, width, .. }, page) = page_of(name)?;
         return Some(Wanted {
             address: format!("https://archive.org/download/{item}/page/n{page}_w{width}.jpg"),
             limit: MAX_PAGE_BYTES,
@@ -135,6 +146,15 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
         sha256: Some(sha256),
         at_once: AT_ONCE,
     })
+}
+
+/// The book and page number of `book/page`.
+fn page_of(name: &str) -> Option<(&'static Book, u32)> {
+    let (book, page) = name.split_once('/')?;
+    let book = LIST.books.get(book)?;
+    // Written the one way it is kept on the disk: no "+1", no "01".
+    let number: u32 = page.parse().ok()?;
+    (number < book.pages && number.to_string() == page).then_some((book, number))
 }
 
 fn media_type(bytes: &[u8]) -> Option<&'static str> {
@@ -309,6 +329,8 @@ mod tests {
             "anthology-front/0",
             "anthology-front/",
             "unreal-de/small",
+            "unreal-de/32/small",
+            "unreal-de/31/small/small",
             "/small",
         ] {
             assert!(wanted(name).is_none(), "{name}");
@@ -318,6 +340,12 @@ mod tests {
             page.address,
             "https://archive.org/download/unreal-1998-german-manual/page/n31_w1000.jpg"
         );
+        let small = wanted("unreal-de/31/small").unwrap();
+        assert_eq!(
+            small.address,
+            "https://archive.org/download/unreal-1998-german-manual/page/n31_w300.jpg"
+        );
+        assert!(small.at_once > page.at_once);
         let front = wanted("anthology-front").unwrap();
         assert_eq!(
             front.address,

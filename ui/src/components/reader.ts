@@ -15,6 +15,8 @@ import { openStage } from "./stage.ts";
 
 /** So many sheets before and after are fetched ahead. */
 const AHEAD = 2;
+/** How long a kept page may take before the small one is asked for. */
+const ROUGH_AFTER = 250;
 const NEARER = 1.9;
 
 const pageName = (book: Book, paper: NonNullable<Paper>) => `${book.id}/${paper.page}`;
@@ -40,12 +42,29 @@ export function openBook(app: App, book: Book): void {
   const fill = async (side: HTMLElement, paper: NonNullable<Paper>, again = false) => {
     side.classList.add("coming");
     side.classList.remove("missing");
+    const name = pageName(book, paper);
+    let there = false;
+    // A page that is not kept yet shows small first: the archive makes a
+    // small one in about half the time of a large one, which can take ten
+    // seconds and more.
+    const rough = setTimeout(() => {
+      farPicture(`${name}/small`).then(
+        ({ src }) => {
+          if (there) return;
+          side.style.backgroundImage = `url("${src}")`;
+          side.classList.add(paper.part);
+          side.classList.remove("coming");
+        },
+        () => {},
+      );
+    }, ROUGH_AFTER);
     try {
-      const name = pageName(book, paper);
       const { src } = await farPicture(name, again);
+      there = true;
       side.style.backgroundImage = `url("${src}")`;
       side.classList.add(paper.part);
     } catch {
+      side.style.backgroundImage = "";
       side.classList.add("missing");
       const ask = button({
         label: app.text("activity.again"),
@@ -58,6 +77,8 @@ export function openBook(app: App, book: Book): void {
       ask.addEventListener("click", (event) => event.stopPropagation());
       side.replaceChildren(h("p", {}, app.text("vault.missing")), ask);
     } finally {
+      there = true;
+      clearTimeout(rough);
       side.classList.remove("coming");
     }
   };

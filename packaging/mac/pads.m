@@ -14,11 +14,11 @@
 // moves the pointer, the lower button clicks and the right one goes back. In
 // the game itself nothing is added.
 //
-// Unreal Tournament also takes a stick for a mouse: what it says is a way gone
-// since the last picture. Held still, it turns the faster the more pictures a
-// second there are, and on a Mac there are many hundred. So what a stick says
-// is made smaller here for every picture that takes less than a sixtieth of a
-// second. Both games get a place to rest and finer ways near the middle.
+// They also take a stick for a mouse: what it says is a way gone since the
+// last picture. Held still, it turns the faster the more pictures a second
+// there are, and on a Mac there are many hundred. So what a stick says is
+// made smaller here for every picture that takes less than a sixtieth of a
+// second. And it gets a place to rest and finer ways near the middle.
 
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
@@ -155,17 +155,14 @@ static void push_motion(uint32_t window, float x, float y) {
 static bool menu_open;
 
 // The two sticks are the axes 0, 1, 3 and 4, see crates/core/src/classic.rs.
-static int16_t steadied(int axis, int16_t said, bool by_time) {
+static int16_t steadied(int axis, int16_t said) {
     static double before[8], left_over[8];
     if (axis < 0 || axis > 7 || axis == 2 || axis == 5) {
         return said;
     }
-    double passed = 1.0 / 60.0;
-    if (by_time) {
-        double now = CFAbsoluteTimeGetCurrent();
-        passed = fmax(0, fmin(passed, now - before[axis]));
-        before[axis] = now;
-    }
+    double now = CFAbsoluteTimeGetCurrent();
+    double passed = fmax(0, fmin(1.0 / 60.0, now - before[axis]));
+    before[axis] = now;
     if (menu_open) {
         return 0;
     }
@@ -180,7 +177,7 @@ static int16_t steadied(int axis, int16_t said, bool by_time) {
     }
     double wanted = copysign(far * 32767, said) * passed * 60 + left_over[axis];
     double whole = fmax(-32767, fmin(32767, trunc(wanted)));
-    left_over[axis] = by_time ? wanted - whole : 0;
+    left_over[axis] = wanted - whole;
     return (int16_t)whole;
 }
 
@@ -203,11 +200,11 @@ static int16_t made_up(int axis, int16_t said) {
 #endif
 
 static int16_t axis2(void *stick, int axis) {
-    return steadied(axis, made_up(axis, SDL_JoystickGetAxis(stick, axis)), true);
+    return steadied(axis, made_up(axis, SDL_JoystickGetAxis(stick, axis)));
 }
 
 static int16_t axis3(void *stick, int axis) {
-    return steadied(axis, made_up(axis, SDL_GetJoystickAxis(stick, axis)), false);
+    return steadied(axis, made_up(axis, SDL_GetJoystickAxis(stick, axis)));
 }
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {

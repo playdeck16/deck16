@@ -981,6 +981,10 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         std::process::exit(0);
     }
     app.manage(shell);
+    // The start screen's title is fetched at once if it is missing, so that
+    // it is there soon after the window.
+    let handle = app.handle().clone();
+    std::thread::spawn(move || handle.state::<Shell>().start_theme());
     // A setup from last time has ended by now, and what a run that was
     // killed left lies there for nothing. Large folders take a while.
     let left = app.state::<Shell>().set_aside_what_was_left();

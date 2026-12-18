@@ -197,7 +197,7 @@ export function musicPlayer(app: App): View {
     volume.style.setProperty("--level", `${Math.round(state.volume * 100)}%`);
   };
 
-  /** The time where the pointer aims, in place of the title meanwhile. */
+  /** The time where the pointer aims; the open list shows it. */
   let aimed: number | null = null;
   const showAim = (seconds: number | null) => {
     aimed = seconds;
@@ -213,7 +213,6 @@ export function musicPlayer(app: App): View {
     // Always there, so that nothing moves when another track starts.
     timeAt.textContent = clock(now ? (aimed ?? now.at) : 0);
     timeLength.textContent = now ? clock(now.length) : "–:––";
-    title.textContent = aimed !== null && now ? `${clock(aimed)} / ${clock(now.length)}` : (music.track?.title ?? "");
   };
   const ticking = window.setInterval(() => {
     if (!element.hidden && (music.state.playing || aimed !== null)) drawTime();

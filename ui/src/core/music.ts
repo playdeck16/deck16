@@ -106,7 +106,7 @@ export class Music {
   /** A track is there, paused with the whole sound. */
   #held = false;
   /** Where to go on once the sound has been made anew while paused. */
-  #resumeAt: number | null = null;
+  #resumeAt: { at: number; length: number } | null = null;
   #renewing = 0;
   /** The start screen's title, looping on a node of its own. */
   #theme: { node: AudioWorkletNode; fade: GainNode } | null = null;
@@ -219,7 +219,7 @@ export class Music {
       return;
     }
     const game = this.#state.game;
-    if (game) await this.play(game, this.#state.index, this.#resumeAt ?? 0);
+    if (game) await this.play(game, this.#state.index, this.#resumeAt?.at ?? 0);
   }
 
   /**
@@ -236,7 +236,7 @@ export class Music {
   async #renew(): Promise<void> {
     const old = this.#context;
     if (!old) return;
-    const at = this.progress()?.at ?? 0;
+    const now = this.progress();
     const { playing, game, index } = this.#state;
     const held = this.#held;
     const theme = this.#theme !== null;
@@ -249,14 +249,15 @@ export class Music {
     this.#modulePosition = this.#moduleLength = 0;
     this.#context = this.#gain = null;
     void old.close().catch(() => undefined);
-    if (playing && game) await this.play(game, index, at);
-    else if (held) this.#resumeAt = at;
+    if (playing && game) await this.play(game, index, now?.at);
+    else if (held) this.#resumeAt = now;
     if (theme) await this.startTheme();
   }
 
   /** Where the track that plays is, and how long it is, in seconds. */
   progress(): { at: number; length: number } | null {
     const context = this.#context;
+    if (!this.#state.playing && this.#resumeAt) return this.#resumeAt;
     if (!context || (!this.#state.playing && !this.#held)) return null;
     const stream = this.#stream;
     if (stream) {
@@ -270,6 +271,10 @@ export class Music {
 
   /** Goes to a place in the track that plays. */
   async seek(seconds: number): Promise<void> {
+    if (!this.#state.playing && this.#resumeAt) {
+      this.#resumeAt = { ...this.#resumeAt, at: Math.max(0, seconds) };
+      return;
+    }
     const stream = this.#stream;
     if (stream) {
       let part = 0;

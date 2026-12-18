@@ -574,7 +574,7 @@ mod by_hand {
             executable: program,
             settings: None,
         };
-        let done = super::apply_ut3(&place, &data, &crate::install::Cancel::default());
+        let done = crate::online::set_up("ut3", &place, &data, &crate::install::Cancel::default());
         eprintln!("{done:?}");
         assert!(done.is_ok());
     }

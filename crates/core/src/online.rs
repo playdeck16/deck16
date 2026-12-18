@@ -62,7 +62,8 @@ pub fn set_up(
     match game {
         // Epic's last patch first: the servers of today want 2.1.
         "ut3" => Ok(crate::patch::apply_ut3(place, data_directory, cancel)?
-            | set_up_ut3(place, data_directory, cancel)?),
+            | set_up_ut3(place, data_directory, cancel)?
+            | unsmoothed(place)),
         // Its servers are still found. What it needs is Epic's last patch.
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {
@@ -91,6 +92,34 @@ fn set_up_ut3(place: &Place, data_directory: &Path, cancel: &Cancel) -> Result<b
     fs::copy(&file, &target).map_err(write_error(&target))?;
     let _ = fs::remove_file(file);
     Ok(true)
+}
+
+/// UT3 holds back its frames to keep their pace even. Under Wine on a Mac
+/// that holds it at 30 frames a second, where it can make 60 and more. The
+/// game makes its own settings from `DefaultEngine.ini` at its first start;
+/// a game that has started already has them in the documents.
+fn unsmoothed(place: &Place) -> bool {
+    let Some(game) = place.executable.parent().and_then(Path::parent) else {
+        return false;
+    };
+    let mut files = vec![game.join("UTGame/Config/DefaultEngine.ini")];
+    for documents in documents(place) {
+        files.push(documents.join("My Games/Unreal Tournament 3/UTGame/Config/UTEngine.ini"));
+    }
+    let mut changed = false;
+    for file in files {
+        let Ok(bytes) = fs::read(&file) else {
+            continue;
+        };
+        // One byte for a character, as the game writes them.
+        let text: String = bytes.iter().map(|&byte| byte as char).collect();
+        let new = with_added(&text, "Engine.GameEngine", "bSmoothFrameRate", "FALSE");
+        if new != text {
+            let bytes: Vec<u8> = new.chars().map(|c| c as u32 as u8).collect();
+            changed |= fs::write(&file, bytes).is_ok();
+        }
+    }
+    changed
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -177,5 +206,31 @@ mod tests {
             text.matches("[OnlineSubsystemMcp.GameServiceMcp]").count(),
             1
         );
+    }
+
+    #[test]
+    fn ut3_keeps_no_frames_back_and_its_settings_stay() {
+        let folder = tempfile::tempdir().unwrap();
+        let game = folder.path().join("UT3");
+        let program = game.join("Binaries/UT3.exe");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::create_dir_all(game.join("UTGame/Config")).unwrap();
+        fs::write(&program, "").unwrap();
+        let defaults = game.join("UTGame/Config/DefaultEngine.ini");
+        let before = b"[URL]\r\nMap=UTFrontEnd.ut3\r\n\r\n[Engine.GameEngine]\r\nb\xe9=1\r\n";
+        fs::write(&defaults, before).unwrap();
+        let place = Place {
+            install_dir: game.clone(),
+            data_dir: game.clone(),
+            executable: program,
+            settings: None,
+        };
+        assert!(unsmoothed(&place));
+        let after = fs::read(&defaults).unwrap();
+        assert!(after.starts_with(b"[URL]\r\nMap=UTFrontEnd.ut3\r\n"));
+        assert!(after.windows(4).any(|w| w == b"b\xe9=1"));
+        let text = String::from_utf8_lossy(&after);
+        assert_eq!(text.matches("bSmoothFrameRate=FALSE").count(), 1);
+        assert!(!unsmoothed(&place));
     }
 }

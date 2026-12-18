@@ -139,6 +139,12 @@ mod system {
         app.activateWithOptions(all)
     }
 
+    /// Whether Deck16 is the program in use. Its window may have lost the
+    /// keyboard meanwhile, when macOS went to another space for the game.
+    pub fn deck16_in_use() -> bool {
+        NSRunningApplication::currentApplication().isActive()
+    }
+
     /// `bring_forward` shows it again.
     pub fn hide(process: u32) {
         if let Some(app) = app(process) {
@@ -228,4 +234,4 @@ mod system {
 
 pub use system::{ask_to_close, bring_forward};
 #[cfg(target_os = "macos")]
-pub use system::{hide, place_of, Place};
+pub use system::{deck16_in_use, hide, place_of, Place};

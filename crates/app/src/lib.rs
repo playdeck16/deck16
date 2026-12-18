@@ -638,7 +638,8 @@ fn bring_when_open(session: &crate::session::Session, deck16: &WebviewWindow) {
             game_window::Place::NotYet => {}
             game_window::Place::InFront => return,
             game_window::Place::Behind => {
-                if !deck16.is_focused().unwrap_or(false) {
+                // Gone to another program meanwhile: that is left alone.
+                if !(deck16.is_focused().unwrap_or(false) || game_window::deck16_in_use()) {
                     return;
                 }
                 let _ = deck16.run_on_main_thread(move || {

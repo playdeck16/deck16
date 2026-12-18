@@ -57,6 +57,7 @@ pub mod controls;
 pub mod diagnostics;
 pub mod disc;
 pub mod dropped;
+pub mod early_pads;
 pub mod emulator;
 pub mod expert;
 pub mod extract;

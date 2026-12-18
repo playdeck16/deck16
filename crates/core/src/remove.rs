@@ -353,6 +353,7 @@ fn remove_with(
             .map_err(failed(&place))?;
         }
     }
+    crate::early_pads::forget(&installed.game, data_directory);
     if !(keep_settings && job.prefix.is_some()) {
         let _ = fs::remove_file(record_file(data_directory, &installed.game));
     }

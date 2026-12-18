@@ -563,6 +563,7 @@ pub fn start(
         command.current_dir(directory);
     }
     command.envs(crate::classic::environment(game));
+    command.envs(crate::early_pads::environment(&place.executable));
     command.args(first_arguments(game));
     let to_server = visitor.is_some();
     if let Some(visitor) = visitor {

@@ -12,6 +12,7 @@ use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, Mac
 use deck16_core::classic;
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
 use deck16_core::dropped::{self, Find};
+use deck16_core::early_pads;
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
@@ -1093,7 +1094,20 @@ impl Shell {
         if let Some(display) = display {
             deck16_core::wine::screen_is_sharp(display.sharp);
         }
-        let child = play::start(&installed, visitor, &first).map_err(refused)?;
+        let mut started = installed.clone();
+        if !installed.running && crate::pad::buttons().is_some() {
+            match early_pads::program(game, &installed.place, &self.data_dir) {
+                Ok(Some(program)) => started.place.executable = program,
+                Ok(None) => {}
+                // Better without the controller than no game.
+                Err(error) => self.write(
+                    Level::Warning,
+                    "controller-not-ready",
+                    &format!("{game}: {error}"),
+                ),
+            }
+        }
+        let child = play::start(&started, visitor, &first).map_err(refused)?;
         deck16_core::wine::look_after(&installed.place.executable, frame);
         if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);

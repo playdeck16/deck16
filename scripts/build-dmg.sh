@@ -58,6 +58,11 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null; then
 else
     echo "no x86_64-w64-mingw32-gcc: building without packaging/wine/place.c and near.c" >&2
 fi
+# The library that shows the controllers to games that look only once.
+clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
+    -mmacosx-version-min=13.0 -framework Foundation -framework GameController \
+    -o "$work/image/Deck16.app/Contents/Resources/pads.dylib" packaging/mac/pads.m
+codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/pads.dylib"
 # Seals everything, the pictures included.
 codesign --force --sign - --options runtime --entitlements crates/app/entitlements.plist \
     "$work/image/Deck16.app"

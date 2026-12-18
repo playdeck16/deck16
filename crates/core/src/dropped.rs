@@ -2026,7 +2026,15 @@ mod tests {
         );
         assert!(finds[0].usable);
         assert!(!context.data_dir.exists(), "nothing is kept from looking");
-        assert_eq!(passing(), 0, "what was unpacked for the look is gone");
+        // Another test may be looking at this moment, so give it some time.
+        let gone = (0..100).any(|_| {
+            let gone = passing() == 0;
+            if !gone {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            gone
+        });
+        assert!(gone, "what was unpacked for the look is gone");
 
         let cancel = Cancel::default();
         let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();

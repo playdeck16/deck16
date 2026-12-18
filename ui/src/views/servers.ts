@@ -36,7 +36,7 @@ const wishes = new Map<string, Wishes>();
 /** Changes that matter for the details of a server. */
 const REACT = ["installed", "playing", "wanted", "friends"] as const;
 
-const COLUMNS: [Order | "mode", TextKey][] = [
+const COLUMNS: [Order, TextKey][] = [
   ["name", "servers.server"],
   ["map", "servers.map"],
   ["mode", "servers.mode"],
@@ -215,23 +215,19 @@ function serverPage(app: App, game: string) {
     return element;
   };
   const heads = COLUMNS.map(([column, label]) =>
-    column === "mode"
-      ? h("span", { class: "mode" }, app.text(label))
-      : h(
-          "button",
-          {
-            type: "button",
-            class: column,
-            tip: app.text("servers.sortTip"),
-            on: { click: () => change({ order: column }) },
-          },
-          app.text(label),
-        ),
+    h(
+      "button",
+      {
+        type: "button",
+        class: column,
+        tip: app.text("servers.sortTip"),
+        on: { click: () => change({ order: column }) },
+      },
+      app.text(label),
+    ),
   );
   const markOrder = () =>
-    COLUMNS.forEach(([column], i) => {
-      if (column !== "mode") heads[i]!.setAttribute("aria-pressed", String(column === wish.order));
-    });
+    COLUMNS.forEach(([column], i) => heads[i]!.setAttribute("aria-pressed", String(column === wish.order)));
 
   // ------------------------------------------------------------------ rows
 

@@ -21,7 +21,7 @@ export interface Entry {
 }
 
 export type Show = "active" | "all" | "favourites";
-export type Order = "players" | "ping" | "name" | "map";
+export type Order = "players" | "ping" | "name" | "map" | "mode";
 
 export interface Wishes {
   show: Show;
@@ -92,6 +92,9 @@ const COMPARE: Record<Order, (a: Entry, b: Entry) => number> = {
   ping: (a, b) => (pingOf(a) ?? 1e6) - (pingOf(b) ?? 1e6),
   name: (a, b) => sortable(nameOf(a)).localeCompare(sortable(nameOf(b))),
   map: (a, b) => mapOf(a).localeCompare(mapOf(b)),
+  // Grouped as the filter groups them, the games' own names within.
+  mode: (a, b) =>
+    modeOf(a.server.mode).localeCompare(modeOf(b.server.mode)) || a.server.mode.localeCompare(b.server.mode),
 };
 
 /** Server names like to start with "*** [" to be first in a list. */

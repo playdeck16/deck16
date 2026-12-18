@@ -51,12 +51,16 @@ fi
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp \
         -o "$work/image/Deck16.app/Contents/Resources/place.exe" packaging/wine/place.c
+    # The one that lets a controller into the menus of UT4.
+    x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -mwindows -Wl,--no-insert-timestamp \
+        -o "$work/image/Deck16.app/Contents/Resources/hand.exe" packaging/wine/hand.c \
+        -lxinput1_3 -lwinmm
     # And the library that keeps the walls of UT4 from turning into grain.
     x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp -shared \
         -o "$work/image/Deck16.app/Contents/Resources/near.dll" \
         packaging/wine/near.c packaging/wine/near.def
 else
-    echo "no x86_64-w64-mingw32-gcc: building without packaging/wine/place.c and near.c" >&2
+    echo "no x86_64-w64-mingw32-gcc: building without what is in packaging/wine" >&2
 fi
 # The library that shows the controllers to games that look only once.
 clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \

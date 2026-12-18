@@ -328,7 +328,7 @@
   "servers.allModes": "Wszystkie tryby",
   "servers.free": "Wolne miejsce",
   "servers.freeTip": "Ukryj pełne serwery",
-  "servers.near": "Niski ping",
+  "servers.near": "Best Ping",
   "servers.nearTip": "Tylko bliskie serwery, do 80 ms. Reagują od razu",
   "servers.real": "Bez botów",
   "servers.realTip": "Ukrywa serwery z botami. Deck16 pyta, kto tam jest; w UT99 i Unreal nie jest to całkiem pewne",

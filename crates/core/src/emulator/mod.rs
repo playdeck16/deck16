@@ -11,6 +11,7 @@
 //! them.
 
 pub mod port;
+pub mod ps2_card;
 pub mod recognise;
 pub mod remove;
 pub(crate) mod set_up;

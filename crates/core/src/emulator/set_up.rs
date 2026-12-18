@@ -509,6 +509,16 @@ impl Consoles {
                         "Pointer-0/MiddleButton".to_owned(),
                     ),
                 ]);
+                // Formatted memory cards, so that a game does not ask at its
+                // first start whether to format one. A card PCSX2 made and
+                // nobody formatted holds nothing and is replaced.
+                for slot in ["Mcd001.ps2", "Mcd002.ps2"] {
+                    let card = root.join("memcards").join(slot);
+                    if super::ps2_card::is_erased(&card) {
+                        fs::remove_file(&card)?;
+                    }
+                    super::ps2_card::ensure(&card)?;
+                }
                 let file = root.join("inis").join("PCSX2.ini");
                 change(&file, PCSX2_CONTROLS, &values)
             }

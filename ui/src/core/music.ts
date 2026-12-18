@@ -33,6 +33,26 @@ type Listener = (state: Readonly<MusicState>) => void;
 /** What of a game's music can be played. */
 export const playable = (list: Soundtrack): Track[] => list.tracks.filter((track) => track.number !== undefined);
 
+/** Quieter than this counts as silence: about -60 dB. */
+const SILENT = 0.001;
+
+/**
+ * Where a recording can be heard, in seconds: some begin or end with long
+ * silence, made to go with a film in the game, such as UT2004's intro.
+ */
+export function audible(buffer: AudioBuffer): [number, number] {
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  const loud = (at: number) => channels.some((samples) => Math.abs(samples[at]!) > SILENT);
+  let first = 0;
+  while (first < buffer.length && !loud(first)) first += 1;
+  let last = buffer.length - 1;
+  while (last > first && !loud(last)) last -= 1;
+  if (first >= last) return [0, buffer.duration];
+  // A breath before and after, so that nothing is cut.
+  const margin = 0.15 * buffer.sampleRate;
+  return [Math.max(0, first - margin) / buffer.sampleRate, Math.min(buffer.length, last + margin) / buffer.sampleRate];
+}
+
 export class Music {
   #state: MusicState;
   #listeners = new Set<Listener>();
@@ -122,7 +142,8 @@ export class Music {
         source.buffer = buffer;
         source.connect(this.#gain!);
         source.onended = () => turn === this.#turn && this.#source === source && this.#ended();
-        source.start();
+        const [from, to] = audible(buffer);
+        source.start(0, from, to - from);
         this.#source = source;
       }
       this.#failed = 0;

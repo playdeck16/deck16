@@ -568,9 +568,10 @@ pub fn start(
         command.arg(address(game, visitor));
     }
     command.args(more).args(last_arguments(game));
-    if game == "ut4" && !to_server && !crate::online::ut4_signed_in(place) {
-        // Nobody signed in: straight to the menu instead of the window that
-        // asks for a password. Its "Sign In" stays there for going online.
+    if game == "ut4" && !to_server {
+        // Straight to the menu instead of the window that asks for a
+        // password. That window came also for somebody who had asked it to
+        // keep them signed in. Its "Sign In" in the menu goes online.
         command.arg("-playoffline");
     }
     if game == "ut4" && !cfg!(windows) {

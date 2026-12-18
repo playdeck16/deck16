@@ -68,7 +68,8 @@ pub(crate) fn forget(game: &str, data_dir: &Path) {
 /// What a program needs in its surroundings, if it is one of the copies.
 pub(crate) fn environment(program: &Path) -> Option<(&'static str, OsString)> {
     let ours = program.components().any(|part| part.as_os_str() == FOLDER);
-    let library = LIBRARY.get().filter(|_| ours)?;
+    // A program that is to load what is not there does not start at all.
+    let library = LIBRARY.get().filter(|file| ours && file.is_file())?;
     Some(("DYLD_INSERT_LIBRARIES", library.into()))
 }
 

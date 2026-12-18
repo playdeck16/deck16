@@ -161,6 +161,7 @@ pub fn prepare() {
 #[cfg(target_os = "macos")]
 mod system {
     use super::{Control, Held};
+    use deck16_core::classic;
     use objc2_game_controller::{
         GCController, GCControllerButtonInput, GCDevice, GCExtendedGamepad,
     };
@@ -199,16 +200,17 @@ mod system {
 
     pub fn buttons() -> Option<Vec<String>> {
         // SAFETY: reading the first controller and the names of its elements.
-        let names: Vec<String> = unsafe {
+        let (category, names): (String, Vec<String>) = unsafe {
             let controller = GCController::controllers().iter().next()?;
-            controller
-                .physicalInputProfile()
-                .buttons()
-                .keys()
-                .map(|name| name.to_string())
-                .collect()
+            let profile = controller.physicalInputProfile();
+            let buttons = profile.buttons();
+            let names = buttons.keys().map(|name| name.to_string()).collect();
+            (controller.productCategory().to_string(), names)
         };
-        Some(deck16_core::classic::button_names(names))
+        Some(classic::named_by_place(
+            &category,
+            classic::button_names(names),
+        ))
     }
 
     pub fn pressed() -> Vec<Control> {
@@ -222,11 +224,17 @@ mod system {
                     continue;
                 };
                 let dpad = pad.dpad();
+                let category = controller.productCategory().to_string();
+                let [a, b, x, y] = if classic::is_labelled_like_nintendo(&category) {
+                    [Control::East, Control::South, Control::North, Control::West]
+                } else {
+                    [Control::South, Control::East, Control::West, Control::North]
+                };
                 let buttons = [
-                    (Some(pad.buttonA()), Control::South),
-                    (Some(pad.buttonB()), Control::East),
-                    (Some(pad.buttonX()), Control::West),
-                    (Some(pad.buttonY()), Control::North),
+                    (Some(pad.buttonA()), a),
+                    (Some(pad.buttonB()), b),
+                    (Some(pad.buttonX()), x),
+                    (Some(pad.buttonY()), y),
                     (Some(pad.leftShoulder()), Control::LeftShoulder),
                     (Some(pad.rightShoulder()), Control::RightShoulder),
                     (Some(pad.leftTrigger()), Control::LeftTrigger),

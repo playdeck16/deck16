@@ -279,6 +279,29 @@ pub fn button_names(all: impl IntoIterator<Item = String>) -> Vec<String> {
     names
 }
 
+/// Whether macOS names the buttons of such a controller by what is printed on
+/// them. Nintendo has A and B, and X and Y, the other way round than Xbox.
+/// Controllers of other makers say the same in their mode for the Switch.
+pub fn is_labelled_like_nintendo(category: &str) -> bool {
+    ["Switch Pro Controller", "Nintendo Switch Joy-Con (L/R)"].contains(&category)
+}
+
+/// The names as they would be on an Xbox controller, so that each place has
+/// the same one everywhere. The order stays: the games count by it.
+pub fn named_by_place(category: &str, names: Vec<String>) -> Vec<String> {
+    if !is_labelled_like_nintendo(category) {
+        return names;
+    }
+    let other = |name: String| match name.as_str() {
+        "Button A" => "Button B".to_owned(),
+        "Button B" => "Button A".to_owned(),
+        "Button X" => "Button Y".to_owned(),
+        "Button Y" => "Button X".to_owned(),
+        _ => name,
+    };
+    names.into_iter().map(other).collect()
+}
+
 /// The name of a button in the settings of the game. Unreal Tournament reads
 /// sixteen, the newer one knows two more by the numbers of their keys.
 fn key_of(game: &str, index: usize) -> Option<String> {
@@ -547,6 +570,16 @@ mod tests {
         assert_eq!(key("JoyV"), "");
         // The seventeenth button is none for this game.
         assert_eq!(key("UnknownD8"), "-");
+    }
+
+    #[test]
+    fn a_controller_for_the_switch_jumps_with_the_lower_button_too() {
+        let names = named_by_place("Switch Pro Controller", dualshock());
+        let keys = bindings("ut99", &Profile::default(), &names);
+        let key = |name| keys.iter().find(|(key, _)| key == name).unwrap().1.clone();
+        // The lower one says B there, which is the second by its name.
+        assert_eq!((key("Joy1"), key("Joy2")), ("Duck".into(), "Jump".into()));
+        assert_eq!(named_by_place("Xbox One", dualshock()), dualshock());
     }
 
     #[test]

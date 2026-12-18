@@ -1,0 +1,264 @@
+--- a/libarchive/archive_read_support_format_rar.c
++++ b/libarchive/archive_read_support_format_rar.c
+@@ -1827,6 +1827,7 @@
+   memset(rar->lengthtable, 0, sizeof(rar->lengthtable));
+   __archive_ppmd7_functions.Ppmd7_Free(&rar->ppmd7_context);
+   rar->ppmd_valid = rar->ppmd_eod = 0;
++  rar->ppmd_escape = 2;
+   rar->filters.filterstart = INT64_MAX;
+ 
+   archive_entry_set_mtime(entry, rar->mtime, rar->mnsec);
+@@ -2126,6 +2127,19 @@
+         bs = rar->unp_buffer_size - rar->unp_offset;
+       else
+         bs = (size_t)rar->bytes_uncopied;
++      /* What PPMd left may reach into a filter block. */
++      if (rar->filters.filterstart < INT64_MAX &&
++          rar->offset + (int64_t)bs > rar->filters.filterstart)
++      {
++        bs = rar->filters.filterstart > rar->offset ?
++          (size_t)(rar->filters.filterstart - rar->offset) : 0;
++        if (bs == 0)
++        {
++          rar->bytes_uncopied = 0;
++          rar->filters.lastend = rar->offset;
++          continue;
++        }
++      }
+       ret = copy_from_lzss_window_to_unp(a, buff, rar->offset, bs);
+       if (ret != ARCHIVE_OK)
+         return (ret);
+@@ -2192,9 +2206,14 @@
+             continue;
+ 
+           case 3:
+-            archive_set_error(&a->archive, ARCHIVE_ERRNO_MISC,
+-                              "Parsing filters is unsupported");
+-            return (ARCHIVE_FAILED);
++            end = INT64_MAX;
++            if (!read_filter(a, &end))
++            {
++              archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
++                                "Bad RAR file data");
++              return (ARCHIVE_FAILED);
++            }
++            break;
+ 
+           case 4:
+             lzss_offset = 0;
+@@ -2265,7 +2284,9 @@
+ 
+       rar->bytes_uncopied = end - start;
+       rar->filters.lastend = end;
+-      if (rar->filters.lastend != rar->filters.filterstart && rar->bytes_uncopied == 0) {
++      /* Nothing came before PPMd took over: that is all right. */
++      if (rar->filters.lastend != rar->filters.filterstart && rar->bytes_uncopied == 0 &&
++          !rar->is_ppmd_block) {
+           /* Broken RAR files cause this case.
+           * NOTE: If this case were possible on a normal RAR file
+           * we would find out where it was actually bad and
+@@ -2279,11 +2300,18 @@
+       bs = rar->unp_buffer_size - rar->unp_offset;
+     else
+       bs = (size_t)rar->bytes_uncopied;
++    /* PPMd data stops in front of a filter block, which goes out filtered. */
++    if (rar->is_ppmd_block && rar->filters.filterstart < INT64_MAX &&
++        rar->offset + (int64_t)bs > rar->filters.filterstart)
++      bs = rar->filters.filterstart > rar->offset ?
++        (size_t)(rar->filters.filterstart - rar->offset) : 0;
+     ret = copy_from_lzss_window_to_unp(a, buff, rar->offset, bs);
+     if (ret != ARCHIVE_OK)
+       return (ret);
+     rar->offset += bs;
+     rar->bytes_uncopied -= bs;
++    if (rar->is_ppmd_block && rar->offset == rar->filters.filterstart)
++      rar->filters.lastend = rar->offset;
+     /*
+      * If *buff is NULL, it means unp_buffer is not full.
+      * So we have to continue extracting a RAR file.
+@@ -2306,7 +2334,7 @@
+   struct rar *rar = a->format->data;
+   int i, j, val, n, r;
+   unsigned char bitlengths[MAX_SYMBOLS], zerocount, ppmd_flags;
+-  unsigned int maxorder;
++  unsigned int maxorder, ppmd_memory = 0;
+   struct huffman_code precode;
+   struct rar_br *br = &(rar->br);
+ 
+@@ -2331,7 +2359,9 @@
+     {
+       if (!rar_br_read_ahead(a, br, 8))
+         goto truncated_data;
+-      rar->dictionary_size = (rar_br_bits(br, 8) + 1) << 20;
++      /* This is the memory of the PPMd model, not the size of the
++       * window: an LZ block before this one has data in the window. */
++      ppmd_memory = (rar_br_bits(br, 8) + 1) << 20;
+       rar_br_consume(br, 8);
+     }
+ 
+@@ -2342,8 +2372,8 @@
+       rar->ppmd_escape = rar->ppmd7_context.InitEsc = rar_br_bits(br, 8);
+       rar_br_consume(br, 8);
+     }
+-    else
+-      rar->ppmd_escape = 2;
++    /* Otherwise the escape stays what it was, as in RAR itself: 2 at the
++     * start of a file, see read_header. */
+ 
+     if (ppmd_flags & 0x20)
+     {
+@@ -2367,15 +2397,9 @@
+       __archive_ppmd7_functions.PpmdRAR_RangeDec_CreateVTable(&rar->range_dec);
+       rar->range_dec.Stream = &rar->bytein;
+       __archive_ppmd7_functions.Ppmd7_Construct(&rar->ppmd7_context);
+-
+-      if (rar->dictionary_size == 0) {
+-        archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+-                          "Invalid zero dictionary size");
+-        return (ARCHIVE_FAILED);
+-      }
+ 
+       if (!__archive_ppmd7_functions.Ppmd7_Alloc(&rar->ppmd7_context,
+-        rar->dictionary_size))
++        ppmd_memory))
+       {
+         archive_set_error(&a->archive, ENOMEM,
+                           "Out of memory");
+@@ -3436,6 +3460,75 @@
+   filter->blocklength = length;
+ 
+   return filter;
++}
++
++/*
++ * Decodes PPMd data into the window up to 'end', for a filter block that goes
++ * on in it. Returns 0 when 'end' is reached, 1 when the data goes back to
++ * LZSS (new tables follow), 2 at the end of the PPMd data, -1 on bad data.
++ */
++static int
++ppmd_into_window(struct archive_read *a, int64_t end)
++{
++  struct rar *rar = a->format->data;
++  int sym, code, i, lzss_offset, length;
++  int64_t next;
++
++  while (lzss_position(&rar->lzss) < end)
++  {
++    if ((sym = __archive_ppmd7_functions.Ppmd7_DecodeSymbol(
++      &rar->ppmd7_context, &rar->range_dec.p)) < 0)
++      goto bad;
++    if (sym != rar->ppmd_escape)
++    {
++      lzss_emit_literal(rar, sym);
++      continue;
++    }
++    if ((code = __archive_ppmd7_functions.Ppmd7_DecodeSymbol(
++      &rar->ppmd7_context, &rar->range_dec.p)) < 0)
++      goto bad;
++    switch (code)
++    {
++      case 0:
++        rar->start_new_table = 1;
++        return 1;
++      case 2:
++        rar->ppmd_eod = 1;
++        return 2;
++      case 3:
++        /* A later filter: its start does not end this block. */
++        next = INT64_MAX;
++        if (!read_filter(a, &next))
++          goto bad;
++        break;
++      case 4:
++        lzss_offset = 0;
++        for (i = 2; i >= 0; i--)
++        {
++          if ((code = __archive_ppmd7_functions.Ppmd7_DecodeSymbol(
++            &rar->ppmd7_context, &rar->range_dec.p)) < 0)
++            goto bad;
++          lzss_offset |= code << (i * 8);
++        }
++        if ((length = __archive_ppmd7_functions.Ppmd7_DecodeSymbol(
++          &rar->ppmd7_context, &rar->range_dec.p)) < 0)
++          goto bad;
++        lzss_emit_match(rar, lzss_offset + 2, length + 32);
++        break;
++      case 5:
++        if ((length = __archive_ppmd7_functions.Ppmd7_DecodeSymbol(
++          &rar->ppmd7_context, &rar->range_dec.p)) < 0)
++          goto bad;
++        lzss_emit_match(rar, 1, length + 4);
++        break;
++      default:
++        lzss_emit_literal(rar, sym);
++    }
++  }
++  return 0;
++bad:
++  archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT, "Invalid symbol");
++  return -1;
+ }
+ 
+ static int
+@@ -3458,10 +3551,29 @@
+   end = start + filter->blocklength;
+ 
+   filters->filterstart = INT64_MAX;
+-  tend = (int64_t)end;
+-  ret = expand(a, &tend);
+-  if (ret != ARCHIVE_OK)
+-    return 0;
++  /* The block may go on in PPMd data: fill the window with it as well. */
++  for (;;)
++  {
++    tend = (int64_t)end;
++    ret = expand(a, &tend);
++    if (ret != ARCHIVE_OK)
++      return 0;
++    if (tend < 0 || (size_t)tend >= end || !rar->is_ppmd_block)
++      break;
++    ret = ppmd_into_window(a, (int64_t)end);
++    if (ret < 0)
++      return 0;
++    if (ret == 0 || ret == 2)
++    {
++      tend = lzss_position(&rar->lzss);
++      if (tend > (int64_t)end)
++        tend = (int64_t)end;
++      break;
++    }
++    /* Back to LZSS: read its tables, then go on. */
++    if (parse_codes(a) < ARCHIVE_WARN)
++      return 0;
++  }
+ 
+   /* Check if filter stack was modified in expand() */
+   ret = ARCHIVE_FATAL;
+@@ -3533,6 +3645,10 @@
+   }
+ 
+   filters->lastend = end;
++  /* What PPMd wrote past the block still has to go out. */
++  rar->bytes_uncopied = 0;
++  if (rar->is_ppmd_block && lzss_position(&rar->lzss) > (int64_t)end)
++    rar->bytes_uncopied = lzss_position(&rar->lzss) - (int64_t)end;
+   filters->bytes = &filters->vm->memory[lastfilteraddress];
+   filters->bytes_ready = lastfilterlength;
+ 
+@@ -3923,6 +4039,16 @@
+ {
+   struct rar *rar = a->format->data;
+   struct rar_br *br = &(rar->br);
++  int sym;
++  /* A filter in PPMd data comes in PPMd symbols. */
++  if (rar->is_ppmd_block)
++  {
++    if ((sym = __archive_ppmd7_functions.Ppmd7_DecodeSymbol(
++      &rar->ppmd7_context, &rar->range_dec.p)) < 0)
++      return 0;
++    *byte = (uint8_t)sym;
++    return 1;
++  }
+   if (!rar_br_read_ahead(a, br, 8))
+     return 0;
+   *byte = (uint8_t)rar_br_bits(br, 8);

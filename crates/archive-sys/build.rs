@@ -47,8 +47,71 @@ fn main() {
     let lzma = dep_library("LZMA", &[""], &["liblzma.a", "lzma.lib"]);
     let bzip2 = dep_library("BZIP2", &["lib"], &["libbz2.a", "bz2.lib"]);
 
+    let libarchive_src = with_our_fixes(&libarchive_src, &manifest_dir.join("fixed"), &out_dir);
     build_libarchive(&libarchive_src, &zlib, &lzma, &bzip2, is_windows, is_msvc);
     build_unshield(&unshield_src, &out_dir, &zlib, is_windows, is_msvc);
+}
+
+/// The libarchive sources with the files of `fixed/libarchive` in place of
+/// their originals: fixes of ours that are not (yet) in a release. Without
+/// such files the pinned sources are built as they are.
+fn with_our_fixes(src: &Path, fixed: &Path, out_dir: &Path) -> PathBuf {
+    let ours = fixed.join("libarchive");
+    println!("cargo:rerun-if-changed={}", fixed.display());
+    let mut files = Vec::new();
+    list_files(&ours, &ours, &mut files);
+    if files.is_empty() {
+        return src.to_owned();
+    }
+    let copy = out_dir.join("libarchive-src");
+    let _ = fs::remove_dir_all(&copy);
+    copy_tree(src, &copy);
+    for relative in files {
+        let from = ours.join(&relative);
+        println!("cargo:rerun-if-changed={}", from.display());
+        let original = src.join(&relative);
+        assert!(
+            original.is_file(),
+            "fixed/libarchive/{} replaces no file of the pinned libarchive",
+            relative.display()
+        );
+        fs::copy(&from, copy.join(&relative)).expect("copying a fixed libarchive file");
+    }
+    copy
+}
+
+fn list_files(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            list_files(root, &path, files);
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            files.push(relative.to_owned());
+        }
+    }
+}
+
+/// Copies a source tree, without the history of git.
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("making the copy of the libarchive sources");
+    for entry in fs::read_dir(from)
+        .expect("reading the libarchive sources")
+        .flatten()
+    {
+        let name = entry.file_name();
+        if name == ".git" {
+            continue;
+        }
+        let (path, target) = (entry.path(), to.join(&name));
+        if path.is_dir() {
+            copy_tree(&path, &target);
+        } else {
+            fs::copy(&path, &target).expect("copying the libarchive sources");
+        }
+    }
 }
 
 struct DepLibrary {

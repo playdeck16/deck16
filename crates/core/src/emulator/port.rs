@@ -220,8 +220,10 @@ Port {
     ],
     // The same hitch sampler as in the first one; here it was found. The
     // others are for the speed of a match on an Apple-Silicon Mac, which stood
-    // at 30 to 45 pictures a second: the pool's work is handed over without the
-    // wineserver, and a vertex program runs a block of vertices at a time.
+    // at 30 to 45 pictures a second at the Xbox's 480 lines: the pool's work is
+    // handed over without the wineserver, a vertex program runs a block of
+    // vertices at a time, and each combiner set-up has a pixel program of its
+    // own, where one program took the set-up as data.
     patches: &[
         (
             "src/gpu_d3d11.c",
@@ -242,6 +244,10 @@ Port {
         (
             "third_party/xboxrecomp/src/kernel/nv2a_pb_scan.c",
             include_str!("patches/uc2-index-runs-at-once.patch"),
+        ),
+        (
+            "src/gpu_d3d11.c",
+            include_str!("patches/uc2-pixel-programs-made-to-measure.patch"),
         ),
     ],
 }];

@@ -1264,20 +1264,27 @@ impl Shell {
 
     /// The music of a game, with what of it the user's own installation has.
     pub fn soundtrack(&self, game: &str) -> Option<deck16_core::music::Soundtrack> {
-        let installed = self
-            .catalog()
-            .ok()
-            .and_then(|catalog| play::find(catalog, game))
-            .filter(|installed| installed.complete);
-        deck16_core::music::soundtrack(game, installed.as_ref().map(|found| &found.place))
+        let place = self.music_place(game, true);
+        deck16_core::music::soundtrack(game, place.as_ref())
+    }
+
+    /// Where the game is that the music comes from: installed, or built from
+    /// the user's disc.
+    fn music_place(&self, game: &str, complete: bool) -> Option<play::Place> {
+        if let Some(port) = deck16_core::emulator::port::Port::for_title(game) {
+            return port.place(&self.data_dir);
+        }
+        play::find(self.catalog().ok()?, game)
+            .filter(|installed| installed.complete || !complete)
+            .map(|installed| installed.place)
     }
 
     /// A piece of music from the user's own installation, to be played: part
     /// `part` of track `number`. Only from the game's music, never any other
     /// file.
     pub fn music(&self, game: &str, number: usize, part: usize) -> Option<Art> {
-        let installed = play::find(self.catalog().ok()?, game)?;
-        let found = deck16_core::music::recording(game, &installed.place, number, part)
+        let place = self.music_place(game, false)?;
+        let found = deck16_core::music::recording(game, &place, number, part)
             .inspect_err(|error| self.write(Level::Warning, "music-missing", &error.to_string()))
             .ok()?;
         Some(Art {

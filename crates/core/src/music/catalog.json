@@ -6,7 +6,9 @@
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal.html",
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament.html",
   "https://liandri.beyondunreal.com/Unreal_music",
-  "Wikipedia: Unreal (series) soundtracks"
+  "Wikipedia: Unreal (series) soundtracks",
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Championship.html",
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Championship_2:_The_Liandri_Conflict.html"
  ],
  "official_releases": [
   {
@@ -1091,6 +1093,228 @@
      "file": "Level13",
      "title": "Level 13",
      "composer": "Starsky Partridge"
+    }
+   ]
+  },
+  "uc": {
+   "format": "xwb",
+   "intro": "The music of Unreal Championship was written by Starsky Partridge. The titles are the names the game itself uses for the pieces.",
+   "tracks": [
+    {
+     "file": "MENUMUSIC",
+     "title": "Menu Music",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL1",
+     "title": "Level 1",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL2",
+     "title": "Level 2",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL3",
+     "title": "Level 3",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL4",
+     "title": "Level 4",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL5",
+     "title": "Level 5",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL6",
+     "title": "Level 6",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL7",
+     "title": "Level 7",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL8",
+     "title": "Level 8",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL9",
+     "title": "Level 9",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL10",
+     "title": "Level 10",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL11",
+     "title": "Level 11",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL12",
+     "title": "Level 12",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL13",
+     "title": "Level 13",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL14",
+     "title": "Level 14",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL15",
+     "title": "Level 15",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "LEVEL16",
+     "title": "Level 16",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "VICTORY",
+     "title": "Victory",
+     "composer": "Starsky Partridge"
+    }
+   ]
+  },
+  "uc2": {
+   "format": "xwb",
+   "intro": "The music of Unreal Championship 2: The Liandri Conflict was written by Kevin Riepl, among it a new version of the Unreal Tournament theme.",
+   "tracks": [
+    {
+     "file": "Abydos",
+     "title": "Abydos",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "AcidRain",
+     "title": "Acid Rain",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Adoratrice",
+     "title": "Adoratrice",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "ArcticDecay",
+     "title": "Arctic Decay",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Axon",
+     "title": "Axon",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "BakhuRuins",
+     "title": "Bakhu Ruins",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Cancer",
+     "title": "Cancer",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Cenotaph",
+     "title": "Cenotaph",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "ColdFusion",
+     "title": "Cold Fusion",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Columns",
+     "title": "Columns",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "DeepCore",
+     "title": "Deep Core",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Descension",
+     "title": "Descension",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Gauntlet",
+     "title": "Gauntlet",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Khepri",
+     "title": "Khepri",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Legacy",
+     "title": "Legacy (Anubis Fights Selket)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "NakhtiRuins",
+     "title": "Nakhti Ruins",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "NakhtiTemple",
+     "title": "Nakhti Temple",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "NuBattle",
+     "title": "Nu Battle",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Recoil",
+     "title": "Recoil",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "TempleUdjat",
+     "title": "Temple Udjat",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Transistor",
+     "title": "Transistor",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Ascension Conclusion",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Tournament Fanfare",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "UC2 Theme (UT Theme Redux)",
+     "composer": "Kevin Riepl"
     }
    ]
   }

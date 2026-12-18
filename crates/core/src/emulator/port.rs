@@ -18,7 +18,7 @@ use std::process::{Child, Command, Stdio};
 use crate::extract::{extract_archive_watched, ExtractLimits};
 use crate::install::common::{fetch, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
-use crate::play::{launch, PlayError};
+use crate::play::{launch, Place, PlayError};
 use crate::screen::Screen;
 
 /// In Deck16's data directory.
@@ -305,6 +305,20 @@ impl Port {
     pub fn is_ready(&self, data_dir: &Path) -> bool {
         fs::read_to_string(self.folder(data_dir).join(READY)).is_ok_and(|made| made == self.made())
             && self.program(data_dir).is_file()
+    }
+
+    /// Where the game is once it was built, with what came off the disc: for
+    /// its music, which a build of an older version has too.
+    pub fn place(&self, data_dir: &Path) -> Option<Place> {
+        let root = self.root(data_dir);
+        let assets = root.join("assets");
+        let built = self.folder(data_dir).join(READY).is_file() && assets.is_dir();
+        built.then(|| Place {
+            executable: self.program(data_dir),
+            install_dir: root,
+            data_dir: assets,
+            settings: None,
+        })
     }
 
     /// What the ready mark says: the version, and how many changes Deck16

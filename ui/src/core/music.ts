@@ -13,7 +13,7 @@ import { soundtrack, startTheme } from "./commands.ts";
 import type { Soundtrack, Track } from "./types.ts";
 
 /** The games whose music Deck16 knows, in the order of the menu. */
-export const MUSIC_GAMES = ["unreal", "ut99", "ut2003", "ut2004", "ut3", "ut4"] as const;
+export const MUSIC_GAMES = ["unreal", "ut99", "uc", "ut2003", "ut2004", "uc2", "ut3", "ut4"] as const;
 
 export interface MusicState {
   /** Every game with music that can be played here. */

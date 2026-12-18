@@ -12,7 +12,7 @@ import { icon, type IconName } from "../design/icons.ts";
 import type { View } from "../views/view.ts";
 
 /** Short names, for the tabs of the list. */
-const SHORT: Record<string, string> = { unreal: "Unreal", ut99: "UT", ut2003: "UT2003", ut2004: "UT2004", ut3: "UT3", ut4: "UT4" };
+const SHORT: Record<string, string> = { unreal: "Unreal", ut99: "UT", ut2003: "UT2003", ut2004: "UT2004", ut3: "UT3", ut4: "UT4", uc: "UC", uc2: "UC2" };
 
 /** Seconds as the time of a track: 3:07. */
 const clock = (seconds: number) => {

@@ -978,5 +978,7 @@
   "music.intro.ut2004": "UT2004 a abandonné les modules tracker et diffuse sa musique en Ogg Vorbis. L'essentiel est de Kevin Riepl, repris d'UT2003 et complété. Starsky Partridge a écrit les morceaux Level, Will Nevins ceux d'Onslaught.",
   "music.intro.ut3": "La musique d'UT3 est de Rom Di Prisco, Jesper Kyd et Kevin Riepl. À côté de nouveaux morceaux, elle reprend des classiques retravaillés de la série comme Foregone Destruction, Go Down, Skyward Fire et Mechanism Eight.",
   "music.intro.ut4": "La musique de la pré-alpha d'Unreal Tournament (2014), depuis ta propre installation. Le jeu ne dit pas qui a composé les morceaux ; les titres viennent des fichiers du jeu.",
-  "music.intro.ut2003": "UT2003 a apporté à la série la musique diffusée en Ogg Vorbis. Kevin Riepl en a écrit l'essentiel, Starsky Partridge les morceaux Level numérotés. Une grande partie est revenue dans UT2004."
+  "music.intro.ut2003": "UT2003 a apporté à la série la musique diffusée en Ogg Vorbis. Kevin Riepl en a écrit l'essentiel, Starsky Partridge les morceaux Level numérotés. Une grande partie est revenue dans UT2004.",
+  "music.intro.uc": "La musique d'Unreal Championship a été écrite par Starsky Partridge. Les titres sont les noms que le jeu lui-même donne aux morceaux. Deck16 les lit depuis votre propre disque.",
+  "music.intro.uc2": "La musique d'Unreal Championship 2 a été écrite par Kevin Riepl, dont une nouvelle version du thème d'Unreal Tournament. La plupart des morceaux portent le nom de leur arène. Deck16 les lit depuis votre propre disque."
 }

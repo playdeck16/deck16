@@ -43,6 +43,8 @@ const CREDITS: Record<string, { link: string }> = {
   ut99: { link: "music-ut99" },
   ut2004: { link: "music-ut2004" },
   ut3: { link: "music-ut3" },
+  uc: { link: "music-uc" },
+  uc2: { link: "music-uc2" },
 };
 
 const INTROS: Record<string, TextKey> = {
@@ -52,6 +54,8 @@ const INTROS: Record<string, TextKey> = {
   ut2004: "music.intro.ut2004",
   ut3: "music.intro.ut3",
   ut4: "music.intro.ut4",
+  uc: "music.intro.uc",
+  uc2: "music.intro.uc2",
 };
 
 export function vault(app: App): View {

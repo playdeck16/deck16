@@ -18,6 +18,7 @@ use crate::play::Place;
 
 mod ue3;
 mod ue4;
+mod xbox;
 
 /// The tracks of each game, their names and makers, and a word about them.
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
@@ -192,6 +193,10 @@ pub fn recording(
             bytes: ue4::recording(&path, &asset)?,
             media_type: "audio/ogg",
         }),
+        Source::Banked(path, wave) => Ok(Recording {
+            bytes: xbox::recording(&path, &wave)?,
+            media_type: "audio/wav",
+        }),
     }
 }
 
@@ -200,6 +205,7 @@ enum Source {
     Whole(PathBuf),
     Wave(PathBuf, ue3::Wave),
     Asset(PathBuf, ue4::Asset),
+    Banked(PathBuf, xbox::Wave),
 }
 
 /// One piece of a game's music, under the name the game gives it.
@@ -230,6 +236,7 @@ fn found(place: &Place, format: &str) -> Vec<Piece> {
             .collect(),
         "upk" => packages(place),
         "pak" => archives(place),
+        "xwb" => banks(place),
         _ => Vec::new(),
     }
 }
@@ -346,6 +353,68 @@ fn archives(place: &Place) -> Vec<Piece> {
             parts: vec![Source::Asset(path, asset)],
         })
         .collect();
+    pieces.sort_by_key(|piece| key(&piece.name));
+    pieces
+}
+
+/// The cues of Unreal Championship's music in the order of its bank, which
+/// has no names in it: the game's table of cues, `Everything.xsb`, points
+/// each of them to its recording.
+const CUES: [&str; 18] = [
+    "LEVEL1",
+    "LEVEL10",
+    "LEVEL11",
+    "LEVEL12",
+    "LEVEL13",
+    "LEVEL14",
+    "LEVEL15",
+    "LEVEL16",
+    "LEVEL2",
+    "LEVEL3",
+    "LEVEL4",
+    "LEVEL5",
+    "LEVEL6",
+    "LEVEL7",
+    "LEVEL8",
+    "LEVEL9",
+    "MENUMUSIC",
+    "VICTORY",
+];
+
+/// The music of the two Unreal Championships in their folder of sounds: the
+/// first has it all in one bank, `MUSIC.xwb`, the second a bank for each
+/// piece, `M_Abydos.xwb`.
+fn banks(place: &Place) -> Vec<Piece> {
+    let Some(sounds) = roots(place).iter().find_map(|root| child(root, "Sounds")) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(&sounds) else {
+        return Vec::new();
+    };
+    let mut pieces = Vec::new();
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let bank = path
+            .extension()
+            .is_some_and(|ending| ending.eq_ignore_ascii_case("xwb"));
+        let all = same(stem(&path), "MUSIC");
+        let own = stem(&path)
+            .split_once('_')
+            .filter(|(kind, _)| kind.eq_ignore_ascii_case("M"))
+            .map(|(_, name)| name.to_owned());
+        if !bank || !(all || own.is_some()) {
+            continue;
+        }
+        let waves = xbox::waves(&path).unwrap_or_default();
+        let known = waves.len() == CUES.len();
+        pieces.extend(waves.into_iter().map(|wave| Piece {
+            name: match (&own, CUES.get(wave.index)) {
+                (Some(name), _) => name.clone(),
+                (None, Some(cue)) if known => (*cue).to_owned(),
+                _ => format!("Track {:02}", wave.index + 1),
+            },
+            parts: vec![Source::Banked(path.clone(), wave)],
+        }));
+    }
     pieces.sort_by_key(|piece| key(&piece.name));
     pieces
 }
@@ -578,6 +647,68 @@ mod tests {
             theme(Some(&place(&root)), &data),
             Some(root.join("data/Music/UTTitle.umx"))
         );
+    }
+
+    #[test]
+    fn the_music_of_the_unreal_championships_comes_from_their_banks() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let sounds = place.data_dir.join("Sounds");
+        fs::create_dir_all(&sounds).unwrap();
+        let bank = sounds.join("MUSIC.xwb");
+        fs::write(&bank, xbox::tests::music_bank(18)).unwrap();
+        fs::write(sounds.join("PAIN.xwb"), xbox::tests::music_bank(2)).unwrap();
+        let first = soundtrack("uc", Some(&place)).unwrap();
+        assert_eq!(first.tracks.len(), 18, "each has its title");
+        assert!(first.tracks.iter().all(|track| track.number.is_some()));
+        let menu = first.tracks.iter().find(|t| t.title == "Menu Music");
+        let number = menu.unwrap().number.unwrap();
+        let music = recording("uc", &place, number, 0).unwrap();
+        assert_eq!(music.media_type, "audio/wav");
+        assert!(music.bytes.starts_with(b"RIFF"));
+        let found = banks(&place).swap_remove(number);
+        assert!(matches!(&found.parts[0], Source::Banked(_, wave) if wave.index == 16));
+
+        // Another bank than the known one: no guess at the titles.
+        fs::write(&bank, xbox::tests::music_bank(2)).unwrap();
+        let other = soundtrack("uc", Some(&place)).unwrap();
+        assert_eq!(other.tracks[0].title, "Track 01");
+
+        fs::remove_file(&bank).unwrap();
+        fs::write(sounds.join("M_AcidRain.xwb"), xbox::tests::music_bank(1)).unwrap();
+        let second = soundtrack("uc2", Some(&place)).unwrap();
+        assert_eq!(second.tracks[0].title, "Acid Rain");
+        assert!(second.tracks[1].number.is_none());
+    }
+
+    /// With the music of a real port: `DECK16_UC_ASSETS` is the folder of
+    /// what came off the disc, `DECK16_UC_OUT` where the WAVs go.
+    #[test]
+    #[ignore = "needs the user's own disc"]
+    fn the_real_music_is_unpacked() {
+        let assets = PathBuf::from(std::env::var_os("DECK16_UC_ASSETS").unwrap());
+        let out = PathBuf::from(std::env::var_os("DECK16_UC_OUT").unwrap());
+        let place = Place {
+            install_dir: assets.clone(),
+            data_dir: assets.clone(),
+            executable: assets.join("game.exe"),
+            settings: None,
+        };
+        let game = if assets.join("Sounds/MUSIC.xwb").is_file() {
+            "uc"
+        } else {
+            "uc2"
+        };
+        for track in soundtrack(game, Some(&place)).unwrap().tracks {
+            let Some(number) = track.number else {
+                println!("not here: {}", track.title);
+                continue;
+            };
+            let begun = std::time::Instant::now();
+            let music = recording(game, &place, number, 0).unwrap();
+            println!("{} {:?}", track.title, begun.elapsed());
+            fs::write(out.join(format!("{game}-{}.wav", track.title)), music.bytes).unwrap();
+        }
     }
 
     #[test]

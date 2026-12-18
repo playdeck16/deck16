@@ -7,7 +7,7 @@ import type {
   RemovalPlan,
   Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList, Storage,
   Extra, Find, Looking, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
-  Settings, Start, Style, Styles, Tuning, Visit,
+  Settings, Soundtrack, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
 export const start = () => call<Start>("start");
@@ -241,3 +241,7 @@ export const expertOpen = (game: string, path: string, edit: boolean) =>
 
 /** Whether mods can be searched in all games at once. */
 export const modsEverywhere = () => call<boolean>("mods_everywhere");
+
+/** The music of a game, with what of it can be played here; null if
+ *  Deck16 knows none. */
+export const soundtrack = (game: string) => call<Soundtrack | null>("soundtrack", { game });

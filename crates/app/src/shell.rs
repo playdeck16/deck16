@@ -1230,6 +1230,31 @@ impl Shell {
         self.art.read(name)
     }
 
+    /// The music of a game, with what of it the user's own installation has.
+    pub fn soundtrack(&self, game: &str) -> Option<deck16_core::music::Soundtrack> {
+        let installed = self
+            .catalog()
+            .ok()
+            .and_then(|catalog| play::find(catalog, game))
+            .filter(|installed| installed.complete);
+        deck16_core::music::soundtrack(game, installed.as_ref().map(|found| &found.place))
+    }
+
+    /// A piece of music from the user's own installation, to be played.
+    /// Only from the game's music folders, never any other file.
+    pub fn music(&self, game: &str, number: usize) -> Option<Art> {
+        let installed = play::find(self.catalog().ok()?, game)?;
+        let file = deck16_core::music::file(game, &installed.place, number)?;
+        let media_type = match file.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "ogg" => "audio/ogg",
+            _ => "application/octet-stream",
+        };
+        let bytes = std::fs::read(&file)
+            .inspect_err(|error| self.write(Level::Warning, "music-missing", &error.to_string()))
+            .ok()?;
+        Some(Art { bytes, media_type })
+    }
+
     /// A picture of The Vault, which may have to come from far away first.
     pub fn vault_picture(&self, name: &str) -> Result<Art, VaultError> {
         self.vault.picture(name).inspect_err(|error| {

@@ -497,3 +497,31 @@ export interface ModOutcome {
   /** Not empty: it is still off, because of these. */
   conflicts: { id: string; name: string; files: string[] }[];
 }
+
+/** A record made of a game's music, to be had elsewhere. */
+export interface Album {
+  title: string;
+  by: string;
+  link: string;
+}
+
+/** One piece of a game's music. */
+export interface Track {
+  title: string;
+  composer?: string;
+  /** Who made it is not certain. */
+  uncertain?: boolean;
+  /** Present when it can be played from the user's own installation. */
+  number?: number;
+  /** A tracker module, or a recording. */
+  kind?: "module" | "stream";
+}
+
+/** What there is of a game's music, and what of it is here. */
+export interface Soundtrack {
+  game: string;
+  intro: string;
+  installed: boolean;
+  tracks: Track[];
+  albums: Album[];
+}

@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Plays the music of the user's own games: tracker modules through
+// libopenmpt in an audio worklet, recordings through the web view itself.
+// Nothing of it comes with Deck16; the core hands out the files the user's
+// installation has.
+
+import worklet from "virtual:openmpt-worklet";
+
+import { artAddress } from "./bridge.ts";
+import { soundtrack } from "./commands.ts";
+import type { Soundtrack, Track } from "./types.ts";
+
+/** The games whose music Deck16 knows, in the order of the menu. */
+export const MUSIC_GAMES = ["unreal", "ut99", "ut2004", "ut3", "ut4"] as const;
+
+export interface MusicState {
+  /** Every game with music that can be played here. */
+  lists: readonly Soundtrack[];
+  game: string | null;
+  /** The track among those of the game that can be played. */
+  index: number;
+  playing: boolean;
+  /** The track is being fetched. */
+  waiting: boolean;
+  volume: number;
+  muted: boolean;
+}
+
+type Listener = (state: Readonly<MusicState>) => void;
+
+/** What of a game's music can be played. */
+export const playable = (list: Soundtrack): Track[] => list.tracks.filter((track) => track.number !== undefined);
+
+export class Music {
+  #state: MusicState;
+  #listeners = new Set<Listener>();
+  #context: AudioContext | null = null;
+  #gain: GainNode | null = null;
+  #modules: Promise<AudioWorkletNode> | null = null;
+  #source: AudioBufferSourceNode | null = null;
+  /** Counts the tracks started; what belongs to an older one is ignored. */
+  #turn = 0;
+  /** Tracks that failed one after the other: past all, it stops. */
+  #failed = 0;
+  /** The last track the worklet said is over. */
+  #over = -1;
+
+  constructor(volume: number, muted: boolean) {
+    this.#state = { lists: [], game: null, index: 0, playing: false, waiting: false, volume, muted };
+  }
+
+  get state(): Readonly<MusicState> {
+    return this.#state;
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #set(changes: Partial<MusicState>): void {
+    this.#state = { ...this.#state, ...changes };
+    for (const listener of [...this.#listeners]) listener(this.#state);
+  }
+
+  /** Looks again which games are here. Keeps playing what plays. */
+  async refresh(): Promise<void> {
+    const found = await Promise.all(MUSIC_GAMES.map((game) => soundtrack(game).catch(() => null)));
+    const lists = found.filter((list): list is Soundtrack => list !== null && playable(list).length > 0);
+    const game = lists.some((list) => list.game === this.#state.game) ? this.#state.game : (lists[0]?.game ?? null);
+    this.#set({ lists, game, index: game === this.#state.game ? this.#state.index : 0 });
+  }
+
+  /** The list of the chosen game. */
+  get list(): Soundtrack | null {
+    return this.#state.lists.find((list) => list.game === this.#state.game) ?? null;
+  }
+
+  get track(): Track | null {
+    const list = this.list;
+    return list ? (playable(list)[this.#state.index] ?? null) : null;
+  }
+
+  /** Plays track `index` of a game's playable music. */
+  async play(game: string, index: number): Promise<void> {
+    const list = this.#state.lists.find((one) => one.game === game);
+    const tracks = list ? playable(list) : [];
+    const track = tracks[index];
+    if (!track || track.number === undefined) return;
+    const turn = (this.#turn += 1);
+    this.#halt();
+    this.#set({ game, index, playing: true, waiting: true });
+    try {
+      const context = this.#ready();
+      if (context.state === "suspended") await context.resume();
+      const bytes = await fetch(artAddress(`music/${game}/${track.number}`)).then((answer) => {
+        if (!answer.ok) throw new Error(`no music: ${answer.status}`);
+        return answer.arrayBuffer();
+      });
+      if (turn !== this.#turn) return;
+      if (track.kind === "module") {
+        const node = await this.#moduleNode();
+        if (turn !== this.#turn) return;
+        node.port.postMessage({ cmd: "play", val: bytes }, [bytes]);
+      } else {
+        const buffer = await context.decodeAudioData(bytes);
+        if (turn !== this.#turn) return;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(this.#gain!);
+        source.onended = () => turn === this.#turn && this.#source === source && this.#ended();
+        source.start();
+        this.#source = source;
+      }
+      this.#failed = 0;
+      this.#set({ waiting: false });
+    } catch {
+      if (turn === this.#turn) this.#broken();
+    }
+  }
+
+  /** Plays, or pauses what plays. Starts the chosen game's music. */
+  async toggle(): Promise<void> {
+    if (this.#state.playing) return this.pause();
+    if (this.#context && (this.#source || this.#modules) && this.#context.state === "suspended") {
+      await this.#context.resume();
+      this.#set({ playing: true });
+      return;
+    }
+    const game = this.#state.game;
+    if (game) await this.play(game, this.#state.index);
+  }
+
+  pause(): void {
+    if (!this.#state.playing) return;
+    void this.#context?.suspend();
+    this.#set({ playing: false });
+  }
+
+  next(): Promise<void> {
+    return this.#step(1);
+  }
+
+  previous(): Promise<void> {
+    return this.#step(-1);
+  }
+
+  setVolume(volume: number): void {
+    this.#set({ volume: Math.min(1, Math.max(0, volume)) });
+    this.#level();
+  }
+
+  toggleMute(): void {
+    this.#set({ muted: !this.#state.muted });
+    this.#level();
+  }
+
+  async #step(by: number): Promise<void> {
+    const list = this.list;
+    if (!list) return;
+    const count = playable(list).length;
+    await this.play(list.game, (this.#state.index + by + count) % count);
+  }
+
+  #ended(): void {
+    if (this.#state.playing) void this.next();
+  }
+
+  /** The track could not be played: the next one, unless none can. */
+  #broken(): void {
+    this.#failed += 1;
+    const count = this.list ? playable(this.list).length : 0;
+    if (this.#failed >= count) {
+      this.#failed = 0;
+      this.#halt();
+      this.#set({ playing: false, waiting: false });
+      return;
+    }
+    void this.next();
+  }
+
+  /** Stops whatever sounds, without changing what is chosen. */
+  #halt(): void {
+    if (this.#source) {
+      this.#source.onended = null;
+      this.#source.stop();
+      this.#source.disconnect();
+      this.#source = null;
+    }
+    void this.#modules?.then((node) => node.port.postMessage({ cmd: "stop" }));
+  }
+
+  #ready(): AudioContext {
+    if (!this.#context) {
+      this.#context = new AudioContext();
+      this.#gain = this.#context.createGain();
+      this.#gain.connect(this.#context.destination);
+      this.#level();
+    }
+    return this.#context;
+  }
+
+  #level(): void {
+    if (this.#gain) this.#gain.gain.value = this.#state.muted ? 0 : this.#state.volume ** 2;
+  }
+
+  #moduleNode(): Promise<AudioWorkletNode> {
+    const context = this.#ready();
+    this.#modules ??= context.audioWorklet.addModule(worklet).then(() => {
+      const node = new AudioWorkletNode(context, "libopenmpt-processor", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+      // Once through: the next track follows, as in a playlist.
+      node.port.postMessage({ cmd: "config", val: { repeatCount: 0, stereoSeparation: 100, interpolationFilter: 0 } });
+      node.port.onmessage = ({ data }: MessageEvent<{ cmd: string }>) => {
+        if (data.cmd !== "end" && data.cmd !== "err") return;
+        node.port.postMessage({ cmd: "stop" });
+        // The worklet says it more than once; only the first counts.
+        if (this.#over === this.#turn) return;
+        this.#over = this.#turn;
+        if (data.cmd === "end") this.#ended();
+        else this.#broken();
+      };
+      node.connect(this.#gain!);
+      return node;
+    });
+    return this.#modules;
+  }
+}

@@ -1,0 +1,883 @@
+{
+ "schema": 1,
+ "generated": "2026-12-18",
+ "note": "Playback only from the user's own installation. Never bundle audio. 'verify': attribution marked uncertain in the source. UT3/UT4: file names are mapped at extraction time (UModel list) by title.",
+ "credits_sources": [
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal.html",
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament.html",
+  "https://liandri.beyondunreal.com/Unreal_music",
+  "Wikipedia: Unreal (series) soundtracks"
+ ],
+ "official_releases": [
+  {
+   "title": "Tournament Rematch: Unreal Tournament Remixed",
+   "by": "Materia Collective",
+   "url": "https://materiacollective.bandcamp.com/album/tournament-rematch-unreal-tournament-remixed",
+   "link": "album-tournament-rematch"
+  }
+ ],
+ "games": {
+  "unreal": {
+   "format": "umx",
+   "dir": "Music",
+   "intro": "Unreal's score was written in tracker format (Impulse Tracker modules) by Alexander Brandon and Michiel van den Bos, with guest tracks from demoscene musicians such as Andrew Sega (Necros) and Dan Gardopée. The engine plays the modules in real time and switches between song sections as the action changes, so the music reacts to what happens on screen.",
+   "tracks": [
+    {
+     "file": "Utend",
+     "title": "Unreal – Main Title",
+     "composer": "Alexander Brandon & Michiel van den Bos"
+    },
+    {
+     "file": "FlyBy",
+     "title": "Long Flight",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Vortex",
+     "title": "Nightmares",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Dusk",
+     "title": "Dusk Horizon",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "DigSh",
+     "title": "Dig (Shareware Version)",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Chizra1",
+     "title": "Flooded Grottoes",
+     "composer": "Alexander Brandon & Michiel van den Bos"
+    },
+    {
+     "file": "Seti",
+     "title": "SETI",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Nali",
+     "title": "Nali Chant",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Hub2",
+     "title": "Lonely Abbey",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "K_Vision",
+     "title": "Night Vision",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Fourth",
+     "title": "Secret Base",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "UTemple",
+     "title": "Unreal Crypt",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Fifth",
+     "title": "Lethal Chasm",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Newmca9",
+     "title": "High Tension (Mix 1)",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Kran32",
+     "title": "High Tension (Mix 2)",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Kran2",
+     "title": "High Tension (Mix 3)",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Spire",
+     "title": "Valley of the Spires",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Surface",
+     "title": "Surfacing",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "SkyTwn",
+     "title": "All Hallows Sunset",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Isotoxin",
+     "title": "Isotoxin",
+     "composer": "Andrew Sega (Necros)"
+    },
+    {
+     "file": "Guardian",
+     "title": "Guardian of Stone",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Eversmoke",
+     "title": "The Monastery (Mix 1)",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Newmca7",
+     "title": "Mountain Fortress",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "WarGate",
+     "title": "War Gate",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Warlord",
+     "title": "The Warlord",
+     "composer": "Alexander Brandon & Michiel van den Bos"
+    },
+    {
+     "file": "Crater",
+     "title": "Red Alert",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Unreal4",
+     "title": "Erosion",
+     "composer": "Dan Gardopée (Basehead)"
+    },
+    {
+     "file": "EndEx",
+     "title": "Illusions",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "QueenSong",
+     "title": "Queen of Death",
+     "composer": "Alexander Brandon & Michiel van den Bos"
+    },
+    {
+     "file": "Newmca13",
+     "title": "The Monastery (Mix 2)",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Newmca16",
+     "title": "Unreal #16",
+     "composer": "Michiel van den Bos"
+    }
+   ],
+   "todo": "Return to Na Pali / Unreal Gold extra tracks not mapped yet; show file name as fallback title."
+  },
+  "ut99": {
+   "format": "umx",
+   "dir": "Music",
+   "intro": "Unreal Tournament kept the tracker approach and the core team of Alexander Brandon and Michiel van den Bos. Guest tracks came from well-known demoscene names: Peter Hajba (Skaven), Andrew Sega (Necros), Dan Gardopée, and Tero Kostermaa with Kai-Eerik Komppa. Tracks like Foregone Destruction, Mechanism Eight and Go Down became fan favourites and have been remixed many times since, including the remix album Tournament Rematch.",
+   "tracks": [
+    {
+     "file": "UTtitle",
+     "title": "Unreal Tournament Title",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "utmenu23",
+     "title": "Unreal Tournament Menu",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Course",
+     "title": "The Course",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Nether",
+     "title": "Nether Animal",
+     "composer": "Michiel van den Bos",
+     "verify": true
+    },
+    {
+     "file": "Strider",
+     "title": "Into the Darkness",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Mech8",
+     "title": "Mechanism Eight",
+     "composer": "Andrew Sega (Necros)"
+    },
+    {
+     "file": "Run",
+     "title": "Run",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Mission",
+     "title": "Mission Landing",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "firebr",
+     "title": "Fire Breath",
+     "composer": "Tero Kostermaa (Teque) & Kai-Eerik Komppa (Nitro)"
+    },
+    {
+     "file": "Lock",
+     "title": "Lock",
+     "composer": "Alexander Brandon",
+     "verify": true
+    },
+    {
+     "file": "Foregone",
+     "title": "Foregone Destruction",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Botpck10",
+     "title": "BotMCA #10",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Razor-ub",
+     "title": "Razorback (Unreal Mix)",
+     "composer": "Peter Hajba (Skaven)"
+    },
+    {
+     "file": "Cannon",
+     "title": "Cannonade",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Enigma",
+     "title": "Enigma",
+     "composer": "Dan Gardopée (Basehead)"
+    },
+    {
+     "file": "SaveMe",
+     "title": "Save Me",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Savemeg",
+     "title": "Save Me (G-Mix)",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "UnWorld2",
+     "title": "Underworld 2",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Seeker",
+     "title": "Seeker",
+     "composer": "Dan Gardopée (Basehead)"
+    },
+    {
+     "file": "Seeker2",
+     "title": "Seeker 2",
+     "composer": "Dan Gardopée (Basehead)"
+    },
+    {
+     "file": "Skyward",
+     "title": "Skyward Fire",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Colossus",
+     "title": "Colossus",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Botmca9",
+     "title": "BotPack #9",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Godown",
+     "title": "Go Down",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Wheels",
+     "title": "Three Wheels Turning",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Suprfist",
+     "title": "Superfist",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Phantom",
+     "title": "Phantom",
+     "composer": "Alexander Brandon & Michiel van den Bos"
+    },
+    {
+     "file": "Organic",
+     "title": "Organic",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Credits",
+     "title": "Room of Champions",
+     "composer": "Alexander Brandon & Michiel van den Bos"
+    },
+    {
+     "file": "Ending",
+     "title": "Ending",
+     "composer": "Alexander Brandon"
+    }
+   ]
+  },
+  "ut2004": {
+   "format": "ogg",
+   "dir": "Music",
+   "intro": "UT2004 moved from tracker modules to streamed Ogg Vorbis audio. Most of the score is by Kevin Riepl, carried over and extended from UT2003. Starsky Partridge wrote the Level tracks and Will Nevins the Onslaught tracks.",
+   "tracks": [
+    {
+     "file": "Intro Music",
+     "title": "Intro",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Menu1",
+     "title": "Menu",
+     "composer": "Kevin Riepl",
+     "verify": true
+    },
+    {
+     "file": "Mercs-Entrance",
+     "title": "Mercs Entrance",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Jugs-Entrance",
+     "title": "Jugs Entrance",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Stage Music",
+     "title": "Stage",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-AbsoluteZero",
+     "title": "Absolute Zero",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Action1",
+     "title": "Action 1",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Action2v2",
+     "title": "Action 2 (Version 2)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Action3",
+     "title": "Action 3",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Assault",
+     "title": "Assault",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Atlantis",
+     "title": "Atlantis",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-ChemicalBurn",
+     "title": "Chemical Burn",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-City",
+     "title": "City",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-CollisionCourse",
+     "title": "Collision Course",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Conduit-V2",
+     "title": "Conduit (Version 2)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Convoy",
+     "title": "Convoy",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-CorrugationRise",
+     "title": "Corrugation Rise",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-DM1",
+     "title": "DM1",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-FromBelow-v2",
+     "title": "From Below (Version 2)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-GhostsOfAnubis",
+     "title": "Ghosts of Anubis",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Glacier",
+     "title": "Glacier",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-HELL",
+     "title": "Hell",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Hyperblast-Redux",
+     "title": "HyperBlast Redux",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-InfernalRealm",
+     "title": "Infernal Realm",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Infiltrate",
+     "title": "Infiltrate",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Junkyard",
+     "title": "Junkyard",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Metallurgy",
+     "title": "Metallurgy",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Morpheus3",
+     "title": "Morpheus 3",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-PharaohsRevenge",
+     "title": "Pharaoh's Revenge",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Rankin",
+     "title": "Rankin",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-RobotFactory",
+     "title": "Robot Factory",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Roughinery",
+     "title": "Roughinery",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Serenity",
+     "title": "Serenity",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-SkaarjAssault",
+     "title": "Skaarj Assault",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-SkyScraper",
+     "title": "Sky Scraper",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Slaughter",
+     "title": "Slaughter",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Sniper-Time",
+     "title": "Sniper Time",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Sulphur",
+     "title": "Sulphur",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-TombOfHorus",
+     "title": "Tomb of Horus",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-WasteLand",
+     "title": "WasteLand",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-UT2003-Menu",
+     "title": "Menu (UT2003)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-UT2004-Menu",
+     "title": "Menu (UT2004)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-MenuMusic-v2",
+     "title": "Menu",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-EndingSequence",
+     "title": "Ending Sequence",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Level2",
+     "title": "Level 2",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level3",
+     "title": "Level 3",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level5",
+     "title": "Level 5",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level6",
+     "title": "Level 6",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level7",
+     "title": "Level 7",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level8",
+     "title": "Level 8",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level9",
+     "title": "Level 9",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level11",
+     "title": "Level 11",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level13",
+     "title": "Level 13",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level15",
+     "title": "Level 15",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "Level16",
+     "title": "Level 16",
+     "composer": "Starsky Partridge"
+    },
+    {
+     "file": "SDG-ONS01",
+     "title": "Onslaught 1",
+     "composer": "Will Nevins"
+    },
+    {
+     "file": "SDG-ONS02",
+     "title": "Onslaught 2",
+     "composer": "Will Nevins"
+    },
+    {
+     "file": "SDG-ONS03",
+     "title": "Onslaught 3",
+     "composer": "Will Nevins"
+    },
+    {
+     "file": "SDG-ONS04",
+     "title": "Onslaught 4",
+     "composer": "Will Nevins"
+    },
+    {
+     "file": "SDG-ONS05",
+     "title": "Onslaught 5",
+     "composer": "Will Nevins"
+    },
+    {
+     "file": "SDG-ONS06",
+     "title": "Onslaught 6",
+     "composer": "Will Nevins"
+    },
+    {
+     "file": "SDG-ONS08",
+     "title": "Onslaught 8",
+     "composer": "Will Nevins"
+    }
+   ],
+   "todo": "Album also has 'Menu UT2K4 Version 2' and 'Intro UT2K4 Version 2'; file names unknown, use file name as fallback."
+  },
+  "ut3": {
+   "format": "upk (SoundNodeWave, extract via UModel)",
+   "intro": "UT3's soundtrack was composed by Rom Di Prisco, Jesper Kyd and Kevin Riepl. Alongside new music it includes reworked versions of classic UT tracks such as Foregone Destruction, Go Down, Skyward Fire and Mechanism Eight.",
+   "tracks": [
+    {
+     "file": null,
+     "title": "Unreal Tournament Theme (UT3 Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Unreal Tournament Title (UT3 Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Tactical Agenda",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Onslaught 1 (UT3 Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Mekalopolis",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Skyward Fire (UT3 Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Afterburn",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Go Down (UT3 Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Quantum Velocity",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Foregone Destruction (UT3 Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Suborbital Graviton",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Skylab 9000",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Deploy and Assault",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Defector",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Firestorm",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Mechanism Eight (UT3 Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Plasma Oscillator",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Frozen Babylon",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Unreal Tournament Title (UT3 Reconstruction)",
+     "composer": "Jesper Kyd"
+    },
+    {
+     "file": null,
+     "title": "Lockdown",
+     "composer": "Jesper Kyd"
+    },
+    {
+     "file": null,
+     "title": "To the Death",
+     "composer": "Jesper Kyd"
+    },
+    {
+     "file": null,
+     "title": "Robo Mall",
+     "composer": "Jesper Kyd"
+    },
+    {
+     "file": null,
+     "title": "Necris Attacks",
+     "composer": "Jesper Kyd"
+    },
+    {
+     "file": null,
+     "title": "Outpost",
+     "composer": "Jesper Kyd"
+    },
+    {
+     "file": null,
+     "title": "Tactical Agenda (Nanoblack Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Nekrimanci",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Sanktuary",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Necris Attacks (Extended Version)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Outpost (Extended Version)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Tactical Agenda (Jade Dragon Remix)",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Bushido",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "Temple of Shambala",
+     "composer": "Rom Di Prisco"
+    },
+    {
+     "file": null,
+     "title": "World of Liandri",
+     "composer": "Jesper Kyd"
+    },
+    {
+     "file": null,
+     "title": "Intro Music",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Intro Alternate",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Tutorial Music",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Necris Attack",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "NEG Intercedes",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Malcolm Betrayal",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Conclusion",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Coret",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": null,
+     "title": "Strident",
+     "composer": "Kevin Riepl"
+    }
+   ]
+  },
+  "ut4": {
+   "format": "pak (SoundWave, extract via UModel)",
+   "intro": "The UT4 pre-alpha music is read from your own installation. Track names come directly from the game files.",
+   "tracks": []
+  }
+ }
+}

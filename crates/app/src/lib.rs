@@ -56,6 +56,8 @@ const ART_SCHEME: &str = "deck16-art";
 /// Below this the pictures of The Vault, `deck16-art://localhost/vault/x`.
 const VAULT_PREFIX: &str = "vault/";
 const MODDB_PICTURES: &str = "vault/mods/m/";
+/// The music of the user's own games, `deck16-art://localhost/music/ut99/3`.
+const MUSIC_PREFIX: &str = "music/";
 const WINDOW: &str = "main";
 
 /// Every piece of foreign software in the app, with its license text.
@@ -94,6 +96,12 @@ fn open_link(shell: State<'_, Shell>, name: String) -> Result<(), ErrorInfo> {
 
 /// The bytes that are free on the disk where Deck16 keeps its things, if
 /// the system says.
+/// The music of a game, with what of it can be played here.
+#[tauri::command(async)]
+fn soundtrack(shell: State<'_, Shell>, game: String) -> Option<deck16_core::music::Soundtrack> {
+    shell.soundtrack(&game)
+}
+
 #[tauri::command(async)]
 fn free_space(shell: State<'_, Shell>) -> Option<u64> {
     shell.free_space()
@@ -886,6 +894,13 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
             .ok_or(StatusCode::NOT_FOUND);
         return answer(found);
     }
+    if let Some(track) = name.strip_prefix(MUSIC_PREFIX) {
+        let found = track
+            .split_once('/')
+            .and_then(|(game, number)| shell.music(game, number.parse().ok()?))
+            .ok_or(StatusCode::NOT_FOUND);
+        return answer(found);
+    }
     let found = match name.strip_prefix(VAULT_PREFIX) {
         Some(name) => shell.vault_picture(name).map_err(|error| match error {
             VaultError::Unknown(_) => StatusCode::NOT_FOUND,
@@ -1032,6 +1047,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            soundtrack,
             start,
             set_setting,
             diagnostics_report,

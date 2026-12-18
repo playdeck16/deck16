@@ -402,6 +402,27 @@ fn npm_components(root: &Path) -> Result<Vec<Component>, String> {
                 "the npm package {name} is not installed. Run `npm ci` in ui/ first."
             ));
         }
+        // chiptune3 is MIT, but holds libopenmpt, built to WebAssembly,
+        // under the BSD license of the OpenMPT project.
+        if name == "chiptune3" {
+            let (made_for, inside) = LIBOPENMPT_IN_CHIPTUNE3;
+            if version != made_for {
+                return Err(format!(
+                    "chiptune3 is now {version}: look up which libopenmpt it holds \
+                     (its README) and change LIBOPENMPT_IN_CHIPTUNE3"
+                ));
+            }
+            components.push(Component {
+                name: "libopenmpt (in chiptune3)".to_owned(),
+                version: inside.to_owned(),
+                license: "BSD-3-Clause".to_owned(),
+                origin: "https://lib.openmpt.org/libopenmpt/".to_owned(),
+                texts: vec![(
+                    "LICENSE".to_owned(),
+                    read_text(&root.join("licenses/libopenmpt-LICENSE.txt"))?,
+                )],
+            });
+        }
         components.push(Component {
             name: format!("{name} (npm)"),
             version,
@@ -412,6 +433,9 @@ fn npm_components(root: &Path) -> Result<Vec<Component>, String> {
     }
     Ok(components)
 }
+
+/// The version of chiptune3 and that of the libopenmpt it holds.
+const LIBOPENMPT_IN_CHIPTUNE3: (&str, &str) = ("0.8.10", "0.8.9");
 
 /// The directory of a crate from the registry, to reach the C sources it bundles.
 fn crate_dir<'a>(packages: &[&'a Package], name: &str) -> Result<&'a Path, String> {

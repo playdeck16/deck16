@@ -58,5 +58,10 @@
   "vault-book-ut99": "https://archive.org/details/manual_Unreal_Tournament",
   "vault-book-uc": "https://archive.org/details/Unreal_Championship",
   "vault-book-ut2003": "https://archive.org/details/Unreal_Tournament_2003",
-  "vault-book-unreal2": "https://archive.org/details/unreal-ii-oem-manual"
+  "vault-book-unreal2": "https://archive.org/details/unreal-ii-oem-manual",
+  "music-unreal": "https://unrealarchive.org/wikis/the-liandri-archives/Unreal.html",
+  "music-ut99": "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament.html",
+  "music-ut2004": "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament_2004.html",
+  "music-ut3": "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament_3.html",
+  "album-tournament-rematch": "https://materiacollective.bandcamp.com/album/tournament-rematch-unreal-tournament-remixed"
 }

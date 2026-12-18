@@ -18,11 +18,11 @@
       "capabilities": ["main"],
       "csp": {
         "default-src": "'none'",
-        "script-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self'",
         "img-src": "'self' deck16-art: http://deck16-art.localhost",
         "font-src": "'self'",
-        "connect-src": "ipc: http://ipc.localhost",
+        "connect-src": "ipc: http://ipc.localhost deck16-art: http://deck16-art.localhost",
         "base-uri": "'none'",
         "form-action": "'none'",
         "frame-ancestors": "'none'",

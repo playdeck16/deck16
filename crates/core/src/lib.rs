@@ -63,6 +63,7 @@ pub mod install;
 pub mod known;
 pub mod log;
 pub mod mods;
+pub mod music;
 pub mod online;
 pub mod patch;
 pub mod paths;

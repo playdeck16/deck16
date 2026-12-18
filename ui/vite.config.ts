@@ -52,6 +52,49 @@ const recordedVault: Plugin = {
   },
 };
 
+/**
+ * The tracker music player, libopenmpt as WebAssembly with chiptune3's audio
+ * worklet, as one file: a worklet cannot load the second file it imports
+ * once the build has renamed it. `virtual:openmpt-worklet` is its address.
+ */
+const openmptWorklet: Plugin = {
+  name: "openmpt-worklet",
+  resolveId: (id) => (id === "virtual:openmpt-worklet" ? "\0openmpt-worklet" : null),
+  load(id) {
+    if (id !== "\0openmpt-worklet") return null;
+    if (this.meta.watchMode) return `export default "/openmpt.worklet.js";`;
+    const ref = this.emitFile({ type: "asset", name: "openmpt.worklet.js", source: workletSource() });
+    return `export default import.meta.ROLLUP_FILE_URL_${ref};`;
+  },
+  configureServer(server) {
+    server.middlewares.use("/openmpt.worklet.js", (_, response) => {
+      response.setHeader("Content-Type", "text/javascript");
+      response.end(workletSource());
+    });
+  },
+};
+
+function workletSource(): string {
+  const at = new URL("./node_modules/chiptune3/", import.meta.url);
+  const library = readFileSync(new URL("libopenmpt.worklet.js", at), "utf8");
+  const worklet = readFileSync(new URL("chiptune3.worklet.js", at), "utf8");
+  const exported = "export default libopenmpt;";
+  const imported = "import libopenmptPromise from './libopenmpt.worklet.js'";
+  if (!library.trimEnd().endsWith(exported) || !worklet.includes(imported)) {
+    throw new Error("chiptune3 has changed: look at the openmpt worklet again");
+  }
+  // The library in a scope of its own: both name something `libopenmpt`.
+  // Messages wait until it is ready; before, the worklet would drop them.
+  return [
+    "const openmptLoading = (() => {",
+    library.trimEnd().slice(0, -exported.length),
+    "return libopenmpt; })()();",
+    worklet.replace(imported, "const libopenmptPromise = () => openmptLoading"),
+    "{ const handle = MPT.prototype.handleMessage_;",
+    "MPT.prototype.handleMessage_ = function (message) { openmptLoading.then(() => handle.call(this, message)); }; }",
+  ].join("\n");
+}
+
 export default defineConfig(({ command, mode }) => {
   // `npm run preview-browser` shows the interface in a normal browser, with
   // recorded answers of the core instead of the app (see dev/bridge.ts).
@@ -62,7 +105,7 @@ export default defineConfig(({ command, mode }) => {
     base: "./",
     clearScreen: false,
     server: { port: 5173, strictPort: true, host: "localhost" },
-    plugins: [jsonImports, ...(inBrowser ? [recordedCore, recordedVault] : [])],
+    plugins: [jsonImports, openmptWorklet, ...(inBrowser ? [recordedCore, recordedVault] : [])],
     publicDir: inBrowser ? "../assets/app-art" : false,
     build: {
       // WebKit of macOS 13, and what WebView2 and current WebKitGTK understand.

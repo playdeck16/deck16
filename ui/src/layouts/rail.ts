@@ -6,6 +6,7 @@
 // to the pages.
 
 import type { App, Page } from "../app.ts";
+import { musicPlayer } from "../components/music-player.ts";
 import { setFullscreen } from "../core/commands.ts";
 import type { Title } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
@@ -190,6 +191,8 @@ export function railLayout(app: App): Layout {
   };
   markGear();
 
+  const player = musicPlayer(app);
+
   const element = h(
     "div",
     { class: "screen rail-layout" },
@@ -222,6 +225,7 @@ export function railLayout(app: App): Layout {
           "div",
           { class: "top-right" },
           app.start.build.accepts_test_key && testBadge(app),
+          player.element,
           language,
           fullscreen,
           h(
@@ -262,6 +266,9 @@ export function railLayout(app: App): Layout {
       }
       if (changed.has("fullscreen")) drawFullscreen();
     },
-    destroy: () => listeners.abort(),
+    destroy: () => {
+      listeners.abort();
+      player.destroy?.();
+    },
   };
 }

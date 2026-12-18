@@ -8,6 +8,7 @@ import { artAddress } from "./core/bridge.ts";
 import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
 import { type Finished, type Install, type Installs, nextInLine, toFront, without } from "./core/queue.ts";
+import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
 import type { ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
@@ -74,6 +75,8 @@ export class App {
   readonly #art: ReadonlySet<string>;
   /** Waiting for the end of a game started from here. */
   #waiting = false;
+  /** The music of the user's own games. */
+  readonly music: Music;
 
   constructor(start: Start, i18n: Translator) {
     this.start = start;
@@ -82,6 +85,21 @@ export class App {
     this.titles = listTitles(catalog);
     this.#art = new Set(start.art);
     const preferences = readPreferences(start.settings, start.build.os);
+    const stored = start.settings.interface;
+    const volume = stored["music-volume"];
+    this.music = new Music(typeof volume === "number" ? volume : 0.6, stored["music-muted"] === true);
+    let saving = 0;
+    let saved = [this.music.state.volume, this.music.state.muted] as const;
+    this.music.subscribe(({ volume, muted }) => {
+      if (volume === saved[0] && muted === saved[1]) return;
+      saved = [volume, muted];
+      clearTimeout(saving);
+      // One after the other: the settings file is written whole each time.
+      saving = window.setTimeout(async () => {
+        await this.#save("interface.music-volume", String(Math.round(volume * 100) / 100));
+        await this.#save("interface.music-muted", muted ? "true" : null);
+      }, 500);
+    });
     const last = this.games.find((game) => game.id === preferences.lastGame);
     const first = this.games.find((game) => game.id === "ut99") ?? this.games[0]!;
     const direct = preferences.startScreen === "last" && last !== undefined;
@@ -259,6 +277,7 @@ export class App {
       consoles: byTitle(consoles),
       ...(!this.#waiting && { playing: found.find((game) => game.running)?.game ?? null }),
     });
+    await this.music.refresh();
   }
 
   /** The running game was started from here, so it can be ended from here. */
@@ -286,6 +305,8 @@ export class App {
     if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
     this.store.set({ playing: game });
+    // The game brings its own music.
+    this.music.pause();
     // What is not the game itself has no logo here; the game's would be wrong.
     const look = extra || called ? undefined : this.games.find((known) => known.id === game)?.look;
     const lift = lowerCurtain(this, name, look && this.picture(look.logo));

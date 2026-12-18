@@ -214,6 +214,12 @@ pub fn set(
     key: &str,
     value: Option<&str>,
 ) -> Result<Settings, SettingsError> {
+    // Read, change, write: two changes at once would share the temporary
+    // file, and the later would undo the earlier.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut settings = load_at_start(data_directory).settings;
     if key == KEY_LANGUAGE {
         settings.language = value.map(str::to_owned);
@@ -285,6 +291,24 @@ fn is_interface_key(name: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn changes_at_the_same_time_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let threads: Vec<_> = (0..8)
+            .map(|n| {
+                let data = data.clone();
+                std::thread::spawn(move || {
+                    set(&data, &format!("interface.k{n}"), Some("1")).unwrap()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .for_each(|thread| drop(thread.join().unwrap()));
+        assert_eq!(load_at_start(&data).settings.interface.len(), 8);
+    }
 
     #[test]
     fn how_games_open_is_remembered_and_checked() {

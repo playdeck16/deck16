@@ -35,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "choose_console_way",
     "show_game",
     "free_space",
+    "soundtrack",
     "storage",
     "clear_storage",
     "mods_search",

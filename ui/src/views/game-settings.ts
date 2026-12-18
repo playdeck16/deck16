@@ -5,7 +5,7 @@
 // settings are behind the gear in the rail.
 
 import type { App } from "../app.ts";
-import { controllerRows } from "../components/controller.ts";
+import { controllerRows, LOOK_SPEED_GAMES } from "../components/controller.ts";
 import { expertRows } from "../components/expert.ts";
 import { button, segment } from "../components/controls.ts";
 import { levelChoices, levelOf, levelTuning, openRemastered, type Preset } from "../components/remastered.ts";
@@ -160,7 +160,7 @@ export function gameSettingsView(app: App): View {
       h("h2", {}, game.name),
       h("p", { class: "lead" }, [systemOf(game), look.year].filter(Boolean).join(" · ")),
       block(app.text("gameSettings.start"), h("div", { class: "glass rows" }, ...start)),
-      app.state.consoles[game.id] ? block(app.text("pad.title"), controllerRows(app, game.id)) : "",
+      app.state.consoles[game.id] || LOOK_SPEED_GAMES.includes(game.id) ? block(app.text("pad.title"), controllerRows(app, game.id)) : "",
       here ?? "",
       box ?? "",
       installed || app.state.consoles[game.id]

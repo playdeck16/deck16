@@ -355,23 +355,36 @@ const UT2004: [Doing; 15] = [
 ];
 
 /// The sticks, in the order of their axes: left, the left trigger, right,
-/// the right trigger. Forward is up on all of them.
-fn axes(game: &str, invert: bool) -> [(&'static str, String); 6] {
+/// the right trigger. Forward is up on all of them. All the way to the side
+/// a stick turns once around in about a second and a half.
+///
+/// Unreal Tournament adds what a stick says once for every picture, like the
+/// way of a mouse. The speeds are for sixty pictures a second, and
+/// packaging/mac/pads.m sees to it that more of them do not make it faster.
+fn axes(game: &str, profile: &Profile) -> [(&'static str, String); 6] {
+    let speed = |full: f64| full * f64::from(profile.look_speed()) / 100.0;
     let (strafe, forward, turn, look) = if game == "ut99" {
-        let look = if invert { "-320.0" } else { "320.0" };
+        let way = if profile.invert_look { -1.0 } else { 1.0 };
         (
-            "Axis aStrafe Speed=600.0".to_owned(),
-            "Axis aBaseY Speed=600.0".to_owned(),
-            "Axis aBaseX Speed=480.0".to_owned(),
-            format!("Axis aLookUp Speed={look}"),
+            "Axis aStrafe Speed=1000.0".to_owned(),
+            "Axis aBaseY Speed=1000.0".to_owned(),
+            format!("Axis aBaseX Speed={:.1}", speed(1060.0)),
+            format!("Axis aLookUp Speed={:.1}", speed(660.0) * way),
         )
     } else {
-        let look = if invert { " Invert=-1" } else { "" };
+        let way = if profile.invert_look {
+            " Invert=-1"
+        } else {
+            ""
+        };
         (
-            "Axis aStrafe SpeedBase=300.0 DeadZone=0.1".to_owned(),
-            "Axis aBaseY SpeedBase=300.0 DeadZone=0.1".to_owned(),
-            "Axis aBaseX SpeedBase=80.0 DeadZone=0.1".to_owned(),
-            format!("Axis aLookUp SpeedBase=60.0 DeadZone=0.1{look}"),
+            "Axis aStrafe SpeedBase=300.0 DeadZone=0.02".to_owned(),
+            "Axis aBaseY SpeedBase=300.0 DeadZone=0.02".to_owned(),
+            format!("Axis aBaseX SpeedBase={:.1} DeadZone=0.02", speed(36.0)),
+            format!(
+                "Axis aLookUp SpeedBase={:.1} DeadZone=0.02{way}",
+                speed(23.0)
+            ),
         )
     };
     [
@@ -400,7 +413,7 @@ fn bindings(game: &str, profile: &Profile, buttons: &[String]) -> Vec<(String, S
             entry.1 = command.to_owned();
         }
     }
-    keys.extend(axes(game, profile.invert_look).map(|(key, command)| (key.to_owned(), command)));
+    keys.extend(axes(game, profile).map(|(key, command)| (key.to_owned(), command)));
     keys
 }
 
@@ -598,7 +611,7 @@ mod tests {
         assert_eq!(value_of(&text, INPUT, "Joy1"), Some("Jump"));
         assert_eq!(
             value_of(&text, INPUT, "JoyX"),
-            Some("Axis aStrafe Speed=600.0")
+            Some("Axis aStrafe Speed=1000.0")
         );
         assert_eq!(fs::read(file(&original)).unwrap(), before);
 
@@ -625,11 +638,17 @@ mod tests {
             ]
             .into(),
             invert_look: true,
+            look_speed: Some(50),
         };
         prepare(&place, &wish("ut2004", &swapped, Some(&pad))).unwrap();
         assert_eq!(key("Joy1"), "Duck");
         assert_eq!(key("Joy2"), "Jump");
         assert!(key("JoyU").ends_with("Invert=-1"));
+        assert!(
+            key("JoyR").starts_with("Axis aBaseX SpeedBase=18.0 "),
+            "{}",
+            key("JoyR")
+        );
     }
 
     #[test]

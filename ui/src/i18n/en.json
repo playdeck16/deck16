@@ -930,6 +930,8 @@
   "pad.noPress": "No button was pressed. Nothing changed.",
   "pad.invert": "Invert looking up and down",
   "pad.invertText": "Pushing the right stick forward then looks down.",
+  "pad.speed": "Speed of looking around",
+  "pad.speedText": "How fast the right stick turns, in Unreal Tournament and UT2004. Counts from the next start.",
   "pad.off": "Off",
   "pad.on": "On",
   "pad.reset": "Back to standard",

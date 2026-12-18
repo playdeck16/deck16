@@ -44,7 +44,10 @@ const SYMBOLS: Record<Kind, Record<PadControl, string>> = {
   },
 };
 
-const PLAIN: PadProfile = { buttons: {}, invertLook: false };
+const PLAIN: PadProfile = { buttons: {}, invertLook: false, lookSpeed: null };
+
+/** The games whose speed of looking around Deck16 sets; the others have it in their own menus. */
+export const LOOK_SPEED_GAMES: readonly string[] = ["ut99", "ut2004"];
 
 /** The symbol of a place on the controller in the hand. */
 export function padSymbol(kind: Kind, place: PadControl): string {
@@ -52,7 +55,7 @@ export function padSymbol(kind: Kind, place: PadControl): string {
 }
 
 const isPlain = (profile: PadProfile) =>
-  !profile.invertLook && Object.entries(profile.buttons).every(([wanted, pressed]) => wanted === pressed);
+  !profile.invertLook && (profile.lookSpeed ?? 100) === 100 && Object.entries(profile.buttons).every(([wanted, pressed]) => wanted === pressed);
 
 const row = (title: string, text: string, control?: HTMLElement | null) =>
   h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
@@ -72,6 +75,29 @@ export function controllerRows(app: App, game?: string): HTMLElement {
   const own = () => (game ? profiles.games[game] : undefined);
   const shown = (): PadProfile => own() ?? profiles.all;
   const editable = () => !game || own() !== undefined;
+
+  const speed = () => {
+    const said = h("output", {});
+    const range = h("input", {
+      type: "range",
+      min: "30",
+      max: "250",
+      step: "10",
+      disabled: !editable(),
+      "aria-label": app.text("pad.speed"),
+      on: {
+        input: () => draw(),
+        change: () => void save({ ...shown(), lookSpeed: Number(range.value) }),
+      },
+    }) as HTMLInputElement;
+    range.value = String(shown().lookSpeed ?? 100);
+    const draw = () => {
+      said.textContent = `${range.value} %`;
+      range.style.setProperty("--level", `${((Number(range.value) - 30) / 220) * 100}%`);
+    };
+    draw();
+    return h("div", { class: "music-volume pad-speed" }, range, said);
+  };
 
   const save = async (profile: PadProfile | null) => {
     try {
@@ -174,6 +200,7 @@ export function controllerRows(app: App, game?: string): HTMLElement {
           },
         ),
       ),
+      !game || LOOK_SPEED_GAMES.includes(game) ? row(app.text("pad.speed"), app.text("pad.speedText"), speed()) : null,
       row(
         app.text("pad.reset"),
         app.text("pad.resetText"),

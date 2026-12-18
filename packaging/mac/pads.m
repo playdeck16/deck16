@@ -1,20 +1,378 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Unreal Tournament and Unreal Tournament 2004 look for controllers once,
-// when they start, and take what is there at that moment. macOS names the
-// connected controllers a moment after a program has asked for the first
-// time, and only to one that lets its run loop turn, which these games do
-// later. So they find none. Loaded before the game begins, this asks first
-// and waits for the answer: about 20 ms.
+// What Unreal Tournament and Unreal Tournament 2004 lack for a controller on
+// a Mac. Deck16 loads this into the copies it starts, see
+// crates/core/src/early_pads.rs.
+//
+// They look for controllers once, when they start, and take what is there at
+// that moment. macOS names the connected controllers a moment after a program
+// has asked for the first time, and only to one that lets its run loop turn,
+// which these games do later. So they find none. This asks first, before the
+// game begins, and waits for the answer: about 20 ms.
+//
+// And their menus are for mouse and keyboard only. While one is open, a stick
+// moves the pointer, the lower button clicks and the right one goes back. In
+// the game itself nothing is added.
+//
+// Unreal Tournament also takes a stick for a mouse: what it says is a way gone
+// since the last picture. Held still, it turns the faster the more pictures a
+// second there are, and on a Mac there are many hundred. So what a stick says
+// is made smaller here for every picture that takes less than a sixtieth of a
+// second. Both games get a place to rest and finer ways near the middle.
 
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
+#import <dlfcn.h>
+#import <mach/mach.h>
+#import <mach/mach_vm.h>
 
 // Deck16 only loads this when it sees a controller. One that is switched off
 // at the wrong moment must not hold the game.
 static const CFTimeInterval LONGEST = 1.5;
+static const CFTimeInterval EVERY = 1.0 / 120.0;
+// How far a stick has to go to count, and how fast the pointer is then, in
+// heights of the window a second.
+static const float DEAD = 0.15f;
+// The same for looking and walking.
+static const double REST = 0.1;
+static const float FASTEST = 1.1f;
+// The pointer Unreal Tournament 2004 draws goes further for the same way.
+static const float OWN = 0.5f;
 
-__attribute__((constructor)) static void wait_for_controllers(void) {
+// One of the games has the second SDL, the other the third. Neither comes
+// with Deck16, so what is needed of them is found by name and written down
+// here as their headers have it.
+enum { KEY_DOWN = 0x300, KEY_UP, MOTION = 0x400, BUTTON_DOWN, BUTTON_UP };
+enum { LEFT_BUTTON = 1, ESCAPE_PLACE = 41, ESCAPE = 27 };
+
+typedef struct {
+    uint32_t type, timestamp, window, which;
+    uint8_t button, state, clicks, unused;
+    int32_t x, y;
+} Button2;
+typedef struct {
+    uint32_t type, unused;
+    uint64_t timestamp;
+    uint32_t window, which;
+    uint8_t button, down, clicks, padding;
+    float x, y;
+} Button3;
+typedef struct {
+    uint32_t type, unused;
+    uint64_t timestamp;
+    uint32_t window, which, buttons;
+    float x, y, way_x, way_y;
+} Motion3;
+typedef struct {
+    uint32_t type, timestamp, window;
+    uint8_t state, repeat, unused[2];
+    int32_t place, key;
+    uint16_t modifiers;
+    uint32_t more;
+} Key2;
+typedef struct {
+    uint32_t type, unused;
+    uint64_t timestamp;
+    uint32_t window, which;
+    int32_t place;
+    uint32_t key;
+    uint16_t modifiers, raw;
+    uint8_t down, repeat;
+} Key3;
+
+static struct {
+    bool looked, third;
+    void *(*focus)(void);
+    uint32_t (*number)(void *);
+    int (*size)(void *, int *, int *);
+    int (*push)(void *);
+    int (*held2)(void);
+    bool (*held3)(void *);
+    uint32_t (*where2)(int *, int *);
+    uint32_t (*where3)(float *, float *);
+    void (*move2)(void *, int, int);
+    void (*move3)(void *, float, float);
+} sdl;
+
+static bool find_sdl(void) {
+    if (!sdl.looked) {
+        sdl.looked = true;
+#define FIND(field, name) *(void **)&sdl.field = dlsym(RTLD_DEFAULT, name)
+        FIND(focus, "SDL_GetKeyboardFocus");
+        FIND(number, "SDL_GetWindowID");
+        FIND(size, "SDL_GetWindowSize");
+        FIND(push, "SDL_PushEvent");
+        FIND(held3, "SDL_GetWindowRelativeMouseMode");
+        sdl.third = sdl.held3 != NULL;
+        if (sdl.third) {
+            FIND(where3, "SDL_GetMouseState");
+            FIND(move3, "SDL_WarpMouseInWindow");
+        } else {
+            FIND(held2, "SDL_GetRelativeMouseMode");
+            FIND(where2, "SDL_GetMouseState");
+            FIND(move2, "SDL_WarpMouseInWindow");
+        }
+#undef FIND
+    }
+    return sdl.focus && sdl.number && sdl.size && sdl.push
+        && (sdl.third ? sdl.where3 && sdl.move3 : sdl.held2 && sdl.where2 && sdl.move2);
+}
+
+// Unreal Tournament 2004 holds the mouse in its menus as well and draws a
+// pointer of its own. Whether a menu is open it notes for itself, to draw
+// fewer pictures a second then: in its client, which its engine knows. The
+// places are those of the version OldUnreal has released. They are read with
+// care, so another version costs no more than the pointer.
+static bool read_safely(uintptr_t from, void *to, size_t size) {
+    mach_vm_size_t got = 0;
+    return from && mach_vm_read_overwrite(mach_task_self(), from, size,
+        (mach_vm_address_t)to, &got) == KERN_SUCCESS && got == size;
+}
+
+static bool own_pointer(void) {
+    static uintptr_t engine_at;
+    static bool looked;
+    if (!looked) {
+        looked = true;
+        engine_at = (uintptr_t)dlsym(RTLD_DEFAULT, "_ZN7UEngine7GEngineE");
+    }
+    uintptr_t engine = 0, client = 0;
+    int32_t open = 0;
+    return sdl.third && read_safely(engine_at, &engine, sizeof engine) && engine
+        && read_safely(engine + 0x60, &client, sizeof client) && client
+        && read_safely(client + 0x94, &open, sizeof open) && open == 1;
+}
+
+// That pointer follows the ways of the mouse.
+static void push_motion(uint32_t window, float x, float y) {
+    union { Motion3 three; uint8_t room[128]; } event;
+    memset(&event, 0, sizeof event);
+    event.three = (Motion3){ .type = MOTION, .window = window,
+        .way_x = x, .way_y = y };
+    sdl.push(&event);
+}
+
+static bool menu_open;
+
+// The two sticks are the axes 0, 1, 3 and 4, see crates/core/src/classic.rs.
+static int16_t steadied(int axis, int16_t said, bool by_time) {
+    static double before[8], left_over[8];
+    if (axis < 0 || axis > 7 || axis == 2 || axis == 5) {
+        return said;
+    }
+    double passed = 1.0 / 60.0;
+    if (by_time) {
+        double now = CFAbsoluteTimeGetCurrent();
+        passed = fmax(0, fmin(passed, now - before[axis]));
+        before[axis] = now;
+    }
+    if (menu_open) {
+        return 0;
+    }
+    double far = fmin(1, fabs(said / 32767.0));
+    if (far < REST) {
+        left_over[axis] = 0;
+        return 0;
+    }
+    far = (far - REST) / (1 - REST);
+    if (axis > 2) {
+        far = pow(far, 1.7);
+    }
+    double wanted = copysign(far * 32767, said) * passed * 60 + left_over[axis];
+    double whole = fmax(-32767, fmin(32767, trunc(wanted)));
+    left_over[axis] = by_time ? wanted - whole : 0;
+    return (int16_t)whole;
+}
+
+extern int16_t SDL_JoystickGetAxis(void *stick, int axis) __attribute__((weak_import));
+extern int16_t SDL_GetJoystickAxis(void *stick, int axis) __attribute__((weak_import));
+
+#ifdef DECK16_TEST
+// "axis value" in this file is what the stick says.
+static int16_t made_up(int axis, int16_t said) {
+    FILE *file = fopen(getenv("DECK16_TEST_STICK") ?: "", "r");
+    int which = 0, value = 0;
+    if (file) {
+        said = fscanf(file, "%d %d", &which, &value) == 2 && which == axis ? (int16_t)value : 0;
+        fclose(file);
+    }
+    return said;
+}
+#else
+#define made_up(axis, said) (said)
+#endif
+
+static int16_t axis2(void *stick, int axis) {
+    return steadied(axis, made_up(axis, SDL_JoystickGetAxis(stick, axis)), true);
+}
+
+static int16_t axis3(void *stick, int axis) {
+    return steadied(axis, made_up(axis, SDL_GetJoystickAxis(stick, axis)), false);
+}
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    const void *with, *instead_of;
+} exchanges[] = {
+    { (const void *)axis2, (const void *)SDL_JoystickGetAxis },
+    { (const void *)axis3, (const void *)SDL_GetJoystickAxis },
+};
+
+// The place of the pointer, kept here in parts of a point.
+static float at_x, at_y;
+
+static void push_button(uint32_t window, bool down) {
+    union { Button2 two; Button3 three; uint8_t room[128]; } event;
+    memset(&event, 0, sizeof event);
+    if (sdl.third) {
+        event.three = (Button3){ .type = down ? BUTTON_DOWN : BUTTON_UP, .window = window,
+            .button = LEFT_BUTTON, .down = down, .clicks = 1, .x = at_x, .y = at_y };
+    } else {
+        event.two = (Button2){ .type = down ? BUTTON_DOWN : BUTTON_UP, .window = window,
+            .button = LEFT_BUTTON, .state = down, .clicks = 1, .x = (int)at_x, .y = (int)at_y };
+    }
+    sdl.push(&event);
+}
+
+static void push_escape(uint32_t window, bool down) {
+    union { Key2 two; Key3 three; uint8_t room[128]; } event;
+    memset(&event, 0, sizeof event);
+    if (sdl.third) {
+        event.three = (Key3){ .type = down ? KEY_DOWN : KEY_UP, .window = window,
+            .place = ESCAPE_PLACE, .key = ESCAPE, .down = down };
+    } else {
+        event.two = (Key2){ .type = down ? KEY_DOWN : KEY_UP, .window = window,
+            .state = down, .place = ESCAPE_PLACE, .key = ESCAPE };
+    }
+    sdl.push(&event);
+}
+
+typedef struct {
+    float x, y;
+    bool click, back;
+} Hand;
+
+static float past_dead(float way) {
+    float far = fabsf(way);
+    if (far < DEAD) {
+        return 0;
+    }
+    far = (far - DEAD) / (1 - DEAD);
+    // Slow near the middle, for small buttons.
+    return copysignf(far * far, way);
+}
+
+static Hand read_hand(void) {
+    Hand hand = { 0 };
+#ifdef DECK16_TEST
+    // For trying it without a hand: "x y click back" in this file.
+    FILE *file = fopen(getenv("DECK16_TEST_HAND") ?: "", "r");
+    if (file) {
+        int click = 0, back = 0;
+        if (fscanf(file, "%f %f %d %d", &hand.x, &hand.y, &click, &back) == 4) {
+            hand.click = click;
+            hand.back = back;
+        }
+        fclose(file);
+        return hand;
+    }
+#endif
+    for (GCController *controller in GCController.controllers) {
+        GCExtendedGamepad *pad = controller.extendedGamepad;
+        if (!pad) {
+            continue;
+        }
+        hand.x += past_dead(pad.leftThumbstick.xAxis.value) + past_dead(pad.rightThumbstick.xAxis.value);
+        hand.y -= past_dead(pad.leftThumbstick.yAxis.value) + past_dead(pad.rightThumbstick.yAxis.value);
+        // Named by what is printed on them, see crates/core/src/classic.rs.
+        bool other = [controller.productCategory isEqualToString:@"Switch Pro Controller"]
+            || [controller.productCategory isEqualToString:@"Nintendo Switch Joy-Con (L/R)"];
+        bool a = pad.buttonA.isPressed, b = pad.buttonB.isPressed;
+        hand.click |= other ? b : a;
+        hand.back |= other ? a : b;
+    }
+    hand.x = fmaxf(-1, fminf(1, hand.x));
+    hand.y = fmaxf(-1, fminf(1, hand.y));
+    return hand;
+}
+
+static void in_menu(CFRunLoopTimerRef timer, void *info) {
+    (void)timer;
+    (void)info;
+    static CFAbsoluteTime before;
+    static Hand last;
+    static bool clicked, went_back;
+    if (!find_sdl()) {
+        return;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    float passed = fminf((float)(now - before), 0.05f);
+    before = now;
+    @autoreleasepool {
+        Hand hand = read_hand();
+        void *window = sdl.focus();
+        // In the game the mouse is held and only its ways count.
+        bool held = window && (sdl.third ? sdl.held3(window) : sdl.held2());
+        bool own = held && own_pointer();
+        bool menu = window && (!held || own);
+        menu_open = menu;
+        uint32_t number = window ? sdl.number(window) : 0;
+        int width = 0, height = 0;
+        if (menu && (hand.x != 0 || hand.y != 0)) {
+            sdl.size(window, &width, &height);
+        }
+        if (own && height) {
+            float way = OWN * FASTEST * height * passed;
+            push_motion(number, hand.x * way, hand.y * way);
+        } else if (height) {
+            float x = 0, y = 0;
+            if (sdl.third) {
+                sdl.where3(&x, &y);
+            } else {
+                int there_x = 0, there_y = 0;
+                sdl.where2(&there_x, &there_y);
+                x = there_x;
+                y = there_y;
+            }
+            // The mouse may have moved it meanwhile.
+            if (fabsf(x - at_x) > 1.5f || fabsf(y - at_y) > 1.5f) {
+                at_x = x;
+                at_y = y;
+            }
+            at_x = fmaxf(0, fminf(width - 1, at_x + hand.x * FASTEST * height * passed));
+            at_y = fmaxf(0, fminf(height - 1, at_y + hand.y * FASTEST * height * passed));
+            if (sdl.third) {
+                sdl.move3(window, at_x, at_y);
+            } else {
+                sdl.move2(window, (int)at_x, (int)at_y);
+            }
+        }
+        // Only what is pressed while a menu is open, and always let go again.
+        if (menu && hand.click && !last.click) {
+            push_button(number, true);
+            clicked = true;
+        } else if (clicked && !hand.click) {
+            push_button(number, false);
+            clicked = false;
+        }
+        if (menu && hand.back && !last.back) {
+            push_escape(number, true);
+            went_back = true;
+        } else if (went_back && !hand.back) {
+            push_escape(number, false);
+            went_back = false;
+        }
+        last = hand;
+#ifdef DECK16_TEST
+        static int count;
+        if (count++ % 120 == 0) {
+            fprintf(stderr, "menu %d own %d window %u at %.0f %.0f hand %.2f %.2f %d %d\n", menu, own, number,
+                at_x, at_y, hand.x, hand.y, hand.click, hand.back);
+        }
+#endif
+    }
+}
+
+__attribute__((constructor)) static void begin(void) {
     // The game's own children have no use for it.
     unsetenv("DYLD_INSERT_LIBRARIES");
     @autoreleasepool {
@@ -23,4 +381,7 @@ __attribute__((constructor)) static void wait_for_controllers(void) {
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
         }
     }
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
+        NULL, CFAbsoluteTimeGetCurrent() + 1, EVERY, 0, 0, in_menu, NULL);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
 }

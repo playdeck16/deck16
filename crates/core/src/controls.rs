@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -126,7 +127,14 @@ pub struct Profile {
     pub buttons: BTreeMap<Control, Control>,
     /// Pushing the right stick forward looks down.
     pub invert_look: bool,
+    /// How fast the right stick looks around, in percent of what Deck16
+    /// lays out. `None`: just that. For the classic games, see
+    /// [`crate::classic`]; the others have it in their own menus.
+    pub look_speed: Option<u32>,
 }
+
+/// The slowest and the fastest the right stick may be.
+const LOOK_SPEED: RangeInclusive<u32> = 30..=250;
 
 impl Profile {
     /// The button in the hand for a place the game expects.
@@ -134,9 +142,17 @@ impl Profile {
         self.buttons.get(&wanted).copied().unwrap_or(wanted)
     }
 
+    /// How fast the right stick looks around, in percent.
+    pub fn look_speed(&self) -> u32 {
+        self.look_speed
+            .unwrap_or(100)
+            .clamp(*LOOK_SPEED.start(), *LOOK_SPEED.end())
+    }
+
     /// Whether it is the way every controller comes.
     pub fn is_plain(&self) -> bool {
         !self.invert_look
+            && self.look_speed() == 100
             && self
                 .buttons
                 .iter()
@@ -383,6 +399,7 @@ mod tests {
             ]
             .into(),
             invert_look: false,
+            ..Profile::default()
         };
         controls.set(Some("ut-dreamcast"), Some(swapped));
         controls.save(dir.path()).unwrap();
@@ -403,6 +420,7 @@ mod tests {
             ]
             .into(),
             invert_look: true,
+            ..Profile::default()
         };
         let changed = flycast_mapping(text, &profile);
         assert!(changed.contains("bind0 = 3+:btn_y"), "{changed}");
@@ -423,6 +441,7 @@ mod tests {
             ]
             .into(),
             invert_look: false,
+            ..Profile::default()
         };
         let pad = pcsx2_pad(&profile);
         let of = |name| pad.iter().find(|(key, _)| *key == name).unwrap().1.clone();

@@ -930,6 +930,8 @@
   "pad.noPress": "Aucun bouton pressé. Rien n'a changé.",
   "pad.invert": "Inverser le regard haut et bas",
   "pad.invertText": "Pousser le stick droit vers l'avant fait alors regarder en bas.",
+  "pad.speed": "Vitesse du regard",
+  "pad.speedText": "La vitesse du stick droit dans Unreal Tournament et UT2004. Valable dès le prochain lancement.",
   "pad.off": "Non",
   "pad.on": "Oui",
   "pad.reset": "Retour au standard",

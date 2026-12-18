@@ -203,6 +203,8 @@ export type PadControl =
 export interface PadProfile {
   buttons: Partial<Record<PadControl, PadControl>>;
   invertLook: boolean;
+  /** How fast the right stick looks around, in percent. `null`: as Deck16 lays it out. */
+  lookSpeed: number | null;
 }
 
 export interface PadProfiles {

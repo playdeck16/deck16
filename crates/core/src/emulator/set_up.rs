@@ -1840,7 +1840,7 @@ mod tests {
                 crate::controls::Control::East,
             )]
             .into(),
-            invert_look: false,
+            ..Profile::default()
         };
         flycast_controls(&folder, &swapped).unwrap();
         let plain = fs::read_to_string(folder.join("SDL_PS4 Controller.cfg")).unwrap();

@@ -930,6 +930,8 @@
   "pad.noPress": "Nie naciśnięto przycisku. Nic nie zmieniono.",
   "pad.invert": "Odwróć patrzenie w górę i w dół",
   "pad.invertText": "Prawa gałka do przodu patrzy wtedy w dół.",
+  "pad.speed": "Szybkość rozglądania się",
+  "pad.speedText": "Jak szybko obraca prawa gałka w Unreal Tournament i UT2004. Działa od następnego uruchomienia.",
   "pad.off": "Wył.",
   "pad.on": "Wł.",
   "pad.reset": "Przywróć standard",

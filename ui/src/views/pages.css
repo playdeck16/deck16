@@ -383,3 +383,20 @@
 .note.warning {
   color: #f2c26b;
 }
+
+.pad-speed {
+  width: 230px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pad-speed input:disabled {
+  opacity: 0.25;
+}
+
+.pad-speed output {
+  min-width: 48px;
+  font-size: 13px;
+  text-align: right;
+}

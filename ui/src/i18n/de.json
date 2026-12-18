@@ -930,6 +930,8 @@
   "pad.noPress": "Es wurde keine Taste gedrückt. Nichts geändert.",
   "pad.invert": "Hoch und runter schauen umkehren",
   "pad.invertText": "Der rechte Stick nach vorn schaut dann nach unten.",
+  "pad.speed": "Tempo beim Umsehen",
+  "pad.speedText": "Wie schnell der rechte Stick dreht, in Unreal Tournament und UT2004. Gilt ab dem nächsten Start.",
   "pad.off": "Aus",
   "pad.on": "An",
   "pad.reset": "Zurück auf Standard",

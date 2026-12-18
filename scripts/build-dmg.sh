@@ -61,6 +61,7 @@ fi
 # The library that shows the controllers to games that look only once.
 clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
     -mmacosx-version-min=13.0 -framework Foundation -framework GameController \
+    -Wl,-U,_SDL_JoystickGetAxis -Wl,-U,_SDL_GetJoystickAxis \
     -o "$work/image/Deck16.app/Contents/Resources/pads.dylib" packaging/mac/pads.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/pads.dylib"
 # Seals everything, the pictures included.

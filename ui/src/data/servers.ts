@@ -32,15 +32,13 @@ export interface Wishes {
   free: boolean;
   /** Only servers without a password. Known once a server answered. */
   open: boolean;
-  /** Only servers a short way off. Known once a server answered. */
-  near: boolean;
   /** Only servers without bots. Known once they were asked who is there. */
   real: boolean;
   order: Order;
 }
 
 export const DEFAULT_WISHES: Wishes = {
-  show: "active", search: "", mode: "", free: false, open: false, near: false, real: false, order: "players",
+  show: "active", search: "", mode: "", free: false, open: false, real: false, order: "players",
 };
 
 // The names the games themselves use. The first pattern that fits counts.
@@ -86,9 +84,6 @@ export const nameOf = (entry: Entry) => entry.answer?.facts?.name || entry.serve
 export const mapOf = (entry: Entry) => entry.answer?.facts?.map || entry.server.map;
 export const playersOf = (entry: Entry) => entry.answer?.facts?.players ?? entry.server.players;
 export const placesOf = (entry: Entry) => entry.answer?.facts?.max_players ?? entry.server.max_players;
-/** Round trips up to this many milliseconds feel direct. */
-const NEAR = 80;
-
 export const pingOf = (entry: Entry) => entry.answer?.ping ?? null;
 export const isSilent = (entry: Entry) => entry.answer !== undefined && entry.answer.ping === null;
 
@@ -115,7 +110,6 @@ export function choose(
     if (wishes.show === "favourites" && !favourites.has(server.address)) return false;
     if (wishes.mode && modeOf(server.mode) !== wishes.mode) return false;
     if (wishes.free && playersOf(entry) >= placesOf(entry)) return false;
-    if (wishes.near && (pingOf(entry) ?? Infinity) > NEAR) return false;
     if (wishes.real && playersOf(entry) > 0 && entry.bots !== 0) return false;
     if (wishes.open && answer?.facts?.password === true) return false;
     const text = [

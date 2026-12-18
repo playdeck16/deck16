@@ -328,8 +328,6 @@
   "servers.allModes": "All modes",
   "servers.free": "Free place",
   "servers.freeTip": "Hide full servers",
-  "servers.near": "Best Ping",
-  "servers.nearTip": "Only servers a short way off, up to 80 ms. They feel direct",
   "servers.real": "No bots",
   "servers.realTip": "Hide servers with bots. Deck16 asks them who is there; with UT99 and Unreal that is not entirely certain",
   "servers.askingPeople": "Deck16 is asking around on all servers …",

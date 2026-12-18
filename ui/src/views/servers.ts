@@ -194,7 +194,7 @@ function serverPage(app: App, game: string) {
     wish.show,
     (show) => change({ show }),
   );
-  const toggle = (key: "free" | "open" | "near" | "real", label: TextKey, tip: TextKey) => {
+  const toggle = (key: "free" | "open" | "real", label: TextKey, tip: TextKey) => {
     const element = h(
       "button",
       {
@@ -349,7 +349,7 @@ function serverPage(app: App, game: string) {
             search.value = "";
             modes.value = "";
             showFilter.querySelectorAll("button")[1]?.click();
-            change({ ...DEFAULT_WISHES, show: "all", free: wish.free, open: wish.open, near: wish.near, real: wish.real });
+            change({ ...DEFAULT_WISHES, show: "all", free: wish.free, open: wish.open, real: wish.real });
           },
         }),
     );
@@ -855,7 +855,6 @@ function serverPage(app: App, game: string) {
         showFilter,
         modes,
         toggle("real", "servers.real", "servers.realTip"),
-        toggle("near", "servers.near", "servers.nearTip"),
         toggle("free", "servers.free", "servers.freeTip"),
         toggle("open", "servers.open", "servers.openTip"),
       ),

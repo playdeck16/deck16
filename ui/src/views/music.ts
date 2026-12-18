@@ -17,13 +17,13 @@ import type { TextKey } from "../i18n/index.ts";
 import type { View } from "./view.ts";
 
 /** Where the titles and makers of each game's music come from. */
-const CREDITS: Record<string, string> = {
-  unreal: "music-unreal",
-  ut99: "music-ut99",
-  ut2004: "music-ut2004",
-  ut3: "music-ut3",
-  uc: "music-uc",
-  uc2: "music-uc2",
+const CREDITS: Record<string, { link: string }> = {
+  unreal: { link: "music-unreal" },
+  ut99: { link: "music-ut99" },
+  ut2004: { link: "music-ut2004" },
+  ut3: { link: "music-ut3" },
+  uc: { link: "music-uc" },
+  uc2: { link: "music-uc2" },
 };
 
 /** A word about the music of each game, in the user's language. */
@@ -167,7 +167,7 @@ export function musicView(app: App): View {
   /** Where it comes from, who made it, where it can be bought. */
   const about = (list: Soundtrack): HTMLElement => {
     const intro = INTROS[list.game];
-    const credits = CREDITS[list.game];
+    const credits = CREDITS[list.game]?.link;
     const link = (id: string, label: string) =>
       h("button", { type: "button", class: "link", on: { click: () => void app.openLink(id) } }, label);
     return h(

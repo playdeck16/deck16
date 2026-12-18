@@ -19,6 +19,8 @@ mod pad;
 mod pick;
 mod session;
 mod shell;
+#[cfg(target_os = "macos")]
+mod sound;
 mod window_mode;
 mod window_place;
 
@@ -619,6 +621,13 @@ fn play(
             let (session, leave) = (session.clone(), leave.clone());
             std::thread::spawn(move || {
                 game_window::watch_keys(|| session.process().is_some(), leave)
+            });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let window = window.clone();
+            std::thread::spawn(move || {
+                sound::watch(|| window.state::<Mode>().send(News::Sound));
             });
         }
         std::thread::spawn(move || {

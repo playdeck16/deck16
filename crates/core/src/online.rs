@@ -64,7 +64,8 @@ pub fn set_up(
         "ut3" => Ok(crate::patch::apply_ut3(place, data_directory, cancel)?
             | set_up_ut3(place, data_directory, cancel)?
             | unsmoothed(place)
-            | mixed_by_wine(place)),
+            | mixed_by_wine(place)
+            | (cfg!(target_os = "macos") && without_microphone(place))),
         // Its servers are still found. What it needs is Epic's last patch.
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {
@@ -167,6 +168,18 @@ fn mixed_by_wine(place: &Place) -> bool {
             "DeviceName",
             "Generic Hardware",
         );
+    }
+    changed
+}
+
+/// UT3 opens the microphone as soon as it starts, whether anybody talks or
+/// not. On a Mac wireless headphones then change to the sound of a telephone
+/// for everything, the music of Deck16 and the game's own sound included. So
+/// its voice chat stays off there.
+fn without_microphone(place: &Place) -> bool {
+    let mut changed = false;
+    for file in ut3_settings(place) {
+        changed |= with_setting(&file, "VoIP", "bHasVoiceEnabled", "false");
     }
     changed
 }

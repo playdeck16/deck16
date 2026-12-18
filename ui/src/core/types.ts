@@ -316,7 +316,7 @@ export interface WindowState {
 /** A button of the controller, as Deck16's own questions use it. */
 export type PadButton = "up" | "down" | "left" | "right" | "confirm" | "back";
 
-export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "pad"; button: PadButton } | { kind: "files-over" } | { kind: "files-gone" } | { kind: "files-dropped" };
+export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "pad"; button: PadButton } | { kind: "sound" } | { kind: "files-over" } | { kind: "files-gone" } | { kind: "files-dropped" };
 
 export interface GameEnd {
   game: string;

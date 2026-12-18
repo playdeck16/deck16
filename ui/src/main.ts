@@ -224,6 +224,10 @@ function followWindow(app: App): Promise<void> {
         padInDialog(news.button);
         return;
       }
+      if (news.kind === "sound") {
+        app.music.renew();
+        return;
+      }
       if (news.kind === "files-over") {
         showDropZone(app);
         return;

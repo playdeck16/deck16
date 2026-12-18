@@ -105,6 +105,9 @@ export class Music {
   #over = -1;
   /** A track is there, paused with the whole sound. */
   #held = false;
+  /** Where to go on once the sound has been made anew while paused. */
+  #resumeAt: number | null = null;
+  #renewing = 0;
   /** The start screen's title, looping on a node of its own. */
   #theme: { node: AudioWorkletNode; fade: GainNode } | null = null;
   /** The start screen wants its title: counts the wishes, as `#turn`. */
@@ -149,13 +152,14 @@ export class Music {
     return list ? (playable(list)[this.#state.index] ?? null) : null;
   }
 
-  /** Plays track `index` of a game's playable music. */
-  async play(game: string, index: number): Promise<void> {
+  /** Plays track `index` of a game's playable music, from a place in it. */
+  async play(game: string, index: number, from = 0): Promise<void> {
     const list = this.#state.lists.find((one) => one.game === game);
     const tracks = list ? playable(list) : [];
     const track = tracks[index];
     if (!track || track.number === undefined) return;
     const turn = (this.#turn += 1);
+    this.#resumeAt = null;
     this.#halt();
     this.#endTheme(0.4);
     this.#set({ game, index, playing: true, waiting: true });
@@ -179,6 +183,7 @@ export class Music {
         this.#moduleLength = 0;
         const [bytes] = parts;
         node.port.postMessage({ cmd: "play", val: bytes }, [bytes!]);
+        if (from > 0) node.port.postMessage({ cmd: "setPos", val: from });
       } else {
         const stream: Stream = { turn, parts, buffers: [], lengths: [], starts: [], part: 0, zero: 0 };
         if (count === 1) {
@@ -193,7 +198,8 @@ export class Music {
         }
         if (turn !== this.#turn) return;
         this.#stream = stream;
-        await this.#startPart(stream, 0, 0);
+        if (from > 0) await this.seek(from);
+        else await this.#startPart(stream, 0, 0);
       }
       this.#failed = 0;
       this.#set({ waiting: false });
@@ -213,7 +219,39 @@ export class Music {
       return;
     }
     const game = this.#state.game;
-    if (game) await this.play(game, this.#state.index);
+    if (game) await this.play(game, this.#state.index, this.#resumeAt ?? 0);
+  }
+
+  /**
+   * The sound goes another way than before, such as through headphones that
+   * changed to the sound of a telephone. The web view then plays on without
+   * anything to be heard: everything is made anew, and goes on where it was.
+   * Such a change comes in several steps, so it waits for the last one.
+   */
+  renew(): void {
+    clearTimeout(this.#renewing);
+    this.#renewing = window.setTimeout(() => void this.#renew(), 800);
+  }
+
+  async #renew(): Promise<void> {
+    const old = this.#context;
+    if (!old) return;
+    const at = this.progress()?.at ?? 0;
+    const { playing, game, index } = this.#state;
+    const held = this.#held;
+    const theme = this.#theme !== null;
+    this.#turn += 1;
+    this.#stopSource();
+    this.#stream = null;
+    this.#held = false;
+    this.#theme = null;
+    this.#modules = this.#worklet = null;
+    this.#modulePosition = this.#moduleLength = 0;
+    this.#context = this.#gain = null;
+    void old.close().catch(() => undefined);
+    if (playing && game) await this.play(game, index, at);
+    else if (held) this.#resumeAt = at;
+    if (theme) await this.startTheme();
   }
 
   /** Where the track that plays is, and how long it is, in seconds. */

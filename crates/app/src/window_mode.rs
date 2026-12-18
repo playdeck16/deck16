@@ -36,6 +36,9 @@ pub enum News {
     Pad {
         button: crate::pad::PadButton,
     },
+    /// The sound of the system goes another way, such as to headphones.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Sound,
     /// The user holds files over the window, and no longer does.
     FilesOver,
     FilesGone,

@@ -56,6 +56,13 @@
   white-space: nowrap;
 }
 
+/* Not enough room beside the sections: the list still names it. */
+@media (max-width: 1240px) {
+  .music > .music-list .music-title {
+    display: none;
+  }
+}
+
 .music-title:empty {
   display: none;
 }

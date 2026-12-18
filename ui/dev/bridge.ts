@@ -4,13 +4,14 @@
 // the interface in a normal browser, with answers recorded from the core.
 // Never part of the app. Extra words in the address change the answers:
 // ?os=linux, ?test, ?no-art, ?own-disc, ?fail, ?damaged, ?lang=pl, ?installed=ut99,ut2004,
-// ?brought=ps2,uc, ?drop (as if files had been dropped), ?slowlook, ?last=dc, ?box=dc:us
+// ?brought=ps2,uc, ?drop (as if files had been dropped), ?slowlook, ?silent (no game with its music), ?last=dc, ?box=dc:us
 // and #servers or another page at the end.
 
 import type {
   ComponentState, ConsoleTitle, GameEnd, Mod, ModEntry, ModKind, ModLibrary, ModProgress, ModWish, Offer, Settings, Start, Style, Styles, Tuning,
 } from "../src/core/types.ts";
 import * as servers from "./servers.ts";
+import catalog from "../../crates/core/src/music/catalog.json" with { type: "json" };
 import recordedMods from "./mods.json" with { type: "json" };
 import recorded from "./start.json" with { type: "json" };
 
@@ -150,6 +151,15 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return recorded as T;
     case "third_party_licenses":
       return "Recorded list of licenses\n".repeat(80) as T;
+    case "soundtrack": {
+      const known = (catalog.games as Record<string, { intro: string; tracks: { title: string; composer?: string }[] }>)[game];
+      if (!known) return null as T;
+      const here = !wishes.has("silent");
+      return {
+        game, intro: known.intro, installed: here, albums: [],
+        tracks: known.tracks.map(({ title, composer }, number) => ({ title, composer, ...(here && { number, kind: "module" }) })),
+      } as T;
+    }
     case "server_list":
       await wait(400);
       return servers.serverList(game) as T;

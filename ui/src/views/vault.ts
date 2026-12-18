@@ -16,11 +16,7 @@ import type { Edition, Game } from "../data/games.ts";
 import type { Title } from "../data/titles.ts";
 import { systemOf } from "../data/titles.ts";
 import { type Book, type Look, type Piece, ROOMS, type Story } from "../data/vault.ts";
-import { soundtrack } from "../core/commands.ts";
-import { playable } from "../core/music.ts";
-import type { Soundtrack } from "../core/types.ts";
 import { css, h } from "../design/dom.ts";
-import { icon } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import type { TextKey } from "../i18n/index.ts";
 import type { View } from "./view.ts";
@@ -35,28 +31,6 @@ interface Item {
   link: string | null;
   shows: Show[];
 }
-
-/** A word about the music of each game, in the user's language. */
-/** Where the titles and makers of each game's music come from. */
-const CREDITS: Record<string, { link: string }> = {
-  unreal: { link: "music-unreal" },
-  ut99: { link: "music-ut99" },
-  ut2004: { link: "music-ut2004" },
-  ut3: { link: "music-ut3" },
-  uc: { link: "music-uc" },
-  uc2: { link: "music-uc2" },
-};
-
-const INTROS: Record<string, TextKey> = {
-  unreal: "music.intro.unreal",
-  ut99: "music.intro.ut99",
-  ut2003: "music.intro.ut2003",
-  ut2004: "music.intro.ut2004",
-  ut3: "music.intro.ut3",
-  ut4: "music.intro.ut4",
-  uc: "music.intro.uc",
-  uc2: "music.intro.uc2",
-};
 
 export function vault(app: App): View {
   const element = h("section", { class: "page vault", "aria-label": app.text("nav.vault") });
@@ -252,86 +226,6 @@ export function vault(app: App): View {
   const block = (title: TextKey, ...content: HTMLElement[]) =>
     h("section", { class: "block" }, h("h3", {}, app.text(title)), ...content);
 
-  // ----------------------------------------------------------- soundtrack
-
-  /** The music of the game: a word about it, every title, who made it. */
-  const music = (list: Soundtrack): HTMLElement => {
-    const playing = list.tracks.filter((track) => track.number !== undefined);
-    const own = playable(list);
-    const intro = INTROS[list.game];
-    const rows = list.tracks.map((track, at) => {
-      const index = own.indexOf(track);
-      const current = () => app.music.state.game === list.game && app.music.state.index === index;
-      const parts = [
-        h("span", { class: "track-number", "aria-hidden": "true" }, String(at + 1).padStart(2, "0")),
-        index >= 0 ? h("span", { class: "track-play", "aria-hidden": "true" }, icon("play", 11)) : null,
-        h(
-          "span",
-          { class: "track-text" },
-          h("span", { class: "track-title" }, track.title),
-          h(
-            "small",
-            { class: "track-by" },
-            track.composer ?? "",
-            track.uncertain ? h("abbr", { tip: app.text("vault.soundtrackUncertain") }, " ?") : null,
-          ),
-        ),
-      ];
-      const line =
-        index >= 0
-          ? h(
-              "button",
-              {
-                type: "button",
-                class: "track",
-                "aria-label": app.text("vault.soundtrackPlay", { title: track.title }),
-                on: { click: () => void app.music.play(list.game, index) },
-              },
-              ...parts,
-            )
-          : h("div", { class: "track" }, ...parts);
-      const row = h("li", {}, line);
-      const mark = () => row.toggleAttribute("data-current", index >= 0 && current());
-      mark();
-      return { row, mark };
-    });
-    const credits = CREDITS[list.game]?.link;
-    const block = h(
-      "section",
-      { class: "block soundtrack" },
-      h("h3", {}, app.text("vault.soundtrack")),
-      h("p", { class: "soundtrack-intro" }, intro ? app.text(intro) : list.intro),
-      ...(!list.installed
-        ? [h("p", { class: "soundtrack-note" }, app.text("vault.soundtrackInstall"))]
-        : playing.length === 0
-          ? [h("p", { class: "soundtrack-note" }, app.text("vault.soundtrackLater"))]
-          : []),
-      ...(rows.length > 0 ? [h("ol", { class: "tracks" }, ...rows.map(({ row }) => row))] : []),
-      h(
-        "div",
-        { class: "ways" },
-        credits
-          ? h(
-              "button",
-              { type: "button", class: "link", on: { click: () => void app.openLink(credits) } },
-              `${app.text("vault.soundtrackCredits")}: The Liandri Archives`,
-            )
-          : null,
-        ...list.albums.map((album) =>
-          h(
-            "button",
-            { type: "button", class: "link", on: { click: () => void app.openLink(album.link) } },
-            app.text("vault.soundtrackAlbum", { title: album.title, by: album.by }),
-          ),
-        ),
-      ),
-    );
-    stopMarking();
-    stopMarking = app.music.subscribe(() => rows.forEach(({ mark }) => mark()));
-    return block;
-  };
-  let stopMarking = () => {};
-
   // ---------------------------------------------------------------- room
 
   const furnish = () => {
@@ -353,15 +247,6 @@ export function vault(app: App): View {
       }),
     );
     const items = [...rare, ...ownBoxes(title)];
-    const sound = h("div", { class: "soundtrack-place" });
-    stopMarking();
-    void soundtrack(title.id).then(
-      (list) => {
-        const still = shown === title && element.isConnected;
-        if (list && still && list.tracks.length > 0) sound.replaceChildren(music(list));
-      },
-      () => {},
-    );
     element.replaceChildren(
       h("p", { class: "room" }, app.text("nav.vault")),
       h("h2", {}, title.name),
@@ -370,7 +255,6 @@ export function vault(app: App): View {
       ...(room.books.length > 0
         ? [block("vault.books", h("div", { class: "booklets" }, ...room.books.map(onShelf)))]
         : []),
-      sound,
       ...(room.stories.length > 0
         ? [block("vault.stories", h("div", { class: "stories" }, ...room.stories.map(story)))]
         : []),
@@ -401,7 +285,6 @@ export function vault(app: App): View {
     },
     destroy: () => {
       turn += 1;
-      stopMarking();
       clearTimeout(resizing);
       listeners.abort();
       motion?.destroy();

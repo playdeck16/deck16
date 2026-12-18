@@ -38,6 +38,7 @@ import { settingsView } from "./views/settings.ts";
 import { gameSettingsView } from "./views/game-settings.ts";
 import { serversView } from "./views/servers.ts";
 import { modsView } from "./views/mods.ts";
+import { musicView } from "./views/music.ts";
 import type { MakeView, View } from "./views/view.ts";
 import { vault } from "./views/vault.ts";
 
@@ -45,6 +46,7 @@ const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
   play: gameView,
   servers: serversView,
   mods: modsView,
+  music: musicView,
   vault,
   settings: gameSettingsView,
   app: settingsView,

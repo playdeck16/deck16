@@ -25,6 +25,7 @@ const SECTIONS: [Exclude<Page, "carousel">, TextKey, TextKey][] = [
   ["play", "nav.play", "nav.playTip"],
   ["servers", "nav.servers", "nav.serversTip"],
   ["mods", "nav.mods", "nav.modsTip"],
+  ["music", "nav.music", "nav.musicTip"],
   ["vault", "nav.vault", "nav.vaultTip"],
   ["settings", "nav.settings", "nav.settingsTip"],
 ];

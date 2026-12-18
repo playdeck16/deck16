@@ -279,6 +279,8 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
     "keydown",
     (event) => {
       if (document.querySelector("dialog[open]")) return;
+      // A slider, such as the volume, takes its own keys.
+      if (event.target instanceof HTMLInputElement) return;
       if (event.key === "ArrowLeft") move(index - 1);
       else if (event.key === "ArrowRight") move(index + 1);
       else if (event.key === "Home") move(0);
@@ -298,6 +300,7 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
   element.addEventListener(
     "wheel",
     (event) => {
+      if (event.target instanceof HTMLInputElement) return;
       const turn = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
       if (performance.now() < wheelRest || Math.abs(turn) < 8) return;
       wheelRest = performance.now() + 450;
@@ -314,7 +317,7 @@ export function shelf(app: App, options: ShelfOptions): Shelf {
 
   element.addEventListener("pointerdown", (event) => {
     const target = event.target as Element;
-    if (event.button !== 0 || target.closest(".item.on .sway,button")) return;
+    if (event.button !== 0 || target.closest(".item.on .sway,button,input")) return;
     event.preventDefault();
     const now = performance.now();
     swipe = { id: event.pointerId, x: event.clientX, lastX: event.clientX, lastTime: now, speed: 0, moved: false };

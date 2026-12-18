@@ -227,12 +227,12 @@
   }
 }
 
-/* ------------------------------------- the start screen's sound, top right */
+/* ---------------------------------- the start screen's sound, bottom right */
 
 .music-sound {
   position: absolute;
   right: 32px;
-  top: calc(26px + var(--title, 0px) * 0.6);
+  bottom: 22px;
   z-index: 30;
   width: 170px;
   height: 46px;

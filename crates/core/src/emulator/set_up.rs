@@ -477,6 +477,8 @@ impl Consoles {
                     ("UI", "ConfirmShutdown", "false".to_owned()),
                     ("AutoUpdater", "CheckAtStartup", "false".to_owned()),
                     ("EmuCore", "WarnAboutUnsafeSettings", "false".to_owned()),
+                    // Three times the console's picture: about 1080 lines.
+                    ("EmuCore/GS", "upscale_multiplier", "3".to_owned()),
                     ("Folders", "Bios", folder.to_string_lossy().into_owned()),
                     ("Filenames", "BIOS", name.to_string_lossy().into_owned()),
                 ];
@@ -598,6 +600,8 @@ impl Consoles {
                         let values = [
                             ("input", "device2", "5".to_owned()),
                             ("input", "device3", "6".to_owned()),
+                            // Three times the console's 480 lines.
+                            ("config", "rend.Resolution", "1440".to_owned()),
                         ];
                         change(&data.join(folder).join("emu.cfg"), "", &values)?;
                     }

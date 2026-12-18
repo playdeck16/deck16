@@ -51,6 +51,7 @@ const INTROS: Record<string, TextKey> = {
   ut2003: "music.intro.ut2003",
   ut2004: "music.intro.ut2004",
   ut3: "music.intro.ut3",
+  ut4: "music.intro.ut4",
 };
 
 export function vault(app: App): View {

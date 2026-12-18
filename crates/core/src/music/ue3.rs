@@ -192,7 +192,7 @@ pub fn recording(path: &Path, wave: &Wave) -> io::Result<Vec<u8>> {
 }
 
 /// The first whole Ogg stream in `bytes`.
-fn ogg_in(bytes: &[u8]) -> Option<&[u8]> {
+pub(super) fn ogg_in(bytes: &[u8]) -> Option<&[u8]> {
     let start = bytes.windows(4).position(|four| four == b"OggS")?;
     let mut at = start;
     loop {
@@ -214,8 +214,13 @@ fn ogg_in(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// A recording of two pages: the first and the last.
+    pub(in crate::music) fn two_pages() -> Vec<u8> {
+        [page(2, b"head"), page(4, b"tail")].concat()
+    }
 
     fn page(flags: u8, body: &[u8]) -> Vec<u8> {
         let mut page = b"OggS".to_vec();

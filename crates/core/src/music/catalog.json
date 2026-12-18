@@ -875,9 +875,63 @@
    ]
   },
   "ut4": {
-   "format": "pak (SoundWave, extract via UModel)",
-   "intro": "The UT4 pre-alpha music is read from your own installation. Track names come directly from the game files.",
-   "tracks": []
+   "format": "pak",
+   "intro": "The music of the Unreal Tournament pre-alpha, read from your own installation. Who made each piece is not named in the game, so the list gives the titles only, taken from the game's files.",
+   "tracks": [
+    {
+     "file": "Music_UTMuenu_New01",
+     "title": "Menu"
+    },
+    {
+     "file": "Music_BlackHoleSunscreen",
+     "title": "Black Hole Sunscreen"
+    },
+    {
+     "file": "Music_ChasingVoids",
+     "title": "Chasing Voids"
+    },
+    {
+     "file": "Music_Dissolution",
+     "title": "Dissolution"
+    },
+    {
+     "file": "Music_DistrictTheta",
+     "title": "District Theta"
+    },
+    {
+     "file": "Music_ForegoneDestruction",
+     "title": "Foregone Destruction"
+    },
+    {
+     "file": "Music_GoDown",
+     "title": "Go Down"
+    },
+    {
+     "file": "Music_HeavyMix",
+     "title": "Heavy Mix"
+    },
+    {
+     "file": "Music_Mekalopolis2015",
+     "title": "Mekalopolis 2015"
+    },
+    {
+     "file": "Music_Stealth",
+     "title": "Stealth"
+    },
+    {
+     "file": "BrumalBattle_Max",
+     "title": "Brumal Battle"
+    },
+    {
+     "file": "Icarus_CTF-Pistola",
+     "title": "Icarus (CTF-Pistola)"
+    },
+    {
+     "file": "Lea_Music_By_Nonemm",
+     "title": "DM-Lea",
+     "composer": "Nonemm"
+    }
+   ]
   },
   "ut2003": {
    "format": "ogg",

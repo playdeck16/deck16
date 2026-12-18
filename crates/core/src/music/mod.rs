@@ -17,6 +17,7 @@ use std::sync::LazyLock;
 use crate::play::Place;
 
 mod ue3;
+mod ue4;
 
 /// The tracks of each game, their names and makers, and a word about them.
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
@@ -187,6 +188,10 @@ pub fn recording(
             bytes: ue3::recording(&path, &wave)?,
             media_type: "audio/ogg",
         }),
+        Source::Asset(path, asset) => Ok(Recording {
+            bytes: ue4::recording(&path, &asset)?,
+            media_type: "audio/ogg",
+        }),
     }
 }
 
@@ -194,6 +199,7 @@ pub fn recording(
 enum Source {
     Whole(PathBuf),
     Wave(PathBuf, ue3::Wave),
+    Asset(PathBuf, ue4::Asset),
 }
 
 /// One piece of a game's music, under the name the game gives it.
@@ -223,6 +229,7 @@ fn found(place: &Place, format: &str) -> Vec<Piece> {
             })
             .collect(),
         "upk" => packages(place),
+        "pak" => archives(place),
         _ => Vec::new(),
     }
 }
@@ -299,6 +306,46 @@ fn packages(place: &Place) -> Vec<Piece> {
             parts: waves.into_iter().map(source).collect(),
         });
     }
+    pieces.sort_by_key(|piece| key(&piece.name));
+    pieces
+}
+
+/// The music of the Unreal Tournament pre-alpha, in the game's archives.
+fn archives(place: &Place) -> Vec<Piece> {
+    let Some(paks) = roots(place).iter().find_map(|root| {
+        ["UnrealTournament", "Content", "Paks"]
+            .iter()
+            .try_fold(root.clone(), |folder, name| child(&folder, name))
+    }) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(&paks) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ending| ending.eq_ignore_ascii_case("pak"))
+        })
+        .collect();
+    paths.sort();
+    let mut seen = BTreeSet::new();
+    let mut pieces: Vec<Piece> = paths
+        .iter()
+        .flat_map(|path| {
+            ue4::music(path)
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |asset| (path.clone(), asset))
+        })
+        .filter(|(_, asset)| seen.insert(key(&asset.name)))
+        .map(|(path, asset)| Piece {
+            name: asset.name.clone(),
+            parts: vec![Source::Asset(path, asset)],
+        })
+        .collect();
     pieces.sort_by_key(|piece| key(&piece.name));
     pieces
 }

@@ -210,9 +210,9 @@ export function musicPlayer(app: App): View {
   const drawTime = () => {
     const now = seek.draw();
     bigSeek.draw();
-    seekRow.toggleAttribute("data-idle", !now);
-    timeAt.textContent = now ? clock(aimed ?? now.at) : "";
-    timeLength.textContent = now ? clock(now.length) : "";
+    // Always there, so that nothing moves when another track starts.
+    timeAt.textContent = clock(now ? (aimed ?? now.at) : 0);
+    timeLength.textContent = now ? clock(now.length) : "–:––";
     title.textContent = aimed !== null && now ? `${clock(aimed)} / ${clock(now.length)}` : (music.track?.title ?? "");
   };
   const ticking = window.setInterval(() => {

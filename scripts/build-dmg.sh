@@ -51,8 +51,12 @@ fi
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp \
         -o "$work/image/Deck16.app/Contents/Resources/place.exe" packaging/wine/place.c
+    # And the library that keeps the walls of UT4 from turning into grain.
+    x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp -shared \
+        -o "$work/image/Deck16.app/Contents/Resources/near.dll" \
+        packaging/wine/near.c packaging/wine/near.def
 else
-    echo "no x86_64-w64-mingw32-gcc: building without packaging/wine/place.c" >&2
+    echo "no x86_64-w64-mingw32-gcc: building without packaging/wine/place.c and near.c" >&2
 fi
 # Seals everything, the pictures included.
 codesign --force --sign - --options runtime "$work/image/Deck16.app"

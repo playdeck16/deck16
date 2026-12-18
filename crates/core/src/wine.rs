@@ -368,11 +368,65 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     if let Some(folder) = program.parent() {
         command.current_dir(folder);
         // Wine prefers its own file of that name to one beside the program.
+        let mut beside = Vec::new();
         if folder.join(crate::online::UT3_FILE_NAME).is_file() {
-            command.env("WINEDLLOVERRIDES", format!("{QUIET};dinput8=n,b"));
+            beside.push("dinput8");
+        }
+        if prefix.file_name().is_some_and(|game| game == "ut4") && lay_nearer(folder) {
+            beside.push("d3d9");
+        }
+        if !beside.is_empty() {
+            let ours = format!("{QUIET};{}=n,b", beside.join(","));
+            command.env("WINEDLLOVERRIDES", ours);
         }
     }
     Some(command)
+}
+
+/// A little library of ours for Windows (packaging/wine/near.c) that keeps
+/// the walls of the Unreal Tournament of 2014 from turning into black grain
+/// under DXMT. Comes with the app for the Mac.
+static NEARER: OnceLock<PathBuf> = OnceLock::new();
+/// The name the game loads it by.
+const NEARER_NAME: &str = "d3d9.dll";
+/// What every build of it has in it: the part of the game it waits for.
+const NEARER_MARK: &str = "UE4-D3D11RHI-Win64-Shipping.dll";
+
+/// Tells where that library is. Left out, the game is told in its settings
+/// to draw its world once, see [`crate::online`].
+pub fn set_nearer(library: PathBuf) {
+    if library.is_file() {
+        let _ = NEARER.set(library);
+    }
+}
+
+pub(crate) fn has_nearer() -> bool {
+    NEARER.get().is_some()
+}
+
+/// Lays the library beside the game, a newer one over an older one. A file
+/// of that name that is not ours stays, and then Wine is not told to take
+/// it. Answers whether ours is there.
+fn lay_nearer(folder: &Path) -> bool {
+    let ours = NEARER.get().and_then(|library| fs::read(library).ok());
+    ours.is_some_and(|ours| laid(&ours, folder))
+}
+
+fn laid(ours: &[u8], folder: &Path) -> bool {
+    let target = folder.join(NEARER_NAME);
+    match fs::read(&target) {
+        Ok(there) if there == ours => true,
+        Ok(there) if !is_nearer(&there) => false,
+        _ => fs::write(&target, ours).is_ok(),
+    }
+}
+
+fn is_nearer(library: &[u8]) -> bool {
+    let mark: Vec<u8> = NEARER_MARK
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    library.windows(mark.len()).any(|part| part == mark)
 }
 
 /// A little program of ours for Windows (packaging/wine/place.c) that lays
@@ -1043,6 +1097,26 @@ fn run(mut command: Command, cancel: &Cancel) -> Result<bool, InstallError> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn our_library_is_laid_over_an_older_one_and_never_over_another() {
+        let mark: Vec<u8> = NEARER_MARK
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let (old, new) = (
+            [b"1".as_slice(), &mark].concat(),
+            [b"2".as_slice(), &mark].concat(),
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join(NEARER_NAME);
+        assert!(laid(&old, folder.path()));
+        assert!(laid(&new, folder.path()));
+        assert_eq!(fs::read(&target).unwrap(), new);
+        fs::write(&target, "somebody else's").unwrap();
+        assert!(!laid(&new, folder.path()));
+        assert_eq!(fs::read(&target).unwrap(), b"somebody else's");
+    }
 
     #[test]
     fn paths_in_the_windows_folder_go_by_drive_c() {

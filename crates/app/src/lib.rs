@@ -938,6 +938,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     if let Ok(resources) = app.path().resource_dir() {
         art_folders.push(resources.join(ART_DIR_NAME));
         deck16_core::wine::set_placer(resources.join("place.exe"));
+        deck16_core::wine::set_nearer(resources.join("near.dll"));
     }
     deck16_core::mods::index::open_in(&art_folders);
     app.manage(Shell::new(data_dir.clone(), built_in_catalog, art_folders));

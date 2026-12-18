@@ -73,7 +73,8 @@ pub fn set_up(
             for file in ut4_settings(place) {
                 changed |= with_master(&file).map_err(write_error(&file))?;
                 if on_metal {
-                    changed |= drawn_once(&file).map_err(write_error(&file))?;
+                    let once = !wine::has_nearer();
+                    changed |= drawn_once(&file, once).map_err(write_error(&file))?;
                 }
             }
             Ok(changed)
@@ -273,25 +274,56 @@ fn with_master(file: &Path) -> io::Result<bool> {
 
 /// What keeps the game from drawing its world twice, in its settings.
 const UT4_DRAWN_ONCE: [(&str, &str); 2] = [("r.EarlyZPass", "0"), ("r.DBuffer", "0")];
+const UT4_DRAWING: &str = "SystemSettings";
 
 /// The game draws its world twice: first only how far everything is, then
 /// the picture, of which it keeps a pixel only where it is as near as the
-/// first time. For walls and floors the two passes use two programs that do
-/// the same sums in the same order. Under DXMT on a Mac they still differ in
-/// the last digit, so about every second pixel of every wall and floor is
-/// thrown away and stays black. Drawn once, nothing can differ. The first
-/// pass cannot be left out while the game keeps a buffer for decals that are
-/// laid under the light, so that buffer goes too, and the decals made for it
-/// (arrows, stains) are not drawn. A line that is there already stays as
-/// its owner wrote it.
-fn drawn_once(file: &Path) -> io::Result<bool> {
+/// first time. Under DXMT on a Mac the two passes differ in the last digit
+/// for everything that does not move, and about every second pixel of every
+/// wall and floor stays black. The library of `packaging/wine/near.c` beside
+/// the game mends that. Where Deck16 has no such library, the game is told
+/// here to draw its world once: then nothing can differ. The first pass
+/// cannot be left out while the game keeps a buffer for decals that are laid
+/// under the light, so that buffer goes too, and the decals made for it
+/// (arrows, signs, stains) are not drawn. A line that is there already stays
+/// as its owner wrote it. With the library, the two lines go again.
+fn drawn_once(file: &Path, once: bool) -> io::Result<bool> {
     let (text, encoding) = screen::read(file)?;
+    let is = |line: &str, key: &str, value: Option<&str>| {
+        line.split_once('=').is_some_and(|(name, set)| {
+            name.trim().eq_ignore_ascii_case(key) && value.is_none_or(|value| set.trim() == value)
+        })
+    };
     let mut after = text.clone();
-    for (key, value) in UT4_DRAWN_ONCE {
-        let start = format!("{key}=").to_ascii_lowercase();
-        let there = |line: &str| line.trim_start().to_ascii_lowercase().starts_with(&start);
-        if !after.lines().any(there) {
-            after = with_added(&after, "SystemSettings", key, value);
+    if once {
+        for (key, value) in UT4_DRAWN_ONCE {
+            if !after.lines().any(|line| is(line, key, None)) {
+                after = with_added(&after, UT4_DRAWING, key, value);
+            }
+        }
+    } else {
+        let header = format!("[{UT4_DRAWING}]");
+        let mut inside = false;
+        let mut ours = Vec::new();
+        for (at, line) in text.split_inclusive('\n').enumerate() {
+            if line.trim_start().starts_with('[') {
+                inside = line.trim().eq_ignore_ascii_case(&header);
+            } else if inside
+                && UT4_DRAWN_ONCE
+                    .iter()
+                    .any(|(key, value)| is(line, key, Some(value)))
+            {
+                ours.push(at);
+            }
+        }
+        // Both or none: one alone is somebody else's.
+        if ours.len() == UT4_DRAWN_ONCE.len() {
+            after = text
+                .split_inclusive('\n')
+                .enumerate()
+                .filter(|(at, _)| !ours.contains(at))
+                .map(|(_, line)| line)
+                .collect();
         }
     }
     if after == text {
@@ -309,22 +341,32 @@ mod tests {
     fn ut4_is_drawn_once_and_a_line_of_its_owner_stays() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("Engine.ini");
-        fs::write(&file, "[Core.System]\r\nPaths=x\r\n").unwrap();
-        assert!(drawn_once(&file).unwrap());
+        let own = "[Core.System]\r\nPaths=x\r\n";
+        fs::write(&file, own).unwrap();
+        assert!(drawn_once(&file, true).unwrap());
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.starts_with("[Core.System]\r\nPaths=x\r\n"));
+        assert!(text.starts_with(own));
         let ours = text.split_once("[SystemSettings]\r\n").unwrap().1;
         assert!(ours.contains("r.EarlyZPass=0\r\n") && ours.contains("r.DBuffer=0\r\n"));
-        assert!(!drawn_once(&file).unwrap());
+        assert!(!drawn_once(&file, true).unwrap());
+        // With the library beside the game both lines go again.
+        assert!(drawn_once(&file, false).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(own) && !text.contains("r."));
+        assert!(!drawn_once(&file, false).unwrap());
 
-        fs::write(&file, "[SystemSettings]\nr.DBuffer=1\nr.SSR.Quality=0\n").unwrap();
-        assert!(drawn_once(&file).unwrap());
+        let own = "[SystemSettings]\nr.DBuffer=1\nr.SSR.Quality=0\n";
+        fs::write(&file, own).unwrap();
+        assert!(drawn_once(&file, true).unwrap());
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.contains("r.DBuffer=1\n"));
         assert!(text.contains("r.SSR.Quality=0\n"));
         assert_eq!(text.matches("r.EarlyZPass=0").count(), 1);
         assert_eq!(text.matches("r.DBuffer").count(), 1);
         assert_eq!(text.matches("[SystemSettings]").count(), 1);
+        // One line alone is not ours to take.
+        fs::write(&file, "[SystemSettings]\nr.DBuffer=0\n").unwrap();
+        assert!(!drawn_once(&file, false).unwrap());
     }
 
     #[test]

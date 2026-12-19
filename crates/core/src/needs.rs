@@ -4,7 +4,8 @@
 //!
 //! The patches for Unreal and Unreal Tournament 2004 and most emulators are
 //! made with Visual C++ and need its libraries; Unreal Tournament 2004 also
-//! needs one for Direct3D 9. Many machines have them from some other game, a
+//! needs one for Direct3D 9. The Unreal Tournament of 2014 asks for older ones
+//! of DirectX, for controllers and for its sound. Many machines have them from some other game, a
 //! fresh one has not, and then Windows says in a window of its own that a
 //! file is missing. Their setups would do, with questions and the rights of
 //! an administrator. Microsoft allows to put the libraries beside a program
@@ -25,11 +26,22 @@ use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 /// In the data directory, where the libraries stay for the next program.
 const DIR_NAME: &str = "microsoft";
 
+/// The sound of DirectX. Nobody asks for it by its name: a program asks
+/// Windows for one of these classes, and Windows looks up which library has
+/// it. The classes are the engine, what measures it, and the echo.
+const SOUND_LIBRARY: &str = "xaudio2_7.dll";
+#[cfg(windows)]
+const SOUND_CLASSES: [&str; 3] = [
+    "{5A508685-A254-4FBA-9B82-9A24B00306AF}",
+    "{CAC1105F-619B-4D04-831A-44E1CBF12D57}",
+    "{6A93130E-1D53-41D1-A9CF-E758800BB179}",
+];
+
 /// How the libraries lie in what is fetched.
 enum Packed {
-    /// In an archive in an archive that is a part of a setup: where that
-    /// begins, how long it is, and the name of the inner one.
-    Setup(u64, u64, &'static str),
+    /// In archives in an archive that is a part of a setup: where that
+    /// begins, how long it is, and the names of the inner ones.
+    Setup(u64, u64, &'static [&'static str]),
     Archive,
 }
 
@@ -46,7 +58,7 @@ struct Package {
     libraries: &'static [(&'static str, &'static str, &'static str)],
 }
 
-static PACKAGES: [Package; 2] = [
+static PACKAGES: [Package; 3] = [
     Package {
         name: "Microsoft Visual C++",
         file: (
@@ -57,7 +69,7 @@ static PACKAGES: [Package; 2] = [
                 "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
             ],
         ),
-        packed: Packed::Setup(0xA7848, 24_939_223, "a12"),
+        packed: Packed::Setup(0xA7848, 24_939_223, &["a12"]),
         version: [14, 44, 35211, 0],
         libraries: &[
             (
@@ -107,6 +119,52 @@ static PACKAGES: [Package; 2] = [
             "build/native/release/bin/x64/D3DX9_43.dll",
             "36b84dfa0ef9d3ff3549a7ad54d2a8032bd22c879219ee1a959137c4ef8786c4",
         )],
+    },
+    Package {
+        name: "Microsoft DirectX",
+        file: (
+            100_275_120,
+            "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+            &["https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe"],
+        ),
+        packed: Packed::Setup(
+            0x25F98,
+            100_094_202,
+            &[
+                "APR2007_xinput_x64.cab",
+                "Feb2010_X3DAudio_x64.cab",
+                "Jun2010_XAudio_x64.cab",
+                "Jun2010_D3DCompiler_43_x64.cab",
+            ],
+        ),
+        version: [0; 4],
+        libraries: &[
+            (
+                "xinput1_3.dll",
+                "xinput1_3.dll",
+                "756cad002e1553cfa1a91ebe8c1b9380ffabe0b4b1916c4a4db802396ddfbef8",
+            ),
+            (
+                "x3daudio1_7.dll",
+                "X3DAudio1_7.dll",
+                "9460709339701ad471a5cabe6365355f4d586dc4fcb86507c1331839dc555446",
+            ),
+            (
+                "xapofx1_5.dll",
+                "XAPOFX1_5.dll",
+                "e47dcf74d50403b376c562e4121e359e5886e42fcc60b3fa8ba53e6826854c49",
+            ),
+            (
+                SOUND_LIBRARY,
+                "XAudio2_7.dll",
+                "f8636ccc37bbfc84107992b60e4226eb7237417112267ed64b08f72983ac4314",
+            ),
+            (
+                "d3dcompiler_43.dll",
+                "D3DCompiler_43.dll",
+                "44c3a7e330b54a35a9efa015831392593aa02e7da1460be429d17c3644850e8a",
+            ),
+        ],
     },
 ];
 
@@ -166,6 +224,40 @@ fn complete_with(
     Ok(changed)
 }
 
+/// Lets a program in `folder` find the sound of DirectX if it got it from
+/// here and Windows has none: for this user, without the rights of an
+/// administrator, and until [`take_sound_back`]. Answers whether it had to.
+#[cfg(windows)]
+pub fn lend_sound(folder: &Path, data_dir: &Path) -> bool {
+    use crate::windows::{class_is_known, lend_class};
+    let library = data_dir.join(DIR_NAME).join(SOUND_LIBRARY);
+    if !folder.join(SOUND_LIBRARY).is_file()
+        || !library.is_file()
+        || class_is_known(SOUND_CLASSES[0])
+    {
+        return false;
+    }
+    SOUND_CLASSES
+        .iter()
+        .all(|class| lend_class(class, &library))
+}
+
+#[cfg(not(windows))]
+pub fn lend_sound(_: &Path, _: &Path) -> bool {
+    false
+}
+
+/// Leaves nothing of that behind. What others have set stays.
+pub fn take_sound_back(data_dir: &Path) {
+    #[cfg(windows)]
+    for class in SOUND_CLASSES {
+        let library = data_dir.join(DIR_NAME).join(SOUND_LIBRARY);
+        crate::windows::take_class_back(class, &library);
+    }
+    #[cfg(not(windows))]
+    let _ = data_dir;
+}
+
 /// The folder with the libraries of a package, which are fetched if they are
 /// not there.
 fn kept(package: &Package, data_dir: &Path, cancel: &Cancel) -> Result<PathBuf, InstallError> {
@@ -183,14 +275,14 @@ fn kept(package: &Package, data_dir: &Path, cancel: &Cancel) -> Result<PathBuf, 
     let mut tell = |_: Progress| {};
     let file = fetch_from(package.file, &downloads, Step::LoadPatch, cancel, &mut tell)?;
     let scratch = Scratch::beside(&folder, DIR_NAME)?;
-    let archive = match package.packed {
-        Packed::Archive => file.clone(),
+    let archives = match package.packed {
+        Packed::Archive => vec![file.clone()],
         Packed::Setup(begins, length, inner) => {
             let outer = scratch.0.join("outer.cab");
             cut(&file, begins, length, &outer).map_err(write_error(&outer))?;
             let into = scratch.0.join("outer");
-            unpack(&outer, &into, &mut |name| name == inner, cancel)?;
-            into.join(inner)
+            unpack(&outer, &into, &mut |name| inner.contains(&name), cancel)?;
+            inner.iter().map(|name| into.join(name)).collect()
         }
     };
     let into = scratch.0.join("libraries");
@@ -200,12 +292,14 @@ fn kept(package: &Package, data_dir: &Path, cancel: &Cancel) -> Result<PathBuf, 
             .iter()
             .any(|(_, inside, _)| *inside == name)
     };
-    unpack(&archive, &into, &mut wanted, cancel)?;
+    for (index, archive) in archives.iter().enumerate() {
+        unpack(archive, &into.join(index.to_string()), &mut wanted, cancel)?;
+    }
     for (name, inside, sum) in package.libraries {
-        let from = into.join(inside);
-        if !is(&from, sum) {
-            return Err(InstallError::WrongFile("microsoft.com".to_owned()));
-        }
+        let from = (0..archives.len())
+            .map(|index| into.join(index.to_string()).join(inside))
+            .find(|from| is(from, sum))
+            .ok_or_else(|| InstallError::WrongFile("microsoft.com".to_owned()))?;
         let target = folder.join(name);
         let _ = fs::remove_file(&target);
         fs::rename(&from, &target).map_err(write_error(&target))?;
@@ -428,6 +522,22 @@ mod tests {
         assert!(!data.exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_class_is_lent_and_taken_back() {
+        use crate::windows::{class_is_known, lend_class, take_class_back};
+        const CLASS: &str = "{DEC16000-0000-4000-8000-0000000000D1}";
+        let dir = tempfile::tempdir().unwrap();
+        let [ours, theirs] = ["ours.dll", "theirs.dll"].map(|name| dir.path().join(name));
+        assert!(!class_is_known(CLASS));
+        assert!(lend_class(CLASS, &ours));
+        assert!(class_is_known(CLASS));
+        take_class_back(CLASS, &theirs);
+        assert!(class_is_known(CLASS), "somebody else's stays");
+        take_class_back(CLASS, &ours);
+        assert!(!class_is_known(CLASS));
+    }
+
     /// Needs the files themselves, from the folder in `DECK16_DOWNLOADS`,
     /// under their checksums as Deck16 keeps them.
     #[test]
@@ -444,7 +554,10 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join("Game.exe"),
-            program(0x8664, &["VCRUNTIME140.dll", "d3dx9_43.dll"]),
+            program(
+                0x8664,
+                &["VCRUNTIME140.dll", "d3dx9_43.dll", "XINPUT1_3.dll"],
+            ),
         )
         .unwrap();
         let none = dir.path().join("none");
@@ -453,5 +566,12 @@ mod tests {
             assert!(is(&folder.join(name), sum), "{name}");
         }
         assert!(!complete_with(&folder, &none, &data, &Cancel::default()).unwrap());
+        #[cfg(windows)]
+        if lend_sound(&folder, &data) {
+            assert!(crate::windows::class_is_known(SOUND_CLASSES[2]));
+            assert!(!lend_sound(&folder, &data), "it is there now");
+            take_sound_back(&data);
+            assert!(!crate::windows::class_is_known(SOUND_CLASSES[0]));
+        }
     }
 }

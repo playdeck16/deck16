@@ -994,6 +994,7 @@ impl Shell {
         if let Some(installed) = &installed {
             remove::note(&self.data_dir, installed, started);
             self.go_online(installed, cancel);
+            self.bring_libraries(installed, cancel);
         }
         Ok(installed)
     }
@@ -1018,7 +1019,7 @@ impl Shell {
 
     /// Puts the libraries of Windows a game asks for beside it, if this
     /// machine has none and Deck16 installed the game.
-    fn bring_libraries(&self, installed: &Installed) {
+    fn bring_libraries(&self, installed: &Installed, cancel: &Cancel) {
         let Some(folder) = installed.place.executable.parent() else {
             return;
         };
@@ -1026,7 +1027,7 @@ impl Shell {
             return;
         }
         let game = &installed.game;
-        match needs::complete(folder, &self.data_dir, &Cancel::default()) {
+        match needs::complete(folder, &self.data_dir, cancel) {
             Ok(true) => self.write(Level::Info, "libraries-added", game),
             Ok(false) => {}
             Err(error) => self.write(
@@ -1224,7 +1225,7 @@ impl Shell {
         }
         if ready {
             self.go_online(&installed, &Cancel::default());
-            self.bring_libraries(&installed);
+            self.bring_libraries(&installed, &Cancel::default());
         }
         if ready
             && game == "ut3"
@@ -1305,6 +1306,9 @@ impl Shell {
                 ),
             }
         }
+        if let Some(folder) = started.place.executable.parent() {
+            needs::lend_sound(folder, &self.data_dir);
+        }
         let child = play::start(&started, visitor, &first);
         measure::forget();
         let child = child.map_err(refused)?;
@@ -1381,6 +1385,7 @@ impl Shell {
         let data_dir = self.data_dir.clone();
         Session::begin(&self.session, game, child, patience, move |end| {
             deck16_core::wine::end_all(&end.game);
+            needs::take_sound_back(&data_dir);
             let how = if end.clean { "ended" } else { "failed" };
             let message = format!("{} {how} after {} s", end.game, end.seconds);
             let _ = log.write(Level::Info, "game-ended", &message);

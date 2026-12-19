@@ -14,7 +14,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Registry::{
-    RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
+    RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+    REG_SZ, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -53,6 +54,73 @@ pub fn noted_folder(game: &str) -> Option<PathBuf> {
             (result == 0 && length > 0)
                 .then(|| PathBuf::from(String::from_utf16_lossy(&folder[..length])))
         })
+}
+
+/// The library Windows finds a class in, under `root` and the key `classes`.
+fn library_of(root: HKEY, classes: &str, class: &str) -> Option<String> {
+    let key = wide(format!("{classes}CLSID\\{class}\\InprocServer32"));
+    let mut text = [0u16; 1024];
+    let mut size = std::mem::size_of_val(&text) as u32;
+    // Text with places in it comes filled in.
+    // SAFETY: the key ends with a zero, no name means its own value, and
+    // `size` is the size of `text` in bytes.
+    let result = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            std::ptr::null(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    let length = text.iter().position(|c| *c == 0)?;
+    (result == 0).then(|| String::from_utf16_lossy(&text[..length]))
+}
+
+/// Where classes are kept, those of one user and those of everybody.
+const CLASSES: &str = "Software\\Classes\\";
+
+/// Whether a program that asks Windows for this class gets one.
+pub fn class_is_known(class: &str) -> bool {
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .any(|root| library_of(root, CLASSES, class).is_some())
+}
+
+/// Tells Windows, for this user only, in which library a class is.
+pub fn lend_class(class: &str, library: &Path) -> bool {
+    let key = wide(format!("{CLASSES}CLSID\\{class}\\InprocServer32"));
+    let model = wide("ThreadingModel");
+    let set = |name: *const u16, value: &[u16]| {
+        // SAFETY: all of them end with a zero, and the size is in bytes.
+        let result = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name,
+                REG_SZ,
+                value.as_ptr().cast(),
+                std::mem::size_of_val(value) as u32,
+            )
+        };
+        result == 0
+    };
+    set(std::ptr::null(), &wide(library)) && set(model.as_ptr(), &wide("Both"))
+}
+
+/// Undoes that, if it is still this library.
+pub fn take_class_back(class: &str, library: &Path) {
+    let now = library_of(HKEY_CURRENT_USER, CLASSES, class);
+    if now.is_none_or(|now| Path::new(&now) != library) {
+        return;
+    }
+    let key = wide(format!("{CLASSES}CLSID\\{class}"));
+    // SAFETY: the key ends with a zero. It is the one of this class alone.
+    unsafe {
+        RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr());
+    }
 }
 
 /// Puts the image of a disc into Windows and answers with its drive. An

@@ -58,6 +58,13 @@
   white-space: nowrap;
 }
 
+/* A laptop: the bar ends where the page does. */
+@media (max-width: 1340px) {
+  .music-title {
+    width: 92px;
+  }
+}
+
 /* Not enough room beside the sections: the list still names it. */
 @media (max-width: 1240px) {
   .music > .music-list .music-title {

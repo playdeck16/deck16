@@ -540,7 +540,7 @@ impl Consoles {
             "rpcs3" => {
                 // Asks nothing and looks for nothing new by itself. Without
                 // its own windows around the game it has little to ask anyway.
-                let home = rpcs3_home(Os::current(), data, program);
+                let home = rpcs3_home(Os::current(), data);
                 let values = [
                     ("main_window", "infoBoxEnabledWelcome", "false".to_owned()),
                     ("main_window", "confirmationBoxExitGame", "false".to_owned()),
@@ -554,7 +554,7 @@ impl Consoles {
                 // Full screen only when Deck16 asks for it, and gone with
                 // the game.
                 Self::rpcs3_config(
-                    &home.join("config.yml"),
+                    &rpcs3_settings(Os::current(), &home),
                     &[
                         ("Miscellaneous", "Start games in fullscreen mode", "false"),
                         ("Miscellaneous", "Exit RPCS3 when process finishes", "true"),
@@ -566,15 +566,7 @@ impl Consoles {
                 )
             }
             "xenia" => {
-                let home = xenia_home(Os::current(), data, program);
-                if cfg!(windows) {
-                    // Keeps everything beside itself with this file there.
-                    let mark = home.join("portable.txt");
-                    if !mark.is_file() {
-                        fs::create_dir_all(&home)?;
-                        fs::write(mark, "")?;
-                    }
-                }
+                let home = xenia_home(Os::current(), data);
                 // Tells nobody what is being played.
                 let name = if cfg!(target_os = "macos") {
                     "xenia-edge.config.toml"
@@ -594,10 +586,19 @@ impl Consoles {
                 // The keyboard plays beside the controller, in the same
                 // slot. A mouse the emulator does not take: the right hand
                 // looks with the arrows and fires with the keys beside them.
+                // On Windows the keys have another place and are off at first.
+                let part = if cfg!(windows) {
+                    values.push(("HID", "keyboard_mode", "1".to_owned()));
+                    "HID.WinKey"
+                } else {
+                    "HID.Key"
+                };
+                let more: &[_] = if cfg!(windows) { &XENIA_WINKEYS } else { &[] };
                 values.extend(
                     XENIA_KEYS
                         .iter()
-                        .map(|(key, keys)| ("HID.Key", *key, format!("\"{keys}\""))),
+                        .chain(more)
+                        .map(|(key, keys)| (part, *key, format!("\"{keys}\""))),
                 );
                 // On a Mac Deck16 plays with the mouse through this file.
                 if cfg!(target_os = "macos") {
@@ -615,29 +616,34 @@ impl Consoles {
             }
             _ => {
                 // Flycast does not make the folders above its own.
-                for folder in ["Library/Application Support/Flycast", "flycast"] {
-                    if cfg!(target_os = "macos") == folder.contains('/') {
-                        fs::create_dir_all(data.join(folder))?;
-                        flycast_controls(&data.join(folder).join("mappings"), profile)?;
-                        // The keyboard and the mouse of a Dreamcast in the
-                        // second and third port, beside the controller:
-                        // Unreal Tournament takes them as on the PC.
-                        let values = [
-                            ("input", "device2", "5".to_owned()),
-                            ("input", "device3", "6".to_owned()),
-                            ("input", "maple_sdl_keyboard", "1".to_owned()),
-                            ("input", "maple_sdl_mouse", "2".to_owned()),
-                            // The console's processor half again as fast:
-                            // with its own pace, matches fall to 40
-                            // pictures a second, as they did back then.
-                            ("config", "Sh4Clock", "300".to_owned()),
-                            // Three times the console's 480 lines.
-                            ("config", "rend.Resolution", "1440".to_owned()),
-                        ];
-                        change(&data.join(folder).join("emu.cfg"), "", &values)?;
-                    }
+                let home = flycast_home(Os::current(), data, program);
+                fs::create_dir_all(&home)?;
+                flycast_controls(&home.join("mappings"), profile)?;
+                // The keyboard and the mouse of a Dreamcast in the second
+                // and third port, beside the controller: Unreal Tournament
+                // takes them as on the PC.
+                let mut values = vec![
+                    ("input", "device2", "5".to_owned()),
+                    ("input", "device3", "6".to_owned()),
+                    ("input", "maple_sdl_keyboard", "1".to_owned()),
+                    ("input", "maple_sdl_mouse", "2".to_owned()),
+                    // The console's processor half again as fast: with its
+                    // own pace, matches fall to 40 pictures a second, as
+                    // they did back then.
+                    ("config", "Sh4Clock", "300".to_owned()),
+                    // Three times the console's 480 lines.
+                    ("config", "rend.Resolution", "1440".to_owned()),
+                ];
+                if cfg!(windows) {
+                    // Its settings lie beside it there and come anew with
+                    // every version. What the player saved does not.
+                    let saves = data.join("flycast");
+                    fs::create_dir_all(&saves)?;
+                    let saves = saves.to_string_lossy().into_owned();
+                    values.push(("config", "Dreamcast.VMUPath", saves.clone()));
+                    values.push(("config", "Dreamcast.SavestatePath", saves));
                 }
-                Ok(())
+                change(&home.join("emu.cfg"), "", &values)
             }
         }
     }
@@ -675,17 +681,13 @@ fn place_window(
                 ("window", "height", window.height.to_string()),
                 ("window", "maximized", "no".to_owned()),
             ];
-            for folder in ["Library/Application Support/Flycast", "flycast"] {
-                if cfg!(target_os = "macos") == folder.contains('/') {
-                    change(&data.join(folder).join("emu.cfg"), "", &values)?;
-                }
-            }
-            Ok(())
+            let home = flycast_home(Os::current(), data, program);
+            change(&home.join("emu.cfg"), "", &values)
         }
         "rpcs3" => {
             // Its game window goes on the screen of this number, in the
             // middle; a full screen as well.
-            let home = rpcs3_home(Os::current(), data, program);
+            let home = rpcs3_home(Os::current(), data);
             let values = [("GSFrame", "screen", index.to_string())];
             change(
                 &home.join("GuiConfigs").join("CurrentSettings.ini"),
@@ -841,6 +843,19 @@ const XENIA_KEYS: [(&str, &str); 10] = [
     ("keybind_start", "0x0D"),
     ("keybind_back", "0x09"),
     ("keybind_right_thumb", "V"),
+];
+
+/// What Xenia on Windows needs besides: there W A S D become the cross
+/// whenever Shift is held, which is the other fire here.
+const XENIA_WINKEYS: [(&str, &str); 8] = [
+    ("keybind_left_thumb_up", "W"),
+    ("keybind_left_thumb_down", "S"),
+    ("keybind_left_thumb_left", "A"),
+    ("keybind_left_thumb_right", "D"),
+    ("keybind_dpad_up", "I"),
+    ("keybind_dpad_down", "K"),
+    ("keybind_dpad_left", "J"),
+    ("keybind_dpad_right", "L"),
 ];
 
 /// Unreal Tournament on the Dreamcast, played like a shooter of today: the
@@ -1193,7 +1208,13 @@ fn arguments(emulator: &Emulator, data: &Path, game: &Game, screen: Screen) -> V
         .into(),
         None => game.path.clone().into(),
     };
-    [&start.before, shown, &start.game]
+    let mut sent: Vec<OsString> = Vec::new();
+    if cfg!(windows) && emulator.id == "xenia" {
+        // It has no folder of the user's there that could be set for it.
+        sent.push("--storage_root".into());
+        sent.push(xenia_home(Os::Windows, data).into());
+    }
+    let others = [&start.before, shown, &start.game]
         .into_iter()
         .flatten()
         .map(|argument| match argument.as_str() {
@@ -1203,8 +1224,9 @@ fn arguments(emulator: &Emulator, data: &Path, game: &Game, screen: Screen) -> V
                 Some(name) => data.join(name).into(),
                 None => text.into(),
             },
-        })
-        .collect()
+        });
+    sent.extend(others);
+    sent
 }
 
 /// Gives a game to a program that has just been started.
@@ -1264,6 +1286,13 @@ fn environment(os: Os, data: &Path) -> Vec<(&'static str, OsString)> {
             ("XDG_DATA_HOME", data.into()),
             ("XDG_CACHE_HOME", data.join("cache").into()),
         ],
+        // For RPCS3, which cuts off whatever follows the last slash. The
+        // others are told where to go as they start or in their settings.
+        Os::Windows => {
+            let mut home = rpcs3_home(os, data).into_os_string();
+            home.push("/");
+            vec![("RPCS3_CONFIG_DIR", home)]
+        }
         _ => Vec::new(),
     };
     if os == Os::Linux && !can_mount() {
@@ -1357,7 +1386,7 @@ pub(crate) fn to_fetch(title: &str, data_dir: &Path) -> Option<(String, u64)> {
 fn is_ready(emulator: &Emulator, build: &Build, data_dir: &Path) -> bool {
     let saves = saves_dir(emulator, data_dir);
     let program = program_in_use(emulator, build, data_dir);
-    let home = rpcs3_home(Os::current(), &saves, &program);
+    let home = rpcs3_home(Os::current(), &saves);
     program.is_file()
         && emulator
             .files
@@ -1367,22 +1396,39 @@ fn is_ready(emulator: &Emulator, build: &Build, data_dir: &Path) -> bool {
 }
 
 /// Where Xenia keeps its settings and saves: in the way of Linux on macOS
-/// too, and beside itself on Windows.
-fn xenia_home(os: Os, data: &Path, program: &Path) -> PathBuf {
+/// too, and where Deck16 sends it on Windows.
+fn xenia_home(os: Os, data: &Path) -> PathBuf {
     match os {
         Os::Macos => data.join(".local/share/Xenia"),
-        Os::Windows => program.parent().unwrap_or(data).to_owned(),
         _ => data.join("Xenia"),
     }
 }
 
-/// Where RPCS3 keeps its settings, its saves and the system software. On
-/// Windows that is beside the program, elsewhere in the home it is given.
-fn rpcs3_home(os: Os, data: &Path, program: &Path) -> PathBuf {
+/// Where Flycast keeps its settings: beside itself on Windows, elsewhere in
+/// the home it is given.
+fn flycast_home(os: Os, data: &Path, program: &Path) -> PathBuf {
+    match os {
+        Os::Macos => data.join("Library/Application Support/Flycast"),
+        Os::Windows => program.parent().unwrap_or(data).to_owned(),
+        _ => data.join("flycast"),
+    }
+}
+
+/// Where RPCS3 keeps its settings, its saves and the system software: in
+/// the home it is given, see `environment`.
+fn rpcs3_home(os: Os, data: &Path) -> PathBuf {
     match os {
         Os::Macos => data.join("Library/Application Support/rpcs3"),
-        Os::Windows => program.parent().unwrap_or(program).to_owned(),
         _ => data.join("rpcs3"),
+    }
+}
+
+/// RPCS3's settings in its home. On Windows they have a folder of their own,
+/// and a file where the others have it is passed over.
+fn rpcs3_settings(os: Os, home: &Path) -> PathBuf {
+    match os {
+        Os::Windows => home.join("config").join("config.yml"),
+        _ => home.join("config.yml"),
     }
 }
 
@@ -1400,12 +1446,12 @@ pub fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
     };
     let program = program_in_use(emulator, build, data_dir);
     let data = saves_dir(emulator, data_dir);
-    let home = program_home(emulator, &data, &program);
+    let home = program_home(emulator, &data);
     let files: Vec<PathBuf> = match emulator.id.as_str() {
         "xemu" => vec![data.join("xemu.toml")],
         "pcsx2" => vec![data.join("PCSX2/inis/PCSX2.ini")],
         "rpcs3" => vec![
-            home.join("config.yml"),
+            rpcs3_settings(Os::current(), &home),
             home.join("GuiConfigs/CurrentSettings.ini"),
         ],
         "xenia" => vec![
@@ -1413,11 +1459,7 @@ pub fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
             home.join("xenia-canary.config.toml"),
         ],
         _ => {
-            let folder = if cfg!(target_os = "macos") {
-                data.join("Library/Application Support/Flycast")
-            } else {
-                data.join("flycast")
-            };
+            let folder = flycast_home(Os::current(), &data, &program);
             let mut files = vec![folder.join("emu.cfg")];
             let mut mappings: Vec<PathBuf> = fs::read_dir(folder.join("mappings"))
                 .into_iter()
@@ -1435,10 +1477,10 @@ pub fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Where an emulator keeps its settings and saves.
-pub(super) fn program_home(emulator: &Emulator, data: &Path, program: &Path) -> PathBuf {
+fn program_home(emulator: &Emulator, data: &Path) -> PathBuf {
     match emulator.id.as_str() {
-        "rpcs3" => rpcs3_home(Os::current(), data, program),
-        "xenia" => xenia_home(Os::current(), data, program),
+        "rpcs3" => rpcs3_home(Os::current(), data),
+        "xenia" => xenia_home(Os::current(), data),
         _ => data.to_owned(),
     }
 }
@@ -1447,10 +1489,10 @@ pub(super) fn program_home(emulator: &Emulator, data: &Path, program: &Path) -> 
 const FIRMWARE_DONE: &[u8] = b"Successfully installed PS3 firmware";
 
 /// RPCS3's log of its last run.
-fn rpcs3_log(os: Os, data: &Path, program: &Path) -> PathBuf {
+fn rpcs3_log(os: Os, data: &Path) -> PathBuf {
     match os {
         Os::Macos => data.join("Library/Caches/rpcs3/RPCS3.log"),
-        Os::Windows => program.parent().unwrap_or(program).join("RPCS3.log"),
+        Os::Windows => rpcs3_home(os, data).join("log").join("RPCS3.log"),
         _ => data.join("cache/rpcs3/RPCS3.log"),
     }
 }
@@ -1468,7 +1510,7 @@ fn install_firmware(
     file: &Path,
     cancel: &Cancel,
 ) -> Result<(), InstallError> {
-    let home = rpcs3_home(Os::current(), data, program);
+    let home = rpcs3_home(Os::current(), data);
     let tool = if cfg!(target_os = "macos") {
         Some(outside_its_bundle(program).map_err(write_error(program))?)
     } else {
@@ -1549,7 +1591,7 @@ fn run_firmware_setup(
     for (name, value) in environment(Os::current(), data) {
         command.env(name, value);
     }
-    let log = rpcs3_log(Os::current(), data, program);
+    let log = rpcs3_log(Os::current(), data);
     // A log left from before would tell of an older run.
     let _ = fs::remove_file(&log);
     let mut child = command.spawn().map_err(write_error(program))?;
@@ -1680,7 +1722,7 @@ fn fetch_emulator(
     versions::note(data_dir, &emulator.id, version, &target, &build.program);
     if let Some(firmware) = &emulator.firmware {
         let program = target.join(&build.program);
-        let home = rpcs3_home(Os::current(), &saves, &program);
+        let home = rpcs3_home(Os::current(), &saves);
         if !firmware_mark(&home).is_file() {
             let file = fetch(
                 firmware.size,
@@ -1788,6 +1830,50 @@ mod tests {
         fs::write(&file, &own).unwrap();
         pcsx2_second(&file, jump()).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), own);
+    }
+
+    #[test]
+    fn on_windows_every_emulator_finds_its_settings() {
+        let (data, program) = (Path::new("/d"), Path::new("/p/flycast.exe"));
+        // Flycast looks beside itself and can be told nothing else.
+        assert_eq!(
+            flycast_home(Os::Windows, data, program),
+            Path::new("/p").to_owned()
+        );
+        // RPCS3 cuts the name of its home after the last slash.
+        let home = rpcs3_home(Os::Windows, data);
+        let told = &environment(Os::Windows, data)[0];
+        assert_eq!(told.0, "RPCS3_CONFIG_DIR");
+        assert!(told.1.to_string_lossy().ends_with("rpcs3/"));
+        assert_eq!(Path::new(&told.1), home);
+        assert_eq!(
+            rpcs3_settings(Os::Windows, &home),
+            home.join("config/config.yml")
+        );
+        assert_eq!(rpcs3_settings(Os::Linux, &home), home.join("config.yml"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_keyboard_plays_in_xenia_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let emulator = Emulator::for_title("ut3x360").unwrap();
+        let program = dir.path().join("xenia_canary.exe");
+        Consoles::default()
+            .write_settings(
+                emulator,
+                dir.path(),
+                &program,
+                &Profile::default(),
+                "Player",
+                false,
+            )
+            .unwrap();
+        let home = xenia_home(Os::Windows, dir.path());
+        let text = fs::read_to_string(home.join("xenia-canary.config.toml")).unwrap();
+        assert!(text.contains("keyboard_mode=1"), "{text}");
+        assert!(text.contains("[HID.WinKey]"), "{text}");
+        assert!(text.contains("keybind_left_thumb_up=\"W\""), "{text}");
     }
 
     #[test]

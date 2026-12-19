@@ -277,7 +277,9 @@ export function gameView(app: App): View {
       if (!running && game.id === "ut3x360" && app.start.build.os === "macos") {
         notes.push(`${app.text("console.mouse")} ${app.text("console.mouseWindow")}`);
       }
-      if (!running && title?.emulator === "xemu") notes.push(app.text("console.keysOnly"));
+      if (!running && (title?.emulator === "xemu" || (game.id === "ut3x360" && app.start.build.os === "windows"))) {
+        notes.push(app.text("console.keysOnly", { name: title?.emulator ?? "" }));
+      }
       if (wine && !running) notes.push(app.text("wine.text"));
       // Rosetta is slow with the old arithmetic of this game; UT2004 runs
       // on the Mac itself and brings most of its maps along.

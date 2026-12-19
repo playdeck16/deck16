@@ -330,7 +330,7 @@
   "console.mouse": "También van ratón y teclado: WASD para moverte, la barra espaciadora para saltar.",
   "console.mouseClick": "Un clic en la imagen captura el ratón, Control+Opción lo suelta.",
   "console.mouseWindow": "En una ventana, un clic en la imagen toma el ratón y Control+Opción lo suelta.",
-  "console.keysOnly": "Sin mando juega el teclado: WASD mueve, las flechas miran, la barra espaciadora salta, Ctrl derecho dispara e Intro es Start. xemu no conoce el ratón.",
+  "console.keysOnly": "Sin mando juega el teclado: WASD mueve, las flechas miran, la barra espaciadora salta, Ctrl derecho dispara e Intro es Start. {name} no conoce el ratón.",
   "console.mouseKeys": "Ctrl+Alt captura el ratón y lo vuelve a soltar.",
   "console.menuKey": "Ninguna barra de menús molesta mientras juegas. La tecla {key} abre el menú de {name} con todos sus ajustes.",
   "console.yourGame": "Tu juego: {name}.",

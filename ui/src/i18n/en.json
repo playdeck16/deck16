@@ -330,7 +330,7 @@
   "console.mouse": "Mouse and keyboard work too: WASD moves, the space bar jumps.",
   "console.mouseClick": "A click into the picture catches the mouse, Control+Option lets it go.",
   "console.mouseWindow": "In a window a click into the picture takes the mouse, Control+Option lets it go.",
-  "console.keysOnly": "Without a controller the keyboard plays: WASD moves, the arrow keys look, the space bar jumps, right Ctrl fires, Enter is Start. xemu knows no mouse.",
+  "console.keysOnly": "Without a controller the keyboard plays: WASD moves, the arrow keys look, the space bar jumps, right Ctrl fires, Enter is Start. {name} knows no mouse.",
   "console.mouseKeys": "Ctrl+Alt catches the mouse and lets it go again.",
   "console.menuKey": "No menu bar gets in the way while you play. The {key} key opens the menu of {name} with all its settings.",
   "console.yourGame": "Your game: {name}.",

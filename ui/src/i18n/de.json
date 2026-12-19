@@ -330,7 +330,7 @@
   "console.mouse": "Maus und Tastatur gehen auch: WASD läuft, die Leertaste springt.",
   "console.mouseClick": "Ein Klick ins Bild fängt die Maus, Control+Option lässt sie los.",
   "console.mouseWindow": "Im Fenster nimmt ein Klick ins Bild die Maus, Control+Option gibt sie frei.",
-  "console.keysOnly": "Ohne Controller spielt die Tastatur: WASD läuft, die Pfeiltasten schauen, die Leertaste springt, rechtes Strg schießt, Enter ist Start. Eine Maus kennt xemu nicht.",
+  "console.keysOnly": "Ohne Controller spielt die Tastatur: WASD läuft, die Pfeiltasten schauen, die Leertaste springt, rechtes Strg schießt, Enter ist Start. Eine Maus kennt {name} nicht.",
   "console.mouseKeys": "Strg+Alt fängt die Maus und lässt sie wieder los.",
   "console.menuKey": "Im Spiel stört keine Menüleiste. Die Taste {key} öffnet das Menü von {name} mit allen Einstellungen.",
   "console.yourGame": "Dein Spiel: {name}.",

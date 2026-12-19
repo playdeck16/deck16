@@ -330,7 +330,7 @@
   "console.mouse": "Vanno anche mouse e tastiera: WASD per muoversi, la barra spaziatrice per saltare.",
   "console.mouseClick": "Un clic nell’immagine cattura il mouse, Ctrl+Opzione lo libera.",
   "console.mouseWindow": "In una finestra un clic nell’immagine prende il mouse, Ctrl+Opzione lo libera.",
-  "console.keysOnly": "Senza controller gioca la tastiera: WASD per muoversi, le frecce per guardare, la barra spaziatrice per saltare, Ctrl destro per sparare, Invio è Start. xemu non conosce il mouse.",
+  "console.keysOnly": "Senza controller gioca la tastiera: WASD per muoversi, le frecce per guardare, la barra spaziatrice per saltare, Ctrl destro per sparare, Invio è Start. {name} non conosce il mouse.",
   "console.mouseKeys": "Ctrl+Alt cattura il mouse e lo libera.",
   "console.menuKey": "Nessuna barra dei menu disturba mentre giochi. Il tasto {key} apre il menu di {name} con tutte le impostazioni.",
   "console.yourGame": "Il tuo gioco: {name}.",

@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::port::Port;
 use super::recognise::{playstation3_folder, tracks};
-use super::set_up::{program_home, program_in_use, saves_dir, Consoles, DIR_NAME, GAMES_DIR_NAME};
+use super::set_up::{program_in_use, saves_dir, Consoles, DIR_NAME, GAMES_DIR_NAME};
 use super::Emulator;
 use crate::platform::{Arch, Os};
 use crate::remove::{files_in, size_of, Plan, RemoveError};
@@ -25,9 +25,6 @@ struct Job {
     copies: Vec<PathBuf>,
     /// The folders of the emulator, in all its versions.
     programs: Vec<PathBuf>,
-    /// Some emulators keep the saves beside the program. Then that stays
-    /// if the saves do.
-    saves_inside: bool,
     /// Settings and saves, if no other title uses them.
     saves: Option<PathBuf>,
     /// The user's own file or folder.
@@ -64,7 +61,6 @@ impl Job {
             .any(|other| other != title && consoles.game_file(other).is_some_and(Path::is_file));
         let mut programs = Vec::new();
         let mut saves = None;
-        let mut saves_inside = false;
         if last {
             let (data, begins) = (saves_dir(emulator, data_dir), format!("{}-", emulator.id));
             for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
@@ -75,11 +71,6 @@ impl Job {
                 }
             }
             programs.sort();
-            if let Some(build) = emulator.build(Os::current(), Arch::current()) {
-                let program = program_in_use(emulator, build, data_dir);
-                let home = program_home(emulator, &data, &program);
-                saves_inside = programs.iter().any(|folder| home.starts_with(folder));
-            }
             saves = Some(data).filter(|data| data.is_dir());
         }
         // A port is built for this title alone.
@@ -95,7 +86,6 @@ impl Job {
             port_saves,
             copies: copies.into_iter().filter(|path| path.exists()).collect(),
             programs,
-            saves_inside,
             saves,
             stays,
         };
@@ -107,9 +97,7 @@ impl Job {
 
     fn places(&self, keep_saves: bool) -> Vec<PathBuf> {
         let mut places = self.copies.clone();
-        if !(keep_saves && self.saves_inside) {
-            places.extend(self.programs.iter().cloned());
-        }
+        places.extend(self.programs.iter().cloned());
         if !keep_saves {
             places.extend(self.saves.clone());
             places.extend(self.port_saves.clone());

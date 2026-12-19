@@ -330,7 +330,7 @@
   "console.mouse": "Mysz i klawiatura też działają: WASD to ruch, spacja to skok.",
   "console.mouseClick": "Kliknięcie w obraz chwyta mysz, Control+Option ją zwalnia.",
   "console.mouseWindow": "W oknie kliknięcie w obraz przejmuje mysz, Control+Option ją zwalnia.",
-  "console.keysOnly": "Bez kontrolera gra klawiatura: WASD to ruch, strzałki patrzą, spacja skacze, prawy Ctrl strzela, Enter to Start. xemu nie zna myszy.",
+  "console.keysOnly": "Bez kontrolera gra klawiatura: WASD to ruch, strzałki patrzą, spacja skacze, prawy Ctrl strzela, Enter to Start. {name} nie zna myszy.",
   "console.mouseKeys": "Ctrl+Alt chwyta mysz i ją zwalnia.",
   "console.menuKey": "Podczas gry nie przeszkadza żaden pasek menu. Klawisz {key} otwiera menu programu {name} ze wszystkimi ustawieniami.",
   "console.yourGame": "Twoja gra: {name}.",

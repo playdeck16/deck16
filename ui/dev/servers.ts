@@ -20,6 +20,7 @@ const MODES: Record<string, [mode: string, maps: string[]][]> = {
     ["xCTFGame", ["CTF-FaceClassic", "CTF-Citadel"]],
     ["Freon", ["DM-Rankin"]],
   ],
+  ut3: [["UTDeathmatch", ["DM-Deck"]], ["UTOnslaughtGame_Content", ["WAR-Torlan"]]],
   unreal: [["Coop Game", ["Vortex2", "NyLeve"]], ["DeathMatch", ["DmDeck16"]]],
 };
 const NAMES = [
@@ -44,7 +45,7 @@ export function serverList(game: string): ServerList {
       max_players: 16,
     };
   });
-  return { game, servers, fetched: now - 60, next: now + 420 };
+  return { game, servers, sources: ["333networks", "Qtracker", "OpnHeat"], fetched: now - 60, next: now + 420 };
 }
 
 function facts(server: Server, i: number): Facts {

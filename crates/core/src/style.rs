@@ -721,6 +721,9 @@ fn game_values(wish: &Wish) -> Values {
         };
         values.push((class, "UseVSync", sync));
     }
+    if tuning.fast_net && matches!(game, "ut2003" | "unreal2") {
+        values.push(("Engine.Player", "ConfiguredInternetSpeed", "20000".into()));
+    }
     for client in CLIENTS {
         if let Some(screen) = wish.screen {
             values.push((
@@ -783,7 +786,9 @@ fn user_values(wish: &Wish) -> Values {
     if let Some(team) = wish.profile.team.filter(|team| *team < 4) {
         values.push(("DefaultPlayer", "team", team.to_string()));
     }
-    if game == "ut99" && tuning.effects == Effects::Clear {
+    if matches!(game, "ut2003" | "unreal2") {
+        // These keep it in the other file, see `game_values`.
+    } else if game == "ut99" && tuning.effects == Effects::Clear {
         // What the servers for matches set for everybody.
         values.push(("Engine.Player", "ConfiguredInternetSpeed", "25000".into()));
     } else if tuning.fast_net {

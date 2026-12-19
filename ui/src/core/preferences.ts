@@ -83,6 +83,7 @@ export const SETTING = {
   hideAdult: "interface.hide-adult",
   startScreen: "interface.start-screen",
   lastGame: "interface.last-game",
+  firstStart: "interface.first-start",
   friends: "interface.friends",
   line: "interface.line",
   box: (game: string) => `interface.${BOX}${game}`,

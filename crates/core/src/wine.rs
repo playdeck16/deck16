@@ -12,6 +12,7 @@
 //! [`crate::play`] finds the games in these folders, and whatever starts a
 //! program asks [`command`] how.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,7 +24,7 @@ use crate::emulator::port::Port;
 use crate::install::common::{can_translate, fetch, fetch_from, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::paths::data_dir_for;
-use crate::platform::Os;
+use crate::platform::{Arch, Os};
 use crate::play::{self, Env};
 use crate::versions;
 
@@ -85,6 +86,53 @@ const METAL: Build = Build {
         "Template-1.0.31.app/Contents/Frameworks",
     )),
 };
+
+/// For the games that draw with Direct3D 8 and 9 and whose own programs are
+/// too much for the way through Apple's translator: Mach9, a Wine made
+/// for Apple's chips, with Direct3D on Metal. Unreal Tournament 2003 draws
+/// ten times as many pictures with it, and the third one five times as many.
+/// This is the last one for macOS 26; later ones need macOS 27.
+const QUICK: Build = Build {
+    id: "wine-quick",
+    name: "Mach9 (Wine)",
+    version: "0.4.0 + mtld3d 0.19.1",
+    folder: "wine-mach9-0.4.0",
+    file: (
+        131_698_496,
+        "3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d",
+        "https://github.com/athei/mach9/releases/download/v0.4.0/wine-v0.4.0-macos-arm64.tar.xz",
+    ),
+    program: "wine/bin/wine",
+    libraries: None,
+};
+const QUICK_GAMES: [&str; 3] = ["unreal2", "ut2003", "ut3"];
+/// The macOS that Mach9 and what it draws with need at least.
+const QUICK_FROM: (u32, u32) = (26, 4);
+
+/// Direct3D 8 and 9 on Metal, newer than the one in that Mach9.
+const MTLD3D: (u64, &str, &str) = (
+    2_322_796,
+    "2fba6cc8849ae568341da6a8887352857026cd0608b3468d78cf1e8b51d196f5",
+    "https://github.com/athei/mtld3d/releases/download/v0.19.1/mtld3d.tar.xz",
+);
+const MTLD3D_VERSION: &str = "v0.19.1";
+/// Written into a Mach9 that has it.
+const MTLD3D_READY: &str = "deck16-mtld3d";
+
+/// Copies of fetched files that Deck16's own project keeps, by checksum, for
+/// the day their makers take them down. Asked after the place of the maker.
+const KEPT_COPIES: &[(&str, &str)] = &[];
+
+/// The places a file is fetched from, best first.
+fn places<'a>(file: &(u64, &'a str, &'a str)) -> Vec<&'a str> {
+    let kept = KEPT_COPIES.iter().filter(|(sha256, _)| *sha256 == file.1);
+    std::iter::once(file.2)
+        .chain(kept.map(|(_, url)| *url))
+        .collect()
+}
+
+const BUILDS: [&Build; 3] = [&PLAIN, &METAL, &QUICK];
+
 /// Where the libraries of a Wine lie that come apart from it.
 const LIBRARIES: &str = "Frameworks";
 
@@ -139,25 +187,71 @@ const BORROWED: &str = "borrowed";
 /// Every file that is fetched for Wine, with the name of what it is.
 pub(crate) fn files() -> Vec<(&'static str, (u64, &'static str, &'static str))> {
     let (size, sha256, urls) = SHADER_COMPILER.archive;
-    let mut files = vec![("DXMT", DXMT), ("Microsoft", (size, sha256, urls[0]))];
-    for build in [&PLAIN, &METAL] {
-        files.push(("Wine", build.file));
+    let mut files = vec![
+        ("DXMT", DXMT),
+        ("mtld3d", MTLD3D),
+        ("Microsoft", (size, sha256, urls[0])),
+    ];
+    for build in BUILDS {
+        let quick = std::ptr::eq(build, &QUICK);
+        files.push((if quick { "Mach9" } else { "Wine" }, build.file));
         files.extend(build.libraries.map(|(file, _)| ("Wine", file)));
     }
     files
 }
 
-/// The Wine a game runs with, by the name of its Windows folder.
-fn build(game: &str) -> &'static Build {
+/// Whether this Mac can run Mach9.
+pub(crate) fn is_quick_mac() -> bool {
+    static IS: OnceLock<bool> = OnceLock::new();
+    let version = || {
+        let mut ask = Command::new("/usr/bin/sw_vers");
+        let answer = ask.arg("-productVersion").output().ok()?;
+        numbers(&String::from_utf8_lossy(&answer.stdout))
+    };
+    *IS.get_or_init(|| {
+        cfg!(target_os = "macos")
+            && Arch::current() == Arch::Arm64
+            && version().is_some_and(|here| here >= QUICK_FROM)
+    })
+}
+
+/// The first two numbers of a version.
+fn numbers(version: &str) -> Option<(u32, u32)> {
+    let mut parts = version.trim().split('.').map(str::parse);
+    let first = parts.next()?.ok()?;
+    Some((first, parts.next().and_then(Result::ok).unwrap_or(0)))
+}
+
+/// The Wine a game should run with, by the name of its Windows folder.
+fn wanted(root: &Path, game: &str) -> &'static Build {
     if game == "ut4" || Port::known(game).is_some() {
-        &METAL
+        return &METAL;
+    }
+    let stays = || {
+        root.parent()
+            .is_some_and(|data_dir| versions::is_on_reserve(data_dir, QUICK.id, QUICK.version))
+    };
+    if QUICK_GAMES.contains(&game) && is_quick_mac() && !stays() {
+        &QUICK
     } else {
         &PLAIN
     }
 }
 
+/// The Wine a Windows folder was made by. Each makes the programs and
+/// libraries in it for its own kind of chip, so no other can run it; see
+/// [`move_over`].
 fn build_of(prefix: &Path) -> &'static Build {
-    build(&prefix.file_name().unwrap_or_default().to_string_lossy())
+    let name = prefix.file_name().unwrap_or_default().to_string_lossy();
+    let wanted = wanted(prefix.parent().unwrap_or(prefix), &name);
+    if std::ptr::eq(wanted, &METAL) {
+        return wanted;
+    }
+    match fs::read(prefix.join(READY)) {
+        Ok(made_by) if made_by == QUICK_MADE.as_bytes() => &QUICK,
+        Ok(_) => &PLAIN,
+        Err(_) => wanted,
+    }
 }
 
 /// In Deck16's data directory.
@@ -171,6 +265,12 @@ const SHARP: &str = "deck16-sharp";
 const PADS: &str = "deck16-pads";
 /// Written when a Windows folder is complete.
 const READY: &str = "deck16-ready";
+/// What is written into it if Mach9 made the folder.
+const QUICK_MADE: &str = "mach9";
+/// A Windows folder that is being made to take the place of another, and
+/// the one it took the place of, until that is cleared away.
+const COMING: &str = ".coming-";
+const BEFORE: &str = ".before-";
 /// What a Windows folder needs on the disk, and Wine itself.
 const SPACE: u64 = 1_600 * 1024 * 1024;
 
@@ -196,11 +296,18 @@ pub(crate) fn drive(game: &str, env: Env) -> Option<PathBuf> {
     Some(root(env)?.join(game).join(DRIVE))
 }
 
+fn is_hidden(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with('.')
+}
+
 /// The folders on all drives in which a game may have been installed.
 pub(crate) fn folders(env: Env) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let prefixes = root(env).and_then(|root| fs::read_dir(root).ok());
     for prefix in prefixes.into_iter().flatten().flatten() {
+        if is_hidden(&prefix.file_name()) {
+            continue;
+        }
         let mut open = vec![(prefix.path().join(DRIVE), 0)];
         while let Some((folder, depth)) = open.pop() {
             for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
@@ -247,11 +354,18 @@ pub(crate) fn tidy(env: Env) {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|game| !is_hidden(&game.file_name()))
         .map(|game| game.path())
         .filter(|game| game.join(DRIVE).is_dir())
         .collect();
-    for wine in [&PLAIN, &METAL] {
-        if !games.iter().any(|game| std::ptr::eq(build_of(game), wine)) {
+    for wine in BUILDS {
+        let in_use = |game: &PathBuf| {
+            let name = game.file_name().unwrap_or_default().to_string_lossy();
+            std::ptr::eq(build_of(game), wine)
+                // The choice against it is remembered with it.
+                || (std::ptr::eq(wine, &QUICK) && QUICK_GAMES.contains(&&*name))
+        };
+        if !games.iter().any(in_use) {
             let _ = fs::remove_dir_all(root.join(wine.folder));
             // The one before it has nobody left to go back for either.
             if let Some(data_dir) = root.parent() {
@@ -282,15 +396,45 @@ pub(crate) fn to_fetch(game: &str, env: Env) -> Option<(String, u64)> {
     if !runs(game) {
         return None;
     }
-    let build = build(game);
-    let there = root(env).is_some_and(|root| is_whole(&root.join(build.folder), build));
-    (!there).then(|| (format!("{} {}", build.name, build.version), SPACE))
+    let root = root(env)?;
+    let build = wanted(&root, game);
+    (!is_whole(&root.join(build.folder), build))
+        .then(|| (format!("{} {}", build.name, build.version), SPACE))
 }
 
 fn is_whole(folder: &Path, build: &Build) -> bool {
+    is_unpacked(folder, build)
+        && match build.id {
+            id if id == METAL.id => folder.join(DXMT_READY).is_file(),
+            id if id == QUICK.id => folder.join(MTLD3D_READY).is_file(),
+            _ => true,
+        }
+}
+
+/// Without what is added to it.
+fn is_unpacked(folder: &Path, build: &Build) -> bool {
     folder.join(build.program).is_file()
         && (build.libraries.is_none() || folder.join(LIBRARIES).is_dir())
-        && (!std::ptr::eq(build, &METAL) || folder.join(DXMT_READY).is_file())
+}
+
+/// Fetches a Wine with all that is added to it, unless it is there.
+fn bring_wine(
+    build: &Build,
+    target: &Path,
+    downloads: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<(), InstallError> {
+    if !is_unpacked(target, build) {
+        fetch_wine(build, target, downloads, cancel, tell)?;
+    }
+    if is_whole(target, build) {
+        Ok(())
+    } else if build.id == METAL.id {
+        add_metal(target, downloads, cancel)
+    } else {
+        add_mtld3d(target, downloads, cancel)
+    }
 }
 
 /// The Wines games on this Mac run with, as this Deck16 wants them.
@@ -305,32 +449,27 @@ pub(crate) fn components(data_dir: &Path) -> Vec<versions::Component> {
         newest: build.version.to_owned(),
         folder: root.join(build.folder),
         program: build.program.to_owned(),
+        // The Wine of the other games runs these as well, only slower.
+        reserve: (build.id == QUICK.id).then(|| format!("{} {}", PLAIN.name, PLAIN.version)),
     };
-    [&PLAIN, &METAL].into_iter().map(component).collect()
+    BUILDS.into_iter().map(component).collect()
 }
 
-/// The name under which the versions of the Wine for a game are kept.
-pub(crate) fn component_of(game: &str) -> Option<String> {
-    runs(game).then(|| build(game).id.to_owned())
+/// The name under which the versions of the Wine are kept that a game has.
+pub(crate) fn component_of(data_dir: &Path, game: &str) -> Option<String> {
+    runs(game).then(|| build_of(&folder_in(data_dir, game)).id.to_owned())
 }
 
 /// Fetches the Wine this Deck16 wants, for games that have an older one.
 pub(crate) fn update(id: &str, cancel: &Cancel) -> Result<(), InstallError> {
     let not_possible = || InstallError::NotPossible(id.to_owned());
-    let build = [&PLAIN, &METAL].into_iter().find(|build| build.id == id);
+    let build = BUILDS.into_iter().find(|build| build.id == id);
     let build = build.ok_or_else(not_possible)?;
     let root = root(&play::environment).ok_or(InstallError::NoPlace)?;
     let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
     let target = root.join(build.folder);
     let _turn = Turn::wait(TURN, cancel)?;
-    let there = target.join(build.program).is_file()
-        && (build.libraries.is_none() || target.join(LIBRARIES).is_dir());
-    if !there {
-        fetch_wine(build, &target, &downloads, cancel, &mut |_| {})?;
-    }
-    if std::ptr::eq(build, &METAL) && !target.join(DXMT_READY).is_file() {
-        add_metal(&target, &downloads, cancel)?;
-    }
+    bring_wine(build, &target, &downloads, cancel, &mut |_| {})?;
     let data_dir = root.parent().ok_or(InstallError::NoPlace)?;
     versions::note(data_dir, build.id, build.version, &target, build.program);
     Ok(())
@@ -524,7 +663,11 @@ pub fn end_all(game: &str) {
 
 /// The same for a Windows folder.
 fn end_in(prefix: &Path) {
-    let wine = wine(prefix);
+    end_with(build_of(prefix), prefix);
+}
+
+fn end_with(build: &Build, prefix: &Path) {
+    let wine = wine_by(build, prefix);
     let Some(server) = Path::new(wine.get_program())
         .parent()
         .map(|bin| bin.join("wineserver"))
@@ -742,8 +885,11 @@ fn windows_path(path: &Path) -> std::ffi::OsString {
 }
 
 fn wine(prefix: &Path) -> Command {
+    wine_by(build_of(prefix), prefix)
+}
+
+fn wine_by(build: &Build, prefix: &Path) -> Command {
     let root = prefix.parent().unwrap_or(prefix);
-    let build = build_of(prefix);
     let (folder, program) = place(root, build);
     let mut command = Command::new(folder.join(program));
     let home = prefix.join("home");
@@ -759,7 +905,29 @@ fn wine(prefix: &Path) -> Command {
         places.push(":/usr/lib");
         command.env("DYLD_FALLBACK_LIBRARY_PATH", places);
     }
+    if build.id == QUICK.id {
+        command
+            .env("LANG", "en_US.UTF-8")
+            // Its OpenGL goes through Vulkan and ends every program on some
+            // of Apple's chips; the system's own works.
+            .env("WINE_COMPATDB", "exe=*;opengl=cgl")
+            .env("MTLD3D_CONFIG", mtld3d_config(prefix))
+            .env("RUST_LOG", "off");
+    }
     command
+}
+
+/// As bright as the makers of the games meant them to be, and no logs beside
+/// them.
+fn mtld3d_config(prefix: &Path) -> String {
+    let mut config = r"color.hdr.enable=false;log.dir=C:\windows\temp".to_owned();
+    // What is drawn in a way that is new would be left out until that way is
+    // ready. The games of the second engine have so many of them that things
+    // flicker all the time; they wait for a moment instead.
+    if prefix.file_name().is_some_and(|game| game != "ut3") {
+        config.push_str(";shader.asyncCompile=false");
+    }
+    config
 }
 
 /// Every pixel of the screen is right for the games. The windows of a setup
@@ -826,25 +994,23 @@ pub fn set_up(
         return Err(InstallError::NotPossible(game.to_owned()));
     }
     let root = root(&play::environment).ok_or(InstallError::NoPlace)?;
-    let build = build(game);
-    let metal = std::ptr::eq(build, &METAL);
+    let build = wanted(&root, game);
+    let metal = build.id == METAL.id;
     let target = root.join(build.folder);
     let prefix = root.join(game);
-    let complete = |folder: &Path| !metal || folder.join(DXMT_READY).is_file();
-    let whole = || {
-        target.join(build.program).is_file()
-            && (build.libraries.is_none() || target.join(LIBRARIES).is_dir())
-    };
-    if prefix.join(READY).is_file() && whole() && complete(&target) && complete(&prefix) {
+    let is_made = || prefix.join(READY).is_file() && build_of(&prefix).id == build.id;
+    let fits = || !metal || prefix.join(DXMT_READY).is_file();
+    if is_made() && is_whole(&target, build) && fits() {
         return Ok(());
     }
-    if !can_translate() {
+    if build.id != QUICK.id && !can_translate() {
         return Err(InstallError::NoRosetta("Wine".to_owned()));
     }
     // Two games at once would fetch the same Wine into the same folder.
     // The second one waits here, and finds it there afterwards.
     let _turn = Turn::wait(TURN, cancel)?;
     fs::create_dir_all(&root).map_err(write_error(&root))?;
+    mend(&root, game);
     if let Some(free) = crate::install::free_space(&root).filter(|free| *free < SPACE) {
         return Err(InstallError::NoSpace {
             needed: SPACE,
@@ -852,40 +1018,214 @@ pub fn set_up(
         });
     }
     let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
-    if !whole() {
-        fetch_wine(build, &target, &downloads, cancel, tell)?;
-    }
+    bring_wine(build, &target, &downloads, cancel, tell)?;
     steady(&target.join(build.program));
-    tell(at(Step::SetUpWine, 620));
-    let home = prefix.join("home");
-    fs::create_dir_all(&home).map_err(write_error(&home))?;
-    if !prefix.join(READY).is_file() {
-        let failed = || InstallError::Write {
-            path: prefix.clone(),
-            source: std::io::Error::other("Wine could not make its Windows folder"),
-        };
-        let mut boot = wine(&prefix);
-        boot.args(["wineboot", "-u"]);
-        if !run(boot, cancel)? {
-            return Err(failed());
-        }
-        let ready = prefix.join(READY);
-        fs::write(&ready, VERSION).map_err(write_error(&ready))?;
-    }
-    if metal {
-        tell(at(Step::SetUpWine, 800));
-        if !complete(&target) {
-            add_metal(&target, &downloads, cancel)?;
-        }
-    }
     // From here on it is the one that runs, and the one before it stays.
     let data_dir = root.parent().ok_or(InstallError::NoPlace)?;
     versions::note(data_dir, build.id, build.version, &target, build.program);
+    tell(at(Step::SetUpWine, 620));
+    if !prefix.join(READY).is_file() {
+        make(build, &prefix, cancel)?;
+    } else if !is_made() {
+        move_over(build, &prefix, cancel, tell)?;
+    }
     if metal && !fit(&prefix) {
         return Err(InstallError::WrongFile("github.com".to_owned()));
     }
     tell(at(Step::SetUpWine, 1000));
     Ok(())
+}
+
+/// Whether a game that is installed here has to be moved to another Wine
+/// before it starts: a newer Deck16 has a better one for it, or the user
+/// went back to the one before.
+pub fn has_to_move(game: &str) -> bool {
+    let Some(root) = root(&play::environment).filter(|_| runs(game)) else {
+        return false;
+    };
+    let prefix = root.join(game);
+    let build = wanted(&root, game);
+    prefix.join(READY).is_file()
+        && (build_of(&prefix).id != build.id || !is_whole(&root.join(build.folder), build))
+}
+
+/// Makes a Windows folder.
+fn make(build: &Build, prefix: &Path, cancel: &Cancel) -> Result<(), InstallError> {
+    let home = prefix.join("home");
+    fs::create_dir_all(&home).map_err(write_error(&home))?;
+    let mut boot = wine_by(build, prefix);
+    boot.args(["wineboot", "-u"]);
+    if !run(boot, cancel)? {
+        return Err(InstallError::Write {
+            path: prefix.to_owned(),
+            source: std::io::Error::other("Wine could not make its Windows folder"),
+        });
+    }
+    let ready = prefix.join(READY);
+    let quick = build.id == QUICK.id;
+    fs::write(&ready, if quick { QUICK_MADE } else { VERSION }).map_err(write_error(&ready))
+}
+
+/// Gives a game a Windows folder of another Wine, with everything that came
+/// into the one it has: the game, its settings and saves, and what it wrote
+/// into the registry, its key among it. That is only copied, never looked
+/// at. The folder the game has stays as it is until the new one is whole,
+/// so whatever goes wrong, the game runs as before.
+fn move_over(
+    build: &Build,
+    prefix: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<(), InstallError> {
+    let (coming, before) = beside_it(prefix);
+    let clear = |folder: &Path| match folder.symlink_metadata() {
+        Ok(_) => fs::remove_dir_all(folder).map_err(write_error(folder)),
+        Err(_) => Ok(()),
+    };
+    clear(&coming)?;
+    // Both have to be at rest: the registry is in memory while one runs.
+    end_in(prefix);
+    let moved = (|| {
+        make(build, &coming, cancel)?;
+        end_with(build, &coming);
+        tell(at(Step::SetUpWine, 850));
+        for name in [DRIVE, "home"] {
+            add_missing(&prefix.join(name), &coming.join(name), true, cancel)?;
+        }
+        for name in ["system.reg", "user.reg"] {
+            let (from, to) = (prefix.join(name), coming.join(name));
+            let old = fs::read(&from).map_err(write_error(&from))?;
+            let new = fs::read(&to).map_err(write_error(&to))?;
+            fs::write(&to, with_registry_of(&old, new)).map_err(write_error(&to))?;
+        }
+        tell(at(Step::SetUpWine, 950));
+        clear(&before)?;
+        cancel.check()?;
+        fs::rename(prefix, &before).map_err(write_error(&before))?;
+        fs::rename(&coming, prefix).map_err(|error| {
+            let _ = fs::rename(&before, prefix);
+            write_error(prefix)(error)
+        })
+    })();
+    if moved.is_err() {
+        end_with(build, &coming);
+        let _ = clear(&coming);
+        return moved;
+    }
+    // Everything in it is in the new one too.
+    let _ = clear(&before);
+    Ok(())
+}
+
+/// The folders [`move_over`] works with, beside the one of the game.
+fn beside_it(prefix: &Path) -> (PathBuf, PathBuf) {
+    let name = prefix.file_name().unwrap_or_default().to_string_lossy();
+    (
+        prefix.with_file_name(format!("{COMING}{name}")),
+        prefix.with_file_name(format!("{BEFORE}{name}")),
+    )
+}
+
+/// Puts a game right whose move was cut off between its last two steps, as
+/// by a power cut. Anything else that is left of one is cleared away.
+fn mend(root: &Path, game: &str) {
+    let prefix = root.join(game);
+    let (coming, before) = beside_it(&prefix);
+    if before.is_dir() {
+        if prefix.join(READY).is_file() {
+            let _ = fs::remove_dir_all(&before);
+        } else if !prefix.exists() {
+            let _ = fs::rename(&before, &prefix);
+        }
+    }
+    if coming.is_dir() {
+        let _ = fs::remove_dir_all(&coming);
+    }
+}
+
+/// The same for every game. For the start of Deck16, before it looks which
+/// games there are.
+pub fn mend_all(data_dir: &Path) {
+    for game in QUICK_GAMES {
+        mend(&data_dir.join(DIR_NAME), game);
+    }
+}
+
+/// Brings what one folder has and another lacks, and nothing over anything.
+/// On the disks of a Mac a copy takes neither time nor room. `outer`: the
+/// folder Windows is in, which every Wine has of its own.
+fn add_missing(from: &Path, to: &Path, outer: bool, cancel: &Cancel) -> Result<(), InstallError> {
+    for entry in fs::read_dir(from).into_iter().flatten() {
+        cancel.check()?;
+        let entry = entry.map_err(write_error(from))?;
+        if outer && entry.file_name().eq_ignore_ascii_case("windows") {
+            continue;
+        }
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        match to.symlink_metadata() {
+            Ok(there) => {
+                if there.is_dir() && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    add_missing(&from, &to, false, cancel)?;
+                }
+            }
+            Err(_) => {
+                let mut copy = Command::new("/bin/cp");
+                copy.arg("-Rcp").arg(&from).arg(&to);
+                if !run(copy, cancel)? {
+                    return Err(InstallError::Write {
+                        path: to,
+                        source: std::io::Error::other("not everything could be copied"),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Adds to one of the files Wine keeps its registry in what programs wrote
+/// into that of another Wine. What Windows and Wine themselves have there
+/// stays out.
+fn with_registry_of(old: &[u8], mut new: Vec<u8>) -> Vec<u8> {
+    const NOT: [&[u8]; 8] = [
+        b"microsoft",
+        b"wine",
+        b"classes",
+        b"policies",
+        b"clients",
+        b"khronos",
+        b"odbc",
+        b"registeredapplications",
+    ];
+    /// The name of the key a line begins, in small letters.
+    fn key(line: &[u8]) -> Option<Vec<u8>> {
+        let end = line.iter().rposition(|byte| *byte == b']')?;
+        (line.first() == Some(&b'[')).then(|| line[1..end].to_ascii_lowercase())
+    }
+    let is_of_a_program = |key: &[u8]| {
+        let Some(rest) = key.strip_prefix(br"software\\".as_slice()) else {
+            return false;
+        };
+        let rest = rest
+            .strip_prefix(br"wow6432node\\".as_slice())
+            .unwrap_or(rest);
+        let first = rest.split(|byte| *byte == b'\\').next().unwrap_or(rest);
+        first != b"wow6432node" && !NOT.contains(&first)
+    };
+    let there: BTreeSet<Vec<u8>> = new.split(|byte| *byte == b'\n').filter_map(key).collect();
+    let mut wanted = false;
+    for line in old.split_inclusive(|byte| *byte == b'\n') {
+        if let Some(key) = key(line) {
+            wanted = is_of_a_program(&key) && !there.contains(&key);
+            if wanted {
+                new.push(b'\n');
+            }
+        }
+        if wanted {
+            new.extend_from_slice(line);
+        }
+    }
+    new
 }
 
 /// Fetches a Wine and unpacks it into its folder.
@@ -897,7 +1237,9 @@ fn fetch_wine(
     tell: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
     {
-        let file = fetch(build.file, downloads, Step::LoadWine, cancel, &mut |now| {
+        let (size, sha256, _) = build.file;
+        let from = (size, sha256, &*places(&build.file));
+        let file = fetch_from(from, downloads, Step::LoadWine, cancel, &mut |now| {
             tell(Progress {
                 overall: now.overall * 3 / 10,
                 ..now
@@ -1010,7 +1352,7 @@ const OPENGL32_SHA256: (&str, &str) = (
 /// Makes 32-bit programs steady and quicker in the Wine whose program is
 /// `wine`, where that is needed and known. Changes nothing anywhere else.
 fn steady(wine: &Path) {
-    if crate::platform::Arch::current() != crate::platform::Arch::Arm64 {
+    if Arch::current() != Arch::Arm64 {
         return;
     }
     // From bin/wine to the folder with lib.
@@ -1189,6 +1531,38 @@ fn add_metal(wine: &Path, downloads: &Path, cancel: &Cancel) -> Result<(), Insta
     Ok(())
 }
 
+/// Lays the newer Direct3D over that of Mach9. The part for Direct3D 8 goes
+/// where the other one looks for its own, and from there into every Windows
+/// folder that is made.
+fn add_mtld3d(wine: &Path, downloads: &Path, cancel: &Cancel) -> Result<(), InstallError> {
+    let (size, sha256, _) = MTLD3D;
+    let from = (size, sha256, &*places(&MTLD3D));
+    let file = fetch_from(from, downloads, Step::LoadWine, cancel, &mut |_| {})?;
+    let scratch = Scratch::beside(&wine.join("mtld3d"), "mtld3d")?;
+    unpack(&file, &scratch.0, None, cancel)?;
+    let libraries = libraries_of(wine, QUICK.program).ok_or(InstallError::NoPlace)?;
+    let direct3d = libraries.join("d3d9/mtld3d");
+    for (name, into) in [
+        ("i386-windows/mtld3d.dll", &direct3d),
+        ("i386-windows/d3d9.dll", &direct3d),
+        ("i386-windows/d3d8.dll", &libraries),
+        ("aarch64-windows/mtld3d.dll", &direct3d),
+        ("aarch64-windows/d3d9.dll", &direct3d),
+        ("aarch64-unix/mtld3d.so", &direct3d),
+    ] {
+        let (from, to) = (scratch.0.join("wine").join(name), into.join(name));
+        if !from.is_file() || !to.is_file() {
+            return Err(InstallError::WrongFile("github.com".to_owned()));
+        }
+        let _ = fs::remove_file(&to);
+        fs::copy(&from, &to).map_err(write_error(&to))?;
+    }
+    let ready = wine.join(MTLD3D_READY);
+    fs::write(&ready, MTLD3D_VERSION).map_err(write_error(&ready))?;
+    let _ = fs::remove_file(file);
+    Ok(())
+}
+
 /// Unpacks a file that is known, or one folder of it, with the system's own
 /// tool.
 fn unpack(
@@ -1201,6 +1575,14 @@ fn unpack(
     unpack.arg("-xf").arg(file).arg("-C").arg(into);
     // What plays films is large, and no game here shows one with it.
     unpack.args(["--exclude", "GStreamer.framework"]);
+    // Only for those who build programs with Mach9, or test it.
+    for part in [
+        "^wine/include",
+        "^wine/lib/wine/tests",
+        "^wine/lib/wine/*/*.a",
+    ] {
+        unpack.args(["--exclude", part]);
+    }
     unpack.args(only);
     if run(unpack, cancel)? {
         Ok(())
@@ -1323,9 +1705,94 @@ mod tests {
     }
 
     #[test]
+    fn what_programs_wrote_into_the_registry_comes_along() {
+        let old = br#"WINE REGISTRY Version 2
+
+[Software\\Microsoft\\Windows] 1
+"a"="stale"
+
+[Software\\Wow6432Node\\Unreal Technology\\Installed Apps\\UT2003] 17 5
+#time=1
+"Folder"="C:\\Games"
+"X"=hex:00,\
+  01
+
+[Software\\Wow6432Node\\Microsoft\\B] 1
+"b"="stale"
+
+[Software\\AGEIA Technologies] 2
+"c"="d"
+
+[System\\Z] 3
+"z"="stale"
+"#;
+        let new = b"WINE REGISTRY Version 2\n\n[SOFTWARE\\\\Ageia Technologies] 4\n\"c\"=\"new\"\n";
+        let text = String::from_utf8(with_registry_of(old, new.to_vec())).unwrap();
+        assert!(text.contains("[Software\\\\Wow6432Node\\\\Unreal Technology"));
+        assert!(text.contains("\"X\"=hex:00,\\\n  01\n"));
+        assert!(!text.contains("stale") && !text.contains("\"d\""));
+    }
+
+    #[test]
+    fn nothing_is_laid_over_anything_when_a_game_moves() {
+        let folder = tempfile::tempdir().unwrap();
+        let (from, to) = (folder.path().join("from"), folder.path().join("to"));
+        for file in [
+            "from/windows/system32/a.dll",
+            "from/Games/UT2003/System/UT2003.ini",
+            "from/users/me/My Games/save",
+            "from/Program Files/Wine/b.exe",
+            "to/windows/new.dll",
+            "to/users/me/new",
+            "to/Program Files/Wine/b.exe",
+        ] {
+            let file = folder.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, file.to_string_lossy().as_bytes()).unwrap();
+        }
+        add_missing(&from, &to, true, &Cancel::default()).unwrap();
+        assert!(to.join("Games/UT2003/System/UT2003.ini").is_file());
+        assert!(to.join("users/me/My Games/save").is_file() && to.join("users/me/new").is_file());
+        assert!(!to.join("windows/system32").exists());
+        let kept = fs::read_to_string(to.join("Program Files/Wine/b.exe")).unwrap();
+        assert!(kept.contains("/to/"));
+    }
+
+    #[test]
+    fn a_move_that_was_cut_off_is_put_right() {
+        let root = tempfile::tempdir().unwrap();
+        let (game, before) = (root.path().join("ut3"), root.path().join(".before-ut3"));
+        let put = |folder: &Path| {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join(READY), VERSION).unwrap();
+        };
+        put(&before);
+        put(&root.path().join(".coming-ut3"));
+        mend(root.path(), "ut3");
+        assert!(game.join(READY).is_file());
+        put(&before);
+        mend(root.path(), "ut3");
+        assert!(game.join(READY).is_file());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_folder_runs_with_the_wine_that_made_it() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("ut2003");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(READY), VERSION).unwrap();
+        assert_eq!(build_of(&game).id, PLAIN.id);
+        fs::write(game.join(READY), QUICK_MADE).unwrap();
+        assert_eq!(build_of(&game).id, QUICK.id);
+        assert_eq!(numbers("26.5.1\n"), Some((26, 5)));
+        assert!(numbers("27") > Some(QUICK_FROM) && numbers("26.3") < Some(QUICK_FROM));
+    }
+
+    #[test]
     fn only_our_windows_folders_are_for_wine() {
-        let ours = Path::new("/data/windows/unreal2/drive_c/Games/Unreal2/System/Unreal2.exe");
-        assert_eq!(prefix_of(ours), Some(Path::new("/data/windows/unreal2")));
+        let ours = Path::new("/data/windows/another/drive_c/Games/Unreal2/System/Unreal2.exe");
+        assert_eq!(prefix_of(ours), Some(Path::new("/data/windows/another")));
         let command = command(ours).unwrap();
         assert!(
             Path::new(command.get_program()).starts_with("/data/windows/wine-11.0/Wine Stable.app")
@@ -1333,7 +1800,7 @@ mod tests {
         let home = command.get_envs().find(|(name, _)| *name == "HOME");
         assert_eq!(
             home.unwrap().1.unwrap(),
-            "/data/windows/unreal2/home",
+            "/data/windows/another/home",
             "a game must not see the user's own files"
         );
         let newer = Path::new(

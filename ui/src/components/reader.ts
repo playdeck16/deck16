@@ -5,7 +5,7 @@
 
 import type { App } from "../app.ts";
 import { artAddress } from "../core/bridge.ts";
-import type { Book, Paper } from "../data/vault.ts";
+import { type Book, type Paper, ROOMS } from "../data/vault.ts";
 import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import { clamp } from "../motion/physics.ts";
@@ -21,14 +21,31 @@ const NEARER = 1.9;
 
 const pageName = (book: Book, paper: NonNullable<Paper>) => `${book.id}/${paper.page}`;
 
-/** The cover of a book that came without one. */
-export const plainCover = (app: App, book: Book): HTMLElement =>
-  h(
+/** The picture of the cover of a book, if there is one. */
+export const coverName = (book: Book): string | null => (book.papers[0] ? pageName(book, book.papers[0]) : null);
+
+/** The front of the box of the game a book belongs to. */
+export function frontOf(app: App, book?: Book): string | null {
+  const title = (book && app.titles.find(({ id }) => ROOMS[id]?.books.includes(book))) ?? app.title;
+  for (const game of title.versions) {
+    for (const { front } of [app.edition(game), ...game.look.editions]) {
+      const address = app.picture(front);
+      if (address) return address;
+    }
+  }
+  return null;
+}
+
+/** The cover of a book that came without one, made from the box of its game. */
+export function plainCover(app: App, book: Book): HTMLElement {
+  const src = frontOf(app, book);
+  return h(
     "div",
     { class: "plain-cover" },
-    h("b", {}, book.name),
-    h("span", {}, app.text("vault.noCover")),
+    src ? h("img", { src, alt: "", draggable: "false" }) : h("b", {}, book.name),
+    h("div", {}, h("strong", {}, app.text("vault.manual")), h("span", {}, app.text("vault.noCover"))),
   );
+}
 
 export function openBook(app: App, book: Book): void {
   const { papers } = book;

@@ -106,7 +106,7 @@ scripts/acceptance.sh
 ## Principles
 
 * **No telemetry.** Deck16 contacts only the servers it downloads from, and,
-  while the server browser is open, 333networks and the game servers shown.
+  while the server browser is open, the master servers it names there and the game servers shown.
 * **Nothing is trusted unsigned.** The catalog that tells Deck16 what to
   download is signed; a tampered, outdated or too-new catalog is refused.
   See `docs/signing.md`.

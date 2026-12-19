@@ -65,8 +65,9 @@ pub struct Choice {
     /// The angle from the left edge of the picture to the right, in degrees.
     pub view: Option<u16>,
     pub pace: Option<Pace>,
-    /// Ask servers for what the lines of today carry.
-    pub line: bool,
+    /// The line is slow: the games ask servers for as little as they did
+    /// when they were new. Else they ask for what the lines of today carry.
+    pub slow_line: bool,
     /// The game records every match by itself.
     pub record: bool,
 }
@@ -147,6 +148,7 @@ pub fn can(game: &str) -> Can {
         "ut4" => Can {
             view: Some((80, 120)),
             pace: true,
+            line: true,
             straight: true,
             turn: true,
             ..Can::default()
@@ -180,7 +182,7 @@ impl Fine {
                 _ => None,
             };
             choice.pace = choice.pace.filter(|_| can.pace);
-            choice.line &= can.line;
+            choice.slow_line &= can.line;
             choice.record &= can.record;
             *choice != Choice::default()
         });
@@ -481,6 +483,8 @@ const NET: &str = "IpDrv.TcpNetDriver";
 /// What a client asks servers for, in bytes a second. Those for matches
 /// want 15000 to 25000, and none sends more than it wants to.
 const LINE: u32 = 25_000;
+/// The game of 2014 tells more about every player.
+const LINE_UT4: u32 = 100_000;
 
 fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     let can = can(wish.game);
@@ -641,7 +645,25 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     }
 
     // ---------------------------------------------------------- the line
-    if choice.line && can.line {
+    if can.line && !choice.slow_line && wish.game == "ut4" {
+        for folder in &files.folders {
+            let file = Some(folder.join("Engine.ini"));
+            for (section, keys) in [
+                (
+                    "/Script/Engine.Player",
+                    ["ConfiguredInternetSpeed", "ConfiguredLanSpeed"],
+                ),
+                (
+                    "/Script/OnlineSubsystemUtils.IpNetDriver",
+                    ["MaxClientRate", "MaxInternetClientRate"],
+                ),
+            ] {
+                for key in keys {
+                    add(&file, section, key, LINE_UT4.to_string());
+                }
+            }
+        }
+    } else if can.line && !choice.slow_line {
         let engines: Vec<Option<PathBuf>> = match wish.game {
             "ut3" => files
                 .folders
@@ -659,7 +681,11 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
                     add(&file, NET, key, LINE.to_string());
                 }
             }
-            let asks = if wish.game == "ut3" { &file } else { user };
+            // Later games keep this with the program, not with the player.
+            let asks = match wish.game {
+                "ut3" | "ut2003" => &file,
+                _ => user,
+            };
             add(
                 asks,
                 "Engine.Player",
@@ -716,15 +742,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let place = place(dir.path());
         let read = |name: &str| fs::read_to_string(dir.path().join("System").join(name)).unwrap();
+        let slow = Choice {
+            slow_line: true,
+            ..Choice::default()
+        };
         let mut fine = Fine::default();
-        assert!(!prepare(dir.path(), &place, &fine, &WISH).unwrap());
+        fine.games.insert("ut99".into(), slow);
+        let nothing = fine.clone();
+        assert!(!prepare(dir.path(), &place, &nothing, &WISH).unwrap());
         fine.mouse.straight = true;
         fine.games.insert(
             "ut99".into(),
             Choice {
                 view: Some(106),
                 pace: Some(Pace::Screen),
-                line: true,
+                slow_line: false,
                 record: true,
             },
         );
@@ -749,9 +781,37 @@ mod tests {
             );
         }
         // Taken back, the files are as they were.
-        prepare(dir.path(), &place, &Fine::default(), &WISH).unwrap();
+        prepare(dir.path(), &place, &nothing, &WISH).unwrap();
         assert_eq!(read("UnrealTournament.ini"), GAME);
         assert_eq!(read("User.ini"), USER);
+        // Without any choice the line is the one of today.
+        prepare(dir.path(), &place, &Fine::default(), &WISH).unwrap();
+        let (game, user) = (read("UnrealTournament.ini"), read("User.ini"));
+        assert_eq!(value_of(&game, NET, "MaxClientRate"), Some("25000"));
+        let asked = value_of(&user, "Engine.Player", "ConfiguredInternetSpeed");
+        assert_eq!(asked, Some("25000"));
+    }
+
+    #[test]
+    fn unreal_tournament_2003_no_longer_counts_on_a_modem() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let own = dir.path().join("System/UnrealTournament.ini");
+        let modem = "[Engine.Player]\nConfiguredInternetSpeed=2600\n[IpDrv.TcpNetDriver]\nMaxInternetClientRate=7000.0\nMaxClientRate=20000\n";
+        fs::write(&own, modem).unwrap();
+        let wish = Wish {
+            game: "ut2003",
+            ..WISH
+        };
+        prepare(dir.path(), &place, &Fine::default(), &wish).unwrap();
+        let text = fs::read_to_string(&own).unwrap();
+        for (section, key) in [
+            ("Engine.Player", "ConfiguredInternetSpeed"),
+            (NET, "MaxInternetClientRate"),
+            (NET, "MaxClientRate"),
+        ] {
+            assert_eq!(value_of(&text, section, key), Some("25000"), "{key}");
+        }
     }
 
     /// The place of such a game is found by its Wine here.

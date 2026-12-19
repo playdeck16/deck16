@@ -1357,6 +1357,7 @@ pub(crate) fn components(data_dir: &Path) -> Vec<versions::Component> {
             newest: emulator.version_here().to_owned(),
             folder: program_dir(emulator, data_dir),
             program: build.program.clone(),
+            reserve: None,
         })
     };
     super::emulators().iter().filter_map(here).collect()

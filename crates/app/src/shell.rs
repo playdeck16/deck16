@@ -36,6 +36,7 @@ use deck16_core::settings::{self, Settings};
 use deck16_core::style::{self, Offer, Profile, Style, Styles, Tuning, Wish};
 use deck16_core::vault::{Vault, VaultError};
 use deck16_core::versions;
+use deck16_core::wine;
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -262,6 +263,9 @@ impl Shell {
             use std::io::Write;
             let _ = file.set_len(0);
             let _ = write!(file, "{}", std::process::id());
+        }
+        if !elsewhere {
+            wine::mend_all(&data_dir);
         }
         Shell {
             alone,
@@ -1079,6 +1083,40 @@ impl Shell {
         }
     }
 
+    /// Moves a game to the Wine this Deck16 has for it, where that is another
+    /// than the one it was installed with. Nothing to do for most games and
+    /// most starts. If it does not work, the game runs as before.
+    pub fn make_ready(&self, game: &str, tell: &mut dyn FnMut(Progress)) -> Result<(), ErrorInfo> {
+        let open = || {
+            let catalog = self.catalog().ok()?;
+            Some(play::find(catalog, game)?.running)
+        };
+        if !wine::has_to_move(game) || open() != Some(false) {
+            return Ok(());
+        }
+        let cancel = Cancel::default();
+        {
+            let mut running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+            if running.contains_key(game) {
+                return Ok(());
+            }
+            running.insert(game.to_owned(), cancel.clone());
+        }
+        let moved = wine::set_up(game, &cancel, tell);
+        self.installing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(game);
+        match moved {
+            Ok(()) => {
+                self.write(Level::Info, "wine-moved", game);
+                Ok(())
+            }
+            Err(error @ InstallError::Cancelled) => Err(ErrorInfo::from(&error)),
+            Err(error) => Err(self.logged("wine-not-moved", ErrorInfo::from(&error))),
+        }
+    }
+
     /// Starts a game, and takes it to one of the listed servers. `screen` is
     /// for this start only; without it the remembered choice applies, and
     /// without that the game opens as it did last time. `screens` are those
@@ -1314,7 +1352,7 @@ impl Shell {
             }
         }
         if let Some(display) = display {
-            deck16_core::wine::screen_is_sharp(display.sharp);
+            wine::screen_is_sharp(display.sharp);
         }
         let mut started = installed.clone();
         if measured && !installed.running {
@@ -1352,7 +1390,7 @@ impl Shell {
         let child = play::start(&started, visitor, &first);
         measure::forget();
         let child = child.map_err(refused)?;
-        deck16_core::wine::look_after(&installed.place.executable, frame);
+        wine::look_after(&installed.place.executable, frame);
         if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }
@@ -1424,7 +1462,7 @@ impl Shell {
         let log = Log::in_data_dir(&self.data_dir);
         let data_dir = self.data_dir.clone();
         Session::begin(&self.session, game, child, patience, move |end| {
-            deck16_core::wine::end_all(&end.game);
+            wine::end_all(&end.game);
             needs::take_sound_back(&data_dir);
             let how = if end.clean { "ended" } else { "failed" };
             let message = format!("{} {how} after {} s", end.game, end.seconds);

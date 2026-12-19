@@ -15,6 +15,7 @@ const PROJECTS = [
   { link: "wine", mark: "WI", name: "Wine", gives: true },
   { link: "codeweavers", mark: "CW", name: "CodeWeavers · CrossOver", gives: true },
   { link: "gcenx", mark: "GX", name: "Gcenx · Wine for Mac", gives: false },
+  { link: "mach9", mark: "M9", name: "Mach9 · mtld3d", gives: false },
   { link: "dxmt", mark: "DX", name: "DXMT · 3Shain", gives: false },
   { link: "xemu", mark: "XE", name: "xemu", gives: true },
   { link: "pcsx2", mark: "P2", name: "PCSX2", gives: false },

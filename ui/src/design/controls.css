@@ -895,6 +895,54 @@
   animation: curtain-line 1.2s ease-in-out infinite alternate;
 }
 
+.curtain.working i {
+  width: min(360px, 60vw);
+  background: linear-gradient(var(--accent), var(--accent)) 0 0 / var(--done, 0%) 100% no-repeat var(--line);
+  animation: none;
+  transition: background-size 0.3s ease;
+}
+
+.curtain-work {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  max-width: 46ch;
+  margin-top: 16px;
+}
+
+.curtain-work p {
+  margin: 0;
+  color: var(--mute);
+  line-height: 1.5;
+}
+
+.first-boxes {
+  display: flex;
+  gap: 14px;
+  align-items: flex-end;
+  margin-bottom: 34px;
+}
+
+.first-start .first-boxes img {
+  width: auto;
+  height: clamp(84px, 12vw, 132px);
+  margin: 0;
+  opacity: 0.16;
+  filter: grayscale(1);
+  transition: opacity 0.6s ease, filter 0.6s ease;
+}
+
+.first-start .first-boxes img.lit {
+  opacity: 1;
+  filter: drop-shadow(0 10px 22px rgb(0 0 0 / 0.6));
+}
+
+.curtain-work .btn span {
+  color: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 @keyframes curtain-line {
   from {
     background-position: -80px 0;

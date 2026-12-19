@@ -1819,6 +1819,13 @@ fn play_command(
                 eprintln!("The screen mode could not be set: {error}");
             }
         }
+        if deck16_core::wine::has_to_move(game) && !installed.running {
+            eprintln!("{game} gets a new Wine first …");
+            let moved = deck16_core::wine::set_up(game, &install::Cancel::default(), &mut |_| {});
+            if let Err(error) = moved {
+                eprintln!("It starts with the one it had: {error}");
+            }
+        }
         // The games read it before everything else.
         let mods = deck16_core::mods::Mods::new(&app.data_dir()?);
         if let Some(map) = mods.begin_on(&installed, opening.map.as_deref()) {
@@ -1869,12 +1876,8 @@ fn servers_command(app: &App, command: ServersCommand) -> u8 {
                         server.players, server.max_players, server.address, server.map, server.name
                     );
                 }
-                let source = if list.game == "ut4" {
-                    "UT4 Master Server (timiimit)"
-                } else {
-                    "333networks"
-                };
-                println!("{} servers. Server data by {source}", list.servers.len());
+                let sources = list.sources.join(", ");
+                println!("{} servers. Server data by {sources}", list.servers.len());
             })
         }
         ServersCommand::Ping {

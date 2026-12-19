@@ -81,6 +81,9 @@ pub struct Component {
     /// Where that version is or will be.
     pub folder: PathBuf,
     pub program: String,
+    /// Another program that does the same work, for going back while there
+    /// is no version before: its name and version.
+    pub reserve: Option<String>,
 }
 
 /// What the interface shows of one program.
@@ -252,6 +255,13 @@ pub(crate) fn place(data_dir: &Path, id: &str, newest: &str) -> Option<(PathBuf,
     Some((kept.place(data_dir), kept.program.clone()))
 }
 
+/// Whether the user went back from a program that has no version before it
+/// on the disk, so that its reserve does the work.
+pub(crate) fn is_on_reserve(data_dir: &Path, id: &str, newest: &str) -> bool {
+    let versions = Versions::load(data_dir);
+    versions.went_back(id, newest) && versions.previous(id, newest, data_dir).is_none()
+}
+
 /// Everything Deck16 keeps up to date on this machine.
 pub fn components(data_dir: &Path) -> Vec<Component> {
     let mut all = emulator::components(data_dir);
@@ -287,17 +297,28 @@ pub fn states(data_dir: &Path) -> Vec<State> {
     let versions = Versions::load(data_dir);
     let state = |component: Component| {
         let Component {
-            id, name, newest, ..
+            id,
+            name,
+            newest,
+            reserve,
+            ..
         } = component;
         let used = versions.in_use(&id, &newest, data_dir)?;
         let other = versions
             .on_disk(&id, data_dir)
             .into_iter()
             .rfind(|kept| kept.version != used.version);
+        let went_back = versions.went_back(&id, &newest);
+        let other = other.map(|kept| kept.version.clone());
+        let reserve = reserve.filter(|_| other.is_none() && used.version == newest);
+        let (version, previous) = match reserve {
+            Some(reserve) if went_back => (reserve, Some(newest.clone())),
+            reserve => (used.version.clone(), other.or(reserve)),
+        };
         Some(State {
-            version: used.version.clone(),
-            previous: other.map(|kept| kept.version.clone()),
-            back: versions.went_back(&id, &newest) && used.version != newest,
+            back: went_back && version != newest,
+            version,
+            previous,
             waiting: versions
                 .on_disk(&id, data_dir)
                 .iter()
@@ -332,10 +353,10 @@ pub fn go_back(data_dir: &Path, id: &str) -> Result<String, VersionError> {
         .any(|kept| kept.version == component.newest);
     let previous = versions
         .previous(id, &component.newest, data_dir)
+        .map(|kept| kept.version.clone())
+        .or(component.reserve)
         .filter(|_| newest_is_there)
-        .ok_or_else(no_way)?
-        .version
-        .clone();
+        .ok_or_else(no_way)?;
     versions.0.entry(id.to_owned()).or_default().back_from = Some(component.newest);
     keep(&versions, data_dir)?;
     Ok(previous)
@@ -355,7 +376,7 @@ pub fn go_forward(data_dir: &Path, id: &str) -> Result<(), VersionError> {
 /// proves the version, and falling over with a version nothing has proved
 /// yet, while the one before is still there, is worth an offer to go back.
 pub fn after_game(data_dir: &Path, game: &str, clean: bool, seconds: u64) -> Option<Offer> {
-    let id = emulator::component_of(game).or_else(|| wine::component_of(game))?;
+    let id = emulator::component_of(game).or_else(|| wine::component_of(data_dir, game))?;
     let component = component(data_dir, &id).ok()?;
     let mut versions = Versions::load(data_dir);
     let used = versions
@@ -374,12 +395,13 @@ pub fn after_game(data_dir: &Path, game: &str, clean: bool, seconds: u64) -> Opt
     if clean || proved || used != component.newest {
         return None;
     }
-    let previous = versions.previous(&id, &component.newest, data_dir)?;
+    let previous = versions.previous(&id, &component.newest, data_dir);
+    let previous = previous.map(|kept| kept.version.clone());
     Some(Offer {
         id,
         name: component.name,
         from: used,
-        to: previous.version.clone(),
+        to: previous.or(component.reserve)?,
     })
 }
 

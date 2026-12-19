@@ -22,7 +22,7 @@ const PACES = { x: null, s: "screen", f: "free" } as const;
 export function writeFineCode({ game, mouse, choice }: SharedFine): string {
   const turn = mouse.turn ? String(Math.round(mouse.turn * 100) / 100) : "0";
   const pace = choice.pace === null ? "x" : choice.pace === "screen" ? "s" : "f";
-  const flags = Number(mouse.straight) + 2 * Number(choice.line);
+  const flags = Number(mouse.straight) + 2 * Number(!choice.slowLine);
   return [START, game, turn, choice.view ?? 0, pace, flags].join("-");
 }
 
@@ -36,7 +36,7 @@ export function readFineCode(text: string): SharedFine | null {
     choice: {
       view: Number(view) || null,
       pace: PACES[pace.toLowerCase() as keyof typeof PACES],
-      line: (Number(flags) & 2) === 2,
+      slowLine: (Number(flags) & 2) === 0,
     },
   };
 }

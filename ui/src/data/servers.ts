@@ -44,6 +44,7 @@ export const DEFAULT_WISHES: Wishes = {
 // The names the games themselves use. The first pattern that fits counts.
 const MODES: [RegExp, string][] = [
   [/bunny/i, "BunnyTrack"],
+  [/^ut_?onslaught|warfare/i, "Warfare"],
   [/onslaught|^ons/i, "Onslaught"],
   [/monster ?hunt|_hunt$/i, "Monster Hunt"],
   [/invasion/i, "Invasion"],

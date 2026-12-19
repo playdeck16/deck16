@@ -112,7 +112,7 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `diagnostics_report` | The report behind "Copy diagnostics" |
 | `third_party_licenses` | The list of bundled software |
 | `open_link` | Opens a page **by its name** from `crates/app/links.json` in the browser; the interface cannot open any other address |
-| `server_list`, `stored_servers` | The servers of a game; the first asks 333networks if the list is old enough |
+| `server_list`, `stored_servers` | The servers of a game; the first asks the master servers if the list is old enough |
 | `ping_servers`, `visit_server`, `quick_server` | Ask servers from the list how they are, or find a good one |
 | `saved_servers`, `set_favourite` | Favourites and the servers joined last |
 | `installed_games`, `play` | Finds games, starts one, if wanted on a server from the list |
@@ -163,7 +163,9 @@ in the interface.
 
 ### Game servers
 
-`crates/core/src/servers` gets the list from 333networks and asks the game
+`crates/core/src/servers` gets the list from 333networks, or from others who
+keep it if that fails, adds servers a few further master servers know
+(`masters.rs`; only those that answer themselves), and asks the game
 servers themselves for everything that changes quickly. The rules, most of
 them wishes of 333networks, live in the core, so no interface can break them:
 

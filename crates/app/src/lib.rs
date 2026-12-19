@@ -404,6 +404,32 @@ fn choose_console(
     Ok(any)
 }
 
+/// Answers when the game can be started; `progress` hears only of it if there
+/// is something to do before that.
+#[tauri::command]
+async fn make_ready(
+    app: tauri::AppHandle,
+    game: String,
+    progress: Channel<Progress>,
+) -> Result<(), ErrorInfo> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let mut last = None::<Instant>;
+        app.state::<Shell>().make_ready(&game, &mut |now| {
+            if last.is_none_or(|told| told.elapsed() >= Duration::from_millis(100)) {
+                let _ = progress.send(now);
+                last = Some(Instant::now());
+            }
+        })
+    });
+    work.await.unwrap_or_else(|error| {
+        Err(ErrorInfo {
+            code: "io-error",
+            message: format!("the work ended unexpectedly: {error}"),
+            details: Vec::new(),
+        })
+    })
+}
+
 /// Answers when the game is installed; `progress` hears about the way there.
 #[tauri::command]
 async fn install(
@@ -1261,6 +1287,7 @@ pub fn run() {
             clear_storage,
             install,
             cancel_install,
+            make_ready,
             setup_open,
             mods_search,
             mods_news,

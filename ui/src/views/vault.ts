@@ -11,7 +11,7 @@ import { button } from "../components/controls.ts";
 import { lookCloser } from "../components/closer.ts";
 import { buildPiece, picturesOf, type Space } from "../components/exhibit.ts";
 import { coming, farPicture, missing } from "../components/far-picture.ts";
-import { bookCover, openBook } from "../components/reader.ts";
+import { bookCover, frontOf, openBook } from "../components/reader.ts";
 import type { Edition, Game } from "../data/games.ts";
 import type { Title } from "../data/titles.ts";
 import { systemOf } from "../data/titles.ts";
@@ -143,7 +143,12 @@ export function vault(app: App): View {
         if (first.piece.kind === "disc") frame.classList.add("round");
         farPicture(`${picturesOf(first.piece)[0]}/small`).then(
           ({ src }) => show(src),
-          () => frame.classList.remove("waiting"),
+          // Without it there is still the box of the game to look at.
+          () => {
+            const box = frontOf(app);
+            frame.classList.remove("waiting", "round");
+            if (box) show(box);
+          },
         );
       }
       return it;

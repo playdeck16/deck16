@@ -12,10 +12,18 @@
 //! The list of the Unreal Tournament of 2014 comes from the master server
 //! the community runs in place of Epic's, and is asked for just as rarely.
 //!
+//! If it does not answer, others who keep the same list are asked. A few
+//! further master servers know servers that are missing there; those are
+//! added once they have answered themselves (see [`masters`]). Unreal
+//! Tournament 3 has a list of its own at UT3.sk. No master server had a list
+//! for Unreal Tournament 2003 when this was written, so Deck16 knows the
+//! servers that are left by itself.
+//!
 //! Everything else is asked from the game servers directly (see [`query`]),
 //! and only from servers on the list or saved by the user. A front end
 //! cannot make Deck16 send anything to an address of its own choice.
 
+pub mod masters;
 pub mod query;
 pub mod text;
 
@@ -26,10 +34,11 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::api::ErrorInfo;
 use crate::web::{self, WebError};
+use masters::Name;
 use query::{Details, Facts, Protocol};
 
 /// Seconds between two requests for the same list.
@@ -47,29 +56,111 @@ const SAVED_FILE_NAME: &str = "saved.json";
 /// A game whose servers can be listed.
 struct Listed {
     game: &'static str,
-    address: &'static str,
+    /// Who has the list, with the name to show. The first that answers with
+    /// servers counts; the others are there if it does not.
+    lists: &'static [(&'static str, &'static str)],
+    /// Master servers that know some more, each with its name to show.
+    masters: &'static [(&'static str, &'static str)],
+    /// What the game is called there.
+    name: Option<Name>,
     protocol: Protocol,
 }
 
-const LISTED: [Listed; 4] = [
+/// Between two questions to servers of which only an address is known.
+const PAUSE: Duration = Duration::from_millis(12);
+/// How many of those are asked in one go.
+const MAX_UNKNOWN: usize = 400;
+/// After this many seconds a server that was silent gets another chance.
+const SILENCE: u64 = 24 * 60 * 60;
+/// What stands for the servers Deck16 knows by itself.
+const OURSELVES: &str = "Deck16";
+
+/// Five who keep the list of 1998 and know servers the others do not.
+const MORE_1998: &[(&str, &str)] = &[
+    ("master.oldunreal.com", "OldUnreal"),
+    ("gsm.qtracker.com", "Qtracker"),
+    ("master.hypercoop.tk", "HyperCoop"),
+    ("master.opnheat.net", "OpnHeat"),
+    ("master-au.unrealarchive.org", "Unreal Archive"),
+];
+
+/// The servers of Unreal Tournament 2003 that answered in December 2026.
+pub(crate) const UT2003_SERVERS: [(&str, &str); 3] = [
+    ("93.107.154.27:7899", "SCaRYeiRe Classic"),
+    ("93.107.154.27:7777", "SCaRYeiRe Mutant"),
+    ("91.98.228.35:7777", "Masters Of Blood"),
+];
+
+const LISTED: [Listed; 6] = [
     Listed {
         game: "unreal",
-        address: "https://master.333networks.com/json/unreal",
+        lists: &[
+            ("https://master.333networks.com/json/unreal", "333networks"),
+            ("https://master.errorist.eu/json/unreal", "Errorist"),
+            (
+                "https://master.newbiesplayground.net/json/unreal",
+                "Newbies Playground",
+            ),
+        ],
+        masters: MORE_1998,
+        name: Some(Name("unreal", "DAncRK")),
         protocol: Protocol::Gamespy,
     },
     Listed {
         game: "ut99",
-        address: "https://master.333networks.com/json/ut",
+        lists: &[
+            ("https://master.333networks.com/json/ut", "333networks"),
+            ("https://master.errorist.eu/json/ut", "Errorist"),
+            (
+                "https://master.newbiesplayground.net/json/ut",
+                "Newbies Playground",
+            ),
+            ("https://master.gonespy.com/json/ut", "GoneSpy"),
+        ],
+        masters: MORE_1998,
+        name: Some(Name("ut", "Z5Nfb0")),
         protocol: Protocol::Gamespy,
     },
     Listed {
-        game: "ut2004",
-        address: "https://ut2004master.333networks.com/json/ut2004",
+        game: "ut2003",
+        lists: &[("https://master.333networks.com/json/ut2003", "333networks")],
+        masters: &[],
+        name: None,
         protocol: Protocol::Ut2004,
     },
     Listed {
+        game: "ut2004",
+        lists: &[
+            (
+                "https://ut2004master.333networks.com/json/ut2004",
+                "333networks",
+            ),
+            ("https://ut2004master.errorist.eu/json/ut2004", "Errorist"),
+            ("https://ut2004master.gonespy.com/json/ut2004", "GoneSpy"),
+        ],
+        masters: &[],
+        name: None,
+        protocol: Protocol::Ut2004,
+    },
+    Listed {
+        game: "ut3",
+        lists: &[],
+        masters: &[
+            ("ut3.sk", "UT3.sk"),
+            ("renwspy.com", "renwspy"),
+            ("u3.opnheat.net", "OpnHeat"),
+        ],
+        name: Some(Name("ut3pc", "nT2Mtz")),
+        protocol: Protocol::Unreal3,
+    },
+    Listed {
         game: "ut4",
-        address: "https://master-ut4.timiimit.com/ut/api/matchmaking/session/matchMakingRequest",
+        lists: &[(
+            "https://master-ut4.timiimit.com/ut/api/matchmaking/session/matchMakingRequest",
+            "UT4 Master Server",
+        )],
+        masters: &[],
+        name: None,
         protocol: Protocol::Unreal4,
     },
 ];
@@ -162,6 +253,8 @@ impl Server {
 pub struct ServerList {
     pub game: &'static str,
     pub servers: Vec<Server>,
+    /// Who the servers are from, with the names to show.
+    pub sources: Vec<String>,
     /// When the list was fetched, in seconds since 1970. `None`: never.
     pub fetched: Option<u64>,
     /// From when on a new list can be asked for.
@@ -214,9 +307,38 @@ struct Stored {
     attempted: u64,
     fetched: Option<u64>,
     servers: Vec<Server>,
+    #[serde(default)]
+    sources: Vec<String>,
+    /// Addresses that did not answer, and when they were asked.
+    #[serde(default)]
+    silent: BTreeMap<SocketAddrV4, u64>,
 }
 
 type Fetch = dyn Fn(&str) -> Result<Vec<u8>, WebError> + Send + Sync;
+
+/// What a round of questions for a list brought.
+#[derive(Default)]
+struct Found {
+    servers: Vec<Server>,
+    sources: Vec<String>,
+}
+
+impl Found {
+    /// Takes servers over that are not there yet. Whoever had one that was
+    /// missing is named.
+    fn add(&mut self, servers: Vec<Server>, source: &str) {
+        let mut seen: HashSet<String> = self.servers.iter().map(|s| s.address.clone()).collect();
+        let before = self.servers.len();
+        self.servers.extend(
+            servers
+                .into_iter()
+                .filter(|s| seen.insert(s.address.clone())),
+        );
+        if self.servers.len() > before {
+            self.sources.push(source.to_owned());
+        }
+    }
+}
 
 /// All of the above for one data directory.
 pub struct ServerBook {
@@ -281,10 +403,14 @@ impl ServerBook {
         // Written down first: whatever happens now, the next attempt waits.
         stored.attempted = now;
         self.store(listed.game, stored)?;
-        let problem = match self.fetch_all(listed) {
-            Ok(servers) => {
+        stored
+            .silent
+            .retain(|_, asked| now.abs_diff(*asked) < SILENCE);
+        let problem = match self.fetch_all(listed, &mut stored.silent, now) {
+            Ok(found) => {
                 stored.fetched = Some(now);
-                stored.servers = servers;
+                stored.servers = found.servers;
+                stored.sources = found.sources;
                 self.store(listed.game, stored)?;
                 None
             }
@@ -293,29 +419,178 @@ impl ServerBook {
         Ok(public(listed.game, stored, problem))
     }
 
-    fn fetch_all(&self, listed: &Listed) -> Result<Vec<Server>, ServerError> {
-        let mut servers = Vec::new();
-        let mut seen = HashSet::new();
-        let pages = if listed.protocol == Protocol::Unreal4 {
-            servers = read_unreal4_list(&(self.fetch)(listed.address)?, self.allow_local)?;
-            0
-        } else {
-            MAX_PAGES
-        };
-        for page in 1..=pages {
-            let bytes = (self.fetch)(&format!("{}?r={PAGE_SIZE}&p={page}", listed.address))?;
-            let (entries, total) = read_list(&bytes, self.allow_local)?;
-            for server in entries {
-                // The list sometimes names a server twice.
-                if seen.insert(server.address.clone()) {
-                    servers.push(server);
+    /// Everybody who knows servers of a game at the same time, so that a slow
+    /// one does not hold up the others. Only fails if nobody has an answer.
+    fn fetch_all(
+        &self,
+        listed: &Listed,
+        silent: &mut BTreeMap<SocketAddrV4, u64>,
+        now: u64,
+    ) -> Result<Found, ServerError> {
+        let (list, masters) = std::thread::scope(|scope| {
+            let masters: Vec<_> = if self.allow_local {
+                Vec::new()
+            } else {
+                let ask = |&(host, source): &(&'static str, &'static str)| {
+                    scope.spawn(move || (source, ask_master(listed, host)))
+                };
+                listed.masters.iter().map(ask).collect()
+            };
+            let list = self.fetch_lists(listed);
+            let masters: Vec<_> = masters
+                .into_iter()
+                .filter_map(|one| one.join().ok())
+                .collect();
+            (list, masters)
+        });
+        let mut found = Found::default();
+        let mut problem = None;
+        match list {
+            Ok(list) => found = list,
+            Err(error) => problem = Some(error),
+        }
+        if listed.game == "ut2003" {
+            found.add(self.ask_known(listed.protocol)?, OURSELVES);
+            problem = None;
+        }
+        let mut unknown: Vec<(SocketAddrV4, &str)> = Vec::new();
+        for (source, answer) in masters {
+            match answer {
+                Ok(Told::Servers(servers)) => {
+                    found.add(servers, source);
+                    problem = None;
+                }
+                Ok(Told::Addresses(addresses)) => {
+                    unknown.extend(addresses.into_iter().map(|address| (address, source)));
+                }
+                Err(error) => {
+                    if listed.lists.is_empty() && found.servers.is_empty() {
+                        problem.get_or_insert(ServerError::Network(error));
+                    }
                 }
             }
+        }
+        self.add_unknown(listed, &mut found, unknown, silent, now)?;
+        if let (Some(problem), true) = (problem, found.servers.is_empty()) {
+            return Err(problem);
+        }
+        found
+            .servers
+            .sort_by(|a, b| b.players.cmp(&a.players).then_with(|| a.name.cmp(&b.name)));
+        Ok(found)
+    }
+
+    /// Asks servers of which only an address is known how they are, and adds
+    /// those that answer.
+    fn add_unknown(
+        &self,
+        listed: &Listed,
+        found: &mut Found,
+        unknown: Vec<(SocketAddrV4, &str)>,
+        silent: &mut BTreeMap<SocketAddrV4, u64>,
+        now: u64,
+    ) -> Result<(), ServerError> {
+        let mut seen: HashSet<SocketAddrV4> = found
+            .servers
+            .iter()
+            .filter_map(Server::query_address)
+            .collect();
+        let unknown: Vec<_> = unknown
+            .into_iter()
+            .filter(|(at, _)| at.port() >= 1024 && acceptable(*at.ip(), self.allow_local))
+            .filter(|(at, _)| !silent.contains_key(at) && seen.insert(*at))
+            .take(MAX_UNKNOWN)
+            .collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let targets: Vec<_> = unknown.iter().map(|(at, _)| *at).collect();
+        let mut answers = {
+            let _one_at_a_time = lock(&self.asking);
+            query::ask_in_turn(listed.protocol, &targets, PAUSE).map_err(ServerError::Network)?
+        };
+        if answers.is_empty() {
+            // More likely our own line than all of them.
+            return Ok(());
+        }
+        for (at, source) in unknown {
+            match answers.remove(&at) {
+                Some((_, facts)) => {
+                    let port = facts.port.unwrap_or(at.port() - 1);
+                    let server = server_from(*at.ip(), port, at.port(), facts);
+                    found.add(vec![server], source);
+                }
+                None => {
+                    silent.insert(at, now);
+                }
+            }
+        }
+        found.sources.dedup();
+        let mut named = HashSet::new();
+        found.sources.retain(|source| named.insert(source.clone()));
+        Ok(())
+    }
+
+    /// The list of the first who has one.
+    fn fetch_lists(&self, listed: &Listed) -> Result<Found, ServerError> {
+        let mut problem = None;
+        for (address, source) in listed.lists {
+            match self.fetch_pages(listed.protocol, address) {
+                Ok(servers) if !servers.is_empty() => {
+                    let mut found = Found::default();
+                    found.add(servers, source);
+                    return Ok(found);
+                }
+                // An empty list is an answer, but somebody else may know more.
+                Ok(_) => {}
+                Err(error) => problem = problem.or(Some(error)),
+            }
+        }
+        problem.map_or_else(|| Ok(Found::default()), Err)
+    }
+
+    /// The servers Deck16 knows by itself, as they are right now. Those that
+    /// are silent are left out, unless all are: then it is the network.
+    fn ask_known(&self, protocol: Protocol) -> Result<Vec<Server>, ServerError> {
+        let mut servers = known_servers();
+        let targets: Vec<_> = servers.iter().filter_map(Server::query_address).collect();
+        let answers = {
+            let _one_at_a_time = lock(&self.asking);
+            query::ask(protocol, &targets).map_err(ServerError::Network)?
+        };
+        if answers.is_empty() {
+            return Ok(servers);
+        }
+        servers.retain_mut(|server| {
+            let target = server.query_address();
+            let Some((_, facts)) = target.and_then(|target| answers.get(&target)) else {
+                return false;
+            };
+            if !facts.name.is_empty() {
+                server.name = facts.name.clone();
+            }
+            server.map = facts.map.clone();
+            server.mode = facts.mode.clone();
+            server.players = facts.players.unwrap_or(0);
+            server.max_players = facts.max_players.unwrap_or(0);
+            true
+        });
+        Ok(servers)
+    }
+
+    fn fetch_pages(&self, protocol: Protocol, list: &str) -> Result<Vec<Server>, ServerError> {
+        if protocol == Protocol::Unreal4 {
+            return read_unreal4_list(&(self.fetch)(list)?, self.allow_local);
+        }
+        let mut servers = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let bytes = (self.fetch)(&format!("{list}?r={PAGE_SIZE}&p={page}"))?;
+            let (entries, total) = read_list(&bytes, self.allow_local)?;
+            servers.extend(entries);
             if total <= page * PAGE_SIZE {
                 break;
             }
         }
-        servers.sort_by(|a, b| b.players.cmp(&a.players).then_with(|| a.name.cmp(&b.name)));
         Ok(servers)
     }
 
@@ -620,10 +895,73 @@ fn public(game: &'static str, stored: &Stored, problem: Option<ErrorInfo>) -> Se
     ServerList {
         game,
         servers: stored.servers.clone(),
+        sources: stored.sources.clone(),
         fetched: stored.fetched,
         next: stored.attempted + LIST_INTERVAL,
         problem,
     }
+}
+
+/// What a master server of old has to say.
+enum Told {
+    Addresses(Vec<SocketAddrV4>),
+    Servers(Vec<Server>),
+}
+
+fn ask_master(listed: &Listed, host: &str) -> io::Result<Told> {
+    let name = listed.name.ok_or(io::ErrorKind::Unsupported)?;
+    if listed.protocol != Protocol::Unreal3 {
+        return masters::addresses(host, name).map(Told::Addresses);
+    }
+    let servers = masters::described(host, name)?
+        .into_iter()
+        .filter(|one| acceptable(one.ip, false))
+        .map(|one| server_from(one.ip, one.port, one.query_port, one.facts))
+        .collect();
+    Ok(Told::Servers(servers))
+}
+
+fn server_from(ip: Ipv4Addr, port: u16, query_port: u16, facts: Facts) -> Server {
+    let address = format!("{ip}:{port}");
+    Server {
+        name: if facts.name.is_empty() {
+            address.clone()
+        } else {
+            facts.name
+        },
+        address,
+        query_port,
+        map_title: if facts.map_title == facts.map {
+            String::new()
+        } else {
+            facts.map_title
+        },
+        map: facts.map,
+        mode: facts.mode,
+        country: String::new(),
+        players: facts.players.unwrap_or(0).min(999),
+        max_players: facts.max_players.unwrap_or(0).min(999),
+    }
+}
+
+fn known_servers() -> Vec<Server> {
+    UT2003_SERVERS
+        .iter()
+        .filter_map(|(address, name)| {
+            let at: SocketAddrV4 = address.parse().ok()?;
+            Some(Server {
+                address: (*address).to_owned(),
+                query_port: at.port().checked_add(1)?,
+                name: (*name).to_owned(),
+                map: String::new(),
+                map_title: String::new(),
+                mode: String::new(),
+                country: String::new(),
+                players: 0,
+                max_players: 0,
+            })
+        })
+        .collect()
 }
 
 /// How good a server is for playing right now. `None`: not at all.
@@ -823,6 +1161,16 @@ mod tests {
         {}
     ],{"players":10,"total":7}]"#;
 
+    #[test]
+    fn the_known_servers_have_addresses_that_can_be_asked() {
+        let servers = known_servers();
+        assert_eq!(servers.len(), UT2003_SERVERS.len());
+        assert!(servers.iter().all(|server| {
+            let target = server.query_address().unwrap();
+            acceptable(*target.ip(), false) && server.address != target.to_string()
+        }));
+    }
+
     fn book(dir: &tempfile::TempDir, answer: &'static str) -> (ServerBook, Arc<AtomicUsize>) {
         let asked = Arc::new(AtomicUsize::new(0));
         let counter = asked.clone();
@@ -908,8 +1256,39 @@ mod tests {
             assert_eq!(list.fetched, Some(start));
             let list = book.list_at("ut99", later + 5).unwrap();
             assert!(list.problem.is_none());
-            assert_eq!(asked.load(Ordering::SeqCst), 1);
+            // Everybody who has the list, once each.
+            let lists = listed("ut99").unwrap().lists.len();
+            assert_eq!(asked.load(Ordering::SeqCst), lists);
         }
+    }
+
+    #[test]
+    fn another_one_is_asked_if_the_first_has_no_list() {
+        for first in ["", "[[],{\"total\":0}]", "<html>"] {
+            let dir = tempfile::tempdir().unwrap();
+            let book = ServerBook::with(dir.path(), true, move |address| {
+                Ok(match web::host(address).as_str() {
+                    "ut2004master.333networks.com" => first.into(),
+                    _ => LIST.into(),
+                })
+            });
+            let list = book.list_at("ut2004", 1_000_000).unwrap();
+            assert_eq!(list.servers.len(), 2);
+            assert_eq!(list.sources, ["Errorist"]);
+            assert!(list.problem.is_none());
+        }
+    }
+
+    #[test]
+    fn a_server_two_know_is_shown_once_and_names_the_first() {
+        let (mut found, server) = (Found::default(), known_servers().remove(0));
+        let mut other = server.clone();
+        other.address = "82.39.133.159:7777".into();
+        found.add(vec![server.clone()], "one");
+        found.add(vec![server.clone()], "two");
+        found.add(vec![server, other], "three");
+        assert_eq!(found.servers.len(), 2);
+        assert_eq!(found.sources, ["one", "three"]);
     }
 
     #[test]

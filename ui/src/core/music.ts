@@ -337,7 +337,7 @@ export class Music {
       node.port.postMessage({ cmd: "config", val: { repeatCount: -1, stereoSeparation: 100, interpolationFilter: 0 } });
       const fade = context.createGain();
       fade.gain.setValueAtTime(0, context.currentTime);
-      fade.gain.linearRampToValueAtTime(1, context.currentTime + 4);
+      fade.gain.linearRampToValueAtTime(1, context.currentTime + 1.5);
       node.connect(fade).connect(this.#gain!);
       node.port.postMessage({ cmd: "play", val: bytes }, [bytes]);
       this.#theme = { node, fade };

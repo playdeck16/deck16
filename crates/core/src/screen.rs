@@ -401,8 +401,9 @@ const PLACED: [&str; 4] = ["ut4", "ut3", "ut2003", "unreal2"];
 
 /// Those of them that are too slow for every pixel of a sharp screen: on an
 /// M1 Pro UT3 shows 4 pictures a second with 3456 x 2234 and 18 with
-/// half of that in each direction.
-const COARSE: [&str; 1] = ["ut3"];
+/// half of that in each direction. Unreal II is fast enough, but what it
+/// writes on the screen keeps its size in pixels and could not be read.
+const COARSE: [&str; 2] = ["ut3", "unreal2"];
 
 /// Those of them that read from their settings file how to open.
 const LAID_BY_SETTINGS: [&str; 2] = ["ut2003", "unreal2"];

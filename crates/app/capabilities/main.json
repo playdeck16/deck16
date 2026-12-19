@@ -55,6 +55,7 @@
     "allow-set-profile",
     "allow-install",
     "allow-cancel-install",
+    "allow-make-ready",
     "allow-setup-open",
     "allow-play",
     "allow-wait-for-game",

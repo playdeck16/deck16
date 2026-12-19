@@ -158,6 +158,8 @@ export interface Server {
 export interface ServerList {
   game: string;
   servers: Server[];
+  /** Who the servers are from, as they are to be named. */
+  sources: string[];
   /** Seconds since 1970, null if there never was a list. */
   fetched: number | null;
   next: number;

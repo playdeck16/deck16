@@ -7,6 +7,7 @@ import { archiveHint } from "../components/archive-hint.ts";
 import { createBox, isCase } from "../components/box.ts";
 import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
+import { askMission, hasMissions } from "../components/missions.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
 import {
@@ -251,6 +252,15 @@ export function gameView(app: App): View {
           onClick: () => void app.play(game.id),
         }),
         ...serverButton(),
+        ...(hasMissions(game.id)
+          ? [
+              button({
+                label: app.text("missions.title"),
+                disabled: !app.canPlay(game.id),
+                onClick: () => askMission(app, game.id),
+              }),
+            ]
+          : []),
         ...(installed.extras ?? []).map((extra) =>
           button({
             label: EXTRAS[extra],
@@ -282,8 +292,9 @@ export function gameView(app: App): View {
       }
       if (wine && !running) notes.push(app.text("wine.text"));
       // Rosetta is slow with the old arithmetic of this game; UT2004 runs
-      // on the Mac itself and brings most of its maps along.
-      if (wine && !running && game.id === "ut2003") {
+      // on the Mac itself and brings most of its maps along. Not so where
+      // Mach9 runs it.
+      if (wine && !running && game.id === "ut2003" && ratingOf(app, game)?.note === "translated") {
         notes.push(
           h(
             "span",

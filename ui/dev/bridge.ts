@@ -26,6 +26,8 @@ const settings: Settings = {
   version: 1,
   language: wishes.get("lang"),
   interface: {
+    // ?first shows the very first start.
+    ...(!wishes.has("first") && { "first-start": true }),
     // ?cut=ut2004,unreal as if Deck16 had been closed while installing.
     ...(wishes.has("cut") && { line: wishes.get("cut")!.split(",") }),
     ...(wishes.has("last") ? { "start-screen": "last", "last-game": wishes.get("last") } : {}),
@@ -98,7 +100,7 @@ const fineCan = (view: [number, number] | null, change = {}) => ({
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
-  ut2003: fineCan([80, 100], { pace: false }), ut3: fineCan([80, 100]), ut4: fineCan([80, 120], { line: false }),
+  ut2003: fineCan([80, 100], { pace: false }), ut3: fineCan([80, 100]), ut4: fineCan([80, 120]),
 };
 
 const archive = recordedMods as (ModEntry & { game: string })[];
@@ -148,7 +150,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         machine: { ...start.machine, os },
         settings,
         art: wishes.has("no-art") ? [] : pictures,
-        server_games: ["unreal", "ut99", "ut2004", "ut4"],
+        server_games: ["unreal", "ut99", "ut2003", "ut2004", "ut3", "ut4"],
         consoles: consoles(),
         installs: os === "macos",
         ratings: (ratings as (Rated & { os: string })[]).filter((rated) => rated.os === os),
@@ -429,6 +431,14 @@ export async function callAndFollow<T, P>(
     const id = sha1 ?? entry.page;
     library.mods.push({ ...asMod(entry, args["game"] as string, true), id });
     return { id, conflicts: [] } as T;
+  }
+  if (command === "make_ready") {
+    // ?wine: the game moves to another Wine first.
+    for (let at = 0; wishes.has("wine") && at <= 1000 && !stopped.delete(args["game"] as string); at += 20) {
+      onProgress({ step: at < 500 ? "load-wine" : at < 620 ? "unpack" : "set-up-wine", done: at, total: 1000, overall: at } as P);
+      await wait(120);
+    }
+    return undefined as T;
   }
   if (command === "follow_window") {
     const [notch, title] = [Number(wishes.get("notch") ?? 0), Number(wishes.get("title") ?? 0)];

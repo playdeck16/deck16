@@ -58,6 +58,10 @@ pub struct Rated {
     /// The version of the game that runs best on this system.
     #[serde(default)]
     pub recommended: bool,
+    /// Only on a Mac that can, or that cannot, run Mach9, see
+    /// [`crate::wine`]. Left out: on every one.
+    #[serde(default, skip_serializing)]
+    pub mach9: Option<bool>,
 }
 
 static RATINGS: LazyLock<Vec<Rated>> = LazyLock::new(|| {
@@ -66,7 +70,13 @@ static RATINGS: LazyLock<Vec<Rated>> = LazyLock::new(|| {
 
 /// What has been tried on a system.
 pub fn ratings(os: Os) -> Vec<&'static Rated> {
-    RATINGS.iter().filter(|rated| rated.os == os).collect()
+    let here = |rated: &&Rated| {
+        rated.os == os
+            && rated
+                .mach9
+                .is_none_or(|needed| needed == crate::wine::is_quick_mac())
+    };
+    RATINGS.iter().filter(here).collect()
 }
 
 #[cfg(test)]
@@ -94,6 +104,7 @@ mod tests {
         for (at, rated) in RATINGS.iter().enumerate() {
             let again = RATINGS[..at]
                 .iter()
+                .filter(|other| other.mach9.is_none() || other.mach9 == rated.mach9)
                 .any(|other| (&other.title, other.os) == (&rated.title, rated.os));
             assert!(!again, "{rated:?}");
             assert!(

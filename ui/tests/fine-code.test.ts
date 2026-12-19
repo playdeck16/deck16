@@ -9,12 +9,12 @@ test("exact choices survive being handed on as a code", () => {
   const all: SharedFine = {
     game: "ut2004",
     mouse: { turn: 34.5, straight: true },
-    choice: { view: 106, pace: "free", line: true },
+    choice: { view: 106, pace: "free", slowLine: false },
   };
   assert.equal(writeFineCode(all), "D16-ut2004-34.5-106-f-3");
   assert.deepEqual(readFineCode(` ${writeFineCode(all)} `), all);
   const none: SharedFine = {
-    game: "ut99", mouse: { turn: null, straight: false }, choice: { view: null, pace: null, line: false },
+    game: "ut99", mouse: { turn: null, straight: false }, choice: { view: null, pace: null, slowLine: true },
   };
   assert.deepEqual(readFineCode(writeFineCode(none)), none);
 });

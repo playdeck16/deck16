@@ -22,6 +22,7 @@ import { preparePictures } from "./components/pictures.ts";
 import { installTips } from "./components/tips.ts";
 import { setRest } from "./motion/rest.ts";
 import { askToLeave } from "./components/leave.ts";
+import { firstStart } from "./components/first-start.ts";
 import { hideDropZone, showDropZone } from "./components/drop-zone.ts";
 import { toast } from "./components/toast.ts";
 import { windowControls } from "./components/window-controls.ts";
@@ -325,6 +326,7 @@ async function main(): Promise<void> {
   installTips();
   restWhileAway(app);
   await Promise.all([preparePictures(app), followWindow(app), watchGames(app)]);
+  await firstStart(app);
   new Window(app);
   document.body.append(windowControls(app));
   showActivity(app);

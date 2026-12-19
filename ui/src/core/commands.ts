@@ -120,6 +120,11 @@ export const showGame = (game: string) => call<void>("show_game", { game });
 export const install = (game: string, onProgress: (progress: InstallProgress) => void) =>
   callAndFollow<Installed | null, InstallProgress>("install", { game }, onProgress);
 
+/** Answers when a game can be started. Progress comes only if something has
+ *  to be done first, and only once. */
+export const makeReady = (game: string, onProgress: (progress: InstallProgress) => void) =>
+  callAndFollow<void, InstallProgress>("make_ready", { game }, onProgress);
+
 export const cancelInstall = (game: string) => call<void>("cancel_install", { game });
 
 /** Whether the setup of a game is still at work. */
@@ -263,7 +268,8 @@ export interface FineChoice {
   /** Degrees from the left edge of the picture to the right. */
   view: number | null;
   pace: "screen" | "free" | null;
-  line: boolean;
+  /** The games ask servers for as little as they did when they were new. */
+  slowLine: boolean;
   /** The game records every match by itself. */
   record: boolean;
 }

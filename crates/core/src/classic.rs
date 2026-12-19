@@ -47,12 +47,15 @@ const FIRST: &str = "deck16-start.txt";
 /// after everything else has written the settings, and not while the game
 /// is running.
 pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
-    if !matches!(wish.game, "ut99" | "ut2004") {
+    if !matches!(wish.game, "unreal" | "ut99" | "ut2003" | "ut2004") {
         return Ok(Vec::new());
     }
     let Some(own) = place.settings.as_deref() else {
         return Ok(Vec::new());
     };
+    if wish.game == "ut2003" {
+        return prepare_2003(place, own, wish).map(|()| Vec::new());
+    }
     let defaults = screen::defaults(place, own);
     let user_defaults = defaults
         .as_deref()
@@ -63,6 +66,10 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         user_defaults.as_deref(),
         wish.remastered,
     )?;
+    game.replace_gone_masters();
+    if wish.game == "unreal" {
+        return game.save().map(|()| Vec::new());
+    }
     let mac = wish.os == Os::Macos;
     if mac {
         lay_pad(&mut game, &mut user, wish);
@@ -190,6 +197,50 @@ impl File {
         self.written.note(&format!("{section}/{key}"), value);
     }
 
+    /// The master servers of OpenSpy are gone since December 2026. In their
+    /// place goes one that is there and knows servers the others do not.
+    fn replace_gone_masters(&mut self) {
+        for (gone, there) in [
+            ("utmaster.openspy.net", "utmaster2.opnheat.net"),
+            ("master.openspy.net", "master.opnheat.net"),
+        ] {
+            if !self.text.contains(there) {
+                self.text = self.text.replace(gone, there);
+            }
+        }
+    }
+
+    /// The servers Deck16 knows, for the favourites in the game itself. Only
+    /// once: what is there afterwards is the user's.
+    fn lay_favourites(&mut self) {
+        let section = format!("[{FAVOURITES}]");
+        if self
+            .text
+            .to_ascii_lowercase()
+            .contains(&section.to_ascii_lowercase())
+        {
+            return;
+        }
+        let end = if self.text.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        if !self.text.ends_with('\n') {
+            self.text.push_str(end);
+        }
+        self.text.push_str(&format!("{end}{section}{end}"));
+        for (address, name) in crate::servers::UT2003_SERVERS {
+            if let Ok(at) = address.parse::<std::net::SocketAddrV4>() {
+                let (ip, port) = (at.ip(), at.port());
+                self.text.push_str(&format!(
+                    "Favorites=(ServerID=0,IP=\"{ip}\",Port={port},QueryPort={},ServerName=\"{name}\"){end}",
+                    port + 1
+                ));
+            }
+        }
+    }
+
     fn save(&self) -> io::Result<()> {
         if self.before.as_ref() != Some(&self.text) {
             screen::write(&self.path, &self.text, self.encoding)?;
@@ -226,6 +277,57 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
     if user.is_ours(fonts, "bEnableInGameScaling") {
         user.set(fonts, "InGameScalingFactor", "1.000000", Some("1"));
     }
+}
+
+/// The menus of Unreal Tournament 2003 with texts that grow with the screen,
+/// made from `packaging/ut2003/Deck16Menus`. The game's own stop at 1600 x 1200.
+const MENUS: &[u8] = include_bytes!("../../../packaging/ut2003/Deck16Menus.u");
+const MENUS_FILE: &str = "Deck16Menus.u";
+const ENGINE: &str = "Engine.Engine";
+const MASTERS: &str = "IpDrv.MasterServerLink";
+const FAVOURITES: &str = "XInterface.Browser_ServerListPageFavorites";
+/// Took over for this game when OpenSpy ended in December 2026.
+const UT2003_MASTER: &str = "utmaster.renwspy.com";
+/// The ones of before, none of which is left.
+const MASTERS_GONE: [&str; 3] = [
+    "ut2003master1.epicgames.com",
+    "ut2003master2.epicgames.com",
+    "utmaster.openspy.net",
+];
+
+/// Unreal Tournament 2003: menus that can be read and a list of servers.
+fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
+    let defaults = screen::defaults(place, own);
+    let mut game = File::open(own, defaults.as_deref(), wish.remastered)?;
+    let menus = place.executable.with_file_name(MENUS_FILE);
+    if wish.large && fs::read(&menus).ok().as_deref() != Some(MENUS) {
+        fs::write(&menus, MENUS)?;
+    }
+    let controller = match wish.large {
+        true => "Deck16Menus.D16Controller",
+        false => "XInterface.GUIController",
+    };
+    game.set(
+        ENGINE,
+        "GUIController",
+        controller,
+        Some("XInterface.GUIController"),
+    );
+    let first = "MasterServerAddress[0]";
+    if game.value(MASTERS, first).is_none_or(|now| {
+        let now = now.trim();
+        now.is_empty()
+            || MASTERS_GONE
+                .iter()
+                .any(|gone| now.eq_ignore_ascii_case(gone))
+    }) {
+        game.force(MASTERS, first, UT2003_MASTER);
+        game.force(MASTERS, "MasterServerPort[0]", "28902");
+        // It counts on from the one that did not answer last.
+        game.force(MASTERS, "CurrentMasterServer", "0");
+    }
+    game.lay_favourites();
+    game.save()
 }
 
 /// How much larger: there are fonts for every quarter from 1 to 3.
@@ -714,6 +816,52 @@ mod tests {
         fs::write(&file, text.replace("UseJoystick=False", "UseJoystick=True")).unwrap();
         prepare(&place, &wish("ut2004", &profile, Some(&pad))).unwrap();
         assert_eq!(at(&place, USER, INPUT, "Joy1"), "Fire");
+    }
+
+    #[test]
+    fn master_servers_that_are_gone_are_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let own = directory.path().join("Game.ini");
+        let list = |host: &str| format!("[List]\r\nFactory[0]=Address={host},Port=28900\r\n");
+        fs::write(&own, list("master.openspy.net")).unwrap();
+        let mut file = File::open(&own, None, false).unwrap();
+        file.replace_gone_masters();
+        file.save().unwrap();
+        assert_eq!(
+            fs::read_to_string(&own).unwrap(),
+            list("master.opnheat.net")
+        );
+    }
+
+    #[test]
+    fn unreal_tournament_2003_gets_larger_texts_and_a_master_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UT2003");
+        let own = place.settings.clone().unwrap();
+        fs::write(&own, "[Engine.Engine]\r\nGUIController=XInterface.GUIController\r\n[IpDrv.MasterServerLink]\r\nCurrentMasterServer=2\r\nMasterServerAddress[0]=ut2003master1.epicgames.com\r\n").unwrap();
+        let profile = Profile::default();
+        let mut wish = wish("ut2003", &profile, None);
+        prepare(&place, &wish).unwrap();
+        let value = |section, key| at(&place, "UT2003.ini", section, key);
+        assert_eq!(value(ENGINE, "GUIController"), "Deck16Menus.D16Controller");
+        assert_eq!(value(MASTERS, "MasterServerAddress[0]"), UT2003_MASTER);
+        assert_eq!(value(MASTERS, "CurrentMasterServer"), "0");
+        assert!(place.executable.with_file_name(MENUS_FILE).is_file());
+        let favourites = || {
+            let text = fs::read_to_string(&own).unwrap();
+            text.matches("Favorites=(ServerID=0,IP=").count()
+        };
+        assert_eq!(favourites(), crate::servers::UT2003_SERVERS.len());
+
+        // Without large texts the game's own menus are back; another master
+        // server is the choice of whoever wrote it.
+        wish.large = false;
+        let text = fs::read_to_string(&own).unwrap();
+        fs::write(&own, text.replace(UT2003_MASTER, "master.example")).unwrap();
+        prepare(&place, &wish).unwrap();
+        assert_eq!(value(ENGINE, "GUIController"), "XInterface.GUIController");
+        assert_eq!(value(MASTERS, "MasterServerAddress[0]"), "master.example");
+        assert_eq!(favourites(), crate::servers::UT2003_SERVERS.len());
     }
 
     #[test]

@@ -320,7 +320,14 @@ export class App {
     this.music.pause();
     // What is not the game itself has no logo here; the game's would be wrong.
     const look = extra || called ? undefined : this.games.find((known) => known.id === game)?.look;
-    const lift = lowerCurtain(this, name, look && this.picture(look.logo));
+    const { lift, tell } = lowerCurtain(this, name, look && this.picture(look.logo));
+    try {
+      await commands.makeReady(game, (progress) => tell(progress, () => void commands.cancelInstall(game)));
+    } catch (thrown) {
+      // It starts as it did before, and the next start tries again.
+      if ((thrown as { code?: string }).code !== "install-cancelled") toast(this.text("game.newWineFailed", { game: name }));
+    }
+    tell(null);
     try {
       const rawInput = this.state.rawInput[game] === true;
       const voiceChat = this.state.voiceChat[game] === true;

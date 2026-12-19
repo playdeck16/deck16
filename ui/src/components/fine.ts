@@ -15,7 +15,7 @@ import { button, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 
-export const PLAIN: FineChoice = { view: null, pace: null, line: false, record: false };
+export const PLAIN: FineChoice = { view: null, pace: null, slowLine: false, record: false };
 
 /** Whether there is anything to choose for a game. */
 export const FINE_GAMES: readonly string[] = ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"];
@@ -142,7 +142,7 @@ export function fineRows(app: App, game: string): HTMLElement {
         ? row(
             app.text("style.net"),
             app.text("style.netText"),
-            onOff(app.text("style.net"), choice.line, (line) => change({ line })),
+            onOff(app.text("style.net"), !choice.slowLine, (on) => change({ slowLine: !on })),
           )
         : null,
       share(choice),
@@ -217,7 +217,7 @@ export function fineRows(app: App, game: string): HTMLElement {
         [app.text("fine.straight"), yes(now.straight), yes(mouse.straight)],
         [app.text("fine.view"), said(choice.view && `${choice.view}°`), said(wide && `${wide}°`)],
         [app.text("style.limit"), pace(choice.pace), pace(can.pace ? theirs.pace : null)],
-        [app.text("style.net"), yes(choice.line), yes(can.line && theirs.line)],
+        [app.text("style.net"), yes(can.line && !choice.slowLine), yes(can.line && !theirs.slowLine)],
       ];
       if (lines.every(([, before, after]) => before === after)) return toast(app.text("fine.same"));
       const close = openDialog(

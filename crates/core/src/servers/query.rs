@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Asking game servers directly, over UDP. Two languages are spoken: the one
-//! of Unreal and Unreal Tournament (`\info\`, answers as `\key\value\`), and
-//! the one of Unreal Tournament 2004 (binary).
+//! Asking game servers directly, over UDP. Three languages are spoken: the
+//! one of Unreal and Unreal Tournament (`\info\`, answers as `\key\value\`),
+//! the one of Unreal Tournament 2003 and 2004 (binary), and the one of
+//! Unreal Tournament 3 (a number to bring back first).
 //!
 //! Servers are asked gently: at most [`MAX_AT_ONCE`] at a time, each once,
 //! and nobody waits longer than [`PATIENCE`].
@@ -29,8 +30,10 @@ const MAX_PACKETS: usize = 32;
 pub enum Protocol {
     /// Unreal and Unreal Tournament.
     Gamespy,
-    /// Unreal Tournament 2004.
+    /// Unreal Tournament 2003 and 2004.
     Ut2004,
+    /// Unreal Tournament 3.
+    Unreal3,
     /// The Unreal Tournament of 2014. Its servers only say that they are
     /// there; everything else is known to the master server.
     Unreal4,
@@ -60,6 +63,9 @@ pub struct Facts {
     pub version: Option<String>,
     /// Whether the server asks for a password.
     pub password: Option<bool>,
+    /// Where it is joined, if it says so.
+    #[serde(skip)]
+    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -144,6 +150,7 @@ fn read_gamespy(packets: &[Vec<u8>]) -> Option<Details> {
                     .to_owned();
             }
             "password" => facts.password = Some(yes(value)),
+            "hostport" => facts.port = number(value),
             "timelimit" => details.time_limit = number(value).filter(|&n| n > 0),
             "goalteamscore" | "fraglimit" => {
                 details.score_limit = number(value).filter(|&n| n > 0).or(details.score_limit);
@@ -351,6 +358,165 @@ fn read_ut2004(packets: &[Vec<u8>]) -> Option<Details> {
     (!details.facts.map.is_empty()).then_some(details)
 }
 
+// --------------------------------------------------------------------- UT3
+
+/// The number Deck16 puts on its questions; answers carry it as well.
+const UNREAL3_OURS: [u8; 4] = *b"D16.";
+const UNREAL3_MAP: &str = "p1073741825";
+const UNREAL3_MODE: &str = "p1073741826";
+const UNREAL3_MUTATORS: &str = "p1073741828";
+const UNREAL3_SCORE: &str = "p268435704";
+const UNREAL3_TIME: &str = "p268435705";
+
+/// Asks for the number that has to come with every further question.
+fn unreal3_hello() -> Vec<u8> {
+    [&[0xfe, 0xfd, 9], &UNREAL3_OURS[..]].concat()
+}
+
+/// The question for everything, if this is the answer to the first one.
+fn unreal3_question(packet: &[u8]) -> Option<Vec<u8>> {
+    let number = packet.strip_prefix(&[9])?.strip_prefix(&UNREAL3_OURS)?;
+    let number = number.split(|&byte| byte == 0).next()?;
+    let number: i32 = std::str::from_utf8(number).ok()?.parse().ok()?;
+    Some(
+        [
+            &[0xfe, 0xfd, 0],
+            &UNREAL3_OURS[..],
+            &number.to_be_bytes(),
+            &[0xff, 0xff, 0xff, 1],
+        ]
+        .concat(),
+    )
+}
+
+/// The number of a part of an answer, whether it is the last, and the rest.
+fn unreal3_part(packet: &[u8]) -> Option<(u8, bool, &[u8])> {
+    let rest = packet.strip_prefix(&[0])?.strip_prefix(&UNREAL3_OURS)?;
+    let rest = rest.strip_prefix(b"splitnum\0")?;
+    let (&number, rest) = rest.split_first()?;
+    Some((number & 0x7f, number & 0x80 != 0, rest))
+}
+
+fn word<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let end = rest.iter().position(|&byte| byte == 0)?;
+    let word = &rest[..end];
+    *rest = &rest[end + 1..];
+    Some(word)
+}
+
+/// `UTGame.UTDeathmatch`: what stands before the point says nothing.
+fn class_name(value: &[u8]) -> String {
+    let name = plain(value);
+    name.rsplit('.').next().unwrap_or_default().to_owned()
+}
+
+/// The settings in one piece, as the master server has them:
+/// `name=value,name=value`.
+pub(super) fn read_unreal3_settings(settings: &[u8]) -> Facts {
+    let mut facts = Facts::default();
+    for setting in settings.split(|&byte| byte == b',') {
+        let Some(at) = setting.iter().position(|&byte| byte == b'=') else {
+            continue;
+        };
+        let value = &setting[at + 1..];
+        match std::str::from_utf8(&setting[..at]) {
+            Ok(UNREAL3_MAP) => facts.map = plain(value),
+            Ok(UNREAL3_MODE) => facts.mode = class_name(value),
+            _ => {}
+        }
+    }
+    facts
+}
+
+fn read_unreal3(packets: &[Vec<u8>]) -> Option<Details> {
+    let mut parts: Vec<_> = packets.iter().filter_map(|it| unreal3_part(it)).collect();
+    parts.sort_by_key(|(number, _, _)| *number);
+    let mut details = Details::default();
+    let mut players: Vec<Player> = Vec::new();
+    for (_, _, mut rest) in parts {
+        // A part that ends in the middle of something ends for us as well.
+        while let Some((&kind, after)) = rest.split_first() {
+            rest = after;
+            let read = match kind {
+                0 => read_unreal3_rules(&mut rest, &mut details),
+                1 => read_unreal3_players(&mut rest, &mut players),
+                _ => None,
+            };
+            if read.is_none() {
+                break;
+            }
+        }
+    }
+    players.retain(|player| !player.name.is_empty());
+    details.players = players.into_iter().map(Player::recognised).collect();
+    (!details.facts.name.is_empty()).then_some(details)
+}
+
+fn read_unreal3_rules(rest: &mut &[u8], details: &mut Details) -> Option<()> {
+    loop {
+        let key = word(rest)?;
+        if key.is_empty() {
+            return Some(());
+        }
+        let value = word(rest)?;
+        let facts = &mut details.facts;
+        match std::str::from_utf8(key).unwrap_or_default() {
+            "hostname" => {
+                facts.name_pieces = text::pieces(value);
+                facts.name = text::plain(&facts.name_pieces);
+            }
+            "hostport" => facts.port = number(value),
+            "numplayers" => facts.players = number(value),
+            "maxplayers" => facts.max_players = number(value),
+            "EngineVersion" => facts.version = Some(plain(value)),
+            UNREAL3_MAP => facts.map = plain(value),
+            UNREAL3_MODE => facts.mode = class_name(value),
+            UNREAL3_SCORE => details.score_limit = number(value).filter(|&n| n > 0),
+            UNREAL3_TIME => details.time_limit = number(value).filter(|&n| n > 0),
+            UNREAL3_MUTATORS => details.mutators.extend(
+                value
+                    .split(|&byte| byte == 0x1c)
+                    .map(plain)
+                    .filter(|name| !name.is_empty())
+                    .take(MAX_RULES),
+            ),
+            _ => {}
+        }
+    }
+}
+
+/// One column after the other: first all names, then all scores.
+fn read_unreal3_players(rest: &mut &[u8], players: &mut Vec<Player>) -> Option<()> {
+    loop {
+        let column = word(rest)?;
+        if column.is_empty() {
+            return Some(());
+        }
+        let (&from, after) = rest.split_first()?;
+        *rest = after;
+        for at in usize::from(from).. {
+            let value = word(rest)?;
+            if value.is_empty() {
+                break;
+            }
+            if at >= MAX_PLAYERS {
+                continue;
+            }
+            if players.len() <= at {
+                players.resize(at + 1, Player::default());
+            }
+            let player = &mut players[at];
+            match column {
+                b"player_" => player.name = plain(value),
+                b"score_" => player.score = number::<f64>(value).unwrap_or(0.0) as i32,
+                b"ping_" => player.ping = number(value),
+                b"team_" => player.team = number(value).filter(|&team: &u8| team < 2),
+                _ => {}
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------- asking
 
 fn socket() -> io::Result<UdpSocket> {
@@ -376,24 +542,53 @@ pub fn ask(
     protocol: Protocol,
     servers: &[SocketAddrV4],
 ) -> io::Result<HashMap<SocketAddrV4, (Duration, Facts)>> {
+    let servers = &servers[..servers.len().min(MAX_AT_ONCE)];
+    ask_in_turn(protocol, servers, Duration::ZERO)
+}
+
+/// Asks any number of servers, one after the other with a pause between two.
+pub fn ask_in_turn(
+    protocol: Protocol,
+    servers: &[SocketAddrV4],
+    pause: Duration,
+) -> io::Result<HashMap<SocketAddrV4, (Duration, Facts)>> {
     let question: Vec<u8> = match protocol {
         Protocol::Gamespy => b"\\info\\".to_vec(),
         Protocol::Ut2004 => [&UT2004_HEADER[..], &[0]].concat(),
+        Protocol::Unreal3 => unreal3_hello(),
         Protocol::Unreal4 => UNREAL4_HELLO.to_vec(),
     };
     let socket = socket()?;
     let mut waiting: HashMap<SocketAddrV4, Instant> = HashMap::new();
-    for server in servers.iter().take(MAX_AT_ONCE) {
-        if socket.send_to(&question, server).is_ok() {
-            waiting.insert(*server, Instant::now());
-        }
-    }
-    let end = Instant::now() + PATIENCE;
+    // How long the first answer took, where a second one is needed.
+    let mut first: HashMap<SocketAddrV4, Duration> = HashMap::new();
+    let mut to_ask = servers.iter();
+    let mut next = Instant::now();
+    let mut end = next + PATIENCE;
+    let mut asking = true;
     let mut answers = HashMap::new();
     let mut buffer = [0; 65536];
-    while !waiting.is_empty() {
-        let left = end.saturating_duration_since(Instant::now());
+    loop {
+        while asking && Instant::now() >= next {
+            let Some(server) = to_ask.next() else {
+                asking = false;
+                break;
+            };
+            if socket.send_to(&question, server).is_ok() {
+                waiting.insert(*server, Instant::now());
+            }
+            next += pause;
+            end = Instant::now() + PATIENCE;
+        }
+        if !asking && waiting.is_empty() {
+            break;
+        }
+        let until = if asking { next } else { end };
+        let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
+            if asking {
+                continue;
+            }
             break;
         }
         socket.set_read_timeout(Some(left))?;
@@ -406,13 +601,22 @@ pub fn ask(
         let Some(asked) = waiting.get(&from) else {
             continue;
         };
-        let took = asked.elapsed();
         let packet = &buffer[..length];
+        let mut took = asked.elapsed();
+        if protocol == Protocol::Unreal3 {
+            if let Some(question) = unreal3_question(packet) {
+                first.entry(from).or_insert(took);
+                let _ = socket.send_to(&question, from);
+                continue;
+            }
+            took = first.get(&from).copied().unwrap_or(took);
+        }
         let facts = match protocol {
             Protocol::Gamespy => read_gamespy(&[packet.to_vec()]).map(|details| details.facts),
             Protocol::Ut2004 => ut2004_answer(packet)
                 .filter(|(kind, _)| *kind == 0)
                 .and_then(|(_, body)| read_ut2004_facts(body)),
+            Protocol::Unreal3 => read_unreal3(&[packet.to_vec()]).map(|details| details.facts),
             Protocol::Unreal4 => (!packet.is_empty()).then(Facts::default),
         };
         // Unreal sends its answer in parts; the first may come without a name.
@@ -440,6 +644,9 @@ pub fn ask_details(
                 socket.send_to(&[&UT2004_HEADER[..], &[kind]].concat(), server)?;
             }
         }
+        Protocol::Unreal3 => {
+            socket.send_to(&unreal3_hello(), server)?;
+        }
         Protocol::Unreal4 => {
             socket.send_to(&UNREAL4_HELLO, server)?;
         }
@@ -457,6 +664,13 @@ pub fn ask_details(
         match socket.recv_from(&mut buffer) {
             Ok((length, from)) if from == SocketAddr::V4(server) => {
                 first.get_or_insert_with(|| started.elapsed());
+                if protocol == Protocol::Unreal3 {
+                    if let Some(question) = unreal3_question(&buffer[..length]) {
+                        socket.send_to(&question, server)?;
+                        end = Instant::now() + PATIENCE;
+                        continue;
+                    }
+                }
                 packets.push(buffer[..length].to_vec());
                 if protocol == Protocol::Unreal4 {
                     break;
@@ -476,6 +690,7 @@ pub fn ask_details(
     let details = match protocol {
         Protocol::Gamespy => read_gamespy(&packets),
         Protocol::Ut2004 => read_ut2004(&packets),
+        Protocol::Unreal3 => read_unreal3(&packets),
         Protocol::Unreal4 => (!packets.is_empty()).then(Details::default),
     };
     Ok(details.zip(first).map(|(details, took)| (took, details)))
@@ -526,6 +741,43 @@ mod tests {
         assert_eq!(details.players[1].ping, Some(217));
         assert!(!details.players[0].bot);
         assert_eq!(details.players[1].team, Some(1));
+    }
+
+    #[test]
+    fn answers_of_ut3_are_understood() {
+        let question = unreal3_question(b"\x09D16.-123\0").unwrap();
+        assert_eq!(question, b"\xfe\xfd\0D16.\xff\xff\xff\x85\xff\xff\xff\x01");
+        assert!(unreal3_question(b"\x09D17.12\0").is_none());
+
+        let first = b"\0D16.splitnum\0\0\0hostname\0Ultimate EU\0hostport\x007777\0numplayers\x002\0maxplayers\x0032\0EngineVersion\x003808\0p1073741825\0VCTF-Necropolis\0p1073741826\0UTGameContent.UTVehicleCTFGame_Content\0p268435704\x007\0p268435705\x0020\0p1073741828\0DodgeJump\x1cUT3X\0\0\x01player_\0\0JPS\0JO";
+        let second = b"\0D16.splitnum\0\x81\x01player_\0\x01JOY\0\0score_\0\x00132\x0055\0\0ping_\0\x0032\x000\0\0team_\0\x001\x000\0\0\0\x02team_t\0\0\0";
+        // However they come in.
+        let details = read_unreal3(&[second.to_vec(), first.to_vec()]).unwrap();
+        let facts = &details.facts;
+        assert_eq!(
+            (facts.name.as_str(), facts.port),
+            ("Ultimate EU", Some(7777))
+        );
+        assert_eq!(facts.map, "VCTF-Necropolis");
+        assert_eq!(facts.mode, "UTVehicleCTFGame_Content");
+        assert_eq!((facts.players, facts.max_players), (Some(2), Some(32)));
+        assert_eq!(
+            (details.score_limit, details.time_limit),
+            (Some(7), Some(20))
+        );
+        assert_eq!(details.mutators, ["DodgeJump", "UT3X"]);
+        let players: Vec<_> = details
+            .players
+            .iter()
+            .map(|one| (one.name.as_str(), one.score, one.team, one.bot))
+            .collect();
+        assert_eq!(
+            players,
+            [("JPS", 132, Some(1), false), ("JOY", 55, Some(0), true)]
+        );
+        for end in 0..first.len() {
+            let _ = read_unreal3(&[first[..end].to_vec()]);
+        }
     }
 
     #[test]

@@ -178,10 +178,6 @@
   filter: blur(18px) brightness(0.34) saturate(1.2);
 }
 
-.booklet .plain-cover b {
-  font-size: 18px;
-}
-
 .piece[aria-pressed="true"] .mod-frame {
   box-shadow: 0 0 0 2px var(--accent);
 }
@@ -235,7 +231,7 @@
   gap: 4px;
 }
 
-.booklet b {
+.booklet-text b {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.25;
@@ -318,25 +314,52 @@
 .plain-cover {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 12%;
-  text-align: left;
-  color: #e6ebee;
-  background: linear-gradient(160deg, #27313a, #0d1216);
+  container-type: size;
+  background: #0c0f13;
+  color: #e9edf0;
+}
+
+.plain-cover img {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: 84%;
+  object-fit: cover;
+  object-position: 50% 22%;
 }
 
 .plain-cover b {
-  font: 700 clamp(17px, 2.6vh, 30px) / 1.15 var(--display);
-  overflow-wrap: anywhere;
+  position: absolute;
+  inset: 30% 8% auto;
+  font-size: 12cqw;
+  line-height: 1.2;
+  text-align: center;
   color: inherit;
 }
 
+.plain-cover div {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 20%;
+  padding: 0 8%;
+  background: linear-gradient(to bottom, #171c22, #0c0f13);
+  border-top: max(1px, 0.8cqw) solid var(--accent);
+}
+
+.plain-cover strong {
+  font: 600 min(9cqw, 8cqh) / 1.35 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .plain-cover span {
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--mute);
+  font-size: min(5.4cqw, 4.6cqh);
+  white-space: nowrap;
+  color: #98a3ad;
 }
 
 /* -------------------------------------------------------------- stories */

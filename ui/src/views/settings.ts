@@ -31,6 +31,7 @@ type Connection = [string | { text: TextKey }, TextKey];
 /** Who this version talks to, and only while the servers page is open. */
 const CONNECTIONS: Connection[] = [
   ["333networks", "connections.333networks"],
+  [{ text: "connections.masters" }, "connections.mastersText"],
   [{ text: "connections.gameServers" }, "connections.gameServersText"],
 ];
 

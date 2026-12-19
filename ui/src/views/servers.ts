@@ -14,6 +14,7 @@ import {
   choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, isSilent, mapOf, modeOf, modesOf, nameOf,
   NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, type Wishes,
 } from "../data/servers.ts";
+import type { Game } from "../data/games.ts";
 import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import type { TextKey } from "../i18n/index.ts";
@@ -70,7 +71,11 @@ export function serversView(app: App): View {
   const open = () => {
     stop();
     stop = () => {};
-    if (!app.start.server_games.includes(app.game.id)) {
+    // The versions for consoles have no list of their own, so the one of the
+    // PC is shown: the one that is here, if there are several.
+    const listed = [app.game, ...app.title.versions].filter(({ id }) => app.start.server_games.includes(id));
+    const game = listed.find(({ id }) => app.has(id)) ?? listed[0];
+    if (!game) {
       const text = app.text("servers.notForGame", { game: app.game.name });
       element.replaceChildren(
         h(
@@ -81,7 +86,7 @@ export function serversView(app: App): View {
       );
       return;
     }
-    const page = serverPage(app, app.game.id);
+    const page = serverPage(app, game, game !== app.game);
     stop = page.destroy;
     element.replaceChildren(...page.children);
     page.start();
@@ -102,12 +107,23 @@ export function serversView(app: App): View {
 
 /** Who gives the list of a game, and what they ask of those who use it. */
 const SOURCES = {
-  networks: { text: "servers.source", link: "333networks-home", pause: "servers.standTip" },
-  ut4: { text: "servers.sourceUt4", link: "ut4-account", pause: "servers.standTipPlain" },
+  networks: { name: "333networks", link: "333networks-home", pause: "servers.standTip" },
+  ut2003: { name: "Deck16", link: "ut2003-servers", pause: "servers.standTipPlain" },
+  ut3: { name: "UT3.sk", link: "ut3sk-master", pause: "servers.standTipPlain" },
+  ut4: { name: "UT4 Master Server", link: "ut4-account", pause: "servers.standTipPlain" },
 } as const;
 
-function serverPage(app: App, game: string) {
-  const source = game === "ut4" ? SOURCES.ut4 : SOURCES.networks;
+function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean) {
+  const source = game === "ut4" || game === "ut3" || game === "ut2003" ? SOURCES[game] : SOURCES.networks;
+  const sourceText = (names: readonly string[]) =>
+    names.length === 1 && names[0] === "Deck16"
+      ? app.text("servers.sourceOwn")
+      : app.text("servers.source", { names: names.length > 0 ? names.join(", ") : source.name });
+  const sourceLink = h(
+    "button",
+    { type: "button", class: "link", on: { click: () => void app.openLink(source.link) } },
+    sourceText([]),
+  );
   const { i18n } = app.state;
   const life = new AbortController();
   const on = { signal: life.signal };
@@ -360,6 +376,7 @@ function serverPage(app: App, game: string) {
       if (here > 0) busy += 1;
     }
     const counts = { servers: entries.size, people, busy };
+    if (list) sourceLink.textContent = sourceText(list.sources);
     summary.textContent =
       entries.size === 0
         ? app.text("servers.lead")
@@ -688,7 +705,7 @@ function serverPage(app: App, game: string) {
               ? app.text("servers.playing")
               : installed
                 ? app.text("game.incomplete")
-                : app.text("servers.notInstalled", { game: app.game.name }),
+                : app.text("servers.notInstalled", { game: gameName }),
           ),
       facts?.password ? h("p", { class: "note" }, icon("lock", 13), app.text("servers.password")) : null,
       visitProblem &&
@@ -841,7 +858,8 @@ function serverPage(app: App, game: string) {
       h(
         "header",
         { class: "servers-head" },
-        h("div", {}, h("h2", {}, app.text("nav.servers")), summary),
+        h("div", {}, h("h2", {}, app.text("nav.servers")), summary,
+          ofPc ? h("p", { class: "note" }, app.text("servers.ofPc", { game: gameName })) : null),
         quickSlot,
       ),
       h(
@@ -872,11 +890,7 @@ function serverPage(app: App, game: string) {
         { class: "servers-foot" },
         stand,
         h("span", {}, app.text("servers.bots")),
-        h(
-          "button",
-          { type: "button", class: "link", on: { click: () => void app.openLink(source.link) } },
-          app.text(source.text),
-        ),
+        sourceLink,
       ),
     ],
     start,

@@ -91,36 +91,53 @@ pub fn search(wish: &Wish) -> Result<Found, ModError> {
     search_in(&connection, wish).map_err(|_| ModError::Unreadable("index"))
 }
 
+/// What the index has under the SHA-1 of a file, if anything.
+pub fn by_sum(sha1: &str) -> Option<Entry> {
+    let connection = INDEX.get()?.lock().unwrap_or_else(|e| e.into_inner());
+    by_sum_in(&connection, sha1).ok().flatten()
+}
+
+fn by_sum_in(connection: &Connection, sha1: &str) -> rusqlite::Result<Option<Entry>> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM entries e WHERE e.sha1 = ?1 AND e.page <> '' LIMIT 1"
+    ))?;
+    let found = statement.query_map([sha1], entry)?.next().transpose()?;
+    Ok(found.flatten())
+}
+
+const COLUMNS: &str = "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source, e.adult";
+
+/// A row with these columns.
+fn entry(row: &rusqlite::Row) -> rusqlite::Result<Option<Entry>> {
+    let kind: String = row.get(1)?;
+    let page: Option<String> = row.get(6)?;
+    let Some(kind) = kind_of(&kind) else {
+        return Ok(None);
+    };
+    Ok(Some(Entry {
+        game: Some(row.get(0)?),
+        kind,
+        name: row.get(2)?,
+        author: row.get(3)?,
+        date: row.get(4)?,
+        description: row.get(5)?,
+        page: page.unwrap_or_default(),
+        link: Some(row.get(7)?),
+        picture: row.get(8)?,
+        source: Some(row.get(9)?),
+        adult: row.get(10)?,
+    }))
+}
+
 pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Result<Found> {
     let kind = wish.kind.map(kind_name).unwrap_or("");
     let limit = wish.limit.clamp(1, MOST);
     let question = question(&wish.words);
-    let columns = "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source, e.adult";
     // What is for grown-ups shows, marked, unless the user hides it.
     let adult = if wish.hide_adult {
         " AND e.adult = 0"
     } else {
         ""
-    };
-    let row = |row: &rusqlite::Row| -> rusqlite::Result<Option<Entry>> {
-        let kind: String = row.get(1)?;
-        let page: Option<String> = row.get(6)?;
-        let Some(kind) = kind_of(&kind) else {
-            return Ok(None);
-        };
-        Ok(Some(Entry {
-            game: Some(row.get(0)?),
-            kind,
-            name: row.get(2)?,
-            author: row.get(3)?,
-            date: row.get(4)?,
-            description: row.get(5)?,
-            page: page.unwrap_or_default(),
-            link: Some(row.get(7)?),
-            picture: row.get(8)?,
-            source: Some(row.get(9)?),
-            adult: row.get(10)?,
-        }))
     };
     let (total, entries) = if question.is_empty() {
         let total: u32 = connection.query_row(
@@ -129,11 +146,11 @@ pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Resul
             |row| row.get(0),
         )?;
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {columns} FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult} \
+            "SELECT {COLUMNS} FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult} \
              ORDER BY e.score DESC LIMIT ?3 OFFSET ?4"
         ))?;
         let entries = statement
-            .query_map(params![wish.game, kind, limit, wish.offset], row)?
+            .query_map(params![wish.game, kind, limit, wish.offset], entry)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         (total, entries)
     } else {
@@ -147,13 +164,16 @@ pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Resul
         )?;
         // What fits best comes first; among about as good, what more people like.
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {columns} FROM search JOIN entries e ON e.id = search.rowid \
+            "SELECT {COLUMNS} FROM search JOIN entries e ON e.id = search.rowid \
              WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult} \
              ORDER BY bm25(search, 10.0, 3.0, 4.0, 1.0) - min(e.score, 40.0) * 0.08 \
              LIMIT ?4 OFFSET ?5"
         ))?;
         let entries = statement
-            .query_map(params![wish.game, kind, question, limit, wish.offset], row)?
+            .query_map(
+                params![wish.game, kind, question, limit, wish.offset],
+                entry,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         (total, entries)
     };

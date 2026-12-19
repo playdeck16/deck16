@@ -10,7 +10,7 @@ import { type Preferences, readPreferences, SETTING } from "./core/preferences.t
 import { type Finished, type Install, type Installs, nextInLine, toFront, without } from "./core/queue.ts";
 import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
-import type { ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
+import type { BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { listTitles, type Title } from "./data/titles.ts";
@@ -18,6 +18,7 @@ import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18
 import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
 import { showFinds } from "./components/finds.ts";
+import { refreshMods } from "./components/mod-work.ts";
 import { askScreen } from "./components/screen.ts";
 import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
@@ -416,6 +417,7 @@ export class App {
     if (brought.nothing.length > 0) {
       toast(this.text("finds.nothing", { names: list.format(brought.nothing) }));
     }
+    await this.#broughtMods(brought.mods);
     // Everything that came is set up at once, each with what it needs to
     // run, such as its emulator; the first is shown.
     if (brought.titles.length > 0) await this.refreshInstalled();
@@ -424,6 +426,32 @@ export class App {
       if (i === 0 && brought.titles.length === 0) this.choose(game, "play");
       this.install(game);
     });
+  }
+
+  /** Says which mods of the user's own are in now, with a way back. */
+  async #broughtMods(mods: BroughtMod[]): Promise<void> {
+    const [first] = mods;
+    if (!first) return;
+    await refreshMods(this);
+    const game = this.nameOf(first.game);
+    const waiting = mods.filter(({ on }) => !on);
+    const text = waiting.length > 0
+      ? this.text("finds.modsWait", { names: waiting.map(({ name }) => name).join(", "), game: this.nameOf(waiting[0]!.game) })
+      : mods.length === 1
+        ? this.text("finds.modOn", { name: first.name, game })
+        : this.text("finds.modsOn", { count: mods.length });
+    const undo = async () => {
+      try {
+        for (const { game, id, fresh } of mods) {
+          await (fresh ? commands.modRemove(game, id) : commands.modSwitch(game, id, false, false));
+        }
+        toast(this.text("finds.undone"));
+      } catch (thrown) {
+        toast(this.errorText(thrown));
+      }
+      await refreshMods(this);
+    };
+    toast(text, { label: this.text("finds.undo"), run: () => void undo() });
   }
 
   /** Lets the user choose a game or system files for a console. */

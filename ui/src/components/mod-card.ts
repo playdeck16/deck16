@@ -82,7 +82,7 @@ const GAME_OF_PAGE: [string, string][] = [
  * the middle, and its name below it.
  */
 export function modPlate(app: App, entry: ModEntry): HTMLElement {
-  const game = GAME_OF_PAGE.find(([start]) => entry.page.startsWith(start))?.[1];
+  const game = entry.game ?? GAME_OF_PAGE.find(([start]) => entry.page.startsWith(start))?.[1];
   const logo = app.picture(app.games.find(({ id }) => id === game)?.look.logo);
   return h(
     "div",

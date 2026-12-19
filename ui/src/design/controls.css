@@ -252,6 +252,10 @@
   transform: translateX(-50%);
   animation: appear 0.25s ease;
 }
+.toast .link {
+  margin-left: 14px;
+  font-weight: 600;
+}
 
 .offscreen {
   position: fixed;

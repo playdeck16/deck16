@@ -15,7 +15,7 @@ use deck16_core::dropped::{self, Find};
 use deck16_core::early_pads;
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::install::own::{self, Brought};
-use deck16_core::install::{self, Cancel, InstallError, Plan, Progress};
+use deck16_core::install::{self, Cancel, InstallError, Plan, Progress, Step};
 use deck16_core::known;
 use deck16_core::log::{Level, Log};
 use deck16_core::mods::{self, Mods};
@@ -103,6 +103,21 @@ pub struct BroughtView {
     pub nothing: Vec<String>,
     /// Files Deck16 will use from where they are and not fetch.
     pub remembered: u32,
+    /// What went into the library of mods.
+    pub mods: Vec<BroughtMod>,
+}
+
+/// A mod of the user's own that is in the library now.
+#[derive(Debug, Serialize)]
+pub struct BroughtMod {
+    pub game: String,
+    pub id: String,
+    pub name: String,
+    /// It was not there before, so undoing means removing it.
+    pub fresh: bool,
+    /// It is in the game. Otherwise another mod is in its way, or the game
+    /// is running.
+    pub on: bool,
 }
 
 /// Everything about "Original" and "Remastered", in one answer.
@@ -723,6 +738,7 @@ impl Shell {
             hd_textures,
             data_dir: self.data_dir.clone(),
             known: self.catalog().map(known::all).unwrap_or_default(),
+            library: true,
         }
     }
 
@@ -744,6 +760,18 @@ impl Shell {
                     error => self.logged("drop-not-taken", ErrorInfo::from(&error)),
                 },
             )?;
+        let mut nothing = brought.nothing;
+        let mut mods = Vec::new();
+        for own in &brought.mods {
+            match self.bring_mod(own, &cancel, tell) {
+                Ok(brought) => mods.push(brought),
+                Err(mods::ModError::Cancelled) => {
+                    return Err(ErrorInfo::from(&mods::ModError::Cancelled))
+                }
+                Err(mods::ModError::Nothing(_)) => nothing.push(own.name.clone()),
+                Err(error) => return Err(self.mod_error(&error)),
+            }
+        }
         let games = brought.games.iter().map(|(game, _)| game.clone()).collect();
         for (game, files) in brought.games {
             self.keep_own(&game, files);
@@ -758,8 +786,52 @@ impl Shell {
             titles: brought.titles,
             added: brought.added.into_iter().collect(),
             kept: brought.kept,
-            nothing: brought.nothing,
+            nothing,
             remembered: brought.remembered,
+            mods,
+        })
+    }
+
+    /// Takes a mod of the user's own into the library and switches it on,
+    /// if nothing stands against it.
+    fn bring_mod(
+        &self,
+        own: &mods::Own,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<BroughtMod, mods::ModError> {
+        let installed = self.installed_games().unwrap_or_default();
+        let games: Vec<&str> = installed.iter().map(|game| game.game.as_str()).collect();
+        let taken = self.mods.bring(own, &games, cancel, &mut |now| {
+            tell(Progress {
+                step: Step::Unpack,
+                done: now.done,
+                total: now.total,
+                overall: (now.done as f64 / now.total.max(1) as f64 * 1000.0) as u32,
+            });
+        })?;
+        let mods::Taken { id, game, fresh } = taken;
+        self.write(Level::Info, "mod-brought", &format!("{game}: {}", own.name));
+        // It waits in the library while the game is open.
+        let on = match installed
+            .iter()
+            .find(|one| one.game == game && !one.running)
+        {
+            Some(installed) => {
+                let outcome = self.mods.switch(installed, &id, true, false)?;
+                outcome.conflicts.is_empty()
+            }
+            None => false,
+        };
+        let view = self.mods.view(&[]);
+        let known = view.mods.into_iter().find(|one| one.id == id);
+        let name = known.map_or_else(|| own.name.clone(), |one| one.entry.name);
+        Ok(BroughtMod {
+            game,
+            id,
+            name,
+            fresh,
+            on,
         })
     }
 

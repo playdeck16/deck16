@@ -321,7 +321,7 @@ pub struct Packed {
 }
 
 /// One of the files something can be had as.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Download {
     pub title: String,
     pub file: String,

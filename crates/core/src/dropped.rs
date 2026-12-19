@@ -20,6 +20,7 @@ use crate::extract::{extract_some, is_later_volume, list_archive, volumes, Extra
 use crate::install::common::write_error;
 use crate::install::{free_space, own, Cancel, InstallError, Progress, Step};
 use crate::known::{self, Known, Near, Part};
+use crate::mods::{self, umod};
 use crate::platform::Os;
 use crate::play::{self, Installed};
 use crate::wine;
@@ -65,7 +66,9 @@ const PARTS: &[(&str, &str)] = &[
     ("upl", "System"),
 ];
 /// Endings only the games from UT2003 on have.
-const SECOND_ENGINE: &[&str] = &["ut2", "usx", "ukx", "ka", "ucl", "upl", "ogg"];
+const SECOND_ENGINE: &[&str] = &[
+    "ut2", "usx", "ukx", "ka", "ucl", "upl", "ogg", "ut2mod", "ut4mod",
+];
 /// How maps for Unreal Tournament begin, which Unreal has none of.
 const TOURNAMENT_MAPS: &[&str] = &["dm-", "ctf-", "dom-", "as-", "bt-", "mh-", "jb-", "ra-"];
 
@@ -208,6 +211,9 @@ pub struct Context {
     pub data_dir: PathBuf,
     /// The files Deck16 would fetch, see [`known::all`].
     pub known: Vec<Known>,
+    /// Maps and the like are handed back for the library of mods, where
+    /// they can be switched off again, instead of going into the game.
+    pub library: bool,
 }
 
 impl Context {
@@ -476,7 +482,23 @@ fn look_files(
             finds.push(found);
         } else if has(&name, IMAGES) || has(&name, &["exe"]) {
             loose_games.push(file);
-        } else if PARTS.iter().any(|(ending, _)| has(&name, &[ending])) {
+        } else if umod::is_package(&name) {
+            // A package of one mod; its name says which engine it is for.
+            let mut names = vec![name.clone()];
+            if let Ok(items) = umod::list(&file) {
+                names.extend(items.iter().map(|item| last_name(&item.name)));
+            }
+            names.retain(|one| is_part(one));
+            let mut what = parts_of(&names, context);
+            if let What::Additions { files, .. } = &mut what {
+                *files = (*files - 1).max(1);
+            }
+            let source = Source::Packed {
+                archive: file,
+                entries: Vec::new(),
+            };
+            finds.push(find(name, size, what, source));
+        } else if is_part(&name) {
             loose_parts.push(file);
         } else {
             let size = size_of(std::slice::from_ref(&file));
@@ -988,7 +1010,7 @@ fn keep_opened(files: &[PathBuf], context: &Context) -> Vec<PathBuf> {
 
 /// Whether a file is a map or another part of a game, by its ending.
 fn is_part(name: &str) -> bool {
-    PARTS.iter().any(|(ending, _)| has(name, &[ending]))
+    umod::is_package(name) || PARTS.iter().any(|(ending, _)| has(name, &[ending]))
 }
 
 /// The name of a file in an archive without the folders it is in.
@@ -1249,6 +1271,8 @@ pub struct Brought {
     pub titles: Vec<String>,
     /// Maps and the like that are in their game now, by game.
     pub added: BTreeMap<String, u32>,
+    /// Those for the library of mods, see [`Context::library`].
+    pub mods: Vec<mods::Own>,
     /// Those that were there already and stayed as they were.
     pub kept: u32,
     /// Names of finds that turned out to be nothing Deck16 knows.
@@ -1302,6 +1326,16 @@ pub fn bring(
                     Some((_, known)) => known.extend(files),
                     None => brought.games.push((game.clone(), files)),
                 }
+                continue;
+            }
+            (What::Additions { game, .. }, source) if context.library && mods::possible(game) => {
+                let stem = Path::new(&find.name).file_stem().unwrap_or_default();
+                brought.mods.push(mods::Own {
+                    game: game.clone(),
+                    name: stem.to_string_lossy().into_owned(),
+                    files: source.files(),
+                    packed: matches!(source, Source::Packed { .. }),
+                });
                 continue;
             }
             (What::Additions { game, .. }, source) => {
@@ -1578,6 +1612,7 @@ mod tests {
             hd_textures: Vec::new(),
             data_dir: dir.join("deck16"),
             known: Vec::new(),
+            library: false,
         }
     }
 
@@ -2213,5 +2248,23 @@ mod tests {
         let finds = look(&files, &context, &mut || true);
         assert_eq!(finds.len(), 1);
         assert_eq!((finds[0].more, &finds[0].what), (2, &What::Unknown));
+    }
+
+    #[test]
+    fn maps_go_to_the_library_where_there_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let map = dir.path().join("mine/DM-Mine.unr");
+        put(&map, b"map");
+        put(&dir.path().join("mine/Mine.utx"), b"texture");
+        let mut context = context(dir.path(), None, &["ut99"]);
+        context.library = true;
+        let finds = look(&[dir.path().join("mine")], &context, &mut || true);
+        let brought = bring(&finds, &[0], &context, &Cancel::default(), &mut |_| {}).unwrap();
+        assert!(brought.added.is_empty());
+        let [own] = brought.mods.as_slice() else {
+            panic!("{:?}", brought.mods);
+        };
+        assert_eq!((own.game.as_str(), own.name.as_str()), ("ut99", "DM-Mine"));
+        assert_eq!((own.files.len(), own.packed), (2, false));
     }
 }

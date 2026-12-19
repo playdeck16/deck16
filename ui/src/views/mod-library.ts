@@ -99,7 +99,9 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
           maps(mod),
           ...(mod.broken ? [button({ label: app.text("mods.repair"), small: true, onClick: () => switchMod(app, mod, true) })] : []),
           mod.readme && h("button", { type: "button", class: "link", on: { click: () => void readMod(app, mod) } }, app.text("mods.readme")),
-          h("button", { type: "button", class: "link", on: { click: () => void openAtArchive(app, mod.page) } }, app.text("mods.atArchive")),
+          // What the user brought has no page anywhere.
+          !mod.page.startsWith("own/") &&
+            h("button", { type: "button", class: "link", on: { click: () => void openAtArchive(app, mod.page) } }, app.text("mods.atArchive")),
           h("button", { type: "button", class: "link", on: { click: () => askToRemoveMod(app, mod) } }, app.text("mods.remove")),
         ),
       ),

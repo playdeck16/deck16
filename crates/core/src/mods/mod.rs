@@ -49,6 +49,10 @@ pub use archive::{Details, Entry, Found, Kind, Wish};
 pub const DIR_NAME: &str = "mods";
 const FILE: &str = "library.json";
 const README: &str = "readme.txt";
+/// Where a mod is unpacked in the folder of the work.
+const UNPACKED: &str = "unpacked";
+/// How deep packages in packages are opened.
+const ROUNDS: usize = 3;
 
 /// No single mod is larger than this unpacked; the largest have about two.
 const LIMITS: ExtractLimits = ExtractLimits {
@@ -310,6 +314,66 @@ impl Outcome {
     }
 }
 
+/// How the page of a mod begins that came from the user: it has none.
+pub const OWN_PAGE: &str = "own/";
+
+/// A mod the user has as files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Own {
+    /// The game it looks like it is for.
+    pub game: String,
+    pub name: String,
+    /// One archive or package with all its parts, or files as they lie there.
+    pub files: Vec<PathBuf>,
+    pub packed: bool,
+}
+
+/// What became of a mod the user brought.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Taken {
+    pub id: String,
+    pub game: String,
+    /// It was not in the library before.
+    pub fresh: bool,
+}
+
+impl Own {
+    fn size(&self) -> u64 {
+        let size = |file: &PathBuf| fs::metadata(file).map_or(0, |file| file.len());
+        self.files.iter().map(size).sum()
+    }
+
+    /// The SHA-1 of the archive, as the Unreal Archive names it too; for
+    /// files, of their names and contents.
+    fn id(&self, cancel: &Cancel) -> Result<String, ModError> {
+        let mut hasher = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+        let mut files: Vec<&PathBuf> = self.files.iter().collect();
+        if !self.packed {
+            files.sort_by_key(|file| file.file_name().map(ToOwned::to_owned));
+        }
+        for path in files {
+            if !self.packed {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                hasher.update(name.to_lowercase().as_bytes());
+                hasher.update(&[0]);
+            }
+            let unreadable = write_error(path);
+            let mut file = fs::File::open(path).map_err(&unreadable)?;
+            let mut chunk = vec![0; 1024 * 1024];
+            loop {
+                if cancel.is_set() {
+                    return Err(ModError::Cancelled);
+                }
+                match file.read(&mut chunk).map_err(&unreadable)? {
+                    0 => break,
+                    read => hasher.update(&chunk[..read]),
+                }
+            }
+        }
+        Ok(hex(hasher.finish().as_ref()))
+    }
+}
+
 /// Whether Deck16 can handle mods for a game.
 pub fn possible(game: &str) -> bool {
     archive::shelf(game).is_some()
@@ -357,9 +421,12 @@ impl Mods {
     }
 
     fn load(&self) -> Library {
+        // By way of a value: versions before 2026-12-19 could write the game
+        // of a mod twice, which a value forgives and a library does not.
         fs::read(self.folder.join(FILE))
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default()
     }
 
@@ -496,6 +563,95 @@ impl Mods {
         taken.map(|()| download.sha1.clone())
     }
 
+    /// Takes a mod of the user's own into the library: one archive or
+    /// package, or files as they lie there. They stay as they are. Changes
+    /// nothing in the game. `games` are the ones on this machine: what the
+    /// index knows goes to the game it names there, if that one is here.
+    pub fn bring(
+        &self,
+        own: &Own,
+        games: &[&str],
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<Taken, ModError> {
+        let [first, ..] = own.files.as_slice() else {
+            return Err(ModError::Nothing(own.name.clone()));
+        };
+        let id = own.id(cancel)?;
+        let known = index::by_sum(&id).filter(|entry| {
+            entry
+                .game
+                .as_deref()
+                .is_some_and(|game| games.contains(&game))
+        });
+        let game = known
+            .as_ref()
+            .and_then(|entry| entry.game.clone())
+            .unwrap_or_else(|| own.game.clone());
+        if !possible(&game) {
+            return Err(ModError::NoShelf(game));
+        }
+        let taken = |fresh| Taken {
+            id: id.clone(),
+            game: game.clone(),
+            fresh,
+        };
+        if self.has(&id) {
+            return Ok(taken(false));
+        }
+        let work = Work::begin(&self.data_dir, &id)?;
+        let unpacked = work.0.join(UNPACKED);
+        let file = first.file_name().unwrap_or_default().to_string_lossy();
+        let total = own.size();
+        let mut watch = |done: u64| {
+            tell(Progress {
+                step: Step::Unpack,
+                done: done.min(total),
+                total,
+            });
+            !cancel.is_set()
+        };
+        if own.packed {
+            let result = unpack(first, &file, &unpacked, &mut watch);
+            if cancel.is_set() {
+                return Err(ModError::Cancelled);
+            }
+            result?;
+        } else {
+            fs::create_dir_all(&unpacked).map_err(write_error(&unpacked))?;
+            let mut done = 0;
+            for from in &own.files {
+                let to = unpacked.join(from.file_name().unwrap_or_default());
+                done += fs::copy(from, &to).map_err(write_error(&to))?;
+                if !watch(done) {
+                    return Err(ModError::Cancelled);
+                }
+            }
+        }
+        let entry = known.unwrap_or_else(|| Entry {
+            page: format!("{OWN_PAGE}{id}"),
+            name: own.name.clone(),
+            kind: sort::kind(&unpacked),
+            author: String::new(),
+            date: String::new(),
+            description: String::new(),
+            picture: None,
+            game: Some(game.clone()),
+            link: None,
+            source: None,
+            adult: false,
+        });
+        let download = archive::Download {
+            title: entry.name.clone(),
+            file: file.into_owned(),
+            size: total,
+            sha1: id.clone(),
+            ..archive::Download::default()
+        };
+        self.lay_in(&game, &entry, &download, &work, cancel)?;
+        Ok(taken(true))
+    }
+
     fn has(&self, id: &str) -> bool {
         self.load().mods.iter().any(|owned| owned.id == id)
     }
@@ -520,12 +676,25 @@ impl Mods {
             });
             !cancel.is_set()
         };
-        let unpacked = work.0.join("unpacked");
+        let unpacked = work.0.join(UNPACKED);
         let result = unpack(file, &download.file, &unpacked, &mut watch);
         if cancel.is_set() {
             return Err(ModError::Cancelled);
         }
         result?;
+        self.lay_in(game, entry, download, &work, cancel)
+    }
+
+    /// Lays what is unpacked in `work` into the library.
+    fn lay_in(
+        &self,
+        game: &str,
+        entry: &Entry,
+        download: &archive::Download,
+        work: &Work,
+        cancel: &Cancel,
+    ) -> Result<(), ModError> {
+        let unpacked = work.0.join(UNPACKED);
         let sorted = sort::sort(game, &unpacked).map_err(write_error(&unpacked))?;
         if sorted.files.is_empty() {
             return Err(ModError::Nothing(download.file.clone()));
@@ -569,7 +738,11 @@ impl Mods {
         library.mods.push(Owned {
             id: download.sha1.clone(),
             game: game.to_owned(),
-            entry: entry.clone(),
+            // The game is said above, and one name must not be there twice.
+            entry: Entry {
+                game: None,
+                ..entry.clone()
+            },
             file: download.file.clone(),
             on: false,
             pieces,
@@ -966,19 +1139,25 @@ fn unpack(
     watch: &mut dyn FnMut(u64) -> bool,
 ) -> Result<(), ModError> {
     unpack_one(file, name, to, watch)?;
-    let mut inner = Vec::new();
-    sort::walk(to, &mut |path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let ending = name.rsplit('.').next().unwrap_or_default().to_lowercase();
-        if umod::is_package(&name) || ["zip", "rar", "7z"].contains(&ending.as_str()) {
-            inner.push(path.to_owned());
+    for round in 0..ROUNDS {
+        let mut inner = Vec::new();
+        sort::walk(to, &mut |path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let ending = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+            if umod::is_package(&name) || ["zip", "rar", "7z"].contains(&ending.as_str()) {
+                inner.push(path.to_owned());
+            }
+        });
+        for (number, package) in inner.iter().enumerate() {
+            let name = package.file_name().unwrap_or_default().to_string_lossy();
+            let beside = to.join(format!(".inner-{round}-{number}"));
+            // One that is broken may still leave the rest of use.
+            let _ = unpack_one(package, &name, &beside, watch);
+            let _ = fs::remove_file(package);
         }
-    });
-    for (number, package) in inner.iter().enumerate() {
-        let name = package.file_name().unwrap_or_default().to_string_lossy();
-        // One that is broken may still leave the rest of use.
-        let _ = unpack_one(package, &name, &to.join(format!(".inner-{number}")), watch);
-        let _ = fs::remove_file(package);
+        if inner.is_empty() {
+            break;
+        }
     }
     Ok(())
 }

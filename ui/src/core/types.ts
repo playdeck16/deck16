@@ -295,6 +295,19 @@ export interface Brought {
   nothing: string[];
   /** Files Deck16 will use from where they are and not fetch. */
   remembered: number;
+  /** What went into the library of mods. */
+  mods: BroughtMod[];
+}
+
+/** A mod of the user's own that is in the library now. */
+export interface BroughtMod {
+  game: string;
+  id: string;
+  name: string;
+  /** It was not there before, so undoing means removing it. */
+  fresh: boolean;
+  /** It is in the game. If not, another is in its way or the game runs. */
+  on: boolean;
 }
 
 /** A title for a console and what it needs before it can be played. */

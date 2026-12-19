@@ -371,3 +371,63 @@ fn a_mod_that_is_a_game_of_its_own_gets_its_folder() {
     assert_eq!(game.files(), before);
     assert!(!game.installed.place.data_dir.join("Swarm").exists());
 }
+
+#[test]
+fn a_mod_of_the_users_own_comes_in_and_goes_again() {
+    let game = Game::new();
+    let before = game.files();
+    let bring = |name: &str, files: Vec<PathBuf>, packed| {
+        let own = Own {
+            game: "ut99".into(),
+            name: name.into(),
+            files,
+            packed,
+        };
+        let taken = game
+            .mods
+            .bring(&own, &["ut99"], &Cancel::default(), &mut |_| ());
+        taken.unwrap()
+    };
+    // A package in a package in a package.
+    let map = umod::tests::package(&[("Maps\\DM-Mine.unr", b"map"), ("Textures\\Mine.utx", b"t")]);
+    let inner = umod::tests::package(&[("deep\\map.umod", &map)]);
+    let outer = umod::tests::package(&[("more.umod", &inner), ("readme.txt", b"hello")]);
+    let file = game.dir.path().join("Mine.umod");
+    fs::write(&file, &outer).unwrap();
+    let taken = bring("Mine", vec![file.clone()], true);
+    assert!(taken.fresh);
+    let shown = game.shown(&taken.id);
+    assert_eq!((shown.entry.kind, shown.maps.len()), (Kind::Map, 1));
+    assert_eq!(shown.entry.page, format!("{OWN_PAGE}{}", taken.id));
+    assert!(game.on(&taken.id).is_empty());
+    assert_eq!(game.file("Maps/DM-Mine.unr").as_deref(), Some("map"));
+    assert!(!bring("Mine", vec![file.clone()], true).fresh);
+    // Files as they lie there, which stay there.
+    let loose = game.dir.path().join("Shiny.utx");
+    fs::write(&loose, "skin").unwrap();
+    let skin = bring("Shiny", vec![loose.clone()], false);
+    assert_eq!(game.shown(&skin.id).entry.kind, Kind::Skin);
+    game.on(&skin.id);
+    assert_eq!(game.file("Textures/Shiny.utx").as_deref(), Some("skin"));
+    for id in [taken.id, skin.id] {
+        game.mods.remove(Some(&game.installed), &id).unwrap();
+    }
+    assert_eq!(game.files(), before);
+    assert!(file.is_file() && loose.is_file());
+}
+
+#[test]
+fn a_library_that_names_a_game_twice_is_still_read() {
+    let game = Game::new();
+    let id = game.have("Twice", &[("Maps\\DM-Twice.unr", "map")]);
+    let file = game.dir.path().join("deck16").join(DIR_NAME).join(FILE);
+    let text = fs::read_to_string(&file).unwrap();
+    let twice = text.replacen(
+        "\"game\": \"ut99\",",
+        "\"game\": \"ut99\", \"game\": \"ut99\",",
+        1,
+    );
+    assert_ne!(text, twice);
+    fs::write(&file, twice).unwrap();
+    assert_eq!(game.shown(&id).entry.name, "Twice");
+}

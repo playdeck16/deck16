@@ -11,6 +11,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::archive::Kind;
+
 pub const MAPS: &str = "Maps";
 
 /// Every folder a file may go to.
@@ -168,6 +170,49 @@ pub fn sort(game: &str, unpacked: &Path) -> io::Result<Result> {
     result.start = own.map(|(_, name)| name);
     result.readme = readme(&texts);
     Ok(result)
+}
+
+/// What kind of mod it is, by what is in it. The small texts beside the
+/// packages say what a package brings.
+pub fn kind(unpacked: &Path) -> Kind {
+    let mut maps = 0;
+    let mut said = String::new();
+    let (mut own, mut models, mut textures, mut code) = (false, false, false, false);
+    walk(unpacked, &mut |path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let small = name.to_lowercase();
+        own |= own_folder(unpacked, path).is_some();
+        match small.rsplit_once('.').map_or("", |(_, ending)| ending) {
+            "unr" | "ut2" => maps += 1,
+            "ukx" => models = true,
+            "utx" => textures = true,
+            "u" => code = true,
+            "int" | "ucl" | "upl" => {
+                if let Ok((text, _)) = crate::screen::read(path) {
+                    said.push_str(&text.to_lowercase());
+                }
+            }
+            _ => {}
+        }
+    });
+    let says = |word: &str| said.contains(word);
+    if own || says("gameinfo") || says("\ngame=") {
+        Kind::Gametype
+    } else if maps > 1 {
+        Kind::Pack
+    } else if maps == 1 {
+        Kind::Map
+    } else if says("mutator") {
+        Kind::Mutator
+    } else if says("voicepack") {
+        Kind::Voice
+    } else if models || (code && says("playerpawn")) {
+        Kind::Model
+    } else if textures && !code {
+        Kind::Skin
+    } else {
+        Kind::Mutator
+    }
 }
 
 fn in_place(sorted: &Sorted) -> bool {

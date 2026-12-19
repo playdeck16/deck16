@@ -13,6 +13,7 @@ import * as commands from "../core/commands.ts";
 import { roomFor } from "../core/queue.ts";
 import type { Brought, Find, InstallProgress, Looking } from "../core/types.ts";
 import { COMING } from "../data/coming.ts";
+import { MOD_GAMES } from "../data/mods.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import type { TextKey } from "../i18n/index.ts";
@@ -79,6 +80,9 @@ function whereText(app: App, find: Find): string {
   }
   if (what.kind === "disc") return app.text("finds.discLater");
   if (what.kind === "download") return app.text("finds.own");
+  if (what.kind === "additions" && (MOD_GAMES as readonly string[]).includes(what.game)) {
+    return app.text("finds.toMods", { game: app.nameOf(what.game) });
+  }
   return find.target ? app.text("finds.to", { place: find.target }) : app.text("finds.stays");
 }
 

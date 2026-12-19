@@ -1508,6 +1508,7 @@ fn drop_command(
             hd_textures,
             data_dir: app.data_dir()?,
             known: deck16_core::known::all(&catalog_in_use(app)?),
+            library: false,
         };
         let files: Vec<PathBuf> = files
             .iter()

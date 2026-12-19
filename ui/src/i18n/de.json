@@ -858,6 +858,8 @@
   "mods.broken": "Im Spiel fehlen Dateien von diesem Mod.",
   "mods.repair": "Wiederherstellen",
   "mods.missing": "Diese Pakete fehlen noch: {names}. Such danach unter „Entdecken“.",
+  "mods.missingIn": "Diese Pakete fehlen noch: {names}. Zu haben mit {mods} ({size}).",
+  "mods.getMissing": "Fehlendes holen",
   "mods.programs": "Programme lässt Deck16 zur Sicherheit weg: {names}. Vielleicht fehlt dadurch etwas.",
   "mods.sets": "Sets",
   "mods.setsText": "Merken, was gerade an ist, und mit einem Klick zurückholen.",

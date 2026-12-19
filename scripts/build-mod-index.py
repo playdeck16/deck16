@@ -7,13 +7,18 @@
 # while the user types.
 #
 #   scripts/build-mod-index.py <unreal-archive-data folder> <index file> [<ModDB pictures>]
+#   scripts/build-mod-index.py --refresh <unreal-archive-data folder> <index file>
 #   git clone --depth 1 https://github.com/unreal-archive/unreal-archive-data
+#
+# The second form asks no site: it adds to an index that is there the large
+# mods of the archive, and which mod brings the packages that others lack.
 #
 # GameBanana is read through its open interface, slowly; what it marks for
 # grown-ups comes along with a mark, and the user's filter decides. ModDB
 # refuses programs, so its large mods come from a list kept by hand,
 # scripts/mod-index/moddb.json. NaliCity is not read yet.
 
+import collections
 import json
 import os
 import re
@@ -23,6 +28,8 @@ import time
 import urllib.request
 
 SITE = "https://unrealarchive.org/"
+# How high the large mods of the archive stand among everything.
+LARGE = 20.0
 PICTURES = "https://unreal-archive-img.s3.sgp.io.cloud.ovh.net/"
 GAMES = {
     "Unreal": "unreal",
@@ -225,22 +232,210 @@ def moddb(pictures=None):
             }
 
 
+def read_game_types(root):
+    """The large mods, which the archive keeps in a folder of their own: one
+    entry each, and of every release its SHA-1, its size and its packages."""
+    base = os.path.join(root, "gametypes")
+    for title, game in GAMES.items():
+        folder = os.path.join(base, title)
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            path = os.path.join(folder, name, "gametype.yml")
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as file:
+                # A long text goes on in the next line.
+                text = re.sub(r"\\\n\s*(\\ )?", lambda m: " " if m.group(1) else "", file.read())
+            fields = {}
+            releases = []
+            date, part, piece = "", "", ""
+            for line in text.splitlines():
+                match = re.match(r'( *)(?:- )?(\w+): ?"?(.*?)"?$', line)
+                if not match:
+                    continue
+                depth, field, value = len(match.group(1)), match.group(2), unquote(match.group(3))
+                if line[0] not in " -":
+                    part = field
+                    fields.setdefault(field, value)
+                elif part == "releases":
+                    if field == "releaseDate":
+                        # Some have the month first.
+                        date = max(date, re.sub(r"^(\d\d)-(\d{4})$", r"\2-\1", value))
+                    # A file of the release, and the files in that.
+                    elif field == "originalFilename":
+                        releases.append({"sha1": "", "size": 0, "brings": set()})
+                    elif releases and field == "hash" and depth == 4:
+                        releases[-1]["sha1"] = value
+                    elif releases and field == "fileSize" and depth == 4:
+                        releases[-1]["size"] = int(value)
+                    elif releases and field == "name" and depth == 4 and "." in value:
+                        piece = value.replace("\\", "/").rsplit("/", 1)[-1].lower()
+                    elif releases and field == "hash" and depth == 6 and piece:
+                        releases[-1]["brings"].add((piece.rsplit(".", 1)[0], value))
+                        piece = ""
+            if fields.get("deleted") == "true" or not releases:
+                continue
+            first = fields["name"][:1].upper()
+            place = f"{SLUGS[game]}/gametypes/{first if first.isalpha() else '0'}/{name}"
+            picture = fields.get("titleImage") or fields.get("bannerImage")
+            yield {
+                "game": game,
+                "kind": "gametype",
+                "name": fields["name"],
+                "author": fields.get("author", ""),
+                "date": date,
+                "description": fields.get("description", ""),
+                "page": f"{place}/index.html",
+                "link": f"{SITE}{place}/index.html",
+                "picture": f"s/{place}/{picture}" if picture and picture != "null" else None,
+                "source": "unrealarchive",
+                "words": "",
+                "size": releases[0]["size"],
+                "sha1": releases[0]["sha1"],
+                "adult": 0,
+                "releases": releases,
+            }
+
+
+def read_pieces(path):
+    """Of one entry: its SHA-1, its kind, its size, its packages with their
+    sums, and the packages it lacks."""
+    sha1 = kind = part = name = state = ""
+    size = 0
+    brings, lacks = set(), set()
+    with open(path, encoding="utf-8", errors="replace") as file:
+        for line in file:
+            line = line.rstrip("\n")
+            if line and line[0] not in " -":
+                part, _, value = line.partition(":")
+                value = value.strip().strip('"')
+                if part == "hash":
+                    sha1 = value
+                elif part == "contentType":
+                    kind = value
+                elif part == "fileSize" and value.isdigit():
+                    size = int(value)
+                elif part == "deleted" and value == "true":
+                    return None
+                continue
+            field, _, value = line.strip().lstrip("- ").partition(": ")
+            value = unquote(value.strip('"'))
+            if part == "files":
+                if field == "name":
+                    name = value.replace("\\", "/").rsplit("/", 1)[-1].lower()
+                elif field == "hash" and "." in name:
+                    brings.add((name.rsplit(".", 1)[0], value))
+            elif part == "dependencies":
+                if field == "status":
+                    state = value
+                elif field == "name" and state == "MISSING":
+                    lacks.add(value.lower())
+    return sha1, kind, size, brings, lacks - {package for package, _ in brings}
+
+
+def add_pieces(db, root):
+    """Notes for every package that some mod lacks the one download to get it
+    from: best a mod called like the package, then one with the version most
+    others bring, small, and better no map."""
+    ids = {}
+    for entry, page, sha1, name in db.execute("SELECT id, page, sha1, name FROM entries WHERE source = 'unrealarchive'"):
+        ids[page] = ids[sha1] = (entry, key(name))
+    bringing = collections.defaultdict(list)
+    lacking = set()
+
+    def note(game, sha1, size, is_map, brings, entry, name):
+        for package, version in brings:
+            named = len(package) > 4 and name.startswith(key(package))
+            bringing[game, package].append((not named, version, is_map, size, entry, sha1))
+
+    for title, game in GAMES.items():
+        for folder, _, files in os.walk(os.path.join(root, "content", title)):
+            for name in files:
+                found = name.endswith(".yml") and read_pieces(os.path.join(folder, name))
+                if not found or found[0] not in ids:
+                    continue
+                sha1, kind, size, brings, lacks = found
+                lacking.update((game, package) for package in lacks)
+                note(game, sha1, size, kind.startswith("MAP"), brings, *ids[sha1])
+    for mod in read_game_types(root):
+        if mod["page"] in ids:
+            for release in mod["releases"]:
+                note(mod["game"], release["sha1"], release["size"], False, release["brings"], *ids[mod["page"]])
+    rows = []
+    for game, package in sorted(lacking & bringing.keys()):
+        all_of_it = bringing[game, package]
+        common = collections.Counter(version for _, version, *_ in all_of_it).most_common(1)[0][0]
+        *_, size, entry, sha1 = min(
+            # A map comes along for nothing, so it counts as two megabytes more.
+            (unnamed, version != common, size + 2_000_000 * is_map, size, entry, sha1)
+            for unnamed, version, is_map, size, entry, sha1 in all_of_it
+        )
+        rows.append((game, package, entry, sha1, size))
+    db.executescript("""
+        DROP TABLE IF EXISTS pieces;
+        CREATE TABLE pieces (
+            game TEXT NOT NULL, package TEXT NOT NULL, entry INTEGER NOT NULL,
+            sha1 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (game, package)
+        ) WITHOUT ROWID;
+    """)
+    db.executemany("INSERT INTO pieces VALUES (?, ?, ?, ?, ?)", rows)
+    db.commit()
+    print(f"{len(rows)} of {len(lacking)} packages that others lack", file=sys.stderr)
+
+
+INSERT = (
+    "INSERT INTO entries (game, kind, name, author, date, description, page, link, picture, source, score, size, sha1, words, adult)"
+    " VALUES (:game, :kind, :name, :author, :date, :description, :page, :link, :picture, :source, :score, :size, :sha1, :words, :adult)"
+)
+
+
+def refresh(root, target):
+    """Adds to an index that is there what comes from the archive's data
+    alone: the large mods, and where to get what others lack."""
+    db = sqlite3.connect(target)
+    there = {page for (page,) in db.execute("SELECT page FROM entries WHERE source = 'unrealarchive'")}
+    for mod in read_game_types(root):
+        if mod["page"] in there:
+            continue
+        # The same one from a list kept by hand gives way, with its place.
+        score = LARGE + (2.0 if mod["picture"] else 0.0)
+        for entry, name, points in db.execute(
+            "SELECT id, name, score FROM entries WHERE game = ? AND source = 'moddb'", (mod["game"],)
+        ).fetchall():
+            if key(name) == key(mod["name"]):
+                db.execute(
+                    "INSERT INTO search (search, rowid, name, author, words, description)"
+                    " SELECT 'delete', id, name, author, words, description FROM entries WHERE id = ?", (entry,))
+                db.execute("DELETE FROM entries WHERE id = ?", (entry,))
+                score = max(score, points)
+        new = db.execute(INSERT, {**mod, "score": score}).lastrowid
+        db.execute(
+            "INSERT INTO search (rowid, name, author, words, description)"
+            " SELECT id, name, author, words, description FROM entries WHERE id = ?", (new,))
+    add_pieces(db, root)
+    db.execute("VACUUM")
+    db.close()
+
+
 def key(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--refresh":
+        refresh(*sys.argv[2:])
+        return
     if len(sys.argv) not in (3, 4):
         sys.exit("usage: build-mod-index.py <unreal-archive-data> <index file> [<ModDB pictures>]")
     root, target = sys.argv[1:3]
     moddb_pictures = sys.argv[3] if len(sys.argv) == 4 else None
     started = time.time()
-    entries = list(unreal_archive(root))
+    entries = [*unreal_archive(root), *read_game_types(root)]
     print(f"Unreal Archive: {len(entries)} entries", file=sys.stderr)
     by_name = {}
     for entry in entries:
         by_name.setdefault((entry["game"], key(entry["name"])), entry)
-        entry["score"] = (2.0 if entry["picture"] else 0.0) + (0.5 if entry["description"] else 0.0)
+        entry["score"] = (2.0 if entry["picture"] else 0.0) + (
+            LARGE if entry["kind"] == "gametype" else 0.5 if entry["description"] else 0.0)
     banana = 0
     for record in gamebanana():
         match = by_name.get((record["game"], key(record["name"])))
@@ -298,16 +493,13 @@ def main():
         CREATE TABLE about (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     """)
     entries.sort(key=lambda entry: -entry["score"])
-    db.executemany(
-        "INSERT INTO entries (game, kind, name, author, date, description, page, link, picture, source, score, size, sha1, words, adult)"
-        " VALUES (:game, :kind, :name, :author, :date, :description, :page, :link, :picture, :source, :score, :size, :sha1, :words, :adult)",
-        entries,
-    )
+    db.executemany(INSERT, entries)
     db.execute("INSERT INTO search (rowid, name, author, words, description) SELECT id, name, author, words, description FROM entries")
     db.execute("CREATE INDEX by_game ON entries (game, kind, score DESC)")
     db.execute("CREATE INDEX by_score ON entries (score DESC)")
     db.execute("INSERT INTO about VALUES ('built', ?), ('entries', ?)", (time.strftime("%Y-%m-%d"), str(len(entries))))
     db.commit()
+    add_pieces(db, root)
     db.execute("VACUUM")
     db.close()
     os.replace(temporary, target)

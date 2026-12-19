@@ -502,6 +502,14 @@ export interface Mod extends ModEntry {
   readme: boolean;
 }
 
+/** A mod that brings packages others lack. */
+export interface ModBringer {
+  entry: ModEntry;
+  sha1: string;
+  size: number;
+  packages: string[];
+}
+
 export interface ModSet {
   game: string;
   name: string;

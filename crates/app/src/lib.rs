@@ -437,6 +437,12 @@ fn mods_news(shell: State<'_, Shell>, game: String) -> Result<Vec<mods::Entry>, 
     shell.mods_news(&game)
 }
 
+/// The mods that bring packages another one lacks.
+#[tauri::command(async)]
+fn mods_bringing(game: String, packages: Vec<String>) -> Vec<mods::index::Bringer> {
+    mods::index::bringing(&game, &packages)
+}
+
 #[tauri::command(async)]
 fn mod_details(shell: State<'_, Shell>, page: String) -> Result<mods::Details, ErrorInfo> {
     shell.mod_details(&page)
@@ -1250,6 +1256,7 @@ pub fn run() {
             mods_search,
             mods_news,
             mod_details,
+            mods_bringing,
             mods_library,
             mod_fetch,
             cancel_mod,

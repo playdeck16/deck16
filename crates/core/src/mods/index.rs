@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use rusqlite::{params, Connection, OpenFlags};
+use serde::Serialize;
 
 use super::archive::{Entry, Found, Kind, Wish};
 use super::ModError;
@@ -95,6 +96,66 @@ pub fn search(wish: &Wish) -> Result<Found, ModError> {
 pub fn by_sum(sha1: &str) -> Option<Entry> {
     let connection = INDEX.get()?.lock().unwrap_or_else(|e| e.into_inner());
     by_sum_in(&connection, sha1).ok().flatten()
+}
+
+/// A mod that brings packages others lack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Bringer {
+    pub entry: Entry,
+    /// Which of its downloads.
+    pub sha1: String,
+    /// Bytes to load.
+    pub size: u64,
+    /// The packages asked for that are in it.
+    pub packages: Vec<String>,
+}
+
+/// The mods that bring these packages. What none is known for is left out,
+/// as everything is without an index.
+pub fn bringing(game: &str, packages: &[String]) -> Vec<Bringer> {
+    let Some(index) = INDEX.get() else {
+        return Vec::new();
+    };
+    let connection = index.lock().unwrap_or_else(|broken| broken.into_inner());
+    // An index from before this has no such table.
+    bringing_in(&connection, game, packages).unwrap_or_default()
+}
+
+fn bringing_in(
+    connection: &Connection,
+    game: &str,
+    packages: &[String],
+) -> rusqlite::Result<Vec<Bringer>> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {COLUMNS}, p.sha1, p.size FROM pieces p JOIN entries e ON e.id = p.entry \
+         WHERE p.game = ?1 AND p.package = ?2"
+    ))?;
+    let mut all: Vec<Bringer> = Vec::new();
+    for package in packages.iter().take(MOST as usize) {
+        let found = statement
+            .query_map(params![game, package.to_lowercase()], |row| {
+                Ok((
+                    entry(row)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, i64>(12)?.unsigned_abs(),
+                ))
+            })?
+            .next()
+            .transpose()?;
+        let Some((Some(entry), sha1, size)) = found else {
+            continue;
+        };
+        match all.iter_mut().find(|bringer| bringer.sha1 == sha1) {
+            Some(bringer) => bringer.packages.push(package.clone()),
+            None => all.push(Bringer {
+                entry,
+                sha1,
+                size,
+                packages: vec![package.clone()],
+            }),
+        }
+    }
+    Ok(all)
 }
 
 fn by_sum_in(connection: &Connection, sha1: &str) -> rusqlite::Result<Option<Entry>> {
@@ -200,7 +261,9 @@ mod tests {
                    (1, 'ut99', 'map', 'DM-Deck16][', 'Cliff', '1999', 'The deck', 'unreal-tournament/maps/deathmatch/D/dm-deck16_1.html', 'https://unrealarchive.org/x', 'i/a.png', 'unrealarchive', 5, 1, '', '', 0),
                    (2, 'ut2004', 'skin', 'Décker Skin', 'Someone', '2004', '', NULL, 'https://gamebanana.com/mods/1', 'g/b.jpg', 'gamebanana', 30, 0, '', '', 1),
                    (3, 'ut2004', 'mutator', 'Kaboom', 'Bob', '2004', 'boom', 'x.html', 'https://unrealarchive.org/y', NULL, 'unrealarchive', 1, 1, '', '', 0);
-                 INSERT INTO search (rowid, name, author, words, description) SELECT id, name, author, words, description FROM entries;",
+                 INSERT INTO search (rowid, name, author, words, description) SELECT id, name, author, words, description FROM entries;
+                 CREATE TABLE pieces (game TEXT, package TEXT, entry INTEGER, sha1 TEXT, size INTEGER, PRIMARY KEY (game, package)) WITHOUT ROWID;
+                 INSERT INTO pieces VALUES ('ut2004', 'boomfx', 3, 'abc', 7), ('ut2004', 'boomsounds', 3, 'abc', 7);",
             )
             .unwrap();
         connection
@@ -215,6 +278,22 @@ mod tests {
             limit: 60,
             hide_adult: false,
         }
+    }
+
+    #[test]
+    fn what_a_mod_lacks_is_found_in_another() {
+        let connection = small();
+        let packages = ["BoomFX", "Nowhere", "BoomSounds"].map(str::to_owned);
+        let found = bringing_in(&connection, "ut2004", &packages).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].entry.name.as_str(), found[0].sha1.as_str()),
+            ("Kaboom", "abc")
+        );
+        assert_eq!(found[0].packages, ["BoomFX", "BoomSounds"]);
+        assert!(bringing_in(&connection, "ut99", &packages)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

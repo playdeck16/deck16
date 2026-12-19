@@ -5,7 +5,7 @@
 
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
-import type { Mod, ModEntry, ModOutcome } from "../core/types.ts";
+import type { Mod, ModBringer, ModEntry, ModOutcome } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import { button } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
@@ -70,9 +70,9 @@ export async function switchMod(app: App, mod: Mod, on: boolean, replace = false
 }
 
 /** Fetches something from the archive and switches it on. */
-export async function fetchMod(app: App, game: string, entry: ModEntry, sha1: string | null = null): Promise<void> {
+export async function fetchMod(app: App, game: string, entry: ModEntry, sha1: string | null = null): Promise<boolean> {
   const { page, name } = entry;
-  if (app.state.fetching[page]) return;
+  if (app.state.fetching[page]) return false;
   const note = (change: object | null) => {
     const { [page]: _, ...others } = app.state.fetching;
     app.store.set({ fetching: change ? { ...others, [page]: { step: "ask", done: 0, total: 0, ...change } } : others });
@@ -87,10 +87,46 @@ export async function fetchMod(app: App, game: string, entry: ModEntry, sha1: st
     const mod = app.state.mods?.mods.find(({ id }) => id === outcome.id);
     if (mod && outcome.conflicts.length > 0) askToReplace(app, mod, outcome);
     else toast(app.text(mod?.on ? "mods.nowOn" : "mods.nowKept", { name }));
+    return mod?.on === true;
   } catch (thrown) {
     note(null);
     // Stopped by the user: they know.
     if (commands.asErrorInfo(thrown).code !== "install-cancelled") say(app, thrown);
+    return false;
+  }
+}
+
+const bringers = new Map<string, ModBringer[]>();
+
+/** The mods that bring what this one lacks. Asked for once, `later` tells
+ *  when the answer is there; until then there is none. */
+export function bringersOf(app: App, mod: Mod, later: () => void): ModBringer[] {
+  if (!mod.on || mod.needs.length === 0) return [];
+  const asked = JSON.stringify([mod.game, mod.needs]);
+  const known = bringers.get(asked);
+  if (known) return known;
+  bringers.set(asked, []);
+  commands.modsBringing(mod.game, mod.needs).then(
+    (found) => {
+      bringers.set(asked, found);
+      if (found.length > 0) later();
+    },
+    (thrown) => say(app, thrown),
+  );
+  return [];
+}
+
+/** Fetches what a mod lacks. Each may bring more than it was chosen for, so
+ *  it is looked at again after every one. */
+export async function fetchMissing(app: App, { id, game }: Mod): Promise<void> {
+  const tried = new Set<string>();
+  for (;;) {
+    const needs = app.state.mods?.mods.find((mod) => mod.id === id)?.needs ?? [];
+    if (needs.length === 0) return;
+    const next = (await commands.modsBringing(game, needs).catch(() => [])).find(({ sha1 }) => !tried.has(sha1));
+    if (!next) return;
+    tried.add(next.sha1);
+    if (!(await fetchMod(app, game, next.entry, next.sha1))) return;
   }
 }
 

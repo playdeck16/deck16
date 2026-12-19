@@ -6,7 +6,7 @@ import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
   Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList, Storage,
-  Extra, Find, Looking, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
+  Extra, Find, Looking, ModBringer, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
   Settings, Soundtrack, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
 
@@ -160,6 +160,9 @@ export const modsSearch = (wish: ModWish) => call<ModsFound>("mods_search", { wi
 /** What came to the archive last. */
 export const modsNews = (game: string) => call<ModEntry[]>("mods_news", { game });
 
+/** The mods that bring these packages; what none is known for is left out. */
+export const modsBringing = (game: string, packages: string[]) =>
+  call<ModBringer[]>("mods_bringing", { game, packages });
 export const modDetails = (page: string) => call<ModDetails>("mod_details", { page });
 
 export const modsLibrary = () => call<ModLibrary>("mods_library");

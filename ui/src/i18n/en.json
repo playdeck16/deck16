@@ -858,6 +858,8 @@
   "mods.broken": "Files of this mod are missing from the game.",
   "mods.repair": "Put them back",
   "mods.missing": "These packages are still missing: {names}. Look for them under “Discover”.",
+  "mods.missingIn": "These packages are still missing: {names}. They come with {mods} ({size}).",
+  "mods.getMissing": "Get what is missing",
   "mods.programs": "Deck16 leaves programs out to be safe: {names}. Something may be missing because of that.",
   "mods.sets": "Sets",
   "mods.setsText": "Remember what is on now and bring it back with one click.",

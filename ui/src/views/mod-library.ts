@@ -6,8 +6,10 @@
 import type { App } from "../app.ts";
 import { button } from "../components/controls.ts";
 import { about, modImage, modPlate } from "../components/mod-card.ts";
-import { askToRemoveMod, openAtArchive, playMod, readMod, switchMod, workWithSet } from "../components/mod-work.ts";
-import type { Mod } from "../core/types.ts";
+import {
+  askToRemoveMod, bringersOf, fetchMissing, openAtArchive, playMod, readMod, switchMod, workWithSet,
+} from "../components/mod-work.ts";
+import type { Mod, ModBringer } from "../core/types.ts";
 import { contentsOf } from "../data/mods.ts";
 import { mapsOf } from "../data/picks.ts";
 import { h } from "../design/dom.ts";
@@ -19,11 +21,21 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
   const element = h("div", { class: "mod-library" });
 
   /** What the user should know about it, the worst first. */
-  const notes = (mod: Mod): HTMLElement[] => {
+  const notes = (mod: Mod, bringers: ModBringer[]): HTMLElement[] => {
     const list = (names: string[]) => [...names.slice(0, 6), ...(names.length > 6 ? ["…"] : [])].join(", ");
     return [
       ...(mod.broken ? [app.text("mods.broken")] : []),
-      ...(mod.on && mod.needs.length > 0 ? [app.text("mods.missing", { names: list(mod.needs) })] : []),
+      ...(mod.on && mod.needs.length > 0
+        ? [
+            bringers.length > 0
+              ? app.text("mods.missingIn", {
+                  names: list(mod.needs),
+                  mods: list(bringers.map(({ entry }) => entry.name)),
+                  size: app.state.i18n.size(bringers.reduce((all, { size }) => all + size, 0)),
+                })
+              : app.text("mods.missing", { names: list(mod.needs) }),
+          ]
+        : []),
       ...(mod.programs.length > 0 ? [app.text("mods.programs", { names: list(mod.programs) })] : []),
     ].map((text) => h("p", { class: "note problem" }, text));
   };
@@ -74,6 +86,8 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     const picture = modImage(mod.picture, 120, () => {
       picture.replaceWith(modPlate(app, mod));
     });
+    const bringers = bringersOf(app, mod, draw);
+    const coming = bringers.some(({ entry }) => app.state.fetching[entry.page]);
     const row = h(
       "li",
       { class: `mod-row${mod.on ? " on" : ""}` },
@@ -84,7 +98,7 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
         h("b", {}, mod.name),
         h("span", {}, about(app, mod)),
         h("span", { class: "dim" }, [...inside, app.state.i18n.size(mod.size)].join(" · ")),
-        ...notes(mod),
+        ...notes(mod, bringers),
         h(
           "div",
           { class: "mod-ways" },
@@ -97,6 +111,14 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
               ]
             : []),
           maps(mod),
+          ...(bringers.length > 0
+            ? [
+                button({
+                  label: app.text(coming ? "mods.stepLoad" : "mods.getMissing"), icon: "download", small: true, disabled: coming,
+                  onClick: () => void fetchMissing(app, mod),
+                }),
+              ]
+            : []),
           ...(mod.broken ? [button({ label: app.text("mods.repair"), small: true, onClick: () => switchMod(app, mod, true) })] : []),
           mod.readme && h("button", { type: "button", class: "link", on: { click: () => void readMod(app, mod) } }, app.text("mods.readme")),
           // What the user brought has no page anywhere.

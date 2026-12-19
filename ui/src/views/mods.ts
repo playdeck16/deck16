@@ -414,7 +414,7 @@ export function modsView(app: App): View {
         if (label) label.textContent = libraryLabel();
       }
       if (changed.has("mods") || changed.has("fetching")) cards.forEach((one) => one.update());
-      if (["mods", "installed", "playing"].some((key) => changed.has(key as "mods"))) library?.update();
+      if (["mods", "installed", "playing", "fetching"].some((key) => changed.has(key as "mods"))) library?.update();
     },
     destroy: () => {
       turn += 1;

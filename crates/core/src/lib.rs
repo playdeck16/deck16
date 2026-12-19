@@ -69,6 +69,7 @@ pub mod log;
 pub mod measure;
 pub mod mods;
 pub mod music;
+pub mod needs;
 pub mod online;
 pub mod patch;
 pub mod paths;

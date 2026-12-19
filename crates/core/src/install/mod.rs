@@ -521,6 +521,10 @@ pub fn install(
     let _ = fs::remove_dir(&downloads);
     let installed = play::find(catalog, game)
         .ok_or_else(|| InstallError::InTheWay(job.place.executable.clone()))?;
+    if let Some(folder) = installed.place.executable.parent() {
+        // Tried again at every start, so this is no reason to fail.
+        let _ = crate::needs::complete(folder, data_directory, cancel);
+    }
     // So that Deck16 may take it away again, and nothing that is not its own.
     crate::remove::note(data_directory, &installed, started);
     Ok(installed)

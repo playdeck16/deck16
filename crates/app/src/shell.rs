@@ -22,6 +22,7 @@ use deck16_core::known;
 use deck16_core::log::{Level, Log};
 use deck16_core::measure;
 use deck16_core::mods::{self, Mods};
+use deck16_core::needs;
 use deck16_core::online;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
@@ -1015,6 +1016,27 @@ impl Shell {
         }
     }
 
+    /// Puts the libraries of Windows a game asks for beside it, if this
+    /// machine has none and Deck16 installed the game.
+    fn bring_libraries(&self, installed: &Installed) {
+        let Some(folder) = installed.place.executable.parent() else {
+            return;
+        };
+        if !remove::is_ours(installed, &self.data_dir) {
+            return;
+        }
+        let game = &installed.game;
+        match needs::complete(folder, &self.data_dir, &Cancel::default()) {
+            Ok(true) => self.write(Level::Info, "libraries-added", game),
+            Ok(false) => {}
+            Err(error) => self.write(
+                Level::Warning,
+                "libraries-missing",
+                &format!("{game}: {error}"),
+            ),
+        }
+    }
+
     /// Stops the installation of a game. Its call then ends with an error.
     pub fn cancel_install(&self, game: &str) {
         let running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
@@ -1202,6 +1224,7 @@ impl Shell {
         }
         if ready {
             self.go_online(&installed, &Cancel::default());
+            self.bring_libraries(&installed);
         }
         if ready
             && game == "ut3"

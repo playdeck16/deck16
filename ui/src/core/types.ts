@@ -240,7 +240,7 @@ export type What =
   | { kind: "system"; file: SystemFile }
   | { kind: "disc" }
   | { kind: "other-game"; console: Console; name: string }
-  | { kind: "download"; part: "patch" | "disc" | "emulator" | "wine" | "online"; of: string }
+  | { kind: "download"; part: "patch" | "disc" | "emulator" | "wine" | "online" | "library"; of: string }
   | { kind: "unknown" };
 
 /** What is wrong with a find, where Deck16 can tell. */

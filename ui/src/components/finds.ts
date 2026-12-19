@@ -29,6 +29,7 @@ const PARTS: Record<string, TextKey> = {
   emulator: "finds.emulator",
   wine: "finds.wine",
   online: "finds.online",
+  library: "finds.library",
 };
 const SYSTEM: Record<string, TextKey> = {
   "xbox-boot-rom": "console.bootRom",
@@ -60,7 +61,7 @@ function whatText(app: App, { what, note }: Find): string {
     case "other-game":
       return app.text("finds.otherGame", { name: what.name, console: CONSOLES[what.console] });
     case "download": {
-      const game = what.part === "emulator" || what.part === "wine" ? what.of : app.nameOf(what.of);
+      const game = ["emulator", "wine", "library"].includes(what.part) ? what.of : app.nameOf(what.of);
       return app.text(PARTS[what.part] ?? "finds.unknown", { game });
     }
     default:

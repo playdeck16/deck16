@@ -31,6 +31,8 @@ pub enum Part {
     Wine,
     /// What a game needs to find today's servers.
     Online,
+    /// Libraries of Windows that programs ask for, see [`crate::needs`].
+    Library,
 }
 
 /// A file Deck16 would fetch.
@@ -145,6 +147,16 @@ pub fn all(catalog: &Catalog) -> Vec<Known> {
             Some(Os::Macos),
         );
     }
+    for (name, (size, sha256, url)) in crate::needs::files() {
+        add(
+            name_in(url),
+            size,
+            sha256,
+            Part::Library,
+            name,
+            Some(Os::Windows),
+        );
+    }
     let (size, sha256, url) = crate::online::UT3_FILE;
     add(name_in(url), size, sha256, Part::Online, "ut3", None);
     let (size, sha256, _) = crate::patch::UT2003_FILE;
@@ -177,7 +189,9 @@ fn family(name: &str) -> Option<(String, String)> {
 /// Only called for files that are none of the known ones.
 pub fn near<'a>(known: &'a [Known], name: &str, os: Os) -> Option<Near<'a>> {
     let same = known.iter().find(|known| {
-        known.part != Part::Online && known.name.len() >= 8 && known.name.eq_ignore_ascii_case(name)
+        !matches!(known.part, Part::Online | Part::Library)
+            && known.name.len() >= 8
+            && known.name.eq_ignore_ascii_case(name)
     });
     if let Some(known) = same {
         return Some(Near::Changed(known));

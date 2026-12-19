@@ -278,6 +278,7 @@
   "finds.discFile": "Archivo de instalación de {game}",
   "finds.emulator": "Emulador {game}",
   "finds.wine": "{game}, para juegos de Windows en el Mac",
+  "finds.library": "{game}, para juegos y emuladores en Windows",
   "finds.online": "Archivo para jugar en línea a {game}",
   "finds.own": "Deck16 usa tu archivo y no lo descarga de nuevo.",
   "finds.otherVersion": "Otra versión. Deck16 usa {wanted} y la descarga por sí mismo.",

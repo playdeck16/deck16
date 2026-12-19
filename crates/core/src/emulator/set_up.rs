@@ -1717,6 +1717,11 @@ fn fetch_emulator(
         fs::rename(&content, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(file);
     }
+    if let Some(folder) = target.join(&build.program).parent() {
+        // Without it Windows itself says what is missing.
+        let _ = crate::needs::complete(folder, data_dir, cancel);
+        cancel.check()?;
+    }
     // From here on it is the one that runs, and the one before it stays.
     let version = emulator.version_here();
     versions::note(data_dir, &emulator.id, version, &target, &build.program);

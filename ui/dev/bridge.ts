@@ -159,6 +159,10 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     }
     case "set_setting":
       return settings as T;
+    case "controls":
+      return { all: { buttons: {}, invertLook: false, lookSpeed: null }, games: {} } as T;
+    case "pads":
+      return [] as T;
     case "diagnostics_report":
       return recorded as T;
     case "third_party_licenses":

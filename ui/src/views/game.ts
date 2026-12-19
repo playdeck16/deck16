@@ -26,7 +26,7 @@ import { systemOf } from "../data/titles.ts";
 import type { TextKey } from "../i18n/index.ts";
 import { icon, systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
-import { preparePads, turnPad } from "../motion/pad-turn.ts";
+import { holdTurn, preparePads, turnPad } from "../motion/pad-turn.ts";
 import { getBored } from "../motion/idle.ts";
 import { clamp } from "../motion/physics.ts";
 import { reducedMotion } from "../motion/reduced.ts";
@@ -150,6 +150,8 @@ export function gameView(app: App): View {
       putBox();
       return;
     }
+    // Its steps are unpacked while the old box turns away.
+    void holdTurn(app, app.game.look.pad);
     body.animate([{ transform: "rotateY(0)" }, { transform: "rotateY(90deg)" }], {
       duration: 230,
       easing: "cubic-bezier(.5,0,.9,.6)",
@@ -677,7 +679,10 @@ export function gameView(app: App): View {
     element,
     shown: () => {
       putBox();
-      if (!reducedMotion()) preparePads(app.games.map(({ look }) => look.pad.picture));
+      if (!reducedMotion()) {
+        preparePads(app.games.map(({ look }) => look.pad.picture));
+        void holdTurn(app, app.game.look.pad);
+      }
     },
     update: (_, changed) => {
       if (changed.has("game") || changed.has("boxes")) {

@@ -26,7 +26,8 @@ function lamps(pad: Pad): HTMLElement[] {
 /** The lit parts of the picture, breathing over it, if it has them. */
 function sheen(app: App, pad: Pad): HTMLElement[] {
   const address = pad.picture && pad.glow ? app.picture(pad.glow) : null;
-  return address ? [h("img", { class: "sheen", src: address, alt: "", draggable: "false" })] : [];
+  const picture = address && h("img", { src: address, alt: "", draggable: "false" });
+  return picture ? [h("span", { class: "sheen" }, picture)] : [];
 }
 
 /** Stands in where there is no picture: a plain disc with a ring of light. */

@@ -54,6 +54,13 @@ export interface Pad {
   hue: string;
   /** The lit parts of the picture alone, drawn over it to breathe. */
   glow?: string;
+  /**
+   * The platform rendered turning, as steps in one picture with room around
+   * each (see motion/pad-turn.ts): how many, in how many columns, the angle
+   * of the first and between two in degrees, and after how many degrees it
+   * looks the same again, if it does.
+   */
+  turn?: { atlas: string; frames: number; columns: number; start: number; step: number; repeat?: number };
   /** How flat a circle on the top looks: its height by its width. */
   flat?: number;
   /** Little lamps: x, y, and 1 for the bigger ones at the side. */
@@ -129,6 +136,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-unreal.webp", glow: "pad-unreal-glow.webp", centre: 0.4288, ring: 0.1349, ratio: 0.3119, flat: 0.344,
+      turn: { atlas: "pad-unreal-turn.webp", frames: 12, columns: 4, start: 0, step: 5, repeat: 60 },
       light: "176,136,255", hue: "215deg",
       lamps: [],
     },
@@ -153,6 +161,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-ut99.webp", glow: "pad-ut99-glow.webp", centre: 0.4604, ring: 0.1337, ratio: 0.3226, flat: 0.346,
+      turn: { atlas: "pad-ut99-turn.webp", frames: 12, columns: 4, start: 0, step: 3.75, repeat: 45 },
       light: "255,206,112", hue: "-8deg",
       lamps: [],
     },
@@ -175,6 +184,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-ut2003.webp", centre: 0.4597, ring: 0.12, ratio: 0.3267, flat: 0.34,
+      turn: { atlas: "pad-ut2003-turn.webp", frames: 25, columns: 5, start: -90, step: 7.5 },
       light: "120,190,255", hue: "165deg",
       lamps: [],
     },
@@ -207,6 +217,7 @@ export const LOOKS: Record<string, Look> = {
     ],
     pad: {
       picture: "pad-unreal2.webp", glow: "pad-unreal2-glow.webp", centre: 0.5032, ring: 0.1461, ratio: 0.3312, flat: 0.347,
+      turn: { atlas: "pad-unreal2-turn.webp", frames: 16, columns: 4, start: 0, step: 5.625, repeat: 90 },
       light: "255,70,50", hue: "-48deg",
       lamps: [],
     },
@@ -230,7 +241,8 @@ export const LOOKS: Record<string, Look> = {
       },
     ],
     pad: {
-      picture: "pad-ut2004.webp", centre: 0.4693, ring: 0.12, ratio: 0.3089, flat: 0.34,
+      picture: "pad-ut2004.webp", centre: 0.4164, ring: 0.156, ratio: 0.3636, flat: 0.34,
+      turn: { atlas: "pad-ut2004-turn.webp", frames: 25, columns: 5, start: -90, step: 7.5 },
       light: "255,200,120", hue: "-12deg",
       lamps: [],
     },
@@ -239,7 +251,8 @@ export const LOOKS: Record<string, Look> = {
 
 // The two that came after: the third engine and the fourth.
 const RED_PAD: Pad = {
-  picture: "pad-ut3.webp", glow: "pad-ut3-glow.webp", centre: 0.3853, ring: 0.1387, ratio: 0.3559, flat: 0.14,
+  picture: "pad-ut3.webp", glow: "pad-ut3-glow.webp", centre: 0.3647, ring: 0.1498, ratio: 0.3729, flat: 0.147,
+  turn: { atlas: "pad-ut3-turn.webp", frames: 25, columns: 5, start: -90, step: 7.5 },
   light: "255,96,72", hue: "-45deg", lamps: [],
 };
 LOOKS["ut3"] = {
@@ -274,6 +287,7 @@ LOOKS["ut4"] = {
   }],
   pad: {
     picture: "pad-ut4.webp", glow: "pad-ut4-glow.webp", centre: 0.4178, ring: 0.2149, ratio: 0.3421, flat: 0.357,
+    turn: { atlas: "pad-ut4-turn.webp", frames: 25, columns: 5, start: -90, step: 7.5 },
     light: "120,190,255", hue: "165deg", lamps: [],
   },
 };

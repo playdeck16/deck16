@@ -136,18 +136,30 @@
   animation-delay: -3.25s;
 }
 
-/* The lit parts of the real picture breathe, slowly and together. */
+/* The lit parts of the real picture breathe, slowly and together. While the
+   platform turns they rest: the turning steps show it unlit. */
 .sheen {
   position: absolute;
-  left: 0;
-  top: 0;
+  inset: 0;
+  transition: opacity 0.2s ease;
+}
+
+.sheen img {
+  display: block;
   width: 100%;
   height: auto;
   animation: sheen 6.5s ease-in-out infinite;
 }
 
+.pad.turning .sheen {
+  opacity: 0;
+}
+
 .pad:not(.part-1) .sheen {
   visibility: hidden;
+}
+
+.pad:not(.part-1) .sheen img {
   animation-play-state: paused;
 }
 
@@ -392,7 +404,7 @@
     display: none;
   }
 
-  .sheen {
+  .sheen img {
     animation: none;
     opacity: 0.8;
   }

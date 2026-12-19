@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Turns the platform against its box when the games change. The pictures are
-// flat, so the platform is put together again as the solid it shows: a top
-// with straight or round edges and sloping sides. Every point of the turned
-// solid is looked up in the picture. Unturned, that gives the picture itself.
+// Turns the platform against its box when the games change. A platform that
+// was rendered turning brings its own pictures, one per step, and the steps
+// are blended into each other. The others are flat pictures, so the platform
+// is put together again as the solid it shows: a top with straight or round
+// edges and sloping sides. Every point of the turned solid is looked up in
+// the picture. Unturned, that gives the picture itself.
 
 import { padSource } from "../components/pictures.ts";
+import type { App } from "../app.ts";
 import type { Pad } from "../data/games.ts";
 import { h } from "../design/dom.ts";
 
@@ -91,49 +94,117 @@ void main() {
   gl_FragColor = colour * (1.0 - outside * moved);
 }`;
 
+// The rendered steps lie in rows in one picture. The angle picks two of them.
+const STEPS = `
+precision highp float;
+varying vec2 at;
+uniform sampler2D picture;
+uniform float turned;   // radians
+uniform float frames;   // how many steps
+uniform float columns;  // and how they lie
+uniform float rows;
+uniform float start;    // the angle of the first step, in degrees
+uniform float step;     // between two steps
+uniform float repeat;   // after this the platform looks the same; 0 if never
+vec4 frame(float i) {
+  float column = mod(i, columns);
+  float row = floor(i / columns);
+  return texture2D(picture, vec2((column + at.x) / columns, (row + at.y) / rows));
+}
+void main() {
+  float f = (-degrees(turned) - start) / step;
+  float first;
+  float next;
+  if (repeat > 0.0) {
+    f = mod(f, frames);
+    first = floor(f);
+    next = mod(first + 1.0, frames);
+  } else {
+    f = clamp(f, 0.0, frames - 1.0);
+    first = floor(f);
+    next = min(first + 1.0, frames - 1.0);
+  }
+  gl_FragColor = mix(frame(first), frame(next), f - first);
+}`;
+
+interface Program {
+  set: (name: string, ...values: number[]) => void;
+  use: () => void;
+}
+
 interface Stage {
   canvas: HTMLCanvasElement;
   gl: WebGLRenderingContext;
-  set: (name: string, ...values: number[]) => void;
+  solid: Program;
+  steps: Program;
 }
 
 /** One canvas for all platforms; only one of them turns at a time. */
 let stage: Stage | null | undefined;
 const textures = new Map<string, WebGLTexture>();
 let stop = () => {};
+/** Counts the turns asked for, so that a late one does not start. */
+let asks = 0;
 
-function setStage(): Stage | null {
-  const canvas = h("canvas", { class: "pad-turning" });
-  const gl = canvas.getContext("webgl", { premultipliedAlpha: true });
-  const program = gl?.createProgram();
-  if (!gl || !program) return null;
+function program(gl: WebGLRenderingContext, fragment: string, corners: WebGLBuffer): Program | null {
+  const made = gl.createProgram();
+  if (!made) return null;
   for (const [type, source] of [
     [gl.VERTEX_SHADER, VERTEX],
-    [gl.FRAGMENT_SHADER, FRAGMENT],
+    [gl.FRAGMENT_SHADER, fragment],
   ] as const) {
     const shader = gl.createShader(type);
     if (!shader) return null;
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
-    gl.attachShader(program, shader);
+    gl.attachShader(made, shader);
   }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
-  gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(gl.getAttribLocation(program, "corner"), 2, gl.FLOAT, false, 0, 0);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+  gl.linkProgram(made);
+  if (!gl.getProgramParameter(made, gl.LINK_STATUS)) return null;
+  const corner = gl.getAttribLocation(made, "corner");
   return {
-    canvas,
-    gl,
+    use: () => {
+      gl.useProgram(made);
+      gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+      gl.enableVertexAttribArray(corner);
+      gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    },
     set: (name, ...values) => {
-      const place = gl.getUniformLocation(program, name);
+      const place = gl.getUniformLocation(made, name);
       if (values.length === 3) gl.uniform3fv(place, values);
       else gl.uniform1f(place, values[0]!);
     },
   };
+}
+
+function setStage(): Stage | null {
+  const canvas = h("canvas", { class: "pad-turning" });
+  const gl = canvas.getContext("webgl", { premultipliedAlpha: true });
+  const corners = gl?.createBuffer();
+  if (!gl || !corners) return null;
+  gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+  const solid = program(gl, FRAGMENT, corners);
+  const steps = program(gl, STEPS, corners);
+  return solid && steps ? { canvas, gl, solid, steps } : null;
+}
+
+function upload(gl: WebGLRenderingContext, picture: TexImageSource): WebGLTexture | null {
+  const made = gl.createTexture();
+  if (!made) return null;
+  gl.bindTexture(gl.TEXTURE_2D, made);
+  try {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+  } catch {
+    gl.deleteTexture(made);
+    return null;
+  }
+  for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
+    gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
+  }
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  return made;
 }
 
 function texture(gl: WebGLRenderingContext, name: string): boolean {
@@ -143,20 +214,55 @@ function texture(gl: WebGLRenderingContext, name: string): boolean {
     return true;
   }
   const picture = padSource(name);
-  const made = picture ? gl.createTexture() : null;
+  const made = picture ? upload(gl, picture) : null;
   if (!made) return false;
-  gl.bindTexture(gl.TEXTURE_2D, made);
-  try {
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture!);
-  } catch {
-    return false;
-  }
-  for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) {
-    gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
-  }
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   textures.set(name, made);
   return true;
+}
+
+/**
+ * The rendered steps of the platforms in use: the one shown and the one that
+ * comes. Each is a few megabytes on the graphics card, so the rest are let go.
+ */
+const steps = new Map<string, WebGLTexture>();
+const coming = new Map<string, Promise<void>>();
+const wanted: string[] = [];
+
+/** Fetches the steps of a platform in the background, ready for its turn. */
+export function holdTurn(app: App, pad: Pad): Promise<void> {
+  const name = pad.turn?.atlas;
+  if (!name) return Promise.resolve();
+  wanted.splice(0, wanted.length, ...wanted.filter((other) => other !== name).slice(-1), name);
+  const known = coming.get(name);
+  if (known) return known;
+  const loading = fetchSteps(app, name).finally(() => coming.delete(name));
+  coming.set(name, loading);
+  return loading;
+}
+
+async function fetchSteps(app: App, name: string): Promise<void> {
+  if (!steps.has(name)) {
+    const address = app.picture(name);
+    if (!address) return;
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.src = address;
+    try {
+      // Unpacked away from the page, so nothing waits for it.
+      await image.decode();
+    } catch {
+      return;
+    }
+    stage ??= setStage();
+    if (!stage || stage.gl.isContextLost() || !wanted.includes(name) || steps.has(name)) return;
+    const made = upload(stage.gl, image);
+    if (made) steps.set(name, made);
+  }
+  for (const [other, made] of steps) {
+    if (wanted.includes(other)) continue;
+    stage?.gl.deleteTexture(made);
+    steps.delete(other);
+  }
 }
 
 /** Gets the graphics card ready, so that the first turn does not stutter. */
@@ -171,54 +277,75 @@ function turnOf(body: HTMLElement): number {
   return Math.atan2(-m13, m11);
 }
 
-/** Moves the rings of light along. They turn by themselves; this is extra. */
-function pushLight(element: HTMLElement, radians: number): void {
-  for (const ring of element.querySelectorAll(".sweep, .dashes")) {
-    for (const animation of ring.getAnimations()) {
-      const { duration, direction } = animation.effect!.getComputedTiming();
-      const way = direction === "reverse" ? -1 : 1;
-      const time = (radians / (2 * Math.PI)) * Number(duration) * way;
-      animation.currentTime = Number(animation.currentTime) + Number(duration) + time;
-    }
-  }
-}
-
 /** Turns a platform against its box for as long as `body` is animated. */
 export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement): void {
   stop();
   if (!element) return;
   const picture = element.querySelector<HTMLElement>("canvas.pad-picture");
-  const { shape } = pad;
-  let drawn: Stage | null = null;
-  if (picture && shape && pad.picture) {
+  const { shape, turn } = pad;
+  let drawn: Program | null = null;
+  let bound: WebGLTexture | null = null;
+  asks++;
+  if (picture && pad.picture && (turn || shape)) {
     stage ??= setStage();
-    if (stage && !stage.gl.isContextLost() && texture(stage.gl, pad.picture)) drawn = stage;
+    const live = stage && !stage.gl.isContextLost() ? stage : null;
+    if (live && turn) {
+      const made = steps.get(turn.atlas);
+      const later = made ? undefined : coming.get(turn.atlas);
+      if (later) {
+        // Unpacking took longer than the old box needed to turn away.
+        const asked = ++asks;
+        void later.then(() => {
+          if (asked === asks && element.isConnected) turnPad(element, pad, body);
+        });
+      }
+      if (made) {
+        live.steps.use();
+        live.gl.bindTexture(live.gl.TEXTURE_2D, made);
+        bound = made;
+        drawn = live.steps;
+        drawn.set("frames", turn.frames);
+        drawn.set("columns", turn.columns);
+        drawn.set("rows", Math.ceil(turn.frames / turn.columns));
+        drawn.set("start", turn.start);
+        drawn.set("step", turn.step);
+        drawn.set("repeat", turn.repeat ?? 0);
+      }
+    } else if (live && shape) {
+      live.solid.use();
+      if (texture(live.gl, pad.picture)) {
+        bound = textures.get(pad.picture) ?? null;
+        const [sides, top, below, height] = shape;
+        drawn = live.solid;
+        drawn.set("ratio", pad.ratio);
+        drawn.set("centre", pad.centre);
+        drawn.set("sides", sides);
+        drawn.set("repeat", (2 * Math.PI) / (sides || 8));
+        drawn.set("size", top, below, height);
+      }
+    }
   }
-  if (drawn && shape) {
-    const { canvas, gl, set } = drawn;
-    const [sides, top, below, height] = shape;
+  if (drawn && stage) {
+    const { canvas, gl } = stage;
     const room = 1 + 2 * MARGIN;
     const sharp = Math.min(devicePixelRatio, 2);
     canvas.width = Math.round(picture!.offsetWidth * room * sharp);
     canvas.height = Math.round(picture!.offsetHeight * room * sharp);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    set("ratio", pad.ratio);
-    set("centre", pad.centre);
-    set("sides", sides);
-    set("repeat", (2 * Math.PI) / (sides || 8));
-    set("size", top, below, height);
     picture!.after(canvas);
     element.classList.add("turning");
   }
-  let last = turnOf(body);
+  const gl = stage?.gl;
   let frame = 0;
   const draw = () => {
     const turned = turnOf(body);
-    pushLight(element, turned - last);
-    last = turned;
-    if (drawn) {
+    if (drawn && gl) {
+      // Something else may have been unpacked onto the card meanwhile.
+      drawn.use();
+      gl.bindTexture(gl.TEXTURE_2D, bound);
       drawn.set("turned", turned);
-      drawn.gl.drawArrays(drawn.gl.TRIANGLE_STRIP, 0, 4);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     const moving = body.getAnimations().some(({ playState }) => playState === "running");
     if (moving && element.isConnected) frame = requestAnimationFrame(draw);
@@ -228,7 +355,7 @@ export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement
     stop = () => {};
     cancelAnimationFrame(frame);
     element.classList.remove("turning");
-    drawn?.canvas.remove();
+    if (drawn) stage?.canvas.remove();
   };
   draw();
 }

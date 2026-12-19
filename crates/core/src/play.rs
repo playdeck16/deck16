@@ -743,6 +743,8 @@ mod tests {
         );
     }
 
+    // Its folders are those of a Mac or of Linux.
+    #[cfg(unix)]
     #[test]
     fn placeholders_are_filled_or_refused() {
         let env = env_with(Path::new("/home/xan"));

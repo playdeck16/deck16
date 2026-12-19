@@ -2087,10 +2087,10 @@ mod tests {
                 )
                 .unwrap();
         }
-        assert_eq!(
-            fs::read_link(data.join("PCSX2/bios/SCPH.bin")).unwrap(),
-            bios
-        );
+        let laid = data.join("PCSX2/bios/SCPH.bin");
+        assert_eq!(fs::read(&laid).unwrap(), b"bios");
+        #[cfg(unix)]
+        assert_eq!(fs::read_link(laid).unwrap(), bios);
         let text = fs::read_to_string(data.join("PCSX2/inis/PCSX2.ini")).unwrap();
         assert!(text.contains("BIOS=SCPH.bin"));
         assert_eq!(text.matches("[Pad1]").count(), 1);

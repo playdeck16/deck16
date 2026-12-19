@@ -341,7 +341,15 @@ mod tests {
     /// Makes a file or folder look as if it had lain there for hours.
     fn age(path: &Path) {
         let long_ago = SystemTime::now() - Duration::from_secs(3 * 60 * 60);
-        let file = fs::File::open(path).unwrap();
+        let mut how = fs::OpenOptions::new();
+        how.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS for folders.
+            how.access_mode(0x100).custom_flags(0x0200_0000);
+        }
+        let file = how.open(path).unwrap();
         file.set_modified(long_ago).unwrap();
     }
 

@@ -616,7 +616,7 @@ fn is_map_name(name: &str) -> bool {
 /// those that came with it and the mods people play. Its own menu tells the
 /// game which one it is; started with a map alone, the game would take what
 /// the map says, and many say nothing.
-const MODES: [(&str, &str); 7] = [
+const MODES: [(&str, &str); 8] = [
     ("DM-", "Botpack.DeathMatchPlus"),
     ("CTF-", "Botpack.CTFGame"),
     ("DOM-", "Botpack.Domination"),
@@ -624,6 +624,7 @@ const MODES: [(&str, &str); 7] = [
     ("MH-", "MonsterHunt.MonsterHunt"),
     ("JB-", "JailBreak.JailBreak"),
     ("RA-", "RocketArena.RocketArenaGame"),
+    ("SCR-", "Soccer.SoccerMatch"),
 ];
 
 /// What a game has to be told to begin on a map. Nothing if that cannot be

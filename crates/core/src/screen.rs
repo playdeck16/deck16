@@ -81,18 +81,91 @@ fn counts_in_pixels(program: &Path) -> bool {
 /// The same for a mod that is a game of its own. It brings its settings
 /// along, often with the 800 x 600 of its days. `size` takes the place of
 /// anything that small.
-pub fn prepare_mod(file: &Path, screen: Screen, size: Option<(u32, u32)>) -> io::Result<()> {
+pub fn prepare_mod(
+    place: &Place,
+    file: &Path,
+    screen: Screen,
+    size: Option<(u32, u32)>,
+) -> io::Result<()> {
     if file.exists() {
         return set(&fs::canonicalize(file)?, None, screen, size);
     }
     let defaults = fs::read_dir(file.parent().unwrap_or(file))?
         .flatten()
         .find(|entry| entry.file_name().eq_ignore_ascii_case("Default.ini"));
-    match defaults {
-        Some(defaults) => set(&defaults.path(), Some(file), screen, size),
-        // The game puts them together from its own at the first start.
-        None => Ok(()),
+    // The game would put them together from its own at the first start.
+    let Some(defaults) = defaults.map(|entry| entry.path()) else {
+        return Ok(());
+    };
+    let (its, encoding) = read(&defaults)?;
+    if SECTIONS.iter().any(|section| has_section(&its, section)) {
+        return set(&defaults, Some(file), screen, size);
     }
+    // Only what is different in the mod, and the game does not start with
+    // that alone.
+    let of_game = place
+        .settings
+        .as_ref()
+        .and_then(|mine| self::defaults(place, mine));
+    let Some(of_game) = of_game else {
+        return Ok(());
+    };
+    write(file, &with_changes(&read(&of_game)?.0, &its), encoding)?;
+    set(file, None, screen, size)
+}
+
+/// Settings with the changes of a mod laid over them, the way the third
+/// engine reads them: `+` adds one to a list, `-` takes one out, and
+/// everything else takes the place of what was there.
+fn with_changes(text: &str, changes: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let is_header = |line: &str| line.trim_start().starts_with('[');
+    let mut start = None;
+    for change in changes.lines().map(str::trim) {
+        if is_header(change) {
+            let there = lines
+                .iter()
+                .position(|line| line.trim().eq_ignore_ascii_case(change));
+            start = Some(there.unwrap_or_else(|| {
+                lines.push(change.to_owned());
+                lines.len() - 1
+            }));
+            continue;
+        }
+        let (Some(start), Some((key, _))) = (start, change.split_once('=')) else {
+            continue;
+        };
+        if change.starts_with(';') {
+            continue;
+        }
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| is_header(line))
+            .map_or(lines.len(), |length| start + 1 + length);
+        let find = |is: &dyn Fn(&str) -> bool| {
+            let found = lines[start + 1..end].iter().position(|line| is(line));
+            found.map(|at| start + 1 + at)
+        };
+        if let Some(gone) = change.strip_prefix('-') {
+            if let Some(at) = find(&|line| line.trim().eq_ignore_ascii_case(gone)) {
+                lines.remove(at);
+            }
+        } else if let Some(more) = change.strip_prefix(['+', '.']) {
+            if find(&|line| line.trim().eq_ignore_ascii_case(more)).is_none() {
+                lines.insert(end, more.to_owned());
+            }
+        } else {
+            let same = |line: &str| {
+                line.split_once('=')
+                    .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key.trim()))
+            };
+            match find(&same) {
+                Some(at) => lines[at] = change.to_owned(),
+                None => lines.insert(end, change.to_owned()),
+            }
+        }
+    }
+    lines.join("\r\n") + "\r\n"
 }
 
 /// Reads settings and writes them back with what decides about the window.
@@ -477,6 +550,12 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     }
 }
 
+fn has_section(text: &str, section: &str) -> bool {
+    let header = format!("[{section}]");
+    text.lines()
+        .any(|line| line.trim().eq_ignore_ascii_case(&header))
+}
+
 /// The first value of a key in one section.
 pub(crate) fn value_of<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
     let header = format!("[{section}]");
@@ -591,6 +670,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_that_names_only_its_changes_gets_whole_settings() {
+        let game =
+            "[Engine.Engine]\r\nConsole=XInterface.ExtendedConsole\r\nProduct=UT2004\r\n\r\n\
+            [Core.System]\r\nPaths=../Maps/*.ut2\r\nPaths=../System/*.u\r\n\
+            [SDLDrv.SDLClient]\r\nCaptureMouse=True\r\n";
+        let its =
+            "[Core.System]\n-Paths=../Maps/*.ut2\n+Paths=../Mod/Maps/*.ut2\n+Paths=../System/*.u\n\
+            [Engine.Engine]\nConsole=Mod.Console\n;Product=Mod\n[Mod.Game]\nRounds=3\n";
+        let text = with_changes(game, its);
+        let value = |section, key| value_of(&text, section, key);
+        assert_eq!(value("Engine.Engine", "Console"), Some("Mod.Console"));
+        assert_eq!(value("Engine.Engine", "Product"), Some("UT2004"));
+        assert_eq!(value("SDLDrv.SDLClient", "CaptureMouse"), Some("True"));
+        assert_eq!(value("Mod.Game", "Rounds"), Some("3"));
+        let paths: Vec<_> = text.lines().filter(|l| l.starts_with("Paths")).collect();
+        assert_eq!(paths, ["Paths=../System/*.u", "Paths=../Mod/Maps/*.ut2"]);
+    }
+
+    #[test]
     fn ut2003_opens_as_a_window_of_the_whole_screen_to_be_laid() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("UT2003.ini");
@@ -636,18 +734,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("KFMod20.ini");
         // Nothing of its own: that is for the game to make.
-        prepare_mod(&file, Screen::Fullscreen, None).unwrap();
+        let place = Place {
+            install_dir: dir.path().to_owned(),
+            data_dir: dir.path().to_owned(),
+            executable: dir.path().join("UT2004"),
+            settings: None,
+        };
+        prepare_mod(&place, &file, Screen::Fullscreen, None).unwrap();
         assert!(!file.exists());
         let own = "[SDLDrv.SDLClient]\nFullscreenViewportX=800\nFullscreenViewportY=600\n";
         fs::write(dir.path().join("default.ini"), own).unwrap();
-        prepare_mod(&file, Screen::Fullscreen, Some((3456, 2234))).unwrap();
+        prepare_mod(&place, &file, Screen::Fullscreen, Some((3456, 2234))).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         let value = |key| value_of(&text, "SDLDrv.SDLClient", key);
         assert_eq!(value("FullscreenViewportX"), Some("3456"));
         assert_eq!(value("StartupFullscreen"), Some("True"));
         // What somebody has chosen since then stays.
         fs::write(&file, own.replace("=800", "=1920").replace("=600", "=1200")).unwrap();
-        prepare_mod(&file, Screen::Window, Some((3456, 2234))).unwrap();
+        prepare_mod(&place, &file, Screen::Window, Some((3456, 2234))).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.contains("FullscreenViewportX=1920\n"));
         assert!(text.contains("FullscreenViewportY=1200\n"));

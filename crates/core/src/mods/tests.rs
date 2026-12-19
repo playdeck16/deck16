@@ -337,6 +337,47 @@ fn a_download_without_anything_for_the_game_says_so() {
 }
 
 #[test]
+fn a_mod_with_a_menu_of_its_own_starts_with_its_settings() {
+    let mut game = Game::new();
+    let system = game.installed.place.data_dir.join("System");
+    let mine = "[Engine.Engine]\r\nConsole=UTMenu.UTConsole\r\n[URL]\r\nClass=Botpack.TMale1\r\n";
+    let user = "[DefaultPlayer]\r\nClass=Botpack.TMale1\r\n[Engine.Input]\r\nW=MoveForward\r\n";
+    fs::write(system.join("Game.ini"), mine).unwrap();
+    fs::write(system.join("User.ini"), user).unwrap();
+    game.installed.place.settings = Some(system.join("Game.ini"));
+    let before = game.files();
+    let id = game.have(
+        "Tactical Ops",
+        &[
+            (
+                "System\\Ops.ini",
+                "[Engine.Engine]\nConsole=OpsMenu.Console\n[URL]\nClass=Ops.Player\n",
+            ),
+            ("System\\OpsMenu.u", "menu"),
+            ("System\\Ops.u", "ops"),
+        ],
+    );
+    game.on(&id);
+    assert!(game.shown(&id).own_start);
+    let start = game.mods.start(&id, &game.installed.place);
+    let start = start.unwrap().unwrap();
+    assert_eq!(start.arguments, ["-ini=Ops.ini", "-userini=OpsUser.ini"]);
+    assert!(start.settings.ends_with("System/Ops.ini"));
+    let keys = game.file("System/OpsUser.ini").unwrap();
+    assert!(keys.contains("Class=Ops.Player") && keys.contains("W=MoveForward"));
+    // What is changed in it comes back with it, and the game stays clean.
+    fs::write(system.join("OpsUser.ini"), keys.replace("W=", "E=")).unwrap();
+    game.off(&id);
+    assert_eq!(game.files(), before);
+    game.on(&id);
+    game.mods.start(&id, &game.installed.place).unwrap();
+    let keys = game.file("System/OpsUser.ini").unwrap();
+    assert!(keys.contains("E=MoveForward"));
+    game.off(&id);
+    assert_eq!(game.files(), before);
+}
+
+#[test]
 fn a_mod_that_is_a_game_of_its_own_gets_its_folder() {
     let game = Game::new();
     let before = game.files();
@@ -349,13 +390,14 @@ fn a_mod_that_is_a_game_of_its_own_gets_its_folder() {
         ],
     );
     assert_eq!(
-        game.mods.start(&id, &game.installed.place),
+        game.mods.start(&id, &game.installed.place).unwrap(),
         None,
         "it is not on yet"
     );
     game.on(&id);
-    let start = game.mods.start(&id, &game.installed.place).unwrap();
-    assert_eq!(start.argument, "-mod=Swarm");
+    let start = game.mods.start(&id, &game.installed.place);
+    let start = start.unwrap().unwrap();
+    assert_eq!(start.arguments, ["-mod=Swarm"]);
     assert!(start.settings.ends_with("Swarm/System/Swarm.ini"));
     let shown = game.shown(&id);
     assert!(shown.own_start && !shown.broken);

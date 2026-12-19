@@ -21,6 +21,7 @@
 
 pub mod archive;
 pub mod index;
+mod own;
 mod sort;
 pub mod umod;
 
@@ -201,6 +202,17 @@ struct Owned {
     start: Option<String>,
 }
 
+const SYSTEM: &str = "System";
+
+impl Owned {
+    /// The names of its files beside the programs of the game.
+    fn in_system(&self) -> Vec<&str> {
+        let there = |piece: &&Piece| piece.folder.eq_ignore_ascii_case(SYSTEM);
+        let pieces = self.pieces.iter().filter(there);
+        pieces.map(|piece| piece.name.as_str()).collect()
+    }
+}
+
 /// Several mods under one name, to be switched on together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Set {
@@ -299,7 +311,7 @@ pub struct Outcome {
 /// How a mod is started that is a game of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnStart {
-    pub argument: String,
+    pub arguments: Vec<String>,
     /// Where it keeps its settings. They may not be there yet.
     pub settings: PathBuf,
 }
@@ -485,7 +497,7 @@ impl Mods {
                     .cloned()
                     .collect(),
                 programs: owned.programs.clone(),
-                own_start: owned.start.is_some(),
+                own_start: owned.start.is_some() || self.own_settings(owned).is_some(),
                 broken: owned.on && !owned.pieces.iter().all(|piece| stands(&piece)),
                 readme: self.folder.join(&owned.id).join(README).is_file(),
             }
@@ -497,20 +509,34 @@ impl Mods {
     }
 
     /// What the game has to be told to start a mod that is one of its own.
-    pub fn start(&self, id: &str, place: &Place) -> Option<OwnStart> {
+    /// Nothing for one that is off or no game of its own.
+    pub fn start(&self, id: &str, place: &Place) -> io::Result<Option<OwnStart>> {
         let mods = self.load().mods;
-        let folder = mods
-            .into_iter()
-            .find(|owned| owned.id == id && owned.on)?
-            .start?;
-        Some(OwnStart {
+        let Some(owned) = mods.into_iter().find(|owned| owned.id == id && owned.on) else {
+            return Ok(None);
+        };
+        if let Some(name) = self.own_settings(&owned) {
+            let kept = self.folder.join(id).join(SYSTEM);
+            let (arguments, settings) = own::prepare(place, name, &owned.in_system(), &kept)?;
+            return Ok(Some(OwnStart {
+                arguments,
+                settings,
+            }));
+        }
+        Ok(owned.start.map(|folder| OwnStart {
             settings: place
                 .data_dir
                 .join(&folder)
                 .join("System")
                 .join(format!("{folder}.ini")),
-            argument: format!("-mod={folder}"),
-        })
+            arguments: vec![format!("-mod={folder}")],
+        }))
+    }
+
+    /// The settings of a mod that bring up a menu of its own, see [`own`].
+    fn own_settings<'a>(&self, owned: &'a Owned) -> Option<&'a str> {
+        let folder = self.folder.join(&owned.id).join(SYSTEM);
+        own::settings_among(&owned.game, &owned.in_system(), &folder)
     }
 
     /// What the makers wrote beside their mod.
@@ -930,6 +956,12 @@ impl Mods {
         };
         if !library.mods[at].on {
             return Ok(());
+        }
+        let owned = &library.mods[at];
+        if let Some(name) = self.own_settings(owned) {
+            let system = place.data_dir.join(SYSTEM);
+            let kept = self.folder.join(id).join(SYSTEM);
+            own::away(&system, name, &owned.in_system(), &kept).map_err(write_error(&system))?;
         }
         let game = library.mods[at].game.clone();
         let mut pieces = library.mods[at].pieces.clone();

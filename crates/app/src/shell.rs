@@ -1087,8 +1087,19 @@ impl Shell {
         if let Some(extra) = extra {
             (installed, first) = installed.with_extra(extra).map_err(refused)?;
         }
-        let own = own.and_then(|id| self.mods.start(&id, &installed.place));
-        first.extend(own.iter().map(|own| own.argument.clone()));
+        let own = own.map(|id| self.mods.start(&id, &installed.place));
+        let own = own.transpose().map_err(|error| {
+            self.logged(
+                "game-not-started",
+                ErrorInfo {
+                    code: "io-error",
+                    message: format!("the settings of the mod cannot be written: {error}"),
+                    details: Vec::new(),
+                },
+            )
+        })?;
+        let own = own.flatten();
+        first.extend(own.iter().flat_map(|own| own.arguments.clone()));
         first.extend(map.and_then(|map| play::map_argument(&installed, &map)));
         let visitor = server
             .map(|address| self.server_result(self.servers.check(game, address)))
@@ -1133,8 +1144,8 @@ impl Shell {
         {
             more = arguments;
         } else if let (Some(own), Some(screen)) = (&own, screen) {
-            if let Err(error) = screen::prepare_mod(&own.settings, screen, size) {
-                let message = format!("{}: {error}", own.argument);
+            if let Err(error) = screen::prepare_mod(&installed.place, &own.settings, screen, size) {
+                let message = format!("{}: {error}", own.arguments.join(" "));
                 self.write(Level::Warning, "screen-not-set", &message);
             }
         } else if let Some(screen) = screen.filter(|_| ready) {
@@ -1148,9 +1159,17 @@ impl Shell {
             }
         }
         first.extend(more);
-        if ready && !apart {
+        // A mod with settings of its own needs this as much as the game.
+        let place = match &own {
+            Some(own) => play::Place {
+                settings: Some(own.settings.clone()),
+                ..installed.place.clone()
+            },
+            None => installed.place.clone(),
+        };
+        if ready && extra != Some(Extra::Xmp) {
             let index = screens.and_then(|screens| screens.here_index);
-            if let Err(error) = screen::prepare_sdl(game, &installed.place, index, raw_input) {
+            if let Err(error) = screen::prepare_sdl(game, &place, index, raw_input) {
                 self.write(
                     Level::Warning,
                     "screen-not-set",

@@ -35,6 +35,9 @@ pub enum RemoveError {
     NotOurs(String),
     #[error("{0} is running")]
     Running(String),
+    /// Nothing has been removed.
+    #[error("{0} is in use by another program")]
+    InUse(PathBuf),
     #[error("{path} cannot be removed: {source}")]
     Failed {
         path: PathBuf,
@@ -47,6 +50,7 @@ stable_codes! {
     RemoveError {
         RemoveError::NotOurs(_) => "not-installed-by-deck16",
         RemoveError::Running(_) => "remove-while-running",
+        RemoveError::InUse(_) => "remove-in-use",
         RemoveError::Failed { .. } => "remove-failed",
     }
 }
@@ -327,6 +331,15 @@ fn remove_with(
         let path = path.to_path_buf();
         move |source| RemoveError::Failed { path, source }
     };
+    let going = if keep_settings {
+        job.without_settings()
+    } else {
+        let places = job.everything();
+        places.iter().flat_map(|place| files_in(place)).collect()
+    };
+    if let Some(file) = going.into_iter().find(|file| in_use(file)) {
+        return Err(RemoveError::InUse(file));
+    }
     let mut freed = 0;
     if keep_settings {
         for file in job.without_settings() {
@@ -361,6 +374,24 @@ fn remove_with(
         wine::tidy(env);
     }
     Ok(freed)
+}
+
+/// Whether Windows would refuse to remove a file because a program has it
+/// open. Better asked of all before the first one goes: half a game can
+/// neither be played nor found and removed again.
+#[cfg(windows)]
+fn in_use(file: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARING_VIOLATION: i32 = 32;
+    let opened = fs::OpenOptions::new().access_mode(DELETE).open(file);
+    opened.is_err_and(|error| error.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+/// Everywhere else an open file can be removed.
+#[cfg(not(windows))]
+fn in_use(_: &Path) -> bool {
+    false
 }
 
 /// Removes the folders in which nothing is left, and the folder itself then.
@@ -439,6 +470,22 @@ mod tests {
         wrong.place.data_dir = folder.join("home");
         assert!(remove_with(&wrong, &data, false, &env(&folder)).is_err());
         assert!(game.place.executable.is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_game_with_an_open_file_stays_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("DM-One.unr");
+        fs::write(&file, "a map").unwrap();
+        assert!(!in_use(&file));
+        // As a program does that only reads it.
+        let open = fs::OpenOptions::new().read(true).share_mode(1).open(&file);
+        assert!(in_use(&file));
+        drop(open);
+        assert!(!in_use(&file));
+        assert!(file.is_file());
     }
 
     #[test]

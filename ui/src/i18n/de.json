@@ -621,6 +621,7 @@
   "remove.stays": "Deine eigene Datei bleibt, wo sie ist:",
   "error.not-installed-by-deck16": "Dieses Spiel hat nicht Deck16 installiert. Deck16 lässt es in Ruhe.",
   "error.remove-while-running": "Das Spiel läuft noch. Beende es zuerst.",
+  "error.remove-in-use": "Ein anderes Programm benutzt gerade eine Datei des Spiels. Schließ es und versuch es noch einmal. Entfernt wurde noch nichts.",
   "error.remove-failed": "Das Spiel ließ sich nicht ganz entfernen.",
   "versions.title": "Automatisch aktuell",
   "versions.text": "Emulatoren und Wine hält Deck16 selbst aktuell. Die Version davor bleibt auf der Platte. Läuft etwas schlechter als vorher, gehst du hier mit einem Klick zurück.",

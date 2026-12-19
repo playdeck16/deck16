@@ -621,6 +621,7 @@
   "remove.stays": "Twój własny plik zostaje na swoim miejscu:",
   "error.not-installed-by-deck16": "Tej gry nie zainstalował Deck16, więc jej nie rusza.",
   "error.remove-while-running": "Gra jest jeszcze otwarta. Najpierw ją zamknij.",
+  "error.remove-in-use": "Inny program używa pliku gry. Zamknij go i spróbuj ponownie. Nic jeszcze nie zostało usunięte.",
   "error.remove-failed": "Nie udało się usunąć gry w całości.",
   "versions.title": "Zawsze aktualne",
   "versions.text": "Deck16 sam dba o aktualność emulatorów i Wine. Poprzednia wersja zostaje na dysku. Jeśli coś działa gorzej niż wcześniej, jednym kliknięciem wrócisz tutaj do niej.",

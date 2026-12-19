@@ -621,6 +621,7 @@
   "remove.stays": "Your own file stays where it is:",
   "error.not-installed-by-deck16": "Deck16 did not install this game and leaves it alone.",
   "error.remove-while-running": "The game is still running. Close it first.",
+  "error.remove-in-use": "Another program is using a file of the game. Close it and try again. Nothing has been removed yet.",
   "error.remove-failed": "The game could not be removed completely.",
   "versions.title": "Kept up to date",
   "versions.text": "Deck16 keeps emulators and Wine up to date by itself. The version before stays on the disk. If something runs worse than before, one click here takes you back.",

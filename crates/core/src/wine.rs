@@ -87,10 +87,11 @@ const METAL: Build = Build {
     )),
 };
 
-/// For the games that draw with Direct3D 8 and 9 and whose own programs are
-/// too much for the way through Apple's translator: Mach9, a Wine made
-/// for Apple's chips, with Direct3D on Metal. Unreal Tournament 2003 draws
-/// ten times as many pictures with it, and the third one five times as many.
+/// For the games whose own programs are too much for the way through Apple's
+/// translator: Mach9, a Wine made for Apple's chips, with Direct3D on Metal.
+/// Unreal Tournament 2003 draws ten times as many pictures with it, and the
+/// third one five times as many. That of 2014 gains less, but it is what
+/// keeps it above 60 in the open.
 /// This is the last one for macOS 26; later ones need macOS 27.
 const QUICK: Build = Build {
     id: "wine-quick",
@@ -105,7 +106,7 @@ const QUICK: Build = Build {
     program: "wine/bin/wine",
     libraries: None,
 };
-const QUICK_GAMES: [&str; 3] = ["unreal2", "ut2003", "ut3"];
+const QUICK_GAMES: [&str; 4] = ["unreal2", "ut2003", "ut3", "ut4"];
 /// The macOS that Mach9 and what it draws with need at least.
 const QUICK_FROM: (u32, u32) = (26, 4);
 
@@ -224,9 +225,6 @@ fn numbers(version: &str) -> Option<(u32, u32)> {
 
 /// The Wine a game should run with, by the name of its Windows folder.
 fn wanted(root: &Path, game: &str) -> &'static Build {
-    if game == "ut4" || Port::known(game).is_some() {
-        return &METAL;
-    }
     let stays = || {
         root.parent()
             .is_some_and(|data_dir| versions::is_on_reserve(data_dir, QUICK.id, QUICK.version))
@@ -234,7 +232,15 @@ fn wanted(root: &Path, game: &str) -> &'static Build {
     if QUICK_GAMES.contains(&game) && is_quick_mac() && !stays() {
         &QUICK
     } else {
-        &PLAIN
+        translated(game)
+    }
+}
+
+/// The Wine of a game that runs through Apple's translator.
+fn translated(game: &str) -> &'static Build {
+    match game == "ut4" || Port::known(game).is_some() {
+        true => &METAL,
+        false => &PLAIN,
     }
 }
 
@@ -243,14 +249,10 @@ fn wanted(root: &Path, game: &str) -> &'static Build {
 /// [`move_over`].
 fn build_of(prefix: &Path) -> &'static Build {
     let name = prefix.file_name().unwrap_or_default().to_string_lossy();
-    let wanted = wanted(prefix.parent().unwrap_or(prefix), &name);
-    if std::ptr::eq(wanted, &METAL) {
-        return wanted;
-    }
     match fs::read(prefix.join(READY)) {
         Ok(made_by) if made_by == QUICK_MADE.as_bytes() => &QUICK,
-        Ok(_) => &PLAIN,
-        Err(_) => wanted,
+        Ok(_) => translated(&name),
+        Err(_) => wanted(prefix.parent().unwrap_or(prefix), &name),
     }
 }
 
@@ -689,9 +691,9 @@ fn running(game: &str) -> bool {
 }
 
 /// Whether this line of pgrep, its number first, is the program itself:
-/// Wine names it by its path in Windows, or by a file of that name of its
-/// own. Whatever starts it, looks for it or looks after it has the name
-/// further back.
+/// Wine names it by its path in Windows or on the Mac, or by a file of that
+/// name of its own. Whatever starts it, looks for it or looks after it has
+/// the name further back, behind a name of its own.
 fn is_it(line: &str, game: &str) -> bool {
     let (line, game) = (line.to_lowercase(), game.to_lowercase());
     let Some((_, command)) = line.split_once(' ') else {
@@ -701,11 +703,12 @@ fn is_it(line: &str, game: &str) -> bool {
     if first.rsplit('/').next() == Some(&game) {
         return true;
     }
-    let in_windows = command.get(1..3) == Some(":\\");
-    in_windows
-        && command
-            .find(&game)
-            .is_some_and(|at| !command[..at].contains(".exe"))
+    let is_path = command.get(1..3) == Some(":\\") || command.starts_with('/');
+    is_path
+        && command.find(&game).is_some_and(|at| {
+            let before = &command[..at];
+            before.ends_with(['/', '\\']) && !before.contains(".exe") && !before.contains(" /")
+        })
 }
 
 /// Ends whatever still runs in the Windows folder of a game once the game
@@ -978,6 +981,12 @@ fn wine_by(build: &Build, prefix: &Path) -> Command {
             .env("WINE_COMPATDB", "exe=*;opengl=cgl")
             .env("MTLD3D_CONFIG", mtld3d_config(prefix))
             .env("RUST_LOG", "off");
+        let name = prefix.file_name().unwrap_or_default().to_string_lossy();
+        if name.ends_with("ut4") {
+            // Its translator does the ciphers of x86 with those of the chip,
+            // and gets one wrong that this game needs to start.
+            command.env("FEX_HOSTFEATURES", "disablecrypto");
+        }
     }
     command
 }
@@ -1154,8 +1163,13 @@ fn move_over(
         make(build, &coming, cancel)?;
         end_with(build, &coming);
         tell(at(Step::SetUpWine, 850));
+        let users = coming.join(DRIVE).join("users");
+        let user = user_in(&users);
         for name in [DRIVE, "home"] {
             add_missing(&prefix.join(name), &coming.join(name), true, cancel)?;
+        }
+        if let Some(user) = user {
+            one_user(&users, &user, cancel)?;
         }
         for name in ["system.reg", "user.reg"] {
             let (from, to) = (prefix.join(name), coming.join(name));
@@ -1179,6 +1193,34 @@ fn move_over(
     }
     // Everything in it is in the new one too.
     let _ = clear(&before);
+    Ok(())
+}
+
+/// The folder of the one user of a Windows folder that is new.
+fn user_in(users: &Path) -> Option<PathBuf> {
+    others(users, None).into_iter().next()
+}
+
+/// The folders of users, without what is for all of them and without one.
+fn others(users: &Path, not: Option<&Path>) -> Vec<PathBuf> {
+    fs::read_dir(users)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|user| user.file_name() != "Public")
+        .map(|user| user.path())
+        .filter(|user| user.is_dir() && Some(user.as_path()) != not)
+        .collect()
+}
+
+/// CodeWeavers' Wine calls its user "crossover", and the others take the
+/// name from the Mac. What belonged to the one before is given to `user`,
+/// else the game would begin as if it had never been played.
+fn one_user(users: &Path, user: &Path, cancel: &Cancel) -> Result<(), InstallError> {
+    for before in others(users, Some(user)) {
+        add_missing(&before, user, false, cancel)?;
+        fs::remove_dir_all(&before).map_err(write_error(&before))?;
+    }
     Ok(())
 }
 
@@ -1824,6 +1866,27 @@ mod tests {
     }
 
     #[test]
+    fn what_the_user_has_goes_to_the_name_of_the_new_one() {
+        let root = tempfile::tempdir().unwrap();
+        let users = root.path();
+        let put = |file: &str, text: &str| {
+            let file = users.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        };
+        put("Public/Documents/all", "");
+        put("somebody/Documents/new", "");
+        let user = user_in(users).unwrap();
+        put("crossover/Documents/UnrealTournament/profile", "mine");
+        one_user(users, &user, &Cancel::default()).unwrap();
+        let mine = user.join("Documents/UnrealTournament/profile");
+        assert_eq!(fs::read_to_string(mine).unwrap(), "mine");
+        assert!(user.join("Documents/new").is_file());
+        assert!(users.join("Public/Documents/all").is_file());
+        assert!(!users.join("crossover").exists());
+    }
+
+    #[test]
     fn a_move_that_was_cut_off_is_put_right() {
         let root = tempfile::tempdir().unwrap();
         let (game, before) = (root.path().join("ut3"), root.path().join(".before-ut3"));
@@ -1850,6 +1913,10 @@ mod tests {
         assert_eq!(build_of(&game).id, PLAIN.id);
         fs::write(game.join(READY), QUICK_MADE).unwrap();
         assert_eq!(build_of(&game).id, QUICK.id);
+        let newer = root.path().join("ut4");
+        fs::create_dir_all(&newer).unwrap();
+        fs::write(newer.join(READY), VERSION).unwrap();
+        assert_eq!(build_of(&newer).id, METAL.id);
         assert_eq!(numbers("26.5.1\n"), Some((26, 5)));
         assert!(numbers("27") > Some(QUICK_FROM) && numbers("26.3") < Some(QUICK_FROM));
     }
@@ -1872,9 +1939,11 @@ mod tests {
             "/data/windows/ut4/drive_c/Games/UT4/Engine/Binaries/Win64/UE4-Win64-Shipping.exe",
         );
         let command = super::command(newer).unwrap();
+        let wine = if is_quick_mac() { &QUICK } else { &METAL };
         assert!(
-            Path::new(command.get_program()).starts_with("/data/windows/wine-metal-24.0.7"),
-            "Direct3D 11 needs the Wine that DXMT can work with"
+            Path::new(command.get_program())
+                .starts_with(Path::new("/data/windows").join(wine.folder)),
+            "Direct3D 11 needs a Wine that DXMT can work with"
         );
         for other in [
             "/Applications/UT2004.app/Contents/MacOS/UT2004",
@@ -1893,6 +1962,7 @@ mod tests {
                 true,
             ),
             (r"7 C:\G\UE4-Win64-Shipping.exe UnrealTournament", true),
+            ("7 /U/a b/drive_c/UE4-Win64-Shipping.exe UnrealT", true),
             (
                 "7 /T//winetemp-7-0/wine start.exe /exec /U/a b/drive_c/UE4-Win64-Shipping.exe",
                 false,

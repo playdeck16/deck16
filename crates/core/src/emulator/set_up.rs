@@ -180,7 +180,7 @@ impl Consoles {
     }
 
     /// The file of a title, whether it is still there or not.
-    pub(super) fn game_file(&self, title: &str) -> Option<&Path> {
+    pub(crate) fn game_file(&self, title: &str) -> Option<&Path> {
         self.games.get(title).map(|game| game.path.as_path())
     }
 

@@ -775,6 +775,7 @@ impl Shell {
     pub fn bring_dropped(
         &self,
         chosen: &[u32],
+        copy: bool,
         tell: &mut dyn FnMut(Progress),
     ) -> Result<BroughtView, ErrorInfo> {
         let (context, finds) =
@@ -782,12 +783,12 @@ impl Shell {
         let cancel = Cancel::default();
         *self.looking.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
         let brought =
-            dropped::bring(&finds, chosen, &context, &cancel, tell).map_err(
-                |error| match error {
+            dropped::bring(&finds, chosen, copy, &context, &cancel, tell).map_err(|error| {
+                match error {
                     InstallError::Cancelled => ErrorInfo::from(&error),
                     error => self.logged("drop-not-taken", ErrorInfo::from(&error)),
-                },
-            )?;
+                }
+            })?;
         let mut nothing = brought.nothing;
         let mut mods = Vec::new();
         for own in &brought.mods {
@@ -1961,7 +1962,7 @@ mod tests {
         assert_eq!(finds[0].what, what);
         // Only Windows and macOS can take such a game.
         assert_eq!(finds[0].usable, cfg!(any(windows, target_os = "macos")));
-        let brought = shell.bring_dropped(&[0], &mut |_| ()).unwrap();
+        let brought = shell.bring_dropped(&[0], false, &mut |_| ()).unwrap();
         if finds[0].usable {
             assert_eq!(brought.games, ["unreal2"]);
         } else {

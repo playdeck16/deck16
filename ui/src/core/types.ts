@@ -280,6 +280,8 @@ export interface Find {
   target?: string;
   /** The bytes that have to be free for bringing it; an estimate for games. */
   needs: number;
+  /** Its bytes if it is for a console and on another drive, and can be copied. */
+  copies?: number;
   /** What it needs besides, fetched once for all finds that need it. */
   with?: { name: string; bytes: number };
 }

@@ -198,6 +198,9 @@ enum Command {
         /// Put everything usable where it belongs, and install games
         #[arg(long)]
         take: bool,
+        /// Copy what is for a console and lies on another drive, like a stick
+        #[arg(long, requires = "take")]
+        copy: bool,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -487,8 +490,9 @@ fn main() -> ExitCode {
             files,
             for_game,
             take,
+            copy,
             json,
-        } => drop_command(&app, &files, for_game, take, json),
+        } => drop_command(&app, &files, for_game, take, copy, json),
         Command::Servers { command } => servers_command(&app, command),
         Command::Settings { command } => settings_command(&app, command),
         Command::Log { command } => log_command(&app, command),
@@ -1486,6 +1490,7 @@ fn drop_command(
     files: &[PathBuf],
     in_view: Option<String>,
     take: bool,
+    copy: bool,
     json: bool,
 ) -> u8 {
     #[derive(Serialize)]
@@ -1556,7 +1561,7 @@ fn drop_command(
                 eprintln!("{:>3} %  {:?}", progress.overall / 10, progress.step);
             }
         };
-        let brought = dropped::bring(&finds, &all, &context, &cancel, &mut tell)
+        let brought = dropped::bring(&finds, &all, copy, &context, &cancel, &mut tell)
             .map_err(|error| ErrorInfo::from(&error))?;
         for (game, files) in brought.games {
             let started = std::time::SystemTime::now();

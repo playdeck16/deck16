@@ -84,6 +84,8 @@ function whereText(app: App, find: Find): string {
   if (what.kind === "additions" && (MOD_GAMES as readonly string[]).includes(what.game)) {
     return app.text("finds.toMods", { game: app.nameOf(what.game) });
   }
+  // Said once for all of them, below the list.
+  if (find.copies) return "";
   return find.target ? app.text("finds.to", { place: find.target }) : app.text("finds.stays");
 }
 
@@ -268,9 +270,23 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       // How much room the choice needs, beside how much there is.
       const room = h("p", { class: "find-room" });
       let free: number | null = null;
+      // Games for a console on a stick: copied, they are there without it.
+      const copyBox = h("input", { type: "checkbox", on: { change: () => mark() } });
+      copyBox.checked = true;
+      const copyText = h("span", { class: "find-where" });
+      const copyRow = h(
+        "label",
+        { class: "find check find-copy", hidden: true },
+        copyBox,
+        h("span", { class: "find-text" }, h("b", {}, app.text("finds.toComputer")), copyText),
+      );
+      const toCopy = () => taken().reduce((sum, { copies = 0 }) => sum + copies, 0);
+      const copying = () => copyBox.checked && toCopy() > 0;
       const sayRoom = () => {
         const size = (bytes: number) => app.state.i18n.size(bytes);
-        const needs = roomFor(taken());
+        copyRow.hidden = toCopy() === 0;
+        copyText.textContent = app.text("finds.toComputerText", { size: size(toCopy()) });
+        const needs = roomFor(taken(), copying());
         const short = free !== null && needs > free;
         room.classList.toggle("problem", short);
         room.setAttribute("role", short ? "alert" : "status");
@@ -303,6 +319,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       const bring = async () => {
         const ids = chosen();
         if (busy || ids.length === 0) return;
+        const copy = copying();
         busy = true;
         problem.hidden = true;
         bar.hidden = false;
@@ -311,8 +328,9 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
         say("finds.chipBring", 0);
         go.classList.add("busy");
         rows.forEach(({ box }) => (box.disabled = true));
+        copyBox.disabled = true;
         try {
-          done = await commands.bringDropped(ids, ({ overall = 0 }: InstallProgress) => {
+          done = await commands.bringDropped(ids, copy, ({ overall = 0 }: InstallProgress) => {
             move(overall);
             where.textContent = `${percent(overall)} %`;
             say("finds.chipBring", overall);
@@ -348,7 +366,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       body.replaceChildren(
         h("p", { class: "lead" }, app.text(usable.length > 0 ? "finds.lead" : "finds.none")),
         h("div", { class: "find-list" }, ...rows.map(({ element }) => element), others),
-        ...(usable.length > 0 ? [room] : []),
+        ...(usable.length > 0 ? [copyRow, room] : []),
         ...(installs ? [terms] : []),
         bar,
         where,

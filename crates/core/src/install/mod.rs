@@ -74,6 +74,8 @@ pub enum InstallError {
     BadMap(String, &'static str),
     #[error("cannot write {path}: {source}")]
     Write { path: PathBuf, source: io::Error },
+    #[error("cannot read {path}: {source}")]
+    Read { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Extract(#[from] ExtractError),
     #[error(transparent)]
@@ -105,6 +107,7 @@ impl InstallError {
         "wrong-program-signature",
         "map-damaged",
         "install-not-written",
+        "source-not-read",
         "archive-without-textures",
         "rosetta-missing",
         "console-not-set-up",
@@ -126,6 +129,7 @@ impl InstallError {
             InstallError::WrongSignature(_) => "wrong-program-signature",
             InstallError::BadMap(..) => "map-damaged",
             InstallError::Write { .. } => "install-not-written",
+            InstallError::Read { .. } => "source-not-read",
             InstallError::Extract(error) => error.code(),
             InstallError::Web(error) => error.code(),
             InstallError::Disc(error) => error.code(),
@@ -595,6 +599,40 @@ pub(crate) fn free_space(path: &Path) -> Option<u64> {
         .parse()
         .ok()?;
     blocks.checked_mul(1024)
+}
+
+/// Whether two places are on the same drive. What cannot be told counts as
+/// the same.
+#[cfg(unix)]
+pub(crate) fn same_drive(one: &Path, other: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let drive = |path: &Path| {
+        let there = path.ancestors().find(|path| path.exists())?;
+        Some(std::fs::metadata(there).ok()?.dev())
+    };
+    match (drive(one), drive(other)) {
+        (Some(one), Some(other)) => one == other,
+        _ => true,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn same_drive(one: &Path, other: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    // A drive has one letter, however the path is written.
+    let drive = |path: &Path| match path.components().next()? {
+        Component::Prefix(prefix) => Some(match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                char::from(letter).to_ascii_uppercase().to_string()
+            }
+            _ => prefix.as_os_str().to_string_lossy().to_ascii_lowercase(),
+        }),
+        _ => None,
+    };
+    match (drive(one), drive(other)) {
+        (Some(one), Some(other)) => one == other,
+        _ => true,
+    }
 }
 
 #[cfg(windows)]

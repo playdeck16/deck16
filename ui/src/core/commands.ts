@@ -91,8 +91,8 @@ export const lookDropped = (inView: string | null, onProgress: (now: Looking) =>
   callAndFollow<Find[], Looking>("look_dropped", { inView }, onProgress);
 
 /** Puts the chosen finds where they belong. */
-export const bringDropped = (chosen: number[], onProgress: (progress: InstallProgress) => void) =>
-  callAndFollow<Brought, InstallProgress>("bring_dropped", { chosen }, onProgress);
+export const bringDropped = (chosen: number[], copy: boolean, onProgress: (progress: InstallProgress) => void) =>
+  callAndFollow<Brought, InstallProgress>("bring_dropped", { chosen, copy }, onProgress);
 
 /** Ends the look at dropped files, or the work with them. */
 export const cancelDropped = () => call<void>("cancel_dropped");

@@ -80,10 +80,13 @@ export function lineOf(installs: Installs, finished: number): Line {
  * The room the chosen finds need together. What several of them need once,
  * a Wine or an emulator, counts once.
  */
-export function roomFor(finds: readonly { needs: number; with?: { name: string; bytes: number } }[]): number {
+export function roomFor(
+  finds: readonly { needs: number; copies?: number; with?: { name: string; bytes: number } }[],
+  copy = false,
+): number {
   const once = new Map<string, number>();
   for (const { with: shared } of finds) if (shared) once.set(shared.name, shared.bytes);
-  const own = finds.reduce((sum, find) => sum + find.needs, 0);
+  const own = finds.reduce((sum, find) => sum + find.needs + (copy ? find.copies ?? 0 : 0), 0);
   return own + [...once.values()].reduce((sum, bytes) => sum + bytes, 0);
 }
 

@@ -8,7 +8,7 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::disc;
@@ -18,7 +18,7 @@ use crate::emulator::set_up::GAMES_DIR_NAME;
 use crate::emulator::{Consoles, Taken, DIR_NAME};
 use crate::extract::{extract_some, is_later_volume, list_archive, volumes, ExtractLimits, Listed};
 use crate::install::common::write_error;
-use crate::install::{free_space, own, Cancel, InstallError, Progress, Ready, Step};
+use crate::install::{free_space, own, same_drive, Cancel, InstallError, Progress, Ready, Step};
 use crate::known::{self, Known, Near, Part};
 use crate::mods::{self, umod};
 use crate::platform::Os;
@@ -161,6 +161,11 @@ pub struct Find {
     /// Nothing where it stays where it is. For a game it is an estimate:
     /// what is unpacked on the way counts, and goes again afterwards.
     pub needs: u64,
+    /// The bytes of a game or a system file for a console that lies on
+    /// another drive, a stick for example. Without a copy on this computer
+    /// it is only there while that drive is. `None`: no copy is needed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copies: Option<u64>,
     /// What it needs besides and is fetched once, however many of the
     /// finds need it: a Wine or an emulator.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -240,6 +245,23 @@ impl Context {
 
     fn brought_dir(&self) -> PathBuf {
         self.data_dir.join(DIR_NAME).join(GAMES_DIR_NAME)
+    }
+
+    /// Whether this very game was brought into Deck16's own folder before.
+    fn has_copy(&self, consoles: &Consoles, what: &What, files: &[PathBuf]) -> bool {
+        let (What::ConsoleGame { title, .. }, Some(file)) = (what, files.first()) else {
+            return false;
+        };
+        let Ok(Some((_, start))) = recognise::identify(file) else {
+            return false;
+        };
+        consoles.game_file(title).is_some_and(|copy| {
+            let size = |file: &Path| fs::metadata(file).map(|file| file.len()).ok();
+            copy.starts_with(self.brought_dir())
+                && copy.file_name() == start.file_name()
+                && size(copy).is_some()
+                && size(copy) == size(&start)
+        })
     }
 
     fn opened_dir(&self) -> PathBuf {
@@ -343,6 +365,7 @@ fn look_files(
         note: None,
         target: None,
         needs: 0,
+        copies: None,
         with: None,
         unpacked: 0,
         entire: false,
@@ -685,6 +708,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         note: None,
         target: None,
         needs: 0,
+        copies: None,
         with: None,
         unpacked: 0,
         entire: false,
@@ -1092,7 +1116,8 @@ fn files_below(folder: &Path) -> Vec<PathBuf> {
     while let Some(folder) = open.pop() {
         for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
             let path = entry.path();
-            if path.is_dir() {
+            // Not through links, which may lead in a circle.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 open.push(path);
             } else {
                 files.push(path);
@@ -1124,6 +1149,7 @@ fn packed_folder(description: &str, listed: &[Listed]) -> Option<String> {
 /// one goes.
 fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
     let mut all: Vec<Find> = Vec::new();
+    let consoles = Consoles::load(&context.data_dir);
     for mut find in finds {
         let packed = matches!(find.source, Source::Packed { .. });
         // One of two copies of a disc is enough to install the game from.
@@ -1167,6 +1193,17 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
             _ => (0, None),
         };
         find.needs = needs;
+        find.copies = match (&find.what, &find.source) {
+            (What::ConsoleGame { .. } | What::System { .. }, Source::Files(files)) => files
+                .first()
+                .filter(|file| {
+                    !file.starts_with(context.opened_dir())
+                        && !same_drive(file, &context.data_dir)
+                        && !context.has_copy(&consoles, &find.what, files)
+                })
+                .map(|_| find.size),
+            _ => None,
+        };
         find.with = with.map(|(name, bytes)| Shared { name, bytes });
         // Several archives with the discs of one game are one game. Two
         // copies of it are not: one of them is enough.
@@ -1319,10 +1356,12 @@ pub struct Brought {
 }
 
 /// Puts the chosen finds where they belong. Games for Windows are only
-/// handed back: installing them is a step of its own.
+/// handed back: installing them is a step of its own. With `copy`, what is
+/// for a console and lies on another drive is copied, see [`Find::copies`].
 pub fn bring(
     finds: &[Find],
     chosen: &[u32],
+    copy: bool,
     context: &Context,
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
@@ -1335,7 +1374,9 @@ pub fn bring(
     // Only what has to be unpacked or copied takes time.
     let slow = |find: &&&Find| {
         !matches!(find.what, What::Game { .. } | What::Textures { .. })
-            && (find.target.is_some() || matches!(find.source, Source::Packed { .. }))
+            && (find.target.is_some()
+                || matches!(find.source, Source::Packed { .. })
+                || (copy && find.copies.is_some()))
     };
     let total: u64 = chosen.iter().filter(slow).map(|find| find.size).sum();
     let mut before = 0;
@@ -1401,6 +1442,45 @@ pub fn bring(
                 }
                 continue;
             }
+            (What::ConsoleGame { title, .. }, Source::Files(files))
+                if context.has_copy(&consoles, &find.what, files) =>
+            {
+                brought.titles.push(title.clone());
+            }
+            (_, Source::Files(files)) if copy && find.copies.is_some() => {
+                let into = context.brought_dir();
+                let needed = find.size;
+                match free_space(&into) {
+                    Some(free) if free < needed => {
+                        return Err(InstallError::NoSpace { needed, free })
+                    }
+                    _ => {}
+                }
+                let mut taken = None;
+                for file in files {
+                    let (folder, parts) = parts_of_console(file, &into);
+                    let filling =
+                        crate::tidy::Filling::begin(&folder).map_err(write_error(&into))?;
+                    let copied = copy_parts(&parts, &folder, &mut watch);
+                    let taken_now = copied
+                        .is_ok()
+                        .then(|| consoles.take(std::slice::from_ref(&folder), in_view));
+                    let title = match taken_now.flatten() {
+                        Some(Taken::For(title)) => Some(title),
+                        _ => None,
+                    };
+                    if title.is_none() {
+                        let _ = fs::remove_dir_all(&folder);
+                    }
+                    filling.done();
+                    copied?;
+                    taken = taken.or(title);
+                }
+                match taken {
+                    Some(title) => brought.titles.push(title),
+                    None => brought.nothing.push(find.name.clone()),
+                }
+            }
             (_, Source::Files(files)) => match consoles.take(&keep_opened(files, context), in_view)
             {
                 Some(Taken::For(title)) => brought.titles.push(title),
@@ -1442,6 +1522,78 @@ pub fn bring(
             .map_err(write_error(&context.data_dir))?;
     }
     Ok(brought)
+}
+
+/// Where a game or a system file for a console is copied to, and its files,
+/// each with its place in that folder: a disc with its tracks, the whole
+/// folder of a game of the PlayStation 3.
+fn parts_of_console(file: &Path, into: &Path) -> (PathBuf, Vec<(PathBuf, PathBuf)>) {
+    if let Some(game) = recognise::playstation3_folder(file) {
+        // A folder that is only called PS3_GAME says nothing about the game.
+        let named = match file_name(game).eq_ignore_ascii_case("PS3_GAME") {
+            true => game.parent().unwrap_or(game),
+            false => game,
+        };
+        let folder = fresh_folder(into, Path::new(&format!("{}.x", file_name(named))));
+        let above = game.parent().unwrap_or(game);
+        let parts = files_below(game)
+            .into_iter()
+            .filter_map(|part| {
+                let place = part.strip_prefix(above).ok()?.to_owned();
+                Some((part, place))
+            })
+            .collect();
+        return (folder, parts);
+    }
+    let mut files = vec![file.to_owned()];
+    if has(&file_name(file), &["gdi", "cue"]) {
+        files.extend(recognise::tracks(file).unwrap_or_default());
+    }
+    files.dedup();
+    let parts = files
+        .into_iter()
+        .map(|part| {
+            let name = PathBuf::from(file_name(&part));
+            (part, name)
+        })
+        .collect();
+    (fresh_folder(into, file), parts)
+}
+
+/// Copies files into a folder, piece by piece, so that it can be stopped.
+fn copy_parts(
+    parts: &[(PathBuf, PathBuf)],
+    folder: &Path,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<(), InstallError> {
+    let unreadable = |path: &Path, source| InstallError::Read {
+        path: path.to_owned(),
+        source,
+    };
+    let mut piece = vec![0; 1024 * 1024];
+    let mut done = 0;
+    for (from, place) in parts {
+        let to = folder.join(place);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(write_error(parent))?;
+        }
+        let mut source = fs::File::open(from).map_err(|error| unreadable(from, error))?;
+        let mut target = fs::File::create(&to).map_err(write_error(&to))?;
+        loop {
+            let read = match source.read(&mut piece) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(unreadable(from, error)),
+            };
+            target.write_all(&piece[..read]).map_err(write_error(&to))?;
+            done += read as u64;
+            if !watch(done) {
+                return Err(InstallError::Cancelled);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A folder that is not there yet, named after an archive.
@@ -1751,7 +1903,7 @@ mod tests {
             // Bringing unpacks them into the folder of Deck16 and remembers them.
             let ids: Vec<u32> = finds.iter().map(|find| find.id).collect();
             let cancel = Cancel::default();
-            let brought = bring(&finds, &ids, &context, &cancel, &mut |_| {}).unwrap();
+            let brought = bring(&finds, &ids, false, &context, &cancel, &mut |_| {}).unwrap();
             assert!(brought.titles.contains(&"dc".to_owned()), "{kind}");
             let consoles = Consoles::load(&context.data_dir);
             let titles = consoles.titles(&context.data_dir);
@@ -1794,7 +1946,7 @@ mod tests {
         assert_eq!(finds[0].name, "Unreal Tournament III (Europe)");
         assert!(finds[0].usable && finds[0].target.is_none());
         let cancel = Cancel::default();
-        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &[0], false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.titles, ["ut3ps3"]);
         let titles = Consoles::load(&context.data_dir).titles(&context.data_dir);
         if let Some(title) = titles.iter().find(|title| title.title == "ut3ps3") {
@@ -1817,7 +1969,7 @@ mod tests {
         assert_eq!(finds.len(), 1, "{finds:?}");
         assert_eq!((&finds[0].what, finds[0].more), (&wanted, 3));
         assert_eq!(finds[0].name, "Unreal Tournament III (Europe)");
-        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &[0], false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.titles, ["ut3ps3"]);
         let unpacked = context.brought_dir().join("Unreal Tournament III PS3");
         let inner = unpacked.join("Unreal Tournament III (Europe)/PS3_GAME/USRDIR");
@@ -1893,7 +2045,7 @@ mod tests {
         // Taking them writes down where they are, and nothing else.
         let ids: Vec<u32> = finds.iter().map(|find| find.id).collect();
         let cancel = Cancel::default();
-        let brought = bring(&finds, &ids, &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &ids, false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!((brought.remembered, brought.from_discs.len()), (1, 0));
         let downloads = context.data_dir.join(crate::install::DOWNLOADS_DIR_NAME);
         assert_eq!(
@@ -1933,9 +2085,9 @@ mod tests {
         assert_eq!(finds[1].needs, 0, "the second copy takes no room");
         assert!(matches!(&finds[0].what, What::Download { installs, .. } if *installs));
         let cancel = Cancel::default();
-        let none = bring(&finds, &[], &context, &cancel, &mut |_| {}).unwrap();
+        let none = bring(&finds, &[], false, &context, &cancel, &mut |_| {}).unwrap();
         assert!(none.from_discs.is_empty());
-        let brought = bring(&finds, &[0, 1], &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &[0, 1], false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.from_discs, ["ut99"], "once, whoever has two copies");
     }
 
@@ -2004,7 +2156,7 @@ mod tests {
         if finds.iter().all(|find| find.usable) {
             let every: Vec<u32> = finds.iter().map(|find| find.id).collect();
             let go = &Cancel::default();
-            let brought = bring(&finds, &every, &context, go, &mut |_| {}).unwrap();
+            let brought = bring(&finds, &every, false, &context, go, &mut |_| {}).unwrap();
             let files = |name: &str| {
                 let found = brought.games.iter().find(|(game, _)| game == name);
                 found.map_or(0, |(_, files)| files.len())
@@ -2081,7 +2233,7 @@ mod tests {
             }
         );
         let cancel = Cancel::default();
-        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &[0], false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.added.get("ut2004"), Some(&2));
         assert_eq!(brought.kept, 1);
         assert_eq!(fs::read(game.join("maps/DM-New.ut2")).unwrap(), b"new map");
@@ -2151,7 +2303,7 @@ mod tests {
         assert!(gone, "what was unpacked for the look is gone");
 
         let cancel = Cancel::default();
-        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &[0], false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.added.get("ut2004"), Some(&3));
         let maps = fs::read_dir(&game)
             .unwrap()
@@ -2223,7 +2375,7 @@ mod tests {
         // own folder for it, and stays.
         let disc = finds.iter().find(|find| find.what == dreamcast).unwrap();
         let cancel = Cancel::default();
-        let brought = bring(&finds, &[disc.id], &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &[disc.id], false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.titles, ["dc"]);
         let kept = Consoles::load(&context.data_dir);
         let file = kept.place_of("dc").unwrap();
@@ -2285,7 +2437,9 @@ mod tests {
         assert!(finds[0].usable);
 
         let cancel = Cancel::default();
-        let stopped = bring(&finds, &[0], &context, &cancel, &mut |_| cancel.now());
+        let stopped = bring(&finds, &[0], false, &context, &cancel, &mut |_| {
+            cancel.now()
+        });
         assert!(matches!(stopped, Err(InstallError::Cancelled)));
         let left: Vec<_> = fs::read_dir(context.brought_dir())
             .into_iter()
@@ -2297,7 +2451,7 @@ mod tests {
 
         // And brought to the end, only the game is there.
         let cancel = Cancel::default();
-        let brought = bring(&finds, &[0], &context, &cancel, &mut |_| {}).unwrap();
+        let brought = bring(&finds, &[0], false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.titles, ["dc"]);
         let there: Vec<_> = fs::read_dir(context.brought_dir())
             .unwrap()
@@ -2351,12 +2505,83 @@ mod tests {
         let mut context = context(dir.path(), None, &["ut99"]);
         context.library = true;
         let finds = look(&[dir.path().join("mine")], &context, &mut || true);
-        let brought = bring(&finds, &[0], &context, &Cancel::default(), &mut |_| {}).unwrap();
+        let brought = bring(
+            &finds,
+            &[0],
+            false,
+            &context,
+            &Cancel::default(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert!(brought.added.is_empty());
         let [own] = brought.mods.as_slice() else {
             panic!("{:?}", brought.mods);
         };
         assert_eq!((own.game.as_str(), own.name.as_str()), ("ut99", "DM-Mine"));
         assert_eq!((own.files.len(), own.packed), (2, false));
+    }
+
+    #[test]
+    fn what_is_for_a_console_is_copied_from_a_stick_if_wished() {
+        use crate::emulator::recognise::tests::description;
+        let dir = tempfile::tempdir().unwrap();
+        let stick = dir.path().join("stick");
+        put(&stick.join("UT/disc.gdi"), b"1\n1 0 4 2048 track01.bin 0\n");
+        put(&stick.join("UT/track01.bin"), &dreamcast_disc());
+        put(&stick.join("UT/readme.txt"), b"not a part of it");
+        let game = stick.join("UT3.v1 (Europe)/PS3_GAME");
+        let ours = description("DG", "BLES00200", "Unreal Tournament 3");
+        put(&game.join("PARAM.SFO"), &ours);
+        put(&game.join("USRDIR/EBOOT.BIN"), b"SCE\0 the program");
+        put(&game.join("USRDIR/UTGAME/CORE.XXX"), &[7; 5000]);
+        let context = context(dir.path(), None, &[]);
+        let cancel = Cancel::default();
+        let mut finds = look(std::slice::from_ref(&stick), &context, &mut || true);
+        let games = |find: &&mut Find| matches!(find.what, What::ConsoleGame { .. });
+        assert_eq!(finds.iter_mut().filter(games).count(), 2, "{finds:?}");
+        // On the same drive there is nothing to copy.
+        assert!(finds.iter().all(|find| find.copies.is_none()));
+        for find in finds.iter_mut().filter(games) {
+            find.copies = Some(find.size);
+        }
+        let place = |title: &str| {
+            let consoles = Consoles::load(&context.data_dir);
+            consoles.game_file(title).map(Path::to_owned).unwrap()
+        };
+
+        // Not wished: they stay where they are.
+        bring(&finds, &[0, 1], false, &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(place("dc"), stick.join("UT/disc.gdi"));
+
+        // Stopped on the way, nothing is left, and the old place still counts.
+        let stop = Cancel::default();
+        let stopped = bring(&finds, &[0, 1], true, &context, &stop, &mut |_| stop.now());
+        assert!(matches!(stopped, Err(InstallError::Cancelled)));
+        assert!(files_below(&context.brought_dir()).is_empty());
+        assert_eq!(place("dc"), stick.join("UT/disc.gdi"));
+
+        let mut last = 0;
+        let mut tell = |now: Progress| last = now.overall;
+        let brought = bring(&finds, &[0, 1], true, &context, &cancel, &mut tell).unwrap();
+        assert_eq!(brought.titles.len(), 2, "{brought:?}");
+        assert_eq!(last, 1000);
+        fs::rename(&stick, dir.path().join("pulled out")).unwrap();
+        let list = place("dc");
+        assert_eq!(list, context.brought_dir().join("disc/disc.gdi"));
+        assert!(list.with_file_name("track01.bin").is_file());
+        assert!(!list.with_file_name("readme.txt").exists());
+        let there = context
+            .brought_dir()
+            .join("UT3_v1 (Europe)/PS3_GAME/USRDIR");
+        assert!(place("ut3ps3").starts_with(&there), "{:?}", place("ut3ps3"));
+        assert_eq!(fs::read(there.join("UTGAME/CORE.XXX")).unwrap().len(), 5000);
+
+        // The stick is back: the copy stays the one that is played, alone.
+        fs::rename(dir.path().join("pulled out"), &stick).unwrap();
+        let before = files_below(&context.brought_dir());
+        bring(&finds, &[0, 1], true, &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(place("dc"), list);
+        assert_eq!(files_below(&context.brought_dir()), before);
     }
 }

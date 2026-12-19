@@ -123,6 +123,12 @@ follows no redirect from it, and the file counts only with the size and the
 SHA-256 in `emulators.json`. The first start of a game takes minutes, because
 RPCS3 translates the game's program for the machine; it shows that itself.
 
+On a Mac with a processor from Apple the builds from 0.0.44-20687 on may stop
+a game within minutes with "Illegal instruction", as long as their cache for
+the PlayStation's second processors is new
+([RPCS3 20216](https://github.com/RPCS3/rpcs3/issues/20216), open on
+2026-12-19). That build therefore stays at 20686 until this is settled there.
+
 Xenia has no build of its own for macOS. There Deck16 takes XeniOS, a
 project of its own for Apple Silicon, which comes as a disk image: it is
 attached, the program copied out with `ditto`, and detached again. A build

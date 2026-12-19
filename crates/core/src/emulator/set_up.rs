@@ -562,6 +562,10 @@ impl Consoles {
                         // knows, beside the controller.
                         ("Input/Output", "Keyboard", "Basic"),
                         ("Input/Output", "Mouse", "Basic"),
+                        // UT3 shows a picture on every second beat of the
+                        // screen: 60 of them then instead of 30. It goes by
+                        // the clock, so it plays no faster.
+                        ("Video", "Vblank Rate", "120"),
                     ],
                 )
             }

@@ -231,10 +231,11 @@
         "arch": [
           "arm64"
         ],
-        "url": "https://github.com/RPCS3/rpcs3-binaries-mac-arm64/releases/download/build-5a56107830e2331ec1907661adea9be0ec016ac5/rpcs3-v0.0.44-20772-5a561078_macos_aarch64.7z",
-        "size": 35918324,
-        "sha256": "636e915525f83353f014f944bf424ba7c2271cc9d6a0afd6cf1ea48b78e483a7",
-        "program": "RPCS3.app/Contents/MacOS/rpcs3"
+        "url": "https://github.com/RPCS3/rpcs3-binaries-mac-arm64/releases/download/build-36b12f94af5aae3a3c4d797b7e463393d368e0cc/rpcs3-v0.0.44-20686-36b12f94_macos_aarch64.7z",
+        "size": 35834435,
+        "sha256": "67032934a01c3c7360edb93b9688dc18e98f79ba7d7e4c7a8cc08820bb2134eb",
+        "program": "RPCS3.app/Contents/MacOS/rpcs3",
+        "version": "0.0.44-20686"
       },
       {
         "os": "macos",

@@ -10,6 +10,6 @@
   { "title": "uc2", "os": "macos", "rating": "great", "fps": [50, 59], "in_match": true, "port": true, "recommended": true },
   { "title": "ut3", "os": "macos", "rating": "not-recommended", "fps": [15, 20], "in_match": true, "note": "translated" },
   { "title": "ut3x360", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true, "recommended": true },
-  { "title": "ut3ps3", "os": "macos", "rating": "not-recommended", "in_match": true, "note": "falls-over" },
+  { "title": "ut3ps3", "os": "macos", "rating": "great", "fps": [57, 60], "in_match": true },
   { "title": "ut4", "os": "macos", "rating": "perfect", "fps": [60, 96], "in_match": true, "recommended": true }
 ]

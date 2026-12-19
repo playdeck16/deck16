@@ -66,6 +66,8 @@ pub struct Choice {
     pub pace: Option<Pace>,
     /// Ask servers for what the lines of today carry.
     pub line: bool,
+    /// The game records every match by itself.
+    pub record: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -85,6 +87,7 @@ pub struct Can {
     pub straight: bool,
     /// The way of the mouse can be set by Deck16.
     pub turn: bool,
+    pub record: bool,
 }
 
 /// The games there is something to choose for.
@@ -100,6 +103,7 @@ pub fn can(game: &str) -> Can {
             line: true,
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
+            record: true,
         },
         "unreal" => Can {
             view: Some((80, 130)),
@@ -107,6 +111,7 @@ pub fn can(game: &str) -> Can {
             line: true,
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
+            record: false,
         },
         "ut2004" => Can {
             view: Some((80, 130)),
@@ -114,6 +119,7 @@ pub fn can(game: &str) -> Can {
             line: true,
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
+            record: true,
         },
         "ut2003" => Can {
             view: Some((80, 100)),
@@ -167,6 +173,7 @@ impl Fine {
             };
             choice.pace = choice.pace.filter(|_| can.pace);
             choice.line &= can.line;
+            choice.record &= can.record;
             *choice != Choice::default()
         });
         self
@@ -341,6 +348,10 @@ impl Files {
     }
 
     fn read(&self, file: &Path) -> Option<(String, screen::Encoding)> {
+        if !file.is_file() && file.file_name().is_some_and(|name| name == RECORDER) {
+            // The game adds the rest to it.
+            return Some((String::new(), screen::Encoding::Bytes));
+        }
         let defaults = self.fresh.iter().find(|(fresh, _)| fresh == file);
         let source = match file.is_file() {
             true => file,
@@ -385,6 +396,8 @@ fn turn_of(game: &str, view: f64) -> Option<f64> {
 }
 
 const CLIENTS: [&str; 2] = ["SDLDrv.SDLClient", "WinDrv.WindowsClient"];
+/// The settings of the recorder that comes with Unreal Tournament.
+const RECORDER: &str = "udemo.ini";
 const NET: &str = "IpDrv.TcpNetDriver";
 /// What a client asks servers for, in bytes a second. Those for matches
 /// want 15000 to 25000, and none sends more than it wants to.
@@ -530,6 +543,20 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
         }
     }
 
+    // ------------------------------------------------------- the recorder
+    if choice.record && can.record {
+        match wish.game {
+            // Every match. See `demos::wake` for what else it takes.
+            "ut99" => {
+                let file = game.as_ref().map(|file| file.with_file_name(RECORDER));
+                add(&file, "udemo.DemoSettings", "LevelRecord", "1".into());
+            }
+            // The game does it for matches on servers only.
+            "ut2004" => add(user, "XGame.xPlayer", "bAutoDemoRec", "True".into()),
+            _ => {}
+        }
+    }
+
     // ---------------------------------------------------------- the line
     if choice.line && can.line {
         let engines: Vec<Option<PathBuf>> = match wish.game {
@@ -614,6 +641,7 @@ mod tests {
                 view: Some(106),
                 pace: Some(Pace::Screen),
                 line: true,
+                record: true,
             },
         );
         for _ in 0..2 {
@@ -629,6 +657,12 @@ mod tests {
             assert_eq!(value_of(&user, pawn, "DesiredFOV"), Some("106.000000"));
             assert_eq!(value_of(&user, pawn, "bNoMouseSmoothing"), Some("True"));
             assert_eq!(value_of(&user, pawn, "Mine"), Some("1"));
+            let recorder = read(RECORDER);
+            assert_eq!(
+                value_of(&recorder, "udemo.DemoSettings", "LevelRecord"),
+                Some("1"),
+                "{recorder}"
+            );
         }
         // Taken back, the files are as they were.
         prepare(dir.path(), &place, &Fine::default(), &WISH).unwrap();

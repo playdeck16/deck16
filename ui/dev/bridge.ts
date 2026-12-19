@@ -94,10 +94,10 @@ const styles: Styles = {
 /** ?mods puts some into the library, one of them in the way of another. */
 let fine: Fine = { mouse: { turn: 30, dpi: 800, straight: false }, games: {} };
 const fineCan = (view: [number, number] | null, change = {}) => ({
-  view, pace: true, line: true, straight: view !== null, turn: view !== null, ...change,
+  view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false, ...change,
 });
 const FINE_CAN: FineView["can"] = {
-  unreal: fineCan([80, 130]), ut99: fineCan([80, 130]), ut2004: fineCan([80, 130]),
+  unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
   ut2003: fineCan([80, 100], { pace: false }), ut3: fineCan(null), ut4: fineCan(null, { line: false }),
 };
 

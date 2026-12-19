@@ -6,7 +6,8 @@ import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
 import type { Demo } from "../core/commands.ts";
 import { h } from "../design/dom.ts";
-import { button } from "./controls.ts";
+import { button, segment } from "./controls.ts";
+import { PLAIN } from "./fine.ts";
 import { toast } from "./toast.ts";
 
 /** The games whose recordings Deck16 can start. */
@@ -43,10 +44,41 @@ export function demoRows(app: App, game: string): HTMLElement {
         }),
       ),
     );
+  /** Lets the game record by itself from now on. */
+  const auto = h("div", {});
+  const drawAuto = (record: boolean) =>
+    auto.replaceChildren(
+      h(
+        "div",
+        { class: "row" },
+        h("div", {}, h("b", {}, app.text("demos.auto")), h("span", {}, app.text(game === "ut99" ? "demos.autoAll" : "demos.autoOnline"))),
+        segment<"off" | "on">(
+          app.text("demos.auto"),
+          [
+            { value: "off", label: app.text("style.off") },
+            { value: "on", label: app.text("style.on") },
+          ],
+          record ? "on" : "off",
+          (value) => void setAuto(value === "on"),
+        ),
+      ),
+    );
+  const setAuto = async (record: boolean) => {
+    try {
+      const { mouse, games } = await commands.fine();
+      await commands.setFine({ mouse, games: { ...games, [game]: { ...(games[game] ?? PLAIN), record } } });
+    } catch (thrown) {
+      toast(app.errorText(thrown));
+      drawAuto(!record);
+    }
+  };
+  void commands.fine().then(({ games }) => drawAuto(games[game]?.record ?? false), () => {});
+
   const draw = (demos: Demo[], all: boolean) => {
     const shown = all ? demos : demos.slice(0, FIRST);
     const more = demos.length - shown.length;
     rows.replaceChildren(
+      auto,
       ...(demos.length ? shown.map(row) : [h("p", { class: "note" }, app.text("demos.none"))]),
       more > 0
         ? h(

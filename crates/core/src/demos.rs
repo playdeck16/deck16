@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -91,15 +91,31 @@ pub fn prepare(
             "there is no such recording",
         ));
     };
+    run_at_start(system, &format!("demoplay {name}\n"), arguments)
+}
+
+/// Wakes the recorder of Unreal Tournament, which lives in the menu and
+/// starts with it: in a game that begins on a map or a server the menu is
+/// not made before somebody opens it. The command makes it, and shows the
+/// objectives in an assault, as the game does there anyway.
+pub fn wake(game: &str, place: &Place, arguments: &mut Vec<String>) -> io::Result<()> {
+    let system = place.settings.as_ref().and_then(|file| file.parent());
+    match system.filter(|_| game == "ut99") {
+        Some(system) => run_at_start(system, "ShowObjectives\n", arguments),
+        None => Ok(()),
+    }
+}
+
+/// Adds a console command to those the game runs at its start.
+fn run_at_start(system: &Path, command: &str, arguments: &mut Vec<String>) -> io::Result<()> {
     let first = arguments
         .iter()
         .find_map(|argument| argument.strip_prefix("-exec="))
         .map(str::to_owned);
-    let command = format!("demoplay {name}\n");
     match first {
         Some(first) => {
             let file = system.join(first);
-            fs::write(&file, fs::read_to_string(&file)? + &command)
+            fs::write(&file, fs::read_to_string(&file)? + command)
         }
         None => {
             arguments.push(format!("-exec={FILE}"));
@@ -144,6 +160,10 @@ mod tests {
         assert_eq!(arguments.len(), 1);
         let text = fs::read_to_string(system.join("first.txt")).unwrap();
         assert_eq!(text, "togglefullscreen\ndemoplay final\n");
+        wake("ut2004", &place, &mut arguments).unwrap();
+        wake("ut99", &place, &mut arguments).unwrap();
+        let text = fs::read_to_string(system.join("first.txt")).unwrap();
+        assert!(text.ends_with("demoplay final\nShowObjectives\n"));
         assert!(prepare("ut99", &place, "two words", &mut arguments).is_err());
         assert!(prepare("ut99", &place, "other", &mut arguments).is_err());
     }

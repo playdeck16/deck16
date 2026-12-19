@@ -1295,6 +1295,12 @@ impl Shell {
                     self.write(Level::Warning, "fine-not-set", &format!("{game}: {error}"))
                 }
             }
+            let records = fine.games.get(game).is_some_and(|choice| choice.record);
+            if records && demo.is_none() {
+                if let Err(error) = demos::wake(game, &installed.place, &mut first) {
+                    self.write(Level::Warning, "recorder-asleep", &error.to_string());
+                }
+            }
         }
         let frame = screen.and_then(|screen| screen::frame(screen, display));
         if let (Some((_, _, width, height)), true) = (frame, ready && !apart) {

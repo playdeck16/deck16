@@ -10,7 +10,8 @@ import type { Fine, FineChoice } from "./commands.ts";
 export interface SharedFine {
   game: string;
   mouse: Pick<Fine["mouse"], "turn" | "straight">;
-  choice: FineChoice;
+  /** Whether matches are recorded is not handed on: that is nobody else's. */
+  choice: Omit<FineChoice, "record">;
 }
 
 const START = "D16";

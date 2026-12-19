@@ -445,6 +445,36 @@
   color: #a9b5bd;
 }
 
+/* What a code from somebody else would change. */
+.fine-preview {
+  width: 100%;
+  margin: 6px 0 22px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.fine-preview th,
+.fine-preview td {
+  padding: 11px 16px 11px 0;
+  font-weight: 400;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.fine-preview thead th {
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.fine-preview .same {
+  color: var(--dim);
+}
+
+.fine-preview .new td:last-child {
+  font-weight: 600;
+  color: var(--accent);
+}
+
 .fine-number {
   width: 104px;
   text-align: right;

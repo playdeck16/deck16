@@ -8,13 +8,14 @@
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
 import type { Fine, FineChoice, FineView } from "../core/commands.ts";
-import { readFineCode, writeFineCode } from "../core/fine-code.ts";
+import { readFineCode, type SharedFine, writeFineCode } from "../core/fine-code.ts";
 import { h } from "../design/dom.ts";
 import { copyText } from "./clipboard.ts";
 import { button, segment } from "./controls.ts";
+import { openDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 
-const PLAIN: FineChoice = { view: null, pace: null, line: false };
+export const PLAIN: FineChoice = { view: null, pace: null, line: false, record: false };
 
 /** Whether there is anything to choose for a game. */
 export const FINE_GAMES: readonly string[] = ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"];
@@ -27,11 +28,13 @@ export function fineRows(app: App, game: string): HTMLElement {
   const rows = h("div", { class: "glass rows fine" }, h("p", { class: "note" }, "…"));
   let view: FineView | null = null;
 
-  const save = async (change: Partial<Fine>): Promise<boolean> => {
+  /** Changes what is remembered now: the list of recordings sets some too. */
+  const save = async (change: (now: Fine) => Partial<Fine>): Promise<boolean> => {
     if (!view) return false;
     let kept = true;
     try {
-      view = { ...view, ...(await commands.setFine({ mouse: view.mouse, games: view.games, ...change })) };
+      const { mouse, games } = await commands.fine();
+      view = { ...view, ...(await commands.setFine({ mouse, games, ...change({ mouse, games }) })) };
     } catch (thrown) {
       kept = false;
       toast(app.errorText(thrown));
@@ -71,7 +74,8 @@ export function fineRows(app: App, game: string): HTMLElement {
     if (!can) return;
     const choice = view.games[game] ?? PLAIN;
     const change = (part: Partial<FineChoice>) =>
-      void save({ games: { ...view!.games, [game]: { ...choice, ...part } } });
+      void save(({ games }) => ({ games: { ...games, [game]: { ...(games[game] ?? PLAIN), ...part } } }));
+    const move = (part: Partial<Fine["mouse"]>) => void save(({ mouse }) => ({ mouse: { ...mouse, ...part } }));
     const onOff = (label: string, on: boolean, set: (on: boolean) => void) =>
       segment<"off" | "on">(
         label,
@@ -91,10 +95,10 @@ export function fineRows(app: App, game: string): HTMLElement {
               "div",
               { class: "actions" },
               number(app.text("fine.turn"), mouse.turn, "cm", app.text("fine.asGame"), (turn) =>
-                void save({ mouse: { ...mouse, turn } }),
+                move({ turn }),
               ),
               number("DPI", mouse.dpi, "DPI", "800", (dpi) =>
-                void save({ mouse: { ...mouse, dpi: Math.round(dpi ?? 800) } }),
+                move({ dpi: Math.round(dpi ?? 800) }),
               ),
             ),
           )
@@ -104,14 +108,17 @@ export function fineRows(app: App, game: string): HTMLElement {
         ? row(
             app.text("fine.straight"),
             app.text("fine.straightText"),
-            onOff(app.text("fine.straight"), mouse.straight, (straight) => void save({ mouse: { ...mouse, straight } })),
+            onOff(app.text("fine.straight"), mouse.straight, (straight) => move({ straight })),
           )
         : null,
       can.view ? row(app.text("fine.view"), app.text("fine.viewText"), angle(can.view, choice.view, change)) : null,
       can.pace
         ? row(
             app.text("style.limit"),
-            app.text("fine.paceText"),
+            // Players tell of it; Deck16 has not measured it.
+            game === "ut99" && (choice.pace === "free" || (choice.pace === "screen" && (hertz ?? 0) > 250))
+              ? `${app.text("fine.paceText")} ${app.text("fine.fast")}`
+              : app.text("fine.paceText"),
             segment<"" | "screen" | "free">(
               app.text("style.limit"),
               [
@@ -173,28 +180,75 @@ export function fineRows(app: App, game: string): HTMLElement {
       "aria-label": app.text("fine.code"),
       placeholder: app.text("fine.code"),
       on: {
+        // A whole code, pasted or typed to its end, is looked at at once.
         input: () => {
-          const code = input.value.trim();
-          if (code) void take(code);
+          if (readFineCode(input.value)) look(input.value);
+        },
+        change: () => {
+          if (input.value.trim()) look(input.value);
         },
       },
     });
-    const take = async (code: string) => {
+    const look = (code: string) => {
       const found = readFineCode(code);
-      if (!found || !view) {
-        toast(app.text("fine.codeWrong"));
-        return;
-      }
-      if (found.game !== game) {
-        toast(app.text("fine.codeOther"));
-        return;
-      }
-      const { turn, straight } = found.mouse;
-      const taken = await save({
-        mouse: { ...view.mouse, turn, straight },
-        games: { ...view.games, [game]: found.choice },
-      });
-      if (taken) toast(app.text("fine.codeTaken"));
+      input.value = "";
+      if (!found || !view) toast(app.text("fine.codeWrong"));
+      else if (found.game !== game) toast(app.text("fine.codeOther"));
+      else preview(found);
+    };
+    /** Shows what a code would change, and takes it over only then. */
+    const preview = ({ mouse, choice: theirs }: SharedFine) => {
+      const can = view!.can[game]!;
+      const said = (value: string | number | null) => (value ? String(value) : null) ?? app.text("fine.asGame");
+      const yes = (on: boolean) => said(on ? app.text("style.on") : null);
+      const turn = (cm: number | null) =>
+        said(cm && `${cm.toLocaleString(app.state.i18n.language, { maximumFractionDigits: 2 })} cm`);
+      const pace = (of: FineChoice["pace"]) =>
+        said(of === "free" ? app.text("style.noLimit") : of && app.text("fine.paceScreen", { hertz: String(view!.hertz ?? "?") }));
+      const wide = theirs.view && can.view ? Math.min(Math.max(theirs.view, can.view[0]), can.view[1]) : null;
+      const now = view!.mouse;
+      const lines: [string, string, string][] = [
+        [app.text("fine.turn"), turn(now.turn), turn(mouse.turn)],
+        [app.text("fine.straight"), yes(now.straight), yes(mouse.straight)],
+        [app.text("fine.view"), said(choice.view && `${choice.view}°`), said(wide && `${wide}°`)],
+        [app.text("style.limit"), pace(choice.pace), pace(can.pace ? theirs.pace : null)],
+        [app.text("style.net"), yes(choice.line), yes(can.line && theirs.line)],
+      ];
+      if (lines.every(([, before, after]) => before === after)) return toast(app.text("fine.same"));
+      const close = openDialog(
+        app,
+        app.text("fine.preview", { game: app.nameOf(game) }),
+        h("p", { class: "lead" }, app.text("fine.previewText")),
+        h(
+          "table",
+          { class: "fine-preview" },
+          h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, app.text("fine.now")), h("th", {}, app.text("fine.then")))),
+          h(
+            "tbody",
+            {},
+            ...lines.map(([name, before, after]) =>
+              h("tr", { class: before === after ? "same" : "new" }, h("th", { scope: "row" }, name), h("td", {}, before), h("td", {}, after)),
+            ),
+          ),
+        ),
+        h(
+          "div",
+          { class: "find-buttons" },
+          button({
+            label: app.text("fine.take"),
+            kind: "primary",
+            onClick: async () => {
+              const taken = await save((kept) => ({
+                mouse: { ...kept.mouse, ...mouse },
+                games: { ...kept.games, [game]: { ...(kept.games[game] ?? PLAIN), ...theirs } },
+              }));
+              close();
+              if (taken) toast(app.text("fine.codeTaken"));
+            },
+          }),
+          button({ label: app.text("install.cancel"), onClick: () => close() }),
+        ),
+      );
     };
     return row(
       app.text("fine.share"),

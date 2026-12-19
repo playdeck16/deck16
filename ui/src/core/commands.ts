@@ -264,6 +264,8 @@ export interface FineChoice {
   view: number | null;
   pace: "screen" | "free" | null;
   line: boolean;
+  /** The game records every match by itself. */
+  record: boolean;
 }
 
 export interface Fine {
@@ -274,7 +276,7 @@ export interface Fine {
 
 export interface FineView extends Fine {
   can: Record<string, {
-    view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean;
+    view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean; record: boolean;
   }>;
   /** The pictures a second of the screen Deck16 is on. */
   hertz: number | null;

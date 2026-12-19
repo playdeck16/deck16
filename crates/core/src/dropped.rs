@@ -174,6 +174,9 @@ pub struct Find {
     /// A whole game or its setup, not only a disc of it.
     #[serde(skip)]
     entire: bool,
+    /// The installed game itself: unpacked, it is done.
+    #[serde(skip)]
+    ready: bool,
     #[serde(skip)]
     source: Source,
 }
@@ -343,6 +346,7 @@ fn look_files(
         with: None,
         unpacked: 0,
         entire: false,
+        ready: false,
         copy: false,
         what,
         source,
@@ -684,6 +688,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         with: None,
         unpacked: 0,
         entire: false,
+        ready: false,
         copy: false,
         what,
         source: Source::Packed {
@@ -798,8 +803,11 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         .filter(|game| *game != "ut4" || pre_alpha());
     if let Some(game) = with_program {
         let (game, sure) = (game.to_owned(), true);
+        // A disc may have the program as well, beside its setup.
+        let disc = |path: &&str| last_name(path).eq_ignore_ascii_case("autorun.inf");
         return Looked::Finds(vec![Find {
             entire: true,
+            ready: !names.iter().any(disc),
             ..whole(What::Game { game, sure })
         }]);
     }
@@ -1136,7 +1144,14 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
                 // takes its size and half of it again for a while.
                 let unpacking = if packed { content } else { 0 };
                 let wine = crate::wine::to_fetch(game, &play::environment);
-                (unpacking + content + content / 2, wine)
+                let needs = if packed && find.ready {
+                    // It is only moved from there. That much has to be free
+                    // before an archive is unpacked at all.
+                    content.max(find.size + find.size / 2)
+                } else {
+                    unpacking + content + content / 2
+                };
+                (needs, wine)
             }
             What::Textures { .. } | What::Additions { .. } => (content, None),
             What::ConsoleGame { title, .. } => {
@@ -2240,6 +2255,19 @@ mod tests {
         let finds = look(std::slice::from_ref(&loose), &context, &mut || true);
         assert!(matches!(finds[0].what, What::ConsoleGame { .. }));
         assert_eq!(finds[0].needs, 0);
+
+        // An installed game is done once it is unpacked; a disc is not.
+        let game = dir.path().join("game");
+        put(&game.join("UT3/Binaries/UT3.exe"), &[0; 100_000]);
+        let archive = dir.path().join("game.zip");
+        pack(&game, &archive, "zip");
+        let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
+        assert_eq!(finds[0].needs, 100_000, "{finds:?}");
+        put(&game.join("UT3/autorun.inf"), b"");
+        let archive = dir.path().join("disc.zip");
+        pack(&game, &archive, "zip");
+        let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
+        assert_eq!(finds[0].needs, 250_000, "{finds:?}");
     }
 
     #[test]

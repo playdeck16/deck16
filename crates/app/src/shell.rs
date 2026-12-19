@@ -1071,6 +1071,9 @@ impl Shell {
             self.write(Level::Info, "game-started", &message);
             self.follow(game, child, PATIENCE_EMULATOR);
             self.session.may_pause();
+            if let Some(port) = consoles.port_of(game).filter(|_| cfg!(windows)) {
+                self.session.comes_back(|| port.process());
+            }
             return Ok(());
         }
         let mut installed = play::find(self.catalog()?, game)

@@ -572,6 +572,16 @@ impl Port {
         }
     }
 
+    /// The process the game runs in now. It starts itself again for every
+    /// map, and on Windows nothing waits until the last of them is over. On
+    /// a Mac what [`Port::play`] starts does.
+    pub fn process(&self) -> Option<u32> {
+        #[cfg(windows)]
+        return crate::windows::process_of(Path::new(self.program).file_name()?);
+        #[cfg(not(windows))]
+        None
+    }
+
     /// Starts the game. It starts itself again for every map; what Deck16
     /// follows lasts until the last of them is over.
     pub fn play(&self, data_dir: &Path, screen: Screen) -> Result<Child, PlayError> {
@@ -686,6 +696,14 @@ fn find_toolkit_here(runtime: &Path, toolkit: &str) -> Result<(), InstallError> 
         }
     }
     Ok(())
+}
+
+/// Ends a process that [`Port::process`] named, without asking it.
+pub fn end(process: u32) {
+    #[cfg(windows)]
+    crate::windows::end(process);
+    #[cfg(not(windows))]
+    let _ = process;
 }
 
 /// Where the port of a title is kept.

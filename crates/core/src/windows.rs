@@ -16,6 +16,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 use windows_sys::Win32::System::Registry::{
     RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
 };
+use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -144,21 +145,39 @@ pub fn documents() -> Option<PathBuf> {
 
 /// Whether a program with this file name is running.
 pub fn is_running(name: &OsStr) -> bool {
+    process_of(name).is_some()
+}
+
+/// Ends a program without asking it.
+pub fn end(process: u32) {
+    // SAFETY: the handle is checked, and closed right after.
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, process);
+        if !handle.is_null() {
+            TerminateProcess(handle, 1);
+            CloseHandle(handle);
+        }
+    }
+}
+
+/// A running program with this file name.
+pub fn process_of(name: &OsStr) -> Option<u32> {
     let wanted = name.to_string_lossy().to_lowercase();
     // SAFETY: the list is closed below; `entry` has the size it says.
     unsafe {
         let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if list == INVALID_HANDLE_VALUE {
-            return false;
+            return None;
         }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = false;
+        let mut found = None;
         let mut more = Process32FirstW(list, &mut entry) != 0;
-        while more && !found {
+        while more && found.is_none() {
             let length = entry.szExeFile.iter().position(|c| *c == 0);
             let length = length.unwrap_or(entry.szExeFile.len());
-            found = String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase() == wanted;
+            let name = String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase();
+            found = (name == wanted).then_some(entry.th32ProcessID);
             more = Process32NextW(list, &mut entry) != 0;
         }
         CloseHandle(list);
@@ -175,6 +194,15 @@ mod tests {
         let program = std::env::current_exe().unwrap();
         assert!(is_running(program.file_name().unwrap()));
         assert!(!is_running(OsStr::new("no such program.exe")));
+        // One that runs for half a minute, and is ended before.
+        let mut other = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(process_of(OsStr::new("ping.exe")).is_some());
+        end(other.id());
+        assert!(!other.wait().unwrap().success());
         assert_eq!(noted_folder("no such game"), None);
         assert!(free_space(program.parent().unwrap()).unwrap() > 0);
     }

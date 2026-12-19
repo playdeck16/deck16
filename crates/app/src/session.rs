@@ -9,6 +9,11 @@ use std::time::Duration;
 use std::time::Instant;
 
 const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// How long a game may be away that ends and starts itself again.
+const AWAY: Duration = Duration::from_secs(5);
+
+/// Finds the process such a game runs in now.
+type Finder = Box<dyn Fn() -> Option<u32> + Send>;
 
 /// How a game ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -38,6 +43,16 @@ struct Inner {
     pausable: bool,
     /// It is held right now.
     paused: bool,
+    /// It ends and starts itself again in between.
+    finder: Option<Finder>,
+    /// The process it runs in since it did.
+    heir: Option<u32>,
+}
+
+impl Inner {
+    fn process(&self) -> Option<u32> {
+        self.heir.or_else(|| self.child.as_ref().map(Child::id))
+    }
 }
 
 /// Follows one game at a time; more cannot be started.
@@ -69,6 +84,8 @@ impl Session {
             inner.patience = patience;
             inner.pausable = false;
             inner.paused = false;
+            inner.finder = None;
+            inner.heir = None;
             inner.child = Some(child);
         }
         let session = session.clone();
@@ -85,7 +102,8 @@ impl Session {
                     _ => break false,
                 }
             };
-            let clean = clean || session.lock().told_to_end;
+            // What becomes of it after that nobody can tell.
+            let clean = session.follow_heirs() || clean || session.lock().told_to_end;
             let mut end = GameEnd {
                 game,
                 seconds: started.elapsed().as_secs(),
@@ -96,6 +114,7 @@ impl Session {
             let mut inner = session.lock();
             inner.running = false;
             inner.child = None;
+            inner.heir = None;
             inner.last = Some(end);
             session.ended.notify_all();
         });
@@ -103,7 +122,36 @@ impl Session {
 
     /// The process of the running game.
     pub fn process(&self) -> Option<u32> {
-        self.lock().child.as_ref().map(Child::id)
+        self.lock().process()
+    }
+
+    /// Says that the running game ends and starts itself again in between,
+    /// and how its new process is found.
+    pub fn comes_back(&self, finder: impl Fn() -> Option<u32> + Send + 'static) {
+        self.lock().finder = Some(Box::new(finder));
+    }
+
+    /// Follows such a game from one process to the next, until it stays
+    /// away. `false` if it never came back.
+    fn follow_heirs(&self) -> bool {
+        let mut came_back = false;
+        let mut seen = Instant::now();
+        loop {
+            {
+                let mut inner = self.lock();
+                let Some(found) = inner.finder.as_ref().map(|find| find()) else {
+                    return came_back;
+                };
+                if found.is_some() {
+                    inner.heir = found;
+                    came_back = true;
+                    seen = Instant::now();
+                } else if inner.told_to_end || seen.elapsed() >= AWAY {
+                    return came_back;
+                }
+            }
+            std::thread::sleep(LOOK_EVERY);
+        }
     }
 
     /// Says that the running game may be held while Deck16 asks something.
@@ -152,11 +200,14 @@ impl Session {
         loop {
             let mut inner = self.lock();
             // Another game may have been started meanwhile.
-            let Some(child) = inner.child.as_mut().filter(|child| child.id() == process) else {
+            if !inner.running || inner.process() != Some(process) {
                 return;
-            };
+            }
             if Instant::now() >= until {
-                let _ = child.kill();
+                match inner.child.as_mut().filter(|child| child.id() == process) {
+                    Some(child) => drop(child.kill()),
+                    None => deck16_core::emulator::port::end(process),
+                }
                 return;
             }
             drop(inner);
@@ -201,6 +252,24 @@ mod tests {
             assert_eq!((end.game.as_str(), end.clean), ("ut99", clean));
         }
         assert_eq!(session.wait(), None);
+    }
+
+    #[test]
+    fn a_game_that_starts_itself_again_is_followed() {
+        let session = Arc::new(Session::default());
+        let child = Command::new("/bin/sleep").arg("0.2").spawn().unwrap();
+        Session::begin(&session, "uc", child, PATIENCE, |_| {});
+        let started = Instant::now();
+        session.comes_back(move || {
+            let now = started.elapsed().as_millis();
+            (500..1500).contains(&now).then_some(4711)
+        });
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(session.process(), Some(4711));
+        let end = session.wait().unwrap();
+        // So long it may be away before that counts as its end.
+        assert!(end.clean && started.elapsed() >= AWAY);
+        assert_eq!(session.process(), None);
     }
 
     #[test]

@@ -3,9 +3,10 @@
 // One mod as a card: its picture, what it is, and how it stands with it on
 // this computer.
 //
-// Pictures are shown whole and in their own shape: never cut, never blown up
-// beyond a touch. What has no picture, or only a stamp of one, gets no
-// made-up picture either; its card is plain type.
+// All cards are the same size and their pictures fill the same frame: what
+// is about as wide as the frame fills it, anything else stands whole before a
+// blurred copy of itself. What has no picture, or only a stamp of one, gets
+// the logo of its game. On a page of its own a picture keeps its own shape.
 
 import type { App } from "../app.ts";
 import { artAddress } from "../core/bridge.ts";
@@ -86,19 +87,38 @@ export function modPlate(app: App, entry: ModEntry): HTMLElement {
   return h(
     "div",
     { class: "mod-plate", "aria-hidden": "true" },
-    logo ? h("img", { src: logo, alt: "", draggable: "false" }) : null,
-    h("span", {}, entry.name),
+    logo ? h("img", { src: logo, alt: "", draggable: "false" }) : h("span", {}, entry.name),
   );
 }
 
 /** Below this width a picture is too small for a card. */
-export const CARD_LEAST = 236;
+const CARD_LEAST = 160;
+/** Shapes between these fill the frame of a card and lose only a little. */
+const FILLS: readonly [number, number] = [1.25, 2.05];
+
+/** The picture of a card: always the same frame. */
+export function modPicture(app: App, entry: ModEntry, name: string | undefined = entry.picture): HTMLElement {
+  const frame = h("div", { class: "mod-frame waiting", "aria-hidden": "true" });
+  const none = () => frame.replaceWith(modPlate(app, entry));
+  if (!name) return modPlate(app, entry);
+  loadModPicture(name).then((loaded) => {
+    if (loaded.naturalWidth < CARD_LEAST) return none();
+    const shape = loaded.naturalWidth / loaded.naturalHeight;
+    const copy = (kind: string) => h("img", { class: kind, src: loaded.src, alt: "", draggable: "false" });
+    const fills = shape >= FILLS[0] && shape <= FILLS[1];
+    frame.classList.remove("waiting");
+    frame.replaceChildren(...(fills ? [copy("fills")] : [copy("behind"), copy("whole")]));
+  }, none);
+  return frame;
+}
+
+/** "2002 · Cliff", as far as the archive knows. */
+export const by = (entry: ModEntry): string =>
+  [yearOf(entry), /^unknown$/i.test(entry.author) ? "" : entry.author].filter(Boolean).join(" · ");
 
 /** "Map · 2002 · Cliff", as far as the archive knows. */
 export const about = (app: App, entry: ModEntry): string =>
-  [app.text(KINDS[entry.kind].one), yearOf(entry), /^unknown$/i.test(entry.author) ? "" : entry.author]
-    .filter(Boolean)
-    .join(" · ");
+  [app.text(KINDS[entry.kind].one), by(entry)].filter(Boolean).join(" · ");
 
 /** In one word how it stands with a mod here, or nothing. */
 export function standing(app: App, page: string): string {
@@ -122,15 +142,11 @@ export function modCard(app: App, entry: ModEntry, open: () => void, note?: stri
   const sign = h("span", { class: "mod-sign" });
   const bar = h("i", { class: "mod-bar", "aria-hidden": "true" });
   const element = h("button", { type: "button", class: `mod-card ${entry.kind}`, on: { click: open } });
-  const picture = modImage(entry.picture, CARD_LEAST, () => {
-    picture.replaceWith(modPlate(app, entry));
-    element.classList.add("plain");
-  });
   element.append(
-    picture,
+    modPicture(app, entry),
     ...(entry.adult ? [h("span", { class: "mod-adult", title: app.text("mods.adultTip") }, "18+")] : []),
+    h("b", { title: entry.name }, entry.name),
     h("span", { class: "mod-kind" }, note ? h("em", {}, note) : about(app, entry)),
-    h("b", {}, entry.name),
     sign,
     bar,
   );

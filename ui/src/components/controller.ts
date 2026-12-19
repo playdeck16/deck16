@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // The controller profile: which button does what a game expects of a
-// button in its place. One for everything behind the gear, and one of its
+// button in its place. One for all games, and one of its
 // own for a game if wanted. A button is laid elsewhere by choosing its
 // place and then pressing the button that is to do it.
 

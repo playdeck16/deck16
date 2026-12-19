@@ -91,7 +91,6 @@ export function railLayout(app: App): Layout {
   /** The plate behind the active section glides to its new place. */
   const placePlate = (glide: boolean) => {
     const at = tabs[SECTIONS.findIndex(([page]) => page === app.state.page)];
-    // Deck16's own settings belong to no game: no tab is lit then.
     plate.hidden = !at;
     if (!at?.offsetWidth) return;
     plate.classList.toggle("still", !glide);
@@ -174,24 +173,6 @@ export function railLayout(app: App): Layout {
   };
   drawFullscreen();
 
-  // Deck16's own settings, apart from those of the chosen game.
-  const gear = h(
-    "button",
-    {
-      type: "button",
-      class: "rail-button",
-      "aria-label": app.text("nav.app"),
-      tip: app.text("nav.appTip"),
-      on: { click: () => app.go("app") },
-    },
-    icon("gear", 20),
-  );
-  const markGear = () => {
-    if (app.state.page === "app") gear.setAttribute("aria-current", "page");
-    else gear.removeAttribute("aria-current");
-  };
-  markGear();
-
   const player = musicPlayer(app);
 
   const element = h(
@@ -213,7 +194,6 @@ export function railLayout(app: App): Layout {
       ),
       covers,
       h("div", { class: "gap" }),
-      gear,
     ),
     h(
       "main",
@@ -263,7 +243,6 @@ export function railLayout(app: App): Layout {
       }
       if (changed.has("page")) {
         markSection(true);
-        markGear();
       }
       if (changed.has("fullscreen")) drawFullscreen();
     },

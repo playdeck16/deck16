@@ -8,7 +8,7 @@ import "./mods.css";
 
 import type { App } from "../app.ts";
 import { button, segment } from "../components/controls.ts";
-import { about, type Card, modCard, modImage, warmModPictures } from "../components/mod-card.ts";
+import { about, by, type Card, modCard, modImage, modPicture, warmModPictures } from "../components/mod-card.ts";
 import { openMod } from "../components/mod-details.ts";
 import { refreshMods } from "../components/mod-work.ts";
 import { toast } from "../components/toast.ts";
@@ -36,9 +36,11 @@ type Side = "discover" | "library";
 
 // Kept while the app runs, so that coming back finds everything as it was.
 let side: Side = "discover";
-const wishes = new Map<string, { words: string; kind: ModKind | null; everywhere: boolean }>();
-/** Whether the index is there, which can search all games at once. */
-let everywhere: Promise<boolean> | null = null;
+const wishes = new Map<string, { words: string; kind: ModKind | null }>();
+/** What most people look for; the other kinds come with one more click. */
+const FIRST_KINDS: readonly (ModKind | null)[] = [null, "map", "gametype", "mutator", "skin"];
+/** Whether the index is there, which also knows what is for grown-ups. */
+let indexed: Promise<boolean> | null = null;
 const played = new Map<string, Promise<{ entry: ModEntry; servers: number }[]>>();
 const fresh = new Map<string, Promise<ModEntry[]>>();
 
@@ -86,11 +88,7 @@ export function modsView(app: App): View {
       elsewhere
         ? void commands.openModPage(entry.page).catch((thrown: unknown) => toast(app.errorText(thrown)))
         : openMod(app, own, entry, picked(entry));
-    const where = [
-      own !== game ? app.nameOf(own) : "",
-      entry.source === "gamebanana" ? "GameBanana" : entry.source === "moddb" ? "ModDB" : "",
-    ].filter(Boolean).join(" · ");
-    const one = modCard(app, entry, open, note ?? (where || undefined));
+    const one = modCard(app, entry, open, note);
     cards.push(one);
     return one.element;
   };
@@ -146,15 +144,15 @@ export function modsView(app: App): View {
       [...shelf.children].forEach((one, i) => one.setAttribute("aria-pressed", String(all[i] === pick)));
     };
     shelf.append(
-      ...all.map((pick) => {
-        const tile = h("button", { type: "button", class: "pick-tile", on: { click: () => put(pick) } });
-        const thumb = modImage(pick.cover ?? pick.entry.picture, 160, () => {
-          thumb.remove();
-          tile.classList.add("plain");
-        });
-        tile.append(thumb, h("b", {}, pick.entry.name), h("small", {}, app.text(KINDS[pick.entry.kind].one)));
-        return tile;
-      }),
+      ...all.map((pick) =>
+        h(
+          "button",
+          { type: "button", class: "mod-card pick-tile", on: { click: () => put(pick) } },
+          modPicture(app, pick.entry, pick.cover ?? pick.entry.picture),
+          h("b", {}, pick.entry.name),
+          h("span", { class: "mod-kind" }, by(pick.entry) || app.text(KINDS[pick.entry.kind].one)),
+        ),
+      ),
     );
     put(all[0]!);
     return h("div", { class: "picks" }, stage, all.length > 1 && shelf);
@@ -163,7 +161,7 @@ export function modsView(app: App): View {
   // ------------------------------------------------------------- discover
 
   const discover = (game: ModGame): HTMLElement => {
-    const wish = wishes.get(game) ?? { words: "", kind: null, everywhere: false };
+    const wish = wishes.get(game) ?? { words: "", kind: null };
     wishes.set(game, wish);
     const room = h("div", { class: "mod-room" });
 
@@ -200,11 +198,27 @@ export function modsView(app: App): View {
         app.text(label),
       ),
     );
+    const others = chips.filter((_, i) => !FIRST_KINDS.includes(kinds[i]![0]));
+    const moreKinds = h(
+      "button",
+      {
+        type: "button", class: "chip", "aria-label": app.text("mods.moreKinds"), tip: app.text("mods.moreKinds"),
+        on: {
+          click: () => {
+            others.forEach((chip) => (chip.hidden = false));
+            moreKinds.remove();
+            others[0]?.focus();
+          },
+        },
+      },
+      "…",
+    );
+    const hidden = FIRST_KINDS.includes(wish.kind);
+    others.forEach((chip) => (chip.hidden = hidden));
 
-    // One search over all games and sources, where the index is there.
     const scope = h("div", { class: "mod-scope", hidden: true });
-    everywhere ??= commands.modsEverywhere().catch(() => false);
-    void everywhere.then((can) => {
+    indexed ??= commands.modsEverywhere().catch(() => false);
+    void indexed.then((can) => {
       if (!can) return;
       scope.hidden = false;
       // The one filter for what is for grown-ups: shown, marked, unless hidden here.
@@ -222,21 +236,7 @@ export function modsView(app: App): View {
       );
       adult.classList.add("mod-adult-filter");
       adult.title = app.text("mods.adultTip");
-      scope.replaceChildren(
-        segment<"here" | "all">(
-          app.text("mods.scope"),
-          [
-            { value: "here", label: app.text("mods.scopeHere", { game: app.nameOf(game) }) },
-            { value: "all", label: app.text("mods.scopeAll") },
-          ],
-          wish.everywhere ? "all" : "here",
-          (value) => {
-            wish.everywhere = value === "all";
-            draw();
-          },
-        ),
-        adult,
-      );
+      scope.replaceChildren(h("span", {}, app.text("mods.adult")), adult);
     });
 
     /** Opens a map nobody looked for, best one with a picture. */
@@ -267,7 +267,7 @@ export function modsView(app: App): View {
             if (now !== turn || maps.length === 0) return;
             warmModPictures(maps.flatMap(({ entry }) => (entry.picture ? [entry.picture] : [])));
             live.replaceChildren(
-              block("mods.live", h("div", { class: "mod-cards masonry" },
+              block("mods.live", h("div", { class: "mod-cards" },
                 ...maps.map(({ entry, servers }) =>
                   card(entry, servers === 1 ? app.text("mods.liveOne") : app.text("mods.liveMany", { count: servers }))))),
             );
@@ -280,7 +280,7 @@ export function modsView(app: App): View {
           if (now !== turn || entries.length === 0) return;
           warmModPictures(entries.flatMap(({ picture }) => (picture ? [picture] : [])));
           news.replaceChildren(
-            block("mods.fresh", h("div", { class: "mod-cards masonry" }, ...entries.slice(0, 12).map((entry) => card(entry)))),
+            block("mods.fresh", h("div", { class: "mod-cards" }, ...entries.slice(0, 12).map((entry) => card(entry)))),
           );
         },
         () => {},
@@ -294,7 +294,7 @@ export function modsView(app: App): View {
       );
 
     const results = (now: number) => {
-      const grid = h("div", { class: "mod-cards masonry" });
+      const grid = h("div", { class: "mod-cards" });
       const count = h("p", { class: "note", role: "status" }, app.text("mods.asking"));
       const more = button({ label: app.text("mods.more"), onClick: () => load() });
       more.hidden = true;
@@ -304,7 +304,7 @@ export function modsView(app: App): View {
       const load = async () => {
         try {
           const { total, entries } = await commands.modsSearch({
-            game: wish.everywhere ? "" : game, kind: wish.kind, words: wish.words, offset, limit: AT_ONCE,
+            game, kind: wish.kind, words: wish.words, offset, limit: AT_ONCE,
             hideAdult: app.state.hideAdult,
           });
           if (now !== turn) return;
@@ -343,8 +343,7 @@ export function modsView(app: App): View {
         h("label", { class: "search" }, icon("search", 16), search),
         button({ label: app.text("mods.surprise"), icon: "quick", tip: app.text("mods.surpriseTip"), onClick: surprise }),
       ),
-      h("div", { class: "chips", role: "group", "aria-label": app.text("mods.kinds") }, ...chips),
-      scope,
+      h("div", { class: "chips", role: "group", "aria-label": app.text("mods.kinds") }, ...chips, hidden && moreKinds, scope),
       room,
       h("p", { class: "note" }, app.text("mods.source")),
     );

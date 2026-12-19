@@ -34,7 +34,6 @@ import { loadLanguage, pickLanguage, type Translator } from "./i18n/index.ts";
 import { type Layout, railLayout } from "./layouts/rail.ts";
 import { carousel } from "./views/carousel.ts";
 import { gameView } from "./views/game.ts";
-import { settingsView } from "./views/settings.ts";
 import { gameSettingsView } from "./views/game-settings.ts";
 import { serversView } from "./views/servers.ts";
 import { modsView } from "./views/mods.ts";
@@ -49,7 +48,6 @@ const PAGES: Record<Exclude<Page, "carousel">, MakeView> = {
   music: musicView,
   vault,
   settings: gameSettingsView,
-  app: settingsView,
 };
 
 /** How long a screen fades out; the same as in base.css. */

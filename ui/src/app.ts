@@ -23,7 +23,7 @@ import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
 
 /** The pages of the window. The carousel covers everything else. */
-export type Page = "carousel" | "play" | "servers" | "mods" | "music" | "vault" | "settings" | "app";
+export type Page = "carousel" | "play" | "servers" | "mods" | "music" | "vault" | "settings";
 
 export interface State extends Preferences {
   page: Page;
@@ -63,7 +63,7 @@ const TOO_SHORT = 15;
 
 const MAX_FRIENDS = 100;
 
-const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "music", "vault", "settings", "app"];
+const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "music", "vault", "settings"];
 
 export class App {
   readonly start: Start;

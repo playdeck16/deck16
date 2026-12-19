@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// All settings, and everything there is to know about the app itself.
+// Deck16's own settings, and everything there is to know about the app itself.
 
 import type { App } from "../app.ts";
 import { copyText } from "../components/clipboard.ts";
@@ -13,10 +13,10 @@ import * as commands from "../core/commands.ts";
 import type { Storage } from "../core/types.ts";
 import { diagnosticsReport, thirdPartyLicenses } from "../core/commands.ts";
 import type { Edition, Game } from "../data/games.ts";
+import { systemOf } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
 import { wordmark } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
-import type { View } from "./view.ts";
 
 /**
  * Required by Epic's Fan Content Policy in exactly these words, so it is
@@ -53,23 +53,26 @@ const block = (title: string, ...content: (HTMLElement | null)[]) =>
 const row = (title: string, text: string, control?: HTMLElement) =>
   h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
 
-/** Deck16's own settings: those of each game are on its own page. */
-export function settingsView(app: App): View {
-  return {
-    element: h(
-      "section",
-      { class: "page" },
-      h("p", { class: "room" }, "Deck16"),
-      h("h2", {}, app.text("nav.app")),
-      h("p", { class: "lead" }, app.text("settings.lead")),
-      block(app.text("settings.look"), look(app)),
-      block(app.text("pad.title"), controllerRows(app)),
+/** Deck16's own settings, for all games: small, below those of a game. */
+export function appSettings(app: App): HTMLElement {
+  const { build } = app.start;
+  return h(
+    "div",
+    { class: "app-settings" },
+    h("h2", {}, app.text("nav.app")),
+    h("p", { class: "lead" }, app.text("settings.lead")),
+    block(app.text("settings.look"), look(app)),
+    block(app.text("pad.title"), controllerRows(app)),
+    block(app.text("storage.title"), storageRows(app)),
+    h(
+      "details",
+      { class: "block more-about" },
+      h("summary", {}, app.text("about.title"), h("span", {}, app.text("about.version", { version: build.app_version }))),
+      about(app),
       block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
-      block(app.text("storage.title"), storageRows(app)),
-      block(app.text("about.title"), about(app)),
       block(app.text("connections.title"), connections(app)),
     ),
-  };
+  );
 }
 
 /** How much room Deck16 takes, and a way to clear what is not in use. */
@@ -122,6 +125,25 @@ export function editionButton(app: App, game: Game, edition: Edition): HTMLEleme
       : h("div", { class: "no-picture", style: { background: edition.colour } }),
     h("b", {}, app.editionTitle(edition)),
     h("span", {}, app.editionOrigin(edition)),
+  );
+}
+
+/** A version of the same title for another system: choosing it opens its settings. */
+export function versionButton(app: App, game: Game): HTMLElement {
+  const edition = app.edition(game);
+  const picture = app.picture(edition.front);
+  return h(
+    "button",
+    {
+      type: "button", class: "edition-choice", "aria-pressed": "false",
+      tip: app.text("settings.versionTip", { system: systemOf(game) }),
+      on: { click: () => app.choose(game.id) },
+    },
+    picture
+      ? h("img", { src: picture, alt: "", loading: "lazy", decoding: "async", draggable: "false" })
+      : h("div", { class: "no-picture", style: { background: edition.colour } }),
+    h("b", {}, systemOf(game)),
+    h("span", {}, String(game.look.year ?? "")),
   );
 }
 

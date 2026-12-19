@@ -202,17 +202,13 @@
   color: #a9b5bd;
 }
 
-.page > .room {
+.page > .room,
+.game-settings .room {
   margin: 0 0 6px;
   font: 600 13px/1 var(--display);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--accent);
-}
-
-.page .app-link {
-  margin-top: 28px;
-  color: var(--mute);
 }
 
 .game-settings .row .actions {
@@ -395,4 +391,53 @@
   min-width: 48px;
   font-size: 13px;
   text-align: right;
+}
+
+/* ------------------------------------------------- settings of one game */
+
+.box-strip {
+  max-width: 1100px;
+  margin: 0 0 30px;
+}
+
+/* Those for all games, quieter and smaller than the ones above. */
+.app-settings {
+  max-width: 1100px;
+  margin-top: 60px;
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
+}
+
+.app-settings > h2 {
+  margin-top: 0;
+  font-size: 22px;
+}
+
+.app-settings > .lead {
+  margin-bottom: 20px;
+  font-size: 14px;
+}
+
+.app-settings .block {
+  margin-bottom: 26px;
+}
+
+.app-settings .row {
+  padding-block: 10px;
+}
+
+.more-about > summary {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  width: fit-content;
+  margin-bottom: 16px;
+  font-weight: 600;
+  cursor: default;
+}
+
+.more-about > summary span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--mute);
 }

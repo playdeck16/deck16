@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // The settings of the game chosen on the left: what matters when it starts
-// at the top, what it looks like on the shelf at the bottom. Deck16's own
-// settings are behind the gear in the rail.
+// at the top, under its boxes. Deck16's own settings, which are for all
+// games, stand small below them.
 
 import type { App } from "../app.ts";
 import { controllerRows, LOOK_SPEED_GAMES } from "../components/controller.ts";
@@ -13,7 +13,7 @@ import { askToRemove } from "../components/uninstall.ts";
 import type { Screen } from "../core/types.ts";
 import { systemOf } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
-import { editionButton } from "./settings.ts";
+import { appSettings, editionButton, versionButton } from "./settings.ts";
 import type { View } from "./view.ts";
 
 /** The games whose own driver can read the mouse past the system. */
@@ -28,7 +28,8 @@ const row = (title: string, text: string, control?: HTMLElement | null) =>
   h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
 
 export function gameSettingsView(app: App): View {
-  const element = h("section", { class: "page game-settings" });
+  const own = h("div", {});
+  const element = h("section", { class: "page game-settings" }, own, appSettings(app));
 
   const draw = () => {
     const { game } = app;
@@ -69,7 +70,7 @@ export function gameSettingsView(app: App): View {
         ),
       );
     }
-    const own = app.state.gameScreens[game.id];
+    const screen = app.state.gameScreens[game.id];
     start.push(
       row(
         app.text("gameSettings.screen"),
@@ -81,7 +82,7 @@ export function gameSettingsView(app: App): View {
             { value: "window", label: app.text("screen.window") },
             { value: "all", label: app.text("gameSettings.screenAll"), tip: app.text("gameSettings.screenAllTip") },
           ],
-          own ?? "all",
+          screen ?? "all",
           (value) => app.setGameScreen(game.id, value === "all" ? null : value),
         ),
       ),
@@ -145,33 +146,29 @@ export function gameSettingsView(app: App): View {
       : null;
 
     // ----------------------------------------------------------- the box
+    // Every box of this title: the editions of the chosen version, and one
+    // for each of its versions for another system.
+    const boxes = app.title.versions.flatMap((version) =>
+      version.id === game.id
+        ? look.editions.map((edition) => editionButton(app, game, edition))
+        : [versionButton(app, version)],
+    );
     const box =
-      look.editions.length > 1
-        ? block(
-            app.text("settings.boxArt"),
-            h("p", { class: "note" }, app.text(app.hasArt ? "settings.boxArtText" : "about.art")),
-            h("div", { class: "glass rows" },
-              h("div", { class: "editions" }, ...look.editions.map((e) => editionButton(app, game, e)))),
-          )
+      boxes.length > 1
+        ? h("div", { class: "editions box-strip", role: "group", "aria-label": app.text("settings.boxArt") }, ...boxes)
         : null;
 
-    element.replaceChildren(
+    own.replaceChildren(
       h("p", { class: "room" }, app.text("nav.settings")),
       h("h2", {}, game.name),
       h("p", { class: "lead" }, [systemOf(game), look.year].filter(Boolean).join(" · ")),
+      box ?? "",
       block(app.text("gameSettings.start"), h("div", { class: "glass rows" }, ...start)),
       app.state.consoles[game.id] || LOOK_SPEED_GAMES.includes(game.id) ? block(app.text("pad.title"), controllerRows(app, game.id)) : "",
       here ?? "",
-      box ?? "",
       installed || app.state.consoles[game.id]
         ? block(app.text("expert.title"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id))
         : "",
-      h(
-        "p",
-        { class: "note app-link" },
-        `${app.text("gameSettings.appText")} `,
-        h("button", { type: "button", class: "link", on: { click: () => app.go("app") } }, app.text("nav.app")),
-      ),
     );
   };
   draw();

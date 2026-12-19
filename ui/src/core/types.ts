@@ -135,7 +135,7 @@ export interface Rated {
   in_match: boolean;
   /** About the port of a console title, not about its emulator. */
   port: boolean;
-  note?: "console-speed" | "translated" | "sound" | "falls-over";
+  note?: "console-speed" | "translated" | "falls-over";
   recommended: boolean;
 }
 

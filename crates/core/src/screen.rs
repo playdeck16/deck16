@@ -169,6 +169,19 @@ impl Display {
             height: self.size.1 / scale,
         })
     }
+
+    /// The same screen for a game that gets one pixel for every point.
+    fn coarse(self) -> Self {
+        if !self.sharp {
+            return self;
+        }
+        Self {
+            size: (self.size.0 / 2, self.size.1 / 2),
+            origin: self.origin.map(|(left, top)| (left / 2, top / 2)),
+            sharp: false,
+            ..self
+        }
+    }
 }
 
 /// The window of a console game on a screen: in the shape of the consoles'
@@ -200,6 +213,11 @@ pub struct Screens {
 /// The games on a Mac that can be told where to open. They run with Wine,
 /// which opens everything on the main screen otherwise.
 const PLACED: [&str; 4] = ["ut4", "ut3", "ut2003", "unreal2"];
+
+/// Those of them that are too slow for every pixel of a sharp screen: on an
+/// M1 Pro UT3 shows 4 pictures a second with 3456 x 2234 and 18 with
+/// half of that in each direction.
+const COARSE: [&str; 1] = ["ut3"];
 
 /// Those of them that read from their settings file how to open.
 const LAID_BY_SETTINGS: [&str; 2] = ["ut2003", "unreal2"];
@@ -243,13 +261,18 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
     // helper to lay it right.
     let placed =
         PLACED.contains(&game) && (screen != Some(Screen::Fullscreen) || wine::can_place());
-    if placed {
+    let display = if placed {
         screens.here
     } else {
         Display {
             origin: None,
             ..screens.main
         }
+    };
+    if COARSE.contains(&game) {
+        display.coarse()
+    } else {
+        display
     }
 }
 
@@ -651,6 +674,20 @@ mod tests {
             assert_eq!(placed.origin, None);
         }
         assert_eq!(stays.origin, None);
+        // Too slow for every pixel of a sharp screen.
+        let sharp = Screens {
+            here: Display {
+                origin: Some((3840, 74)),
+                ..BUILT_IN
+            },
+            ..screens
+        };
+        let slow = display_for("ut3", window, &sharp);
+        if cfg!(target_os = "macos") {
+            assert_eq!((slow.size, slow.sharp), ((1728, 1117), false));
+            assert_eq!(slow.origin, Some((1920, 37)));
+            assert_eq!(display_for("ut3", window, &screens), SECOND);
+        }
         // Nobody here to lay a full screen on the second one. So it goes to
         // the main one, and is sharp there.
         let full = display_for("ut4", Some(Screen::Fullscreen), &screens);

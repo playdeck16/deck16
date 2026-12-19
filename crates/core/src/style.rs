@@ -306,6 +306,9 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
             .unwrap_or_else(|| Err(missing("the game's defaults are missing")))
     };
     let (mut text, encoding) = read(&game, own, defaults.as_deref())?;
+    if cfg!(windows) {
+        text = screen::already_set_up(&place.executable, &text);
+    }
     text = with_hd_folder(&text, hd);
     for (section, key, value) in &game_values {
         text = with_value(&text, section, key, value);

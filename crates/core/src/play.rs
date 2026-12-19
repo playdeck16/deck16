@@ -555,6 +555,9 @@ pub fn start(
     if is_running(&place.executable) {
         return Err(PlayError::AlreadyRunning(game.clone()));
     }
+    if cfg!(windows) || wine::needed(&place.executable) {
+        forget_a_bad_end(place);
+    }
     let mut command = wine::needed(&place.executable)
         .then(|| wine::command(&place.executable))
         .flatten()
@@ -587,6 +590,23 @@ pub fn start(
         command.arg("-multihome=0.0.0.0");
     }
     launch(command)
+}
+
+/// The older games lay an empty file beside their settings while they run. If
+/// one ended badly, or was closed from outside, the file is still there, and
+/// the next start opens a window "Recovery Mode" instead of the game. Only
+/// for a game that does not run.
+fn forget_a_bad_end(place: &Place) {
+    const FILE: &str = "Running.ini";
+    if let Some(file) = place
+        .settings
+        .as_ref()
+        .map(|file| file.with_file_name(FILE))
+    {
+        if fs::metadata(&file).is_ok_and(|file| file.is_file() && file.len() == 0) {
+            let _ = fs::remove_file(file);
+        }
+    }
 }
 
 /// UT3 asks the graphics card for hundreds of things in each picture whether
@@ -699,6 +719,26 @@ mod tests {
 
     // With paths as they are on a Mac and on Linux.
     #[cfg(unix)]
+    #[test]
+    fn a_game_that_ended_badly_starts_like_any_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place {
+            install_dir: dir.path().to_owned(),
+            data_dir: dir.path().to_owned(),
+            executable: dir.path().join("Unreal.exe"),
+            settings: Some(dir.path().join("Unreal.ini")),
+        };
+        let left = dir.path().join("Running.ini");
+        forget_a_bad_end(&place);
+        fs::write(&left, "").unwrap();
+        forget_a_bad_end(&place);
+        assert!(!left.exists());
+        // Not what the game left there.
+        fs::write(&left, "[Mine]").unwrap();
+        forget_a_bad_end(&place);
+        assert!(left.exists());
+    }
+
     #[test]
     fn a_map_is_started_in_the_mode_it_was_made_for() {
         let dir = tempfile::tempdir().unwrap();

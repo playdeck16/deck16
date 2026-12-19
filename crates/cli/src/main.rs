@@ -227,6 +227,9 @@ enum Command {
         /// screen as 0, as the app passes the one it is on
         #[arg(long, value_name = "LEFT,TOP,WIDTHxHEIGHT,NUMBER", value_parser = parse_area)]
         on: Option<deck16_core::screen::OnScreen>,
+        /// Start this mod of the library with the menu of its own
+        #[arg(long = "mod", value_name = "ID", conflicts_with = "style")]
+        own: Option<String>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -443,6 +446,7 @@ fn main() -> ExitCode {
             style,
             size,
             on,
+            own,
             json,
         } => {
             let opening = Opening {
@@ -450,6 +454,7 @@ fn main() -> ExitCode {
                 style,
                 size,
                 on,
+                own,
             };
             play_command(&app, &game, server.as_deref(), watch, opening, json)
         }
@@ -1683,6 +1688,8 @@ struct Opening {
     size: Option<(u32, u32)>,
     /// The screen a console game opens on.
     on: Option<deck16_core::screen::OnScreen>,
+    /// A mod that is a game of its own.
+    own: Option<String>,
 }
 
 fn play_command(
@@ -1739,7 +1746,29 @@ fn play_command(
             .unwrap_or_default();
         let style = style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default());
         let mut more = Vec::new();
-        if style == Style::Remastered && ready {
+        if let Some(id) = &opening.own {
+            let cannot = |message: String| ErrorInfo {
+                code: "io-error",
+                message,
+                details: Vec::new(),
+            };
+            let own = deck16_core::mods::Mods::new(&app.data_dir()?)
+                .start(id, &installed.place)
+                .map_err(|error| {
+                    cannot(format!(
+                        "the settings of the mod cannot be written: {error}"
+                    ))
+                })?
+                .ok_or_else(|| cannot("the mod is off or has no menu of its own".to_owned()))?;
+            if let Some(screen) = screen {
+                if let Err(error) =
+                    screen::prepare_mod(&installed.place, &own.settings, screen, size)
+                {
+                    eprintln!("The screen mode could not be set: {error}");
+                }
+            }
+            more = own.arguments;
+        } else if style == Style::Remastered && ready {
             let wish = Wish {
                 game,
                 os: Os::current(),

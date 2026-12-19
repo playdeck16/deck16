@@ -66,7 +66,13 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
     };
     let size =
         size.filter(|_| wine::needed(&place.executable) || counts_in_pixels(&place.executable));
-    set(&source, fresh.then_some(file), screen, size)
+    set(
+        &place.executable,
+        &source,
+        fresh.then_some(file),
+        screen,
+        size,
+    )
 }
 
 /// Whether a game made for the Mac counts its window in the screen's own
@@ -92,7 +98,13 @@ pub fn prepare_mod(
     let whole = |text: &str| value_of(text, "Engine.Engine", "ViewportManager").is_some();
     if file.exists() && whole(&read(file)?.0) {
         with_client_of_game(place, file)?;
-        return set(&fs::canonicalize(file)?, None, screen, size);
+        return set(
+            &place.executable,
+            &fs::canonicalize(file)?,
+            None,
+            screen,
+            size,
+        );
     }
     let defaults = fs::read_dir(file.parent().unwrap_or(file))?
         .flatten()
@@ -103,7 +115,7 @@ pub fn prepare_mod(
     };
     let (its, encoding) = read(&defaults)?;
     if whole(&its) {
-        set(&defaults, Some(file), screen, size)?;
+        set(&place.executable, &defaults, Some(file), screen, size)?;
         return with_client_of_game(place, file);
     }
     let of_game = place
@@ -114,7 +126,7 @@ pub fn prepare_mod(
         return Ok(());
     };
     write(file, &with_changes(&read(&of_game)?.0, &its), encoding)?;
-    set(file, None, screen, size)
+    set(&place.executable, file, None, screen, size)
 }
 
 /// The settings a mod brings were often made on Windows and say nothing of
@@ -210,6 +222,7 @@ fn with_changes(text: &str, changes: &str) -> String {
 /// Reads settings and writes them back with what decides about the window.
 /// `fresh`: the file that does not exist yet and gets them instead.
 fn set(
+    program: &Path,
     source: &Path,
     fresh: Option<&Path>,
     screen: Screen,
@@ -217,6 +230,9 @@ fn set(
 ) -> io::Result<()> {
     let (text, encoding) = read(source)?;
     let mut after = text.clone();
+    if cfg!(windows) {
+        after = already_set_up(program, &after);
+    }
     for section in SECTIONS {
         let full = match screen {
             Screen::Fullscreen => "True",
@@ -235,6 +251,36 @@ fn set(
         return Ok(());
     }
     write(fresh.unwrap_or(source), &after, encoding)
+}
+
+/// On Windows the two oldest games open a window of 1999 before their first
+/// start that asks for the kind of graphics, and go by this number: that of
+/// their own version means it has been answered.
+const SET_UP: [(&str, u32); 2] = [("UnrealTournament", 469), ("Unreal", 227)];
+
+/// Settings with that question answered the way the game suggests. An answer
+/// the user has given before stays.
+pub(crate) fn already_set_up(program: &Path, text: &str) -> String {
+    const FIRST: (&str, &str) = ("FirstRun", "FirstRun");
+    let name = program.file_stem().unwrap_or_default();
+    let Some((name, version)) = SET_UP
+        .iter()
+        .find(|(one, _)| name.eq_ignore_ascii_case(one))
+    else {
+        return text.to_owned();
+    };
+    // The defaults of Unreal say "yes", which is no number.
+    let before = value_of(text, FIRST.0, FIRST.1).and_then(|value| value.parse::<u32>().ok());
+    if before.is_some_and(|before| before >= *version) {
+        return text.to_owned();
+    }
+    let mut after = text.to_owned();
+    let newest = program.with_file_name("D3D11Drv.dll");
+    if before.unwrap_or(0) == 0 && *name == "UnrealTournament" && newest.is_file() {
+        let device = "D3D11Drv.D3D11RenderDevice";
+        after = with_value(&after, "Engine.Engine", "GameRenderDevice", device);
+    }
+    with_value(&after, FIRST.0, FIRST.1, &version.to_string())
 }
 
 /// A screen of the machine, the way a game on it counts.
@@ -706,6 +752,35 @@ mod tests {
         fs::remove_file(place.settings.as_ref().unwrap()).unwrap();
         prepare_sdl("ut99", &other, Some(1), false).unwrap();
         assert!(!place.settings.as_ref().unwrap().exists());
+    }
+
+    #[test]
+    fn no_window_of_1999_asks_for_the_graphics() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = |name: &str| dir.path().join(name);
+        let fresh = "[FirstRun]\r\nFirstRun=0\r\n\r\n[Engine.Engine]\r\nGameRenderDevice=OpenGLDrv.OpenGLRenderDevice\r\n";
+        let device = |text: &str| {
+            value_of(text, "Engine.Engine", "GameRenderDevice")
+                .unwrap()
+                .to_owned()
+        };
+        let first = |text: &str| value_of(text, "FirstRun", "FirstRun").unwrap().to_owned();
+        // Nothing is named that the game does not have.
+        let after = already_set_up(&program("UnrealTournament.exe"), fresh);
+        assert_eq!(first(&after), "469");
+        assert_eq!(device(&after), "OpenGLDrv.OpenGLRenderDevice");
+        fs::write(dir.path().join("D3D11Drv.dll"), "").unwrap();
+        let after = already_set_up(&program("UnrealTournament.exe"), fresh);
+        assert_eq!(device(&after), "D3D11Drv.D3D11RenderDevice");
+        // Answered before the patch came: the answer stays.
+        let older = fresh.replace("=0", "=436");
+        let after = already_set_up(&program("UnrealTournament.exe"), &older);
+        assert_eq!(first(&after), "469");
+        assert_eq!(device(&after), "OpenGLDrv.OpenGLRenderDevice");
+        let after = already_set_up(&program("Unreal.exe"), &fresh.replace("=0", "=yes"));
+        assert_eq!(first(&after), "227");
+        assert_eq!(device(&after), "OpenGLDrv.OpenGLRenderDevice");
+        assert_eq!(already_set_up(&program("UT2004.exe"), fresh), fresh);
     }
 
     #[cfg(not(windows))]

@@ -120,20 +120,21 @@ export function vault(app: App): View {
       return it;
     };
 
-    /** One more thing to see: its picture in its own shape, and its name. */
+    /** One more thing to see: whole, over a blurred copy of itself. */
     const tile = (one: Item, on: boolean, click: () => void) => {
       const first = one.shows[0]!;
-      const frame = h("span", { class: "piece-picture waiting", "aria-hidden": "true" });
+      const frame = h("span", { class: "mod-frame waiting", "aria-hidden": "true" });
       const it = h(
         "button",
-        { type: "button", class: "piece", "aria-pressed": String(on), on: { click } },
+        { type: "button", class: "mod-card piece", "aria-pressed": String(on), on: { click } },
         frame,
-        h("small", {}, one.origin),
-        h("b", {}, one.name),
+        h("b", { title: one.name }, one.name),
+        h("span", { class: "mod-kind", title: one.origin }, one.origin),
       );
       const show = (src: string) => {
+        const copy = (kind: string) => h("img", { class: kind, src, alt: "", draggable: "false" });
         frame.classList.remove("waiting");
-        frame.replaceChildren(h("img", { src, alt: "", draggable: "false" }));
+        frame.replaceChildren(copy("behind"), copy("whole"));
       };
       if ("game" in first) {
         const src = app.picture(first.edition.front);
@@ -142,7 +143,7 @@ export function vault(app: App): View {
         if (first.piece.kind === "disc") frame.classList.add("round");
         farPicture(`${picturesOf(first.piece)[0]}/small`).then(
           ({ src }) => show(src),
-          () => frame.remove(),
+          () => frame.classList.remove("waiting"),
         );
       }
       return it;
@@ -209,9 +210,13 @@ export function vault(app: App): View {
       "button",
       { type: "button", class: "booklet", on: { click: () => openBook(app, book) } },
       cover,
-      h("b", {}, book.name),
-      h("span", {}, app.text(book.about)),
-      h("span", { class: "open" }, app.text("vault.open"), " · ", app.text("vault.pages", { count: String(book.papers.length) })),
+      h(
+        "span",
+        { class: "booklet-text" },
+        h("b", {}, book.name),
+        h("span", {}, app.text(book.about)),
+        h("span", { class: "open" }, app.text("vault.open"), " · ", app.text("vault.pages", { count: String(book.papers.length) })),
+      ),
     );
   };
 

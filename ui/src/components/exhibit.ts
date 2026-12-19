@@ -56,12 +56,12 @@ export async function buildPiece(piece: Piece, space: Space, again: boolean): Pr
     };
     const faces = await Promise.all(
       (Object.keys(SIDES) as Side[]).map(async (side) =>
-        face(SIDES[side], drawn(await farPicture(piece.sides[side], again), ...sizes[side])),
+        face(SIDES[side], drawn(await farPicture(`${piece.sides[side]}/show`, again), ...sizes[side])),
       ),
     );
     return shape("scanned", width, height, depth, ...faces);
   }
-  const picture = await farPicture(piece.picture, again);
+  const picture = await farPicture(`${piece.picture}/show`, again);
   if (piece.kind === "disc") {
     const size = Math.round(Math.min(space.width, space.height));
     return shape("disc", size, size, 3, face("front", drawn(picture, size, size)), face("back mirror"));

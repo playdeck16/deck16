@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import { defineConfig, type Plugin } from "vite";
 
@@ -36,6 +36,13 @@ const recordedVault: Plugin = {
       if (name === "mods") {
         const store = page === "i" ? "https://unreal-archive-img.s3.sgp.io.cloud.ovh.net/" : "https://unrealarchive.org/";
         response.writeHead(302, { Location: store + path.slice("mods/i/".length) }).end();
+        return;
+      }
+      // Those that come with the app.
+      const own = `../assets/app-art/vault/${path.replaceAll("/", "_")}.webp`;
+      if (/^[\w/-]+$/.test(path) && existsSync(own)) {
+        response.setHeader("Content-Type", "image/webp");
+        response.end(readFileSync(own));
         return;
       }
       const { pictures, books } = JSON.parse(readFileSync("../crates/core/src/vault.json", "utf8"));

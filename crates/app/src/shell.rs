@@ -1458,7 +1458,18 @@ impl Shell {
     }
 
     /// A picture of The Vault, which may have to come from far away first.
+    ///
+    /// `name/show` is one in the size of the showcase. Where it comes with
+    /// the app it is there at once, like the small ones and the first pages
+    /// of the books; else it is the scan itself.
     pub fn vault_picture(&self, name: &str) -> Result<Art, VaultError> {
+        if !name.starts_with("mods/") {
+            let file = format!("vault/{}.webp", name.replace('/', "_"));
+            if let Some(art) = self.art.read(&file) {
+                return Ok(art);
+            }
+        }
+        let name = name.strip_suffix("/show").unwrap_or(name);
         self.vault.picture(name).inspect_err(|error| {
             self.write(Level::Warning, "vault-picture-missing", &error.to_string());
         })

@@ -14,7 +14,9 @@ export function lookCloser(app: App, title: string, name: string): void {
   const show = async (again: boolean) => {
     let picture: HTMLImageElement;
     try {
-      picture = await farPicture(name, again);
+      // The one of the showcase is there already; the scan takes its place.
+      picture = await farPicture(`${name}/show`, again);
+      farPicture(name, again).then(({ src }) => (picture.src = src), () => undefined);
     } catch {
       room.replaceChildren(
         missing(app, () => {

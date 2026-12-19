@@ -39,7 +39,12 @@ pub struct ExpertFile {
 pub fn files(catalog: &Catalog, data_dir: &Path, game: &str) -> Vec<ExpertFile> {
     let mut paths: Vec<PathBuf> = Vec::new();
     if let Some(installed) = play::find(catalog, game) {
-        if let Some(settings) = installed.place.settings.filter(|file| file.is_file()) {
+        if let Some(settings) = installed
+            .place
+            .settings
+            .clone()
+            .filter(|file| file.is_file())
+        {
             // The player's own keys and name are beside it in User.ini.
             if let Some(folder) = settings.parent() {
                 let user = fs::read_dir(folder)
@@ -54,6 +59,15 @@ pub fn files(catalog: &Catalog, data_dir: &Path, game: &str) -> Vec<ExpertFile> 
                 paths.push(settings);
                 paths.extend(user);
             }
+        }
+        // The newer games have several, in the user's documents.
+        let names: &[&str] = match game {
+            "ut3" => &["UTEngine.ini", "UTGame.ini", "UTInput.ini"],
+            _ => &["GameUserSettings.ini", "Engine.ini", "Input.ini"],
+        };
+        for folder in crate::online::settings_folders(game, &installed.place) {
+            let files = names.iter().map(|name| folder.join(name));
+            paths.extend(files.filter(|file| file.is_file()));
         }
     }
     paths.extend(crate::emulator::settings_files(game, data_dir));
@@ -94,6 +108,59 @@ fn listed(catalog: &Catalog, data_dir: &Path, game: &str, path: &Path) -> io::Re
 pub fn read(catalog: &Catalog, data_dir: &Path, game: &str, path: &Path) -> io::Result<String> {
     listed(catalog, data_dir, game, path)?;
     screen::read(path).map(|(text, _)| text)
+}
+
+/// What a listed file says in a game fresh from its box, if the game brings
+/// that along.
+pub fn usual(
+    catalog: &Catalog,
+    data_dir: &Path,
+    game: &str,
+    path: &Path,
+) -> io::Result<Option<String>> {
+    listed(catalog, data_dir, game, path)?;
+    let Some(place) = play::find(catalog, game).map(|installed| installed.place) else {
+        return Ok(None);
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if game == "ut3" {
+        // `UTEngine.ini` is made from `DefaultEngine.ini` in the game.
+        let game_dir = place.executable.parent().and_then(Path::parent);
+        let file = game_dir.zip(name.strip_prefix("UT")).map(|(dir, name)| {
+            let file = format!("UTGame/Config/Default{name}");
+            dir.join(file)
+        });
+        return Ok(file.and_then(|file| with_bases(&file, 4)));
+    }
+    let Some(settings) = &place.settings else {
+        return Ok(None);
+    };
+    let Some(defaults) = screen::defaults(&place, settings) else {
+        return Ok(None);
+    };
+    let file = match name.eq_ignore_ascii_case("User.ini") {
+        true => defaults.with_file_name("DefUser.ini"),
+        false if path == settings => defaults,
+        false => return Ok(None),
+    };
+    Ok(screen::read(&file).ok().map(|(text, _)| text))
+}
+
+/// A settings file of the third engine with all it is based on: what stands
+/// later in the text counts.
+fn with_bases(file: &Path, depth: u8) -> Option<String> {
+    let (text, _) = screen::read(file).ok()?;
+    let base = value_of(&text, "Configuration", "BasedOn")
+        .filter(|_| depth > 0)
+        .and_then(|base| {
+            // Written from the folder the program is in.
+            let root = file.parent()?.parent()?.parent()?;
+            let base = base.replace('\\', "/");
+            let base = base.trim_start_matches("../").to_owned();
+            // It comes with the game, so it stays within the game.
+            (!base.contains("..")).then(|| with_bases(&root.join(base), depth - 1))?
+        });
+    Some(base.map_or(String::new(), |base| base + "\n") + &text)
 }
 
 /// Saves a listed file: what was in it is kept first, and the keys the user

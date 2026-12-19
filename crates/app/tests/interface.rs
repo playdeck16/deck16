@@ -188,3 +188,24 @@ fn the_notice_for_epic_is_word_for_word() {
          Epic."
     ));
 }
+
+/// A command the window may not call fails only in the real app, not in the
+/// preview in a browser.
+#[test]
+fn the_window_may_call_every_command() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |file: &str| fs::read_to_string(app.join(file)).unwrap();
+    let (code, build, allowed) = (
+        read("src/lib.rs"),
+        read("build.rs"),
+        read("capabilities/main.json"),
+    );
+    let (_, list) = code.split_once("generate_handler![").unwrap();
+    let (list, _) = list.split_once(']').unwrap();
+    let names = list.split(',').map(str::trim).filter(|n| !n.is_empty());
+    for name in names {
+        assert!(build.contains(&format!("\"{name}\"")), "build.rs: {name}");
+        let permission = format!("\"allow-{}\"", name.replace('_', "-"));
+        assert!(allowed.contains(&permission), "main.json: {name}");
+    }
+}

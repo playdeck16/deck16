@@ -5,6 +5,7 @@
   { "title": "uc", "os": "macos", "rating": "perfect", "fps": [160, 160], "in_match": true, "port": true, "recommended": true },
   { "title": "ut2003", "os": "macos", "rating": "not-recommended", "fps": [11, 15], "in_match": true, "note": "translated" },
   { "title": "ut2004", "os": "macos", "rating": "perfect", "fps": [115, 115], "in_match": true, "recommended": true },
+  { "title": "u2x", "os": "macos", "rating": "playable", "fps": [20, 25], "in_match": true },
   { "title": "uc2", "os": "macos", "rating": "great", "fps": [50, 59], "in_match": true, "port": true, "recommended": true },
   { "title": "ut3", "os": "macos", "rating": "not-recommended", "fps": [7, 14], "in_match": true, "note": "sound" },
   { "title": "ut3x360", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true, "recommended": true },

@@ -543,6 +543,7 @@ mod tests {
             display: Some(Display {
                 size: (3456, 2234),
                 sharp: true,
+                hertz: None,
                 origin: None,
             }),
             profile,

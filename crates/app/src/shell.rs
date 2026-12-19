@@ -10,10 +10,12 @@ use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
 use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
 use deck16_core::classic;
+use deck16_core::demos;
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
 use deck16_core::dropped::{self, Find};
 use deck16_core::early_pads;
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
+use deck16_core::fine::{self, Fine};
 use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress, Step};
 use deck16_core::known;
@@ -120,6 +122,15 @@ pub struct BroughtMod {
     pub on: bool,
 }
 
+/// The fine choices, what can be chosen and what the screen shows.
+#[derive(Debug, Serialize)]
+pub struct FineView {
+    #[serde(flatten)]
+    pub fine: Fine,
+    pub can: BTreeMap<&'static str, fine::Can>,
+    pub hertz: Option<u32>,
+}
+
 /// Everything about "Original" and "Remastered", in one answer.
 #[derive(Debug, Serialize)]
 pub struct StylesView {
@@ -154,6 +165,9 @@ pub struct How {
     /// A mod from the library that is started as a game of its own.
     #[serde(default)]
     pub own: Option<String>,
+    /// A recorded match to watch.
+    #[serde(default)]
+    pub demo: Option<String>,
     /// The game may read mouse and keyboard past the system, where it can.
     /// macOS asks for "Input Monitoring" once before it allows that.
     #[serde(default)]
@@ -380,6 +394,11 @@ impl Shell {
 
     pub fn expert_read(&self, game: &str, path: &Path) -> Result<String, ErrorInfo> {
         deck16_core::expert::read(self.catalog()?, &self.data_dir, game, path)
+            .map_err(|error| self.expert_error(error))
+    }
+
+    pub fn expert_usual(&self, game: &str, path: &Path) -> Result<Option<String>, ErrorInfo> {
+        deck16_core::expert::usual(self.catalog()?, &self.data_dir, game, path)
             .map_err(|error| self.expert_error(error))
     }
 
@@ -1019,6 +1038,7 @@ impl Shell {
             extra,
             map,
             own,
+            demo,
             raw_input,
             voice_chat,
         } = how;
@@ -1036,7 +1056,13 @@ impl Shell {
                 })
             });
             let child = consoles
-                .play(game, &self.data_dir, screen, on)
+                .play(
+                    game,
+                    &self.data_dir,
+                    screen,
+                    on,
+                    !crate::pad::connected().is_empty(),
+                )
                 .map_err(refused)?;
             let message = match consoles.port_of(game) {
                 Some(port) => format!("{game} with {} {}", port.name, port.version),
@@ -1157,6 +1183,35 @@ impl Shell {
         {
             online::voice_chat(&installed.place, voice_chat);
         }
+        if let Some(demo) = &demo {
+            demos::prepare(game, &installed.place, demo, &mut first).map_err(|error| {
+                self.logged(
+                    "game-not-started",
+                    ErrorInfo {
+                        code: "io-error",
+                        message: format!("the recording {demo}: {error}"),
+                        details: Vec::new(),
+                    },
+                )
+            })?;
+        }
+        if ready && !apart {
+            let wish = fine::Wish {
+                game,
+                os: Os::current(),
+                remastered,
+                size,
+                hertz: display.and_then(|display| display.hertz),
+            };
+            let fine = Fine::load(&self.data_dir);
+            match fine::prepare(&self.data_dir, &installed.place, &fine, &wish) {
+                Ok(_) => {}
+                // Better without them than no game.
+                Err(error) => {
+                    self.write(Level::Warning, "fine-not-set", &format!("{game}: {error}"))
+                }
+            }
+        }
         let frame = screen.and_then(|screen| screen::frame(screen, display));
         if let (Some((_, _, width, height)), true) = (frame, ready && !apart) {
             if let Err(error) = screen::lay_window(game, &installed.place, (width, height)) {
@@ -1206,6 +1261,39 @@ impl Shell {
         }
         self.follow(game, child, PATIENCE);
         Ok(())
+    }
+
+    /// The recorded matches of a game, `None` for a game without.
+    pub fn demos(&self, game: &str) -> Result<Option<Vec<demos::Demo>>, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game);
+        Ok(installed.and_then(|installed| demos::list(game, &installed.place)))
+    }
+
+    /// The file through which a started game is played with the mouse, if its
+    /// emulator takes none itself.
+    #[cfg(target_os = "macos")]
+    pub fn mouse_script(&self, game: &str) -> Option<PathBuf> {
+        deck16_core::emulator::mouse_script(game, &self.data_dir)
+    }
+
+    pub fn fine(&self, hertz: Option<u32>) -> FineView {
+        let can = fine::GAMES.into_iter().map(|game| (game, fine::can(game)));
+        FineView {
+            fine: Fine::load(&self.data_dir),
+            can: can.collect(),
+            hertz,
+        }
+    }
+
+    /// Keeps the fine choices, held to what makes sense.
+    pub fn set_fine(&self, fine: Fine) -> Result<Fine, ErrorInfo> {
+        let fine = fine.checked();
+        fine.save(&self.data_dir).map_err(|error| ErrorInfo {
+            code: "io-error",
+            message: format!("the choice cannot be kept: {error}"),
+            details: Vec::new(),
+        })?;
+        Ok(fine)
     }
 
     fn follow(&self, game: &str, child: Child, patience: Duration) {

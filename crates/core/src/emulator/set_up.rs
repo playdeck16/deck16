@@ -282,13 +282,15 @@ impl Consoles {
 
     /// Starts a title. Its emulator has to be set up.
     /// `on` is the screen its window goes on, and with it the full screen:
-    /// the one Deck16 is on. `None`: where the emulator likes.
+    /// the one Deck16 is on. `None`: where the emulator likes. `pad`: there
+    /// is a controller.
     pub fn play(
         &self,
         title: &str,
         data_dir: &Path,
         screen: Screen,
         on: Option<OnScreen>,
+        pad: bool,
     ) -> Result<Child, PlayError> {
         let missing = || PlayError::NotInstalled(title.to_owned());
         if let Some(port) = self.port_of(title) {
@@ -318,7 +320,8 @@ impl Consoles {
         let data = saves_dir(emulator, data_dir);
         let controls = crate::controls::Controls::load(data_dir);
         let player = Self::player_name(data_dir);
-        self.write_settings(emulator, &data, &program, controls.for_game(title), &player)
+        let profile = controls.for_game(title);
+        self.write_settings(emulator, &data, &program, profile, &player, pad)
             .and_then(|()| place_window(emulator, &data, &program, on))
             .map_err(|source| PlayError::CannotStart {
                 path: data.clone(),
@@ -423,14 +426,18 @@ impl Consoles {
         program: &Path,
         profile: &Profile,
         player: &str,
+        pad: bool,
     ) -> io::Result<()> {
         fs::create_dir_all(data)?;
         match emulator.id.as_str() {
             "xemu" => {
                 let path = |file: PathBuf| quoted(&file);
                 let known = |file| self.file(file).map(Path::to_owned).unwrap_or_default();
-                let values = [
+                let mut values = vec![
                     ("general", "show_welcome", "false".to_owned()),
+                    // Three times the console's picture. The games are held
+                    // up by its processor, so this costs them nothing.
+                    ("display.quality", "surface_scale", "3".to_owned()),
                     // No bar of menus over the game whenever the mouse
                     // moves. F1 still opens xemu's menu with everything.
                     ("display.ui", "show_menubar", "false".to_owned()),
@@ -456,7 +463,11 @@ impl Consoles {
                         fs::write(mark, "")?;
                     }
                 }
-                change(&data.join("xemu.toml"), "", &values)
+                const KEYS: &str = "input.keyboard_controller_scancode_map";
+                values.extend(XEMU_KEYS.map(|(key, code)| (KEYS, key, code.to_string())));
+                let file = data.join("xemu.toml");
+                change(&file, "", &values)?;
+                xemu_port(&file, pad)
             }
             "pcsx2" => {
                 let root = data.join("PCSX2");
@@ -588,6 +599,12 @@ impl Consoles {
                         .iter()
                         .map(|(key, keys)| ("HID.Key", *key, format!("\"{keys}\""))),
                 );
+                // On a Mac Deck16 plays with the mouse through this file.
+                if cfg!(target_os = "macos") {
+                    let script = data.join(MOUSE_SCRIPT);
+                    fs::write(&script, "")?;
+                    values.push(("HID", "input_script", quoted(&script)));
+                }
                 // Unreal Tournament III at the pace of the computer, not of
                 // the console. Beside the patches somebody keeps, not over them.
                 let patches = home.join("patches");
@@ -748,6 +765,66 @@ const XENIA_UT3_PATCH: (&str, &str) = (
     "4D5707DB - Unreal Tournament 3 (Deck16).patch.toml",
     include_str!("patches/xenia-ut3-60-fps.patch.toml"),
 );
+
+/// The keys for the buttons of an Xbox controller in xemu, by their SDL
+/// scan codes, laid out like those of Xenia below. The pad with the four
+/// arrows is on I J K L.
+const XEMU_KEYS: [(&str, u32); 24] = [
+    ("lstick_up", 26),
+    ("lstick_left", 4),
+    ("lstick_down", 22),
+    ("lstick_right", 7),
+    ("rstick_up", 82),
+    ("rstick_left", 80),
+    ("rstick_down", 81),
+    ("rstick_right", 79),
+    ("a", 44),
+    ("b", 6),
+    ("x", 21),
+    ("y", 9),
+    ("rtrigger", 228),
+    ("ltrigger", 229),
+    ("white", 30),
+    ("black", 32),
+    ("lstick_btn", 225),
+    ("rstick_btn", 25),
+    ("start", 40),
+    ("back", 43),
+    ("dpad_up", 12),
+    ("dpad_left", 13),
+    ("dpad_down", 14),
+    ("dpad_right", 15),
+];
+
+/// xemu takes one device for each port, and the keyboard only if told. So
+/// the keyboard plays when there is no controller. With one, the port is
+/// left free, and xemu takes the controller for it.
+fn xemu_port(file: &Path, pad: bool) -> io::Result<()> {
+    const SECTION: &str = "input.bindings";
+    const KEYBOARD: &str = "'keyboard'";
+    let text = fs::read_to_string(file)?;
+    let now = crate::screen::value_of(&text, SECTION, "port1");
+    let wanted = match pad {
+        true if now == Some(KEYBOARD) => "''",
+        false if now != Some(KEYBOARD) => KEYBOARD,
+        _ => return Ok(()),
+    };
+    fs::write(
+        file,
+        crate::style::with_added(&text, SECTION, "port1", wanted),
+    )
+}
+
+/// What XeniOS reads commands for the controller from, as lines are added.
+const MOUSE_SCRIPT: &str = "deck16-mouse.txt";
+
+/// The file through which Deck16 can play a title with the mouse, where its
+/// emulator takes none. It is there once the title was started.
+pub fn mouse_script(title: &str, data_dir: &Path) -> Option<PathBuf> {
+    let emulator = Emulator::for_title(title)?;
+    let takes = cfg!(target_os = "macos") && emulator.id == "xenia";
+    takes.then(|| saves_dir(emulator, data_dir).join(MOUSE_SCRIPT))
+}
 
 /// Xenia's keys for the buttons of the pad (Windows key codes, `_` only
 /// without Shift), laid out for a shooter: the left hand on W A S D with the
@@ -1620,7 +1697,7 @@ fn fetch_emulator(
             });
             // The questions it would ask are answered before it starts.
             Consoles::default()
-                .write_settings(emulator, &saves, &program, &Profile::default(), "")
+                .write_settings(emulator, &saves, &program, &Profile::default(), "", true)
                 .map_err(write_error(&saves))?;
             install_firmware(&program, &saves, &file, cancel)?;
             let _ = fs::remove_file(file);
@@ -1970,6 +2047,24 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_keyboard_plays_on_an_xbox_without_a_controller() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("xemu.toml");
+        fs::write(&file, "[general]\nshow_welcome = false\n").unwrap();
+        let port = |pad| {
+            xemu_port(&file, pad).unwrap();
+            let text = fs::read_to_string(&file).unwrap();
+            crate::screen::value_of(&text, "input.bindings", "port1").map(str::to_owned)
+        };
+        assert_eq!(port(true), None);
+        assert_eq!(port(false).as_deref(), Some("'keyboard'"));
+        assert_eq!(port(true).as_deref(), Some("''"));
+        // The controller xemu has taken stays.
+        fs::write(&file, "[input.bindings]\nport1 = '0300'\n").unwrap();
+        assert_eq!(port(true).as_deref(), Some("'0300'"));
+    }
+
+    #[test]
     fn the_bios_is_linked_and_not_copied() {
         let dir = tempfile::tempdir().unwrap();
         let bios = dir.path().join("SCPH.bin");
@@ -1982,7 +2077,14 @@ mod tests {
         let emulator = Emulator::for_title("ps2").unwrap();
         for _ in 0..2 {
             consoles
-                .write_settings(emulator, &data, Path::new(""), &Profile::default(), "")
+                .write_settings(
+                    emulator,
+                    &data,
+                    Path::new(""),
+                    &Profile::default(),
+                    "",
+                    true,
+                )
                 .unwrap();
         }
         assert_eq!(

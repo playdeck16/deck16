@@ -6,7 +6,9 @@
 
 import type { App } from "../app.ts";
 import { controllerRows, LOOK_SPEED_GAMES } from "../components/controller.ts";
+import { DEMO_GAMES, demoRows } from "../components/demos.ts";
 import { expertRows } from "../components/expert.ts";
+import { FINE_GAMES, fineRows } from "../components/fine.ts";
 import { button, segment } from "../components/controls.ts";
 import { levelChoices, levelOf, levelTuning, openRemastered, type Preset } from "../components/remastered.ts";
 import { askToRemove } from "../components/uninstall.ts";
@@ -165,6 +167,12 @@ export function gameSettingsView(app: App): View {
       box ?? "",
       block(app.text("gameSettings.start"), h("div", { class: "glass rows" }, ...start)),
       app.state.consoles[game.id] || LOOK_SPEED_GAMES.includes(game.id) ? block(app.text("pad.title"), controllerRows(app, game.id)) : "",
+      installed && FINE_GAMES.includes(game.id)
+        ? block(app.text("fine.title"), h("p", { class: "note" }, app.text("fine.lead")), fineRows(app, game.id))
+        : "",
+      installed && DEMO_GAMES.includes(game.id)
+        ? block(app.text("demos.title"), h("p", { class: "note" }, app.text("demos.lead")), demoRows(app, game.id))
+        : "",
       here ?? "",
       installed || app.state.consoles[game.id]
         ? block(app.text("expert.title"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id))

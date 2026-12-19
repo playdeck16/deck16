@@ -273,6 +273,11 @@ export function gameView(app: App): View {
         const held = app.start.build.os === "macos" ? "console.mouseClick" : "console.mouseKeys";
         notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held)].filter(Boolean).join(" "));
       }
+      // Here Deck16 itself passes the mouse on, where the emulator cannot.
+      if (!running && game.id === "ut3x360" && app.start.build.os === "macos") {
+        notes.push(`${app.text("console.mouse")} ${app.text("console.mouseWindow")}`);
+      }
+      if (!running && title?.emulator === "xemu") notes.push(app.text("console.keysOnly"));
       if (wine && !running) notes.push(app.text("wine.text"));
       // Rosetta is slow with the old arithmetic of this game; UT2004 runs
       // on the Mac itself and brings most of its maps along.

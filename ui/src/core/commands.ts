@@ -136,6 +136,8 @@ export const setProfile = (profile: Profile) => call<void>("set_profile", { prof
 export interface First {
   map?: string;
   own?: string;
+  /** A recorded match to watch. */
+  demo?: string;
   /** Mouse and keyboard straight from the devices, where the game can. */
   rawInput?: boolean;
   /** The game may open the microphone, for its voice chat. */
@@ -225,6 +227,44 @@ export const pads = () => call<ConnectedPad[]>("pads");
 /** The next button pressed on a controller, or null after a few seconds. */
 export const padPress = () => call<PadControl | null>("pad_press");
 
+/** A match recorded in a game. */
+export interface Demo {
+  name: string;
+  size: number;
+  /** In seconds since 1970. */
+  time: number;
+  playable: boolean;
+}
+
+export const demos = (game: string) => call<Demo[] | null>("demos", { game });
+export const showDemo = (game: string, name: string) => call<void>("show_demo", { game, name });
+
+/** The exact choices for one game; `null` leaves it to the game. */
+export interface FineChoice {
+  /** Degrees from the left edge of the picture to the right. */
+  view: number | null;
+  pace: "screen" | "free" | null;
+  line: boolean;
+}
+
+export interface Fine {
+  /** The same in every game; `turn` in centimetres. */
+  mouse: { turn: number | null; dpi: number; straight: boolean };
+  games: Record<string, FineChoice>;
+}
+
+export interface FineView extends Fine {
+  can: Record<string, {
+    view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean;
+  }>;
+  /** The pictures a second of the screen Deck16 is on. */
+  hertz: number | null;
+}
+
+export const fine = () => call<FineView>("fine");
+/** Answers what was kept, held to what makes sense. */
+export const setFine = (fine: Fine) => call<Fine>("set_fine", { fine });
+
 /** A settings file of a game that can be changed by hand. */
 export interface ExpertFile {
   name: string;
@@ -236,6 +276,8 @@ export interface ExpertFile {
 
 export const expertFiles = (game: string) => call<ExpertFile[]>("expert_files", { game });
 export const expertRead = (game: string, path: string) => call<string>("expert_read", { game, path });
+/** What the file says in a fresh game; null if the game does not bring that. */
+export const expertUsual = (game: string, path: string) => call<string | null>("expert_usual", { game, path });
 export const expertSave = (game: string, path: string, text: string) =>
   call<void>("expert_save", { game, path, text });
 export const expertRestore = (game: string, path: string) => call<void>("expert_restore", { game, path });

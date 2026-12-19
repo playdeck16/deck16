@@ -19,7 +19,8 @@ pub mod xenia_profile;
 
 pub(crate) use set_up::{components, update};
 pub use set_up::{
-    set_up, settings_files, wait_for_hand_overs, Consoles, Taken, TitleState, DIR_NAME, FILE_NAME,
+    mouse_script, set_up, settings_files, wait_for_hand_overs, Consoles, Taken, TitleState,
+    DIR_NAME, FILE_NAME,
 };
 
 use serde::Deserialize;

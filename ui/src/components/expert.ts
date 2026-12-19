@@ -8,8 +8,10 @@
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
 import type { ExpertFile } from "../core/commands.ts";
+import { differences, withLine } from "../core/ini.ts";
 import { h } from "../design/dom.ts";
-import { button } from "./controls.ts";
+import type { TextKey } from "../i18n/index.ts";
+import { button, segment } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 
@@ -112,6 +114,25 @@ function paint(text: string): HTMLElement[] {
   });
 }
 
+/** What the lines mean that are changed most. */
+const MEANING: Record<string, TextKey> = {
+  fullscreenviewportx: "expert.size", fullscreenviewporty: "expert.size",
+  windowedviewportx: "expert.size", windowedviewporty: "expert.size",
+  startupfullscreen: "expert.full",
+  gamerenderdevice: "expert.renderer", renderdevice: "expert.renderer",
+  configuredinternetspeed: "expert.speed", maxclientrate: "expert.speed", maxinternetclientrate: "expert.speed",
+  bdynamicnetspeed: "expert.dynamicSpeed",
+  frameratelimit: "expert.limit", maxofflineframerate: "expert.limit", maxonlineframerate: "expert.limit",
+  maxsmoothedframerate: "expert.limit",
+  bsmoothframerate: "expert.evenRate",
+  mindesiredframerate: "expert.leastRate",
+  mousesensitivity: "expert.mouse",
+  bnomousesmoothing: "expert.smoothing", bmaxmousesmoothing: "expert.smoothing",
+  mousesmoothingmode: "expert.smoothing", benablemousesmoothing: "expert.smoothing",
+  mouseaccelthreshold: "expert.acceleration",
+  desiredfov: "expert.fov", defaultfov: "expert.fov", mainfov: "expert.fov", fovangle: "expert.fov",
+};
+
 /** Deck16's own editor for one file. */
 function openEditor(app: App, game: string, file: ExpertFile, saved: () => void): void {
   const area = h("textarea", {
@@ -163,6 +184,77 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
     }
   });
 
+  // The lines that differ from a fresh game, each with the way back.
+  const changes = h("div", { class: "expert-changes", hidden: true });
+  const editor = h("div", { class: "expert-editor" }, colours, area);
+  const bar = h("div", { class: "expert-bar" }, search, button({ label: app.text("expert.find"), small: true, onClick: find }));
+  const choice = h("div", { class: "expert-choice" });
+  let usual: string | null = null;
+  const set = (section: string, key: string, value: string) => {
+    area.value = withLine(area.value, section, key, value);
+    repaint();
+  };
+  const list = () => {
+    const found = usual === null ? [] : differences(area.value, usual);
+    changes.replaceChildren(
+      ...(found.length ? [] : [h("p", { class: "note" }, app.text("expert.noChanges"))]),
+      ...found.map(({ section, key, value, usual: before }) => {
+        const meaning = MEANING[key.toLowerCase()];
+        const input = h("input", {
+          type: "text",
+          class: "style-name",
+          spellcheck: "false",
+          autocomplete: "off",
+          "aria-label": key,
+          value,
+          on: {
+            change: () => {
+              set(section, key, input.value.trim());
+              list();
+            },
+          },
+        });
+        return h(
+          "div",
+          { class: "expert-change" },
+          h(
+            "div",
+            {},
+            h("b", {}, key),
+            h("span", {}, `[${section}]`),
+            meaning && h("p", {}, app.text(meaning)),
+            h("p", {}, app.text("expert.usual", { value: before || "–" })),
+          ),
+          input,
+          button({
+            label: app.text("expert.reset"),
+            small: true,
+            onClick: () => {
+              set(section, key, before);
+              list();
+            },
+          }),
+        );
+      }),
+    );
+  };
+  const show = (only: boolean) => {
+    if (only) list();
+    changes.hidden = !only;
+    editor.hidden = bar.hidden = only;
+    choice.replaceChildren(
+      segment<"all" | "changes">(
+        file.name,
+        [
+          { value: "all", label: app.text("expert.all") },
+          { value: "changes", label: app.text("expert.changes") },
+        ],
+        only ? "changes" : "all",
+        (value) => show(value === "changes"),
+      ),
+    );
+  };
+
   const running = app.state.playing === game;
   const save = async () => {
     try {
@@ -192,8 +284,10 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
     h("p", { class: "note" }, file.path),
     running ? h("p", { class: "note warning" }, app.text("expert.running")) : null,
     h("p", { class: "note" }, app.text("expert.text")),
-    h("div", { class: "expert-bar" }, search, button({ label: app.text("expert.find"), small: true, onClick: find })),
-    h("div", { class: "expert-editor" }, colours, area),
+    choice,
+    bar,
+    editor,
+    changes,
     h(
       "div",
       { class: "actions" },
@@ -206,6 +300,14 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
       original = text;
       area.value = text;
       repaint();
+      // Without the file of a fresh game there is nothing to compare with.
+      void commands.expertUsual(game, file.path).then(
+        (found) => {
+          usual = found;
+          if (usual !== null) show(false);
+        },
+        () => undefined,
+      );
     },
     (thrown: unknown) => {
       toast(app.errorText(thrown));

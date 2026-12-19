@@ -135,6 +135,8 @@ pub struct Display {
     pub origin: Option<(i32, i32)>,
     /// It has two pixels for every point of the system.
     pub sharp: bool,
+    /// How many pictures a second it shows, if the system says so.
+    pub hertz: Option<u32>,
 }
 
 /// A part of the screens in the system's points, from the upper left corner
@@ -596,12 +598,14 @@ mod tests {
         size: (3456, 2234),
         origin: Some((0, 0)),
         sharp: true,
+        hertz: None,
     };
     /// A plain screen to the left of the main one.
     const SECOND: Display = Display {
         size: (1920, 1080),
         origin: Some((-1920, 37)),
         sharp: false,
+        hertz: None,
     };
 
     #[test]

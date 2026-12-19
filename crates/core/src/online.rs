@@ -212,6 +212,21 @@ fn ut3_settings(place: &Place) -> Vec<PathBuf> {
     files
 }
 
+/// The folders with the settings of the third and fourth engine, for every
+/// user who may start the game. None for other games.
+pub(crate) fn settings_folders(game: &str, place: &Place) -> Vec<PathBuf> {
+    let within = match game {
+        "ut3" => "My Games/Unreal Tournament 3/UTGame/Config",
+        "ut4" => "UnrealTournament/Saved/Config/WindowsNoEditor",
+        _ => return Vec::new(),
+    };
+    documents(place)
+        .into_iter()
+        .map(|documents| documents.join(within))
+        .filter(|folder| folder.is_dir())
+        .collect()
+}
+
 /// Sets one line in a settings file that is there. One byte for a
 /// character, as the game writes them.
 fn with_setting(file: &Path, section: &str, key: &str, value: &str) -> bool {

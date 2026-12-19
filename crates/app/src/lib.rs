@@ -15,6 +15,8 @@
 mod frame_rate;
 mod game_window;
 mod graphics;
+#[cfg(target_os = "macos")]
+mod mouse_stick;
 mod pad;
 mod pick;
 mod session;
@@ -33,6 +35,7 @@ use deck16_core::catalog::{bundled_catalog, test_key_trusted};
 use deck16_core::diagnostics::Diagnostics;
 use deck16_core::dropped::Find;
 use deck16_core::emulator::TitleState;
+use deck16_core::fine::Fine;
 use deck16_core::install::{Plan, Progress};
 use deck16_core::log::{Level, Log};
 use deck16_core::mods;
@@ -520,6 +523,43 @@ fn set_tuning(shell: State<'_, Shell>, game: String, tuning: Tuning) -> Result<(
     shell.set_tuning(game, tuning)
 }
 
+/// The matches recorded in a game.
+#[tauri::command(async)]
+fn demos(
+    shell: State<'_, Shell>,
+    game: String,
+) -> Result<Option<Vec<deck16_core::demos::Demo>>, ErrorInfo> {
+    shell.demos(&game)
+}
+
+/// Shows a recorded match in the file manager.
+#[tauri::command(async)]
+fn show_demo(shell: State<'_, Shell>, game: String, name: String) -> Result<(), ErrorInfo> {
+    let demos = shell.demos(&game)?.unwrap_or_default();
+    let found = demos.into_iter().find(|demo| demo.name == name);
+    let shown = found.map(|demo| show_in_folder(&demo.path));
+    match shown {
+        Some(Ok(())) => Ok(()),
+        _ => Err(ErrorInfo {
+            code: "io-error",
+            message: "the recording cannot be shown".to_owned(),
+            details: Vec::new(),
+        }),
+    }
+}
+
+/// The fine choices and, for each game, what can be chosen.
+#[tauri::command(async)]
+fn fine(shell: State<'_, Shell>, window: WebviewWindow) -> shell::FineView {
+    let hertz = window.current_monitor().ok().flatten();
+    shell.fine(hertz.as_ref().and_then(hertz_of))
+}
+
+#[tauri::command(async)]
+fn set_fine(shell: State<'_, Shell>, fine: Fine) -> Result<Fine, ErrorInfo> {
+    shell.set_fine(fine)
+}
+
 #[tauri::command(async)]
 fn set_profile(shell: State<'_, Shell>, profile: Profile) -> Result<(), ErrorInfo> {
     shell.set_profile(profile)
@@ -543,7 +583,49 @@ fn display_of(monitor: &tauri::Monitor) -> Display {
         size: (monitor.size().width, monitor.size().height),
         origin: Some((monitor.position().x, monitor.position().y)),
         sharp: monitor.scale_factor() >= 1.5,
+        hertz: hertz_of(monitor),
     }
+}
+
+/// How many pictures a second a screen shows.
+#[cfg(target_os = "macos")]
+fn hertz_of(monitor: &tauri::Monitor) -> Option<u32> {
+    use objc2_core_graphics::{
+        CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode,
+        CGGetActiveDisplayList,
+    };
+    let mut ids: [CGDirectDisplayID; 16] = [0; 16];
+    let mut count = 0;
+    // SAFETY: there is room for as many as are asked for.
+    unsafe { CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut count) };
+    let here = monitor.position().to_logical::<f64>(monitor.scale_factor());
+    ids[..count as usize].iter().find_map(|id| {
+        let at = CGDisplayBounds(*id).origin;
+        ((at.x - here.x).abs() < 1.0 && (at.y - here.y).abs() < 1.0).then_some(())?;
+        let mode = CGDisplayCopyDisplayMode(*id)?;
+        let hertz = CGDisplayMode::refresh_rate(Some(&mode)).round();
+        (hertz >= 24.0).then_some(hertz as u32)
+    })
+}
+
+#[cfg(windows)]
+fn hertz_of(monitor: &tauri::Monitor) -> Option<u32> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS,
+    };
+    let name: Vec<u16> = monitor.name()?.encode_utf16().chain([0]).collect();
+    // SAFETY: all of it may be zero, and it says how large it is.
+    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    // SAFETY: the name ends with a zero and `mode` is there for writing.
+    let known = unsafe { EnumDisplaySettingsW(name.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) };
+    // 0 and 1 mean "whatever the screen does".
+    (known != 0 && mode.dmDisplayFrequency >= 24).then_some(mode.dmDisplayFrequency)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn hertz_of(_: &tauri::Monitor) -> Option<u32> {
+    None
 }
 
 /// Where `here` stands among the screens the way SDL on a Mac counts them:
@@ -586,10 +668,32 @@ fn play(
             here_index: sdl_index(&here, main.as_ref(), &all),
         })
     });
+    #[cfg(target_os = "macos")]
+    let full = how.screen == Some(deck16_core::screen::Screen::Fullscreen);
     shell.play(&game, server.as_deref(), how, screens)?;
     listen_for_keys(&app, true);
     if let Some(window) = app.get_webview_window(WINDOW) {
         let session = shell.session();
+        #[cfg(target_os = "macos")]
+        if let Some(script) = shell.mouse_script(&game) {
+            // On the full screen the pointer waits where nobody looks.
+            let corner = window.current_monitor().ok().flatten().filter(|_| full);
+            let corner = corner.map(|screen| {
+                let scale = screen.scale_factor();
+                let at = screen.position().to_logical::<f64>(scale);
+                let size = screen.size().to_logical::<f64>(scale);
+                objc2_core_foundation::CGPoint {
+                    x: at.x + size.width / 2.0,
+                    y: at.y + size.height - 60.0,
+                }
+            });
+            let (session, app) = (session.clone(), app.clone());
+            std::thread::spawn(move || {
+                mouse_stick::play(&session, &script, corner, |work| {
+                    let _ = app.run_on_main_thread(work);
+                });
+            });
+        }
         #[cfg(target_os = "macos")]
         {
             let (game, deck16) = (session.clone(), window.clone());
@@ -762,6 +866,16 @@ fn expert_files(
 #[tauri::command(async)]
 fn expert_read(shell: State<'_, Shell>, game: String, path: PathBuf) -> Result<String, ErrorInfo> {
     shell.expert_read(&game, &path)
+}
+
+/// What the file says in a game fresh from its box.
+#[tauri::command(async)]
+fn expert_usual(
+    shell: State<'_, Shell>,
+    game: String,
+    path: PathBuf,
+) -> Result<Option<String>, ErrorInfo> {
+    shell.expert_usual(&game, &path)
 }
 
 #[tauri::command(async)]
@@ -1147,8 +1261,13 @@ pub fn run() {
             drag_window,
             window_action,
             warm_pictures,
+            demos,
+            show_demo,
+            fine,
+            set_fine,
             expert_files,
             expert_read,
+            expert_usual,
             expert_save,
             expert_restore,
             expert_open,

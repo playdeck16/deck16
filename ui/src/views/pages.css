@@ -324,6 +324,48 @@
   overflow: hidden;
 }
 
+.expert-editor[hidden],
+.expert-bar[hidden],
+.expert-changes[hidden] {
+  display: none;
+}
+
+.expert-changes {
+  display: grid;
+  margin: 12px 0 18px;
+  align-content: start;
+  max-height: 52vh;
+  overflow: auto;
+}
+
+.expert-choice:not(:empty) {
+  margin: 12px 0;
+}
+
+.expert-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 4px;
+}
+
+.expert-change + .expert-change {
+  border-top: 1px solid var(--line);
+}
+
+.expert-change b {
+  margin-right: 8px;
+  word-break: break-all;
+}
+
+.expert-change span,
+.expert-change p {
+  margin: 0;
+  font-size: 13px;
+  color: #a9b5bd;
+}
+
 .expert-text,
 .expert-colours {
   position: absolute;
@@ -391,6 +433,29 @@
   min-width: 48px;
   font-size: 13px;
   text-align: right;
+}
+
+/* --------------------------------------------------------- exact choices */
+
+.fine-unit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #a9b5bd;
+}
+
+.fine-number {
+  width: 104px;
+  text-align: right;
+}
+
+.fine-code {
+  width: 220px;
+}
+
+.fine-angle output {
+  min-width: 92px;
 }
 
 /* ------------------------------------------------- settings of one game */

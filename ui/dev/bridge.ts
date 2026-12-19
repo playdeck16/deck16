@@ -10,6 +10,7 @@
 import type {
   ComponentState, ConsoleTitle, GameEnd, Mod, ModEntry, ModKind, ModLibrary, ModProgress, ModWish, Offer, Rated, Settings, Start, Style, Styles, Tuning,
 } from "../src/core/types.ts";
+import type { Fine, FineView } from "../src/core/commands.ts";
 import * as servers from "./servers.ts";
 import catalog from "../../crates/core/src/music/catalog.json" with { type: "json" };
 import recordedMods from "./mods.json" with { type: "json" };
@@ -91,6 +92,15 @@ const styles: Styles = {
 };
 
 /** ?mods puts some into the library, one of them in the way of another. */
+let fine: Fine = { mouse: { turn: 30, dpi: 800, straight: false }, games: {} };
+const fineCan = (view: [number, number] | null, change = {}) => ({
+  view, pace: true, line: true, straight: view !== null, turn: view !== null, ...change,
+});
+const FINE_CAN: FineView["can"] = {
+  unreal: fineCan([80, 130]), ut99: fineCan([80, 130]), ut2004: fineCan([80, 130]),
+  ut2003: fineCan([80, 100], { pace: false }), ut3: fineCan(null), ut4: fineCan(null, { line: false }),
+};
+
 const archive = recordedMods as (ModEntry & { game: string })[];
 const asMod = (entry: ModEntry, game: string, on: boolean, change: Partial<Mod> = {}): Mod => ({
   ...entry, id: entry.page, game, on, file: "example.zip", size: 48_200_000,
@@ -256,6 +266,22 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     case "set_tuning":
       styles.games[game]!.tuning = args["tuning"] as Tuning;
       return undefined as T;
+    case "expert_files":
+      return [{ name: "UnrealTournament.ini", path: "/Games/System/UnrealTournament.ini", kind: "ini", saved: 1 }] as T;
+    case "expert_read":
+      return "[Engine.Player]\nConfiguredInternetSpeed=20000\n[SDLDrv.SDLClient]\nFrameRateLimit=0\nMinDesiredFrameRate=30.0\nBrightness=0.5\n" as T;
+    case "expert_usual":
+      return "[Engine.Player]\nConfiguredInternetSpeed=2600\n[SDLDrv.SDLClient]\nFrameRateLimit=200\nMinDesiredFrameRate=30\nBrightness=0.4\n" as T;
+    case "demos":
+      return [
+        { name: "ctf-final", size: 4_812_000, time: 1_796_900_000, playable: true },
+        { name: "duel morpheus", size: 1_204_000, time: 1_796_400_000, playable: false },
+      ] as T;
+    case "fine":
+      return { ...fine, hertz: 60, can: FINE_CAN } as T;
+    case "set_fine":
+      fine = args["fine"] as typeof fine;
+      return fine as T;
     case "cancel_install":
       stopped.add(game);
       return undefined as T;

@@ -1,24 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The library of mods of one game: what is in it, a switch for each, and
-// sets that bring back a whole choice with one click.
+// Everything that came into the games from outside, at one glance: for one
+// game or for all, sorted by kind. A switch and a way out for each, and for
+// as many as are ticked at once. Below are sets that bring back a whole
+// choice with one click.
 
 import type { App } from "../app.ts";
-import { button } from "../components/controls.ts";
+import {
+  askToRemove, type Brought, BROUGHT_KINDS, broughtIn, type BroughtKind, broughtSwitch, kindName, switchMany,
+} from "../components/brought.ts";
+import { button, segment } from "../components/controls.ts";
 import { about, modImage, modPlate } from "../components/mod-card.ts";
 import {
-  askToRemoveMod, bringersOf, fetchMissing, openAtArchive, playMod, readMod, switchMod, workWithSet,
+  bringersOf, fetchMissing, openAtArchive, playMod, readMod, switchMod, workWithSet,
 } from "../components/mod-work.ts";
 import type { Mod, ModBringer } from "../core/types.ts";
-import { contentsOf, siteOf } from "../data/mods.ts";
+import { contentsOf, MOD_GAMES, siteOf } from "../data/mods.ts";
 import { mapsOf } from "../data/picks.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 
 const LONGEST_NAME = 40;
 
+type Scope = "game" | "all";
+
+// Kept while the app runs, like the rest of the page.
+let scope: Scope = "game";
+let kind: BroughtKind | null = null;
+
 export function modLibrary(app: App, game: string, toDiscover: () => void) {
   const element = h("div", { class: "mod-library" });
+  const ticked = new Set<string>();
+  const opened = new Set<string>();
 
   /** What the user should know about it, the worst first. */
   const notes = (mod: Mod, bringers: ModBringer[]): HTMLElement[] => {
@@ -40,16 +53,10 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     ].map((text) => h("p", { class: "note problem" }, text));
   };
 
+  /** Which of several maps to begin on; a single one starts in its row. */
   const maps = (mod: Mod): HTMLElement | null => {
     const all = mapsOf(mod);
-    const [first] = all;
-    if (!mod.on || mod.own_start || !first) return null;
-    const start = (map: string) =>
-      button({
-        label: app.text("mods.startMap", { map }), icon: "play", small: true, disabled: !app.canPlay(game),
-        onClick: () => playMod(app, mod, map),
-      });
-    if (all.length === 1) return start(first);
+    if (!mod.on || mod.own_start || all.length < 2) return null;
     const which = h(
       "select",
       { "aria-label": app.text("mods.whichMap") },
@@ -60,80 +67,116 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
       { class: "mod-maps" },
       which,
       button({
-        label: app.text("mods.start"), icon: "play", small: true, disabled: !app.canPlay(game),
+        label: app.text("mods.start"), icon: "play", small: true, disabled: !app.canPlay(mod.game),
         onClick: () => playMod(app, mod, which.value),
       }),
     );
   };
 
-  const row = (mod: Mod): HTMLElement => {
-    const toggle = h(
-      "button",
-      {
-        type: "button", class: "switch", role: "switch", "aria-checked": String(mod.on),
-        "aria-label": mod.name, tip: app.text(mod.on ? "mods.switchOff" : "mods.switchOn"),
-        on: {
-          click: () => {
-            if (toggle.classList.contains("busy")) return;
-            toggle.classList.add("busy");
-            void switchMod(app, mod, !mod.on).finally(() => toggle.classList.remove("busy"));
-          },
-        },
-      },
-      h("i", {}),
+  /** What is in it and what the makers wrote: opens below its row. */
+  const more = (mod: Mod): HTMLElement =>
+    h(
+      "div",
+      { class: "brought-more" },
+      h("span", {}, contentsOf(mod).map(([key, count]) => app.text(key, { count })).join(" · ")),
+      maps(mod),
+      mod.readme && h("button", { type: "button", class: "link", on: { click: () => void readMod(app, mod) } }, app.text("mods.readme")),
+      // What the user brought has no page anywhere.
+      !mod.page.startsWith("own/") &&
+        h("button", { type: "button", class: "link", on: { click: () => void openAtArchive(app, mod.page) } }, app.text(siteOf(mod.page))),
     );
-    const inside = contentsOf(mod).map(([key, count]) => app.text(key, { count }));
-    const picture = modImage(mod.picture, 120, () => {
-      picture.replaceWith(modPlate(app, mod));
-    });
+
+  /** What helps when something is wrong with it. */
+  const help = (mod: Mod): HTMLElement | null => {
     const bringers = bringersOf(app, mod, draw);
+    const said = notes(mod, bringers);
+    if (said.length === 0) return null;
     const coming = bringers.some(({ entry }) => app.state.fetching[entry.page]);
-    const row = h(
+    return h(
+      "div",
+      { class: "brought-help" },
+      ...said,
+      mod.broken && button({ label: app.text("mods.repair"), small: true, onClick: () => switchMod(app, mod, true) }),
+      bringers.length > 0 &&
+        button({
+          label: app.text(coming ? "mods.stepLoad" : "mods.getMissing"), icon: "download", small: true, disabled: coming,
+          onClick: () => void fetchMissing(app, mod),
+        }),
+    );
+  };
+
+  const tick = (label: string, now: boolean | "some", set: (on: boolean) => void): HTMLInputElement => {
+    const box = h("input", { type: "checkbox", class: "tick", "aria-label": label, on: { change: () => set(box.checked) } });
+    box.checked = now === true;
+    box.indeterminate = now === "some";
+    return box;
+  };
+
+  const row = (one: Brought): HTMLElement => {
+    const { key, mod } = one;
+    const start = mod?.on && (mod.own_start ? null : mapsOf(mod).length === 1 && mapsOf(mod)[0]);
+    const starts = mod && (start || (mod.on && mod.own_start));
+    const picture = mod
+      ? modImage(mod.picture, 96, () => picture.replaceWith(modPlate(app, mod)))
+      : h("div", { class: "mod-plate" }, icon("eye", 22));
+    const line = h(
       "li",
-      { class: `mod-row${mod.on ? " on" : ""}` },
+      { class: `brought-row${one.on ? " on" : ""}${ticked.has(key) ? " ticked" : ""}${opened.has(key) ? " open" : ""}` },
+      tick(one.name, ticked.has(key), (on) => {
+        if (on) ticked.add(key);
+        else ticked.delete(key);
+        line.classList.toggle("ticked", on);
+        choose();
+      }),
       picture,
       h(
         "div",
-        { class: "mod-said" },
-        h("b", {}, mod.name),
-        h("span", {}, about(app, mod)),
-        h("span", { class: "dim" }, [...inside, app.state.i18n.size(mod.size)].join(" · ")),
-        ...notes(mod, bringers),
-        h(
-          "div",
-          { class: "mod-ways" },
-          ...(mod.on && mod.own_start
-            ? [
-                button({
-                  label: app.text("mods.start"), icon: "play", small: true, kind: "primary",
-                  disabled: !app.canPlay(game), onClick: () => playMod(app, mod),
-                }),
-              ]
-            : []),
-          maps(mod),
-          ...(bringers.length > 0
-            ? [
-                button({
-                  label: app.text(coming ? "mods.stepLoad" : "mods.getMissing"), icon: "download", small: true, disabled: coming,
-                  onClick: () => void fetchMissing(app, mod),
-                }),
-              ]
-            : []),
-          ...(mod.broken ? [button({ label: app.text("mods.repair"), small: true, onClick: () => switchMod(app, mod, true) })] : []),
-          mod.readme && h("button", { type: "button", class: "link", on: { click: () => void readMod(app, mod) } }, app.text("mods.readme")),
-          // What the user brought has no page anywhere.
-          !mod.page.startsWith("own/") &&
-            h("button", { type: "button", class: "link", on: { click: () => void openAtArchive(app, mod.page) } }, app.text(siteOf(mod.page))),
-        ),
+        { class: "brought-said" },
+        mod
+          ? h(
+              "button",
+              {
+                type: "button", class: "brought-name", "aria-expanded": String(opened.has(key)),
+                on: {
+                  click: () => {
+                    if (!opened.delete(key)) opened.add(key);
+                    draw();
+                  },
+                },
+              },
+              h("b", {}, one.name),
+              icon("right", 11),
+            )
+          : h("b", {}, one.name),
+        h("span", {}, mod ? [about(app, mod), app.state.i18n.size(mod.size)].join(" · ") : app.text("style.hdText")),
+        mod && help(mod),
+        mod && opened.has(key) && more(mod),
       ),
       h(
         "div",
-        { class: "mod-hold" },
-        toggle,
-        button({ label: app.text("mods.remove"), icon: "trash", small: true, onClick: () => askToRemoveMod(app, mod) }),
+        { class: "brought-hold" },
+        starts &&
+          h(
+            "button",
+            {
+              type: "button", class: "quiet", "aria-label": app.text("mods.startMap", { map: start || one.name }),
+              tip: app.text("mods.startMap", { map: start || one.name }), "aria-disabled": app.canPlay(one.game) ? undefined : "true",
+              on: { click: () => app.canPlay(one.game) && void playMod(app, mod, start || undefined) },
+            },
+            icon("play", 15),
+          ),
+        broughtSwitch(app, one),
+        h(
+          "button",
+          {
+            type: "button", class: "quiet", "aria-label": `${app.text("mods.remove")}: ${one.name}`, tip: app.text("mods.remove"),
+            on: { click: () => askToRemove(app, [one]) },
+          },
+          icon("trash", 16),
+        ),
       ),
     );
-    return row;
+    return line;
   };
 
   const sets = (mods: Mod[]): HTMLElement => {
@@ -195,25 +238,166 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     );
   };
 
+  // ------------------------------------------------------- many at once
+
+  const bar = h("div", { class: "brought-bar" });
+  let shown: Brought[] = [];
+
+  /** The state of a tick that stands for several. */
+  const all = (some: readonly Brought[]): boolean | "some" => {
+    const count = some.filter(({ key }) => ticked.has(key)).length;
+    return count === 0 ? false : count === some.length || "some";
+  };
+  const tickAll = (some: readonly Brought[], on: boolean) => {
+    for (const { key } of some) {
+      if (on) ticked.add(key);
+      else ticked.delete(key);
+    }
+    draw();
+  };
+
+  /** Draws the bar and the ticks that stand for others. */
+  const choose = () => {
+    const chosen = shown.filter(({ key }) => ticked.has(key));
+    const size = chosen.reduce((sum, one) => sum + (one.size ?? 0), 0);
+    const switchTo = (on: boolean) =>
+      button({
+        label: app.text(on ? "mods.switchOn" : "mods.switchOff"), small: true,
+        disabled: chosen.every((one) => one.on === on), onClick: () => switchMany(app, chosen, on),
+      });
+    bar.classList.toggle("active", chosen.length > 0);
+    bar.replaceChildren(
+      h(
+        "label",
+        {},
+        tick(app.text("brought.all"), all(shown), (on) => tickAll(shown, on)),
+        h(
+          "span",
+          { "aria-live": "polite" },
+          chosen.length === 0
+            ? app.text("brought.all")
+            : [app.text("brought.chosen", { count: chosen.length }), size > 0 && app.state.i18n.size(size)].filter(Boolean).join(" · "),
+        ),
+      ),
+      ...(chosen.length > 0
+        ? [
+            h(
+              "div",
+              { class: "actions" },
+              switchTo(true),
+              switchTo(false),
+              button({ label: app.text("mods.remove"), icon: "trash", small: true, onClick: () => askToRemove(app, chosen) }),
+            ),
+          ]
+        : []),
+    );
+    for (const { box, of } of groups) {
+      const now = all(of);
+      box.checked = now === true;
+      box.indeterminate = now === "some";
+    }
+  };
+
+  let groups: { box: HTMLInputElement; of: Brought[] }[] = [];
+
+  /** One kind of one game, with a tick for all of it. */
+  const group = (title: string, of: Brought[]): HTMLElement => {
+    const box = tick(title, all(of), (on) => tickAll(of, on));
+    groups.push({ box, of });
+    return h(
+      "section",
+      { class: "brought-group" },
+      h("label", { class: "brought-head" }, box, h("b", {}, title), h("span", {}, String(of.length))),
+      h("ul", { class: "glass" }, ...of.map(row)),
+    );
+  };
+  const byKind = (some: Brought[]): HTMLElement[] =>
+    BROUGHT_KINDS.flatMap((one) => {
+      const of = some.filter((item) => item.kind === one);
+      return of.length > 0 ? [group(app.text(kindName(one)), of)] : [];
+    });
+
   const draw = () => {
     // A name half typed is not taken away by something that changes.
-    if (element.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement &&
-      document.activeElement.value) return;
-    const mods = (app.state.mods?.mods ?? [])
-      .filter((mod) => mod.game === game)
-      .sort((a, b) => a.name.localeCompare(b.name));
-    if (mods.length === 0) {
+    const typing = document.activeElement;
+    if (element.contains(typing) && typing instanceof HTMLInputElement && typing.type === "text" && typing.value) return;
+    const everywhere = broughtIn(app, MOD_GAMES);
+    const here = everywhere.filter((one) => one.game === game);
+    const inScope = scope === "all" ? everywhere : here;
+    const there = BROUGHT_KINDS.filter((one) => inScope.some((item) => item.kind === one));
+    if (kind && !there.includes(kind)) kind = null;
+    shown = inScope.filter((one) => kind === null || one.kind === kind);
+    // Only what is seen is ticked: nothing goes that is out of sight.
+    const seen = new Set(shown.map(({ key }) => key));
+    for (const key of ticked) if (!seen.has(key)) ticked.delete(key);
+    groups = [];
+
+    const scopes = segment<Scope>(
+      app.text("brought.where"),
+      [
+        { value: "game", label: app.nameOf(game) },
+        { value: "all", label: app.text("common.allGames") },
+      ],
+      scope,
+      (chosen) => {
+        scope = chosen;
+        draw();
+      },
+    );
+    const chip = (one: BroughtKind | null, label: string, count: number) =>
+      h(
+        "button",
+        {
+          type: "button", class: "chip", "aria-pressed": String(kind === one),
+          on: {
+            click: () => {
+              kind = one;
+              draw();
+            },
+          },
+        },
+        label,
+        h("span", {}, String(count)),
+      );
+    const top = h(
+      "div",
+      { class: "brought-top" },
+      scopes,
+      there.length > 1 &&
+        h(
+          "div",
+          { class: "chips", role: "group", "aria-label": app.text("mods.kinds") },
+          chip(null, app.text("brought.every"), inScope.length),
+          ...there.map((one) => chip(one, app.text(kindName(one)), inScope.filter((item) => item.kind === one).length)),
+        ),
+    );
+    if (inScope.length === 0) {
       element.replaceChildren(
+        ...(everywhere.length > 0 ? [top] : []),
         h("div", { class: "glass mod-empty" }, h("b", {}, app.text("mods.empty")), h("p", {}, app.text("mods.emptyText")),
           button({ label: app.text("mods.discover"), kind: "primary", onClick: toDiscover })),
       );
       return;
     }
+    const waits = (id: string) =>
+      app.state.installed[id] ? null : h("p", { class: "note" }, app.text("mods.noGame", { game: app.nameOf(id) }));
+    const lists =
+      scope === "all"
+        ? MOD_GAMES.flatMap((id) => {
+            const of = shown.filter((one) => one.game === id);
+            return of.length > 0 ? [h("section", { class: "brought-game" }, h("h3", {}, app.nameOf(id)), waits(id), ...byKind(of))] : [];
+          })
+        : byKind(shown);
+    const mods = here.flatMap(({ mod }) => mod ?? []);
     element.replaceChildren(
-      ...(app.state.installed[game] ? [sets(mods)] : [h("p", { class: "note" }, app.text("mods.noGame", { game: app.nameOf(game) }))]),
-      h("ul", { class: "glass mod-rows" }, ...mods.map(row)),
+      top,
+      ...(scope === "game" ? [waits(game)] : []).filter((one) => one !== null),
+      bar,
+      ...lists,
+      ...(scope === "game" && app.state.installed[game] && mods.length > 0 ? [sets(mods)] : []),
       h("p", { class: "note" }, app.text("mods.inGame")),
     );
+    choose();
   };
   draw();
   return { element, update: draw };

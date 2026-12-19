@@ -9,14 +9,15 @@ import type { ModDetails, ModDownload, ModEntry } from "../core/types.ts";
 import { percentOf, siteOf } from "../data/mods.ts";
 import { mapsOf } from "../data/picks.ts";
 import { css, h } from "../design/dom.ts";
+import { askToRemove, broughtIn } from "./brought.ts";
 import { lookCloser } from "./closer.ts";
 import { button } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
 import { about, loadModPicture, modImage } from "./mod-card.ts";
+import { fetchMod, openAtArchive, ownedFrom, playMod, switchMod } from "./mod-work.ts";
 
 /** Pictures narrower than this are left out of the sheet. */
 const SHOW_LEAST = 200;
-import { askToRemoveMod, fetchMod, openAtArchive, ownedFrom, playMod, switchMod } from "./mod-work.ts";
 
 /** Pages are not asked for twice while Deck16 is open. */
 const known = new Map<string, Promise<ModDetails>>();
@@ -215,7 +216,7 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
               label: app.text("mods.remove"), icon: "trash",
               onClick: () => {
                 dialog.close();
-                askToRemoveMod(app, mod);
+                askToRemove(app, broughtIn(app, [mod.game]).filter(({ key }) => key === mod.id));
               },
             }),
           ]

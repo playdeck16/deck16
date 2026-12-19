@@ -130,32 +130,6 @@ export async function fetchMissing(app: App, { id, game }: Mod): Promise<void> {
   }
 }
 
-export function askToRemoveMod(app: App, mod: Mod): void {
-  const close = openDialog(
-    app,
-    app.text("mods.removeTitle", { name: mod.name }),
-    h("p", { class: "lead" }, app.text("mods.removeLead")),
-    h(
-      "div",
-      { class: "find-buttons" },
-      button({
-        label: app.text("mods.remove"),
-        kind: "danger",
-        onClick: async () => {
-          try {
-            await commands.modRemove(mod.game, mod.id);
-            close();
-          } catch (thrown) {
-            say(app, thrown);
-          }
-          await refreshMods(app);
-        },
-      }),
-      button({ label: app.text("install.cancel"), onClick: () => close() }),
-    ),
-  );
-}
-
 /** What the makers wrote beside their mod. */
 export async function readMod(app: App, mod: Mod): Promise<void> {
   const text = await commands.modReadme(mod.id).catch(() => null);

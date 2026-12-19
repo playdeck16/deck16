@@ -6,14 +6,13 @@
 // starting points for its second pair of settings files.
 
 import type { App } from "../app.ts";
-import * as commands from "../core/commands.ts";
 import type { Effects, Offer, Renderer, Tuning } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import type { Game } from "../data/games.ts";
 import type { TextKey } from "../i18n/index.ts";
+import { askToRemove, textures } from "./brought.ts";
 import { button, type Choice, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
-import { toast } from "./toast.ts";
 
 const RENDERERS: Record<Renderer, string> = {
   metal: "Metal",
@@ -95,34 +94,6 @@ export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
   ].filter(Boolean);
 }
 
-/** Asks first: they are large, and Deck16 cannot fetch them by itself. */
-function askToRemoveHd(app: App, game: Game): void {
-  const close = openDialog(
-    app,
-    app.text("mods.removeTitle", { name: app.text("style.hd") }),
-    h("p", { class: "lead" }, app.text("style.hdRemove")),
-    h(
-      "div",
-      { class: "find-buttons" },
-      button({
-        label: app.text("mods.remove"),
-        kind: "danger",
-        onClick: async () => {
-          try {
-            const freed = await commands.removeHdTextures(game.id);
-            toast(app.text("storage.cleared", { size: app.state.i18n.size(freed) }));
-          } catch (thrown) {
-            toast(app.errorText(thrown));
-          }
-          await app.refreshStyles();
-          close();
-        },
-      }),
-      button({ label: app.text("install.cancel"), onClick: () => close() }),
-    ),
-  );
-}
-
 const LIMITS = [60, 120, 144, 240];
 
 export function openRemastered(app: App, game: Game): void {
@@ -174,7 +145,7 @@ export function openRemastered(app: App, game: Game): void {
                 "div",
                 { class: "style-controls" },
                 hd_removable &&
-                  button({ label: app.text("mods.remove"), icon: "trash", small: true, onClick: () => askToRemoveHd(app, game) }),
+                  button({ label: app.text("mods.remove"), icon: "trash", small: true, onClick: () => askToRemove(app, [textures(app, game.id)!], () => draw()) }),
                 segment(
                   app.text("style.hd"),
                   [{ value: "on", label: app.text("style.on") }, { value: "off", label: app.text("style.off") }],

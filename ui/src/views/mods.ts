@@ -7,6 +7,7 @@
 import "./mods.css";
 
 import type { App } from "../app.ts";
+import { broughtIn } from "../components/brought.ts";
 import { button, segment } from "../components/controls.ts";
 import { about, by, type Card, modCard, modImage, modPicture, warmModPictures } from "../components/mod-card.ts";
 import { openMod } from "../components/mod-details.ts";
@@ -361,7 +362,7 @@ export function modsView(app: App): View {
     draw();
   };
 
-  const count = () => app.state.mods?.mods.filter((mod) => mod.game === game).length ?? 0;
+  const count = () => (game ? broughtIn(app, [game]).length : 0);
   const libraryLabel = () => (count() > 0 ? app.text("mods.libraryCount", { count: count() }) : app.text("mods.library"));
 
   const draw = () => {
@@ -411,12 +412,12 @@ export function modsView(app: App): View {
     },
     update: (_, changed) => {
       if (changed.has("game")) furnish();
-      if (changed.has("mods")) {
+      if (changed.has("mods") || changed.has("styles")) {
         const label = element.querySelector(".mod-sides button:last-child");
         if (label) label.textContent = libraryLabel();
       }
       if (changed.has("mods") || changed.has("fetching")) cards.forEach((one) => one.update());
-      if (["mods", "installed", "playing", "fetching"].some((key) => changed.has(key as "mods"))) library?.update();
+      if (["mods", "styles", "installed", "playing", "fetching"].some((key) => changed.has(key as "mods"))) library?.update();
     },
     destroy: () => {
       turn += 1;

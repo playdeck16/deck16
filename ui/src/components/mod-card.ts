@@ -14,6 +14,7 @@ import type { ModEntry } from "../core/types.ts";
 import { KINDS, percentOf, yearOf } from "../data/mods.ts";
 import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
+import { askToRemove, broughtIn, broughtSwitch } from "./brought.ts";
 import { ownedFrom } from "./mod-work.ts";
 
 /** Pictures already asked for, by name. Kept while Deck16 runs. */
@@ -122,17 +123,6 @@ export const by = (entry: ModEntry): string =>
 export const about = (app: App, entry: ModEntry): string =>
   [app.text(KINDS[entry.kind].one), by(entry)].filter(Boolean).join(" · ");
 
-/** In one word how it stands with a mod here, or nothing. */
-export function standing(app: App, page: string): string {
-  const coming = app.state.fetching[page];
-  if (coming) {
-    const percent = percentOf(coming);
-    return percent === null ? app.text("mods.coming") : `${percent} %`;
-  }
-  const mod = ownedFrom(app, page);
-  return mod ? app.text(mod.on ? "mods.on" : "mods.off") : "";
-}
-
 export interface Card {
   element: HTMLElement;
   page: string;
@@ -143,8 +133,8 @@ export interface Card {
 export function modCard(app: App, entry: ModEntry, open: () => void, note?: string): Card {
   const sign = h("span", { class: "mod-sign" });
   const bar = h("i", { class: "mod-bar", "aria-hidden": "true" });
-  const element = h("button", { type: "button", class: `mod-card ${entry.kind}`, on: { click: open } });
-  element.append(
+  const card = h("button", { type: "button", class: `mod-card ${entry.kind}`, on: { click: open } });
+  card.append(
     modPicture(app, entry),
     ...(entry.adult ? [h("span", { class: "mod-adult", title: app.text("mods.adultTip") }, "18+")] : []),
     h("b", { title: entry.name }, entry.name),
@@ -152,16 +142,41 @@ export function modCard(app: App, entry: ModEntry, open: () => void, note?: stri
     sign,
     bar,
   );
+  // What is here already is switched and removed right on its picture.
+  const quick = h("div", { class: "mod-quick" });
+  const element = h("div", { class: "mod-tile" }, card, quick);
+  let drawn = "";
   const update = () => {
     const { page } = entry;
     const coming = app.state.fetching[page];
-    const text = standing(app, page);
-    const on = !coming && ownedFrom(app, page)?.on === true;
+    const mod = coming ? undefined : ownedFrom(app, page);
+    const percent = coming ? percentOf(coming) : null;
+    const text = !coming ? "" : percent === null ? app.text("mods.coming") : `${percent} %`;
     sign.hidden = !text;
-    sign.className = `mod-sign${on ? " on" : ""}`;
-    sign.replaceChildren(...(on ? [icon("ok", 11)] : []), text);
+    sign.replaceChildren(text);
+    quick.hidden = !mod;
+    const now = mod ? `${mod.id} ${mod.on}` : "";
+    if (now !== drawn) {
+      drawn = now;
+      const one = mod && broughtIn(app, [mod.game]).find(({ key }) => key === mod.id);
+      quick.replaceChildren(
+        ...(one
+          ? [
+              h(
+                "button",
+                {
+                  type: "button", class: "quiet", "aria-label": `${app.text("mods.remove")}: ${one.name}`, tip: app.text("mods.remove"),
+                  on: { click: () => askToRemove(app, [one]) },
+                },
+                icon("trash", 15),
+              ),
+              broughtSwitch(app, one),
+            ]
+          : []),
+      );
+    }
     bar.hidden = !coming;
-    css(bar, { transform: `scaleX(${(coming ? (percentOf(coming) ?? 0) : 0) / 100})` });
+    css(bar, { transform: `scaleX(${(percent ?? 0) / 100})` });
   };
   update();
   return { element, page: entry.page, update };

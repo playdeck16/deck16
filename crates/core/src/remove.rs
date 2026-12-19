@@ -244,18 +244,25 @@ fn created(file: &Path) -> Option<u64> {
 /// Every file in a folder, links as themselves. A folder that is a link is
 /// not entered.
 pub(crate) fn files_in(folder: &Path) -> Vec<PathBuf> {
+    all_in(folder).0
+}
+
+/// The files in a folder, and its folders with itself.
+fn all_in(folder: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut files = Vec::new();
-    let mut open = vec![folder.to_path_buf()];
-    while let Some(folder) = open.pop() {
-        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+    let mut folders = vec![folder.to_path_buf()];
+    let mut looked_in = 0;
+    while let Some(folder) = folders.get(looked_in) {
+        looked_in += 1;
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
             match entry.file_type() {
-                Ok(kind) if kind.is_dir() => open.push(entry.path()),
+                Ok(kind) if kind.is_dir() => folders.push(entry.path()),
                 Ok(_) => files.push(entry.path()),
                 Err(_) => {}
             }
         }
     }
-    files
+    (files, folders)
 }
 
 /// When the first files of a folder were created: from the very first one
@@ -335,7 +342,12 @@ fn remove_with(
         job.without_settings()
     } else {
         let places = job.everything();
-        places.iter().flat_map(|place| files_in(place)).collect()
+        // Also a folder can be in use: a program works in it, or hangs.
+        let all = |place: &PathBuf| {
+            let (files, folders) = all_in(place);
+            files.into_iter().chain(folders)
+        };
+        places.iter().flat_map(all).collect()
     };
     if let Some(file) = going.into_iter().find(|file| in_use(file)) {
         return Err(RemoveError::InUse(file));
@@ -384,7 +396,12 @@ fn in_use(file: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     const DELETE: u32 = 0x0001_0000;
     const SHARING_VIOLATION: i32 = 32;
-    let opened = fs::OpenOptions::new().access_mode(DELETE).open(file);
+    /// Without it folders cannot be opened.
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let opened = fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .custom_flags(BACKUP_SEMANTICS)
+        .open(file);
     opened.is_err_and(|error| error.raw_os_error() == Some(SHARING_VIOLATION))
 }
 
@@ -486,6 +503,16 @@ mod tests {
         drop(open);
         assert!(!in_use(&file));
         assert!(file.is_file());
+        // And as a program does with the folder it works in.
+        assert!(!in_use(dir.path()));
+        let open = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .custom_flags(0x0200_0000)
+            .open(dir.path());
+        assert!(in_use(dir.path()));
+        drop(open);
+        assert!(!in_use(dir.path()));
     }
 
     #[test]

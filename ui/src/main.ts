@@ -163,18 +163,23 @@ function restWhileAway(app: App): void {
   update();
 }
 
-/** Games come and go while Deck16 is open; look when the user comes back. */
-function watchGames(app: App): void {
+/**
+ * Games come and go while Deck16 is open; look when the user comes back. Done
+ * after the first look: a window made before would offer to set up what is
+ * there, and then jump.
+ */
+function watchGames(app: App): Promise<void> {
   let last = 0;
-  const look = () => {
+  const look = async () => {
     if (Date.now() - last < 3000) return;
     last = Date.now();
-    Promise.all([app.refreshInstalled(), app.refreshStyles()]).catch((thrown: unknown) => {
+    await Promise.all([app.refreshInstalled(), app.refreshStyles()]).catch((thrown: unknown) => {
       commands.reportProblem(commands.asErrorInfo(thrown).message).catch(() => {});
     });
   };
-  addEventListener("focus", look);
-  look();
+  addEventListener("focus", () => void look());
+  // Better a jump than no window.
+  return Promise.race([look(), new Promise<void>((resolve) => setTimeout(resolve, 1500))]);
 }
 
 /** The controller in a question of Deck16: move between the buttons,
@@ -319,10 +324,9 @@ async function main(): Promise<void> {
   }
   installTips();
   restWhileAway(app);
-  await Promise.all([preparePictures(app), followWindow(app)]);
+  await Promise.all([preparePictures(app), followWindow(app), watchGames(app)]);
   new Window(app);
   document.body.append(windowControls(app));
-  watchGames(app);
   showActivity(app);
   // The pictures of The Vault and of the picks come from far away; a little
   // after the window they are fetched ahead, so they are there when looked at.

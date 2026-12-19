@@ -444,7 +444,7 @@ export interface ModEntry {
   /** Its page on the site it comes from. */
   link?: string;
   /** That site. */
-  source?: "unrealarchive" | "gamebanana" | "moddb";
+  source?: "unrealarchive" | "utcc" | "gamebanana" | "moddb";
   /** Marked by its site as for grown-ups only. */
   adult?: boolean;
 }

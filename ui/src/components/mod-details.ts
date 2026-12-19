@@ -6,7 +6,7 @@
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
 import type { ModDetails, ModDownload, ModEntry } from "../core/types.ts";
-import { percentOf } from "../data/mods.ts";
+import { percentOf, siteOf } from "../data/mods.ts";
 import { mapsOf } from "../data/picks.ts";
 import { css, h } from "../design/dom.ts";
 import { lookCloser } from "./closer.ts";
@@ -16,7 +16,7 @@ import { about, loadModPicture, modImage } from "./mod-card.ts";
 
 /** Pictures narrower than this are left out of the sheet. */
 const SHOW_LEAST = 200;
-import { fetchMod, openAtArchive, ownedFrom, playMod, switchMod } from "./mod-work.ts";
+import { askToRemoveMod, fetchMod, openAtArchive, ownedFrom, playMod, switchMod } from "./mod-work.ts";
 
 /** Pages are not asked for twice while Deck16 is open. */
 const known = new Map<string, Promise<ModDetails>>();
@@ -156,7 +156,7 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
     const coming = app.state.fetching[page];
     const mod = ownedFrom(app, page);
     const installed = app.state.installed[game] !== undefined;
-    const way = button({ label: app.text("mods.atArchive"), small: true, onClick: () => void openAtArchive(app, page) });
+    const way = button({ label: app.text(siteOf(page)), small: true, onClick: () => void openAtArchive(app, page) });
     const again = extras.again &&
       button({
         label: app.text("mods.surpriseAgain"), small: true,
@@ -208,6 +208,17 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
         : []),
       ...(mod?.on && installed
         ? [button({ label: app.text("mods.switchOff"), onClick: () => switchMod(app, mod, false) })]
+        : []),
+      ...(mod
+        ? [
+            button({
+              label: app.text("mods.remove"), icon: "trash",
+              onClick: () => {
+                dialog.close();
+                askToRemoveMod(app, mod);
+              },
+            }),
+          ]
         : []),
       ...(fresh
         ? [

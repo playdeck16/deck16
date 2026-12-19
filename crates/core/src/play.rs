@@ -573,6 +573,10 @@ pub fn start(
         command.arg(address(game, visitor));
     }
     command.args(more).args(last_arguments(game));
+    if game == "ut3" && !to_server && more.iter().any(|one| !one.starts_with('-')) {
+        // Straight onto the map, past the films of those who made the game.
+        command.arg("-nomoviestartup");
+    }
     if game == "ut3" && cfg!(target_os = "macos") {
         command.args(without_questions(&place.executable));
     }
@@ -647,6 +651,9 @@ const MODES: [(&str, &str); 8] = [
     ("SCR-", "Soccer.SoccerMatch"),
 ];
 
+/// How many play on a map of Unreal Tournament 3 that is started by itself.
+const UT3_PLAYERS: u32 = 6;
+
 /// What a game has to be told to begin on a map. Nothing if that cannot be
 /// the name of one.
 pub fn map_argument(installed: &Installed, map: &str) -> Option<String> {
@@ -669,6 +676,8 @@ pub fn map_argument(installed: &Installed, map: &str) -> Option<String> {
         });
     Some(match mode {
         Some(class) => format!("{map}?Game={class}"),
+        // With some bots: unlike the others it has no menu to call them in.
+        None if installed.game == "ut3" => format!("{map}?NumPlay={UT3_PLAYERS}"),
         None => map.to_owned(),
     })
 }

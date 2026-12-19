@@ -14,6 +14,10 @@ const ENTRY: &str = r#"{"page":"unreal-tournament/mutators/A/a_1.html","name":"N
 
 impl Game {
     fn new() -> Self {
+        Game::with("ut99")
+    }
+
+    fn with(game: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("user");
         let executable = dir.path().join("Game.app/Contents/MacOS/Game");
@@ -29,7 +33,7 @@ impl Game {
         let mods = Mods::new(&dir.path().join("deck16"));
         Game {
             installed: Installed {
-                game: "ut99".into(),
+                game: game.into(),
                 version: None,
                 complete: true,
                 running: false,
@@ -125,6 +129,7 @@ fn download(bytes: &[u8], name: &str) -> Download {
             "https://one.example/x".into(),
             "https://two.example/x".into(),
         ],
+        md5: None,
     }
 }
 
@@ -472,4 +477,136 @@ fn a_library_that_names_a_game_twice_is_still_read() {
     assert_ne!(text, twice);
     fs::write(&file, twice).unwrap();
     assert_eq!(game.shown(&id).entry.name, "Twice");
+}
+
+/// The documents of a game in a Windows folder of its own.
+#[cfg(target_os = "macos")]
+fn in_wine(game: &str) -> (Game, PathBuf) {
+    let mut game = Game::with(game);
+    let prefix = game.dir.path().join("windows/own");
+    let folder = prefix.join("drive_c/Games/Own");
+    let documents = prefix.join("drive_c/users/somebody/Documents");
+    fs::create_dir_all(&documents).unwrap();
+    fs::create_dir_all(prefix.join("drive_c/users/Public/Documents")).unwrap();
+    for own in [
+        "UTGame/CookedPC/Maps/DM-Deck.ut3",
+        "UnrealTournament/Content/Paks/UnrealTournament-WindowsNoEditor.pak",
+        "Binaries/Game.exe",
+    ] {
+        let own = folder.join(own);
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(own, "the game's").unwrap();
+    }
+    let place = &mut game.installed.place;
+    place.install_dir = folder.clone();
+    place.data_dir = folder.clone();
+    place.executable = folder.join("Binaries/Game.exe");
+    (game, documents)
+}
+
+#[cfg(target_os = "macos")]
+fn own(game: &str, dir: &Path, files: &[(&str, Vec<u8>)]) -> Own {
+    let files = files.iter().map(|(name, bytes)| {
+        let file = dir.join(name);
+        fs::write(&file, bytes).unwrap();
+        file
+    });
+    Own {
+        game: game.to_owned(),
+        name: "Mine".into(),
+        files: files.collect(),
+        packed: false,
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mods_for_ut3_go_into_the_documents() {
+    let (game, documents) = in_wine("ut3");
+    let before = game.files();
+    let files = [
+        ("DM-New.ut3", b"map".to_vec()),
+        ("DM-New_Art.ut3", b"its art".to_vec()),
+        ("DM-Deck.ut3", b"another deck".to_vec()),
+        ("UTNew.ini", b"[DM-New UTUIDataProvider_MapInfo]".to_vec()),
+        ("New.int", b"text".to_vec()),
+    ];
+    let own = own("ut3", game.dir.path(), &files);
+    let cancel = Cancel::default();
+    let taken = game
+        .mods
+        .bring(&own, &["ut3"], &cancel, &mut |_| ())
+        .unwrap();
+    assert_eq!(game.on(&taken.id), []);
+    let tree = documents.join("My Games/Unreal Tournament 3/UTGame");
+    for laid in [
+        "Published/CookedPC/CustomMaps/DM-New.ut3",
+        "Published/CookedPC/CustomMaps/DM-New_Art.ut3",
+        "Config/UTNew.ini",
+        "Localization/INT/New.int",
+    ] {
+        assert!(tree.join(laid).is_file(), "{laid}");
+    }
+    let shown = game.shown(&taken.id);
+    assert_eq!(shown.maps, ["DM-Deck", "DM-New"]);
+    assert_eq!(shown.kept, ["DM-Deck.ut3"], "the game has one");
+    assert!(!shown.broken);
+    assert_eq!(game.files(), before, "nothing in the folder of the game");
+    // What the game writes beside a map goes with it.
+    let note = tree.join("Published/CookedPC/CustomMaps/DM-New.ini");
+    fs::write(
+        &note,
+        "[DM-New UTUIDataProvider_MapInfo]\r\nMapName=DM-New\r\n",
+    )
+    .unwrap();
+    game.off(&taken.id);
+    let mut left = 0;
+    sort::walk(&tree, &mut |_| left += 1);
+    assert_eq!(left, 0);
+    assert!(!tree.join("Published").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_package_for_ut4_is_laid_whole_and_says_its_maps() {
+    let (game, documents) = in_wine("ut4");
+    let pak = later::tests::pak(&["Content/Maps/DM-New.umap"]);
+    let name = "DM-Something-WindowsNoEditor.pak";
+    let own = own("ut4", game.dir.path(), &[(name, pak.clone())]);
+    let cancel = Cancel::default();
+    let taken = game
+        .mods
+        .bring(&own, &["ut4"], &cancel, &mut |_| ())
+        .unwrap();
+    game.on(&taken.id);
+    let laid = documents
+        .join("UnrealTournament/Saved/Paks/DownloadedPaks")
+        .join(name);
+    assert_eq!(fs::read(&laid).unwrap(), pak);
+    let shown = game.shown(&taken.id);
+    assert_eq!(shown.maps, ["DM-New"]);
+    assert_eq!(shown.entry.kind, Kind::Map);
+    game.off(&taken.id);
+    assert!(!laid.exists());
+}
+
+#[test]
+fn a_file_named_by_its_md5_is_held_to_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("x.part");
+    let load_it = |md5: &str| {
+        let wanted = Download {
+            md5: Some(md5.to_owned()),
+            size: 0,
+            addresses: vec!["https://one.example/x".into()],
+            ..Download::default()
+        };
+        let open: Open = &|_| Ok(Box::new(&b"abc"[..]));
+        load(&wanted, &to, &Cancel::default(), open, &mut |_| ())
+    };
+    load_it("900150983cd24fb0d6963f7d28e17f72").unwrap();
+    assert!(matches!(
+        load_it("900150983cd24fb0d6963f7d28e17f73"),
+        Err(ModError::WrongFile)
+    ));
 }

@@ -16,6 +16,8 @@ aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"]
 deck16-archive-sys.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
+# One site of mods names its files by this sum, as the game does.
+md-5 = "0.10"
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

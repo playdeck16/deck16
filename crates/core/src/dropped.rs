@@ -65,6 +65,8 @@ const PARTS: &[(&str, &str)] = &[
     ("ucl", "System"),
     ("upl", "System"),
 ];
+/// Endings only a later game has, and which one.
+const LATER: &[(&str, &str)] = &[("ut3", "ut3"), ("upk", "ut3"), ("pak", "ut4")];
 /// Endings only the games from UT2003 on have.
 const SECOND_ENGINE: &[&str] = &[
     "ut2", "usx", "ukx", "ka", "ucl", "upl", "ogg", "ut2mod", "ut4mod",
@@ -665,8 +667,17 @@ fn parts_of(names: &[String], context: &Context) -> What {
     let in_view = context.in_view.as_deref();
     let maps = names
         .iter()
-        .filter(|name| has(name, &["unr", "ut2", "un2"]));
-    let game = if names.iter().any(|name| has(name, &["un2"])) {
+        .filter(|name| has(name, &["unr", "ut2", "un2", "ut3"]));
+    let later = LATER
+        .iter()
+        .find(|(ending, _)| names.iter().any(|name| has(name, &[ending])));
+    // Code alone could be for any of them: then for the one looked at.
+    let code = names.iter().all(|name| has(name, &["u", "int"]));
+    let game = if let Some((_, game)) = later {
+        game
+    } else if code && in_view == Some("ut3") && is("ut3") {
+        "ut3"
+    } else if names.iter().any(|name| has(name, &["un2"])) {
         "unreal2"
     } else if names.iter().any(|name| has(name, SECOND_ENGINE)) {
         match in_view {
@@ -1052,7 +1063,8 @@ fn keep_opened(files: &[PathBuf], context: &Context) -> Vec<PathBuf> {
 
 /// Whether a file is a map or another part of a game, by its ending.
 fn is_part(name: &str) -> bool {
-    umod::is_package(name) || PARTS.iter().any(|(ending, _)| has(name, &[ending]))
+    let of = |all: &[(&str, &str)]| all.iter().any(|(ending, _)| has(name, &[ending]));
+    umod::is_package(name) || of(PARTS) || of(LATER)
 }
 
 /// The name of a file in an archive without the folders it is in.

@@ -71,6 +71,8 @@ export function modImage(name: string | undefined, least: number, gone: () => vo
 
 /** The game a page of the archive belongs to. */
 const GAME_OF_PAGE: [string, string][] = [
+  ["cc/", "ut4"],
+  ["unreal-tournament-3/", "ut3"],
   ["unreal-tournament-2004/", "ut2004"],
   ["unreal-tournament-2003/", "ut2003"],
   ["unreal-tournament/", "ut99"],

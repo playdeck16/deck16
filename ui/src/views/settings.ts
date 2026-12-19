@@ -45,6 +45,7 @@ const INSTALL_CONNECTIONS: Connection[] = [
 const LATER_CONNECTIONS: Connection[] = [
   ["Deck16", "connections.catalog"],
   ["Unreal Archive", "connections.unrealArchive"],
+  ["UT Custom Content", "connections.utcc"],
 ];
 
 const block = (title: string, ...content: (HTMLElement | null)[]) =>

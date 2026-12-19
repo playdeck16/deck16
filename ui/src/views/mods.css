@@ -677,6 +677,13 @@
   opacity: 0.55;
 }
 
+.mod-hold {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: flex-end;
+}
+
 .mod-said {
   display: flex;
   flex-direction: column;

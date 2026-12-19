@@ -256,7 +256,7 @@ fn ut4_settings(place: &Place) -> Vec<PathBuf> {
 }
 
 /// The documents of everybody who may start the program at this place.
-fn documents(place: &Place) -> Vec<PathBuf> {
+pub(crate) fn documents(place: &Place) -> Vec<PathBuf> {
     if let Some(prefix) = wine::prefix(&place.executable) {
         // Wine names its one user after the one of the Mac.
         let users = fs::read_dir(prefix.join("drive_c/users"));
@@ -299,6 +299,36 @@ fn with_master(file: &Path) -> io::Result<bool> {
     }
     screen::write(file, &after, encoding)?;
     Ok(true)
+}
+
+/// Where the settings of the game say which map it begins on.
+const UT4_BEGINNING: (&str, &str) = ("/Script/EngineSettings.GameMapsSettings", "GameDefaultMap");
+
+/// Has the game of 2014 begin on this map, as it calls it itself, or in its
+/// menu again: the line stays in its settings until the next start.
+pub(crate) fn begin_on(place: &Place, map: Option<&str>) {
+    for file in ut4_settings(place) {
+        let Ok((text, encoding)) = screen::read(&file) else {
+            continue;
+        };
+        let after = beginning(&text, map);
+        if after != text {
+            let _ = screen::write(&file, &after, encoding);
+        }
+    }
+}
+
+fn beginning(text: &str, map: Option<&str>) -> String {
+    let (section, key) = UT4_BEGINNING;
+    if let Some(map) = map {
+        return with_added(text, section, key, map);
+    }
+    let is = |line: &str| {
+        line.split_once('=')
+            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+    };
+    let lines = text.split_inclusive('\n');
+    lines.filter(|line| !is(line)).collect()
 }
 
 /// What keeps the game from drawing its world twice, in its settings.
@@ -365,6 +395,18 @@ fn drawn_once(file: &Path, once: bool) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_of_2014_begins_on_a_map_once() {
+        let text = "[Core.System]\r\nPaths=../../../Engine/Content\r\n";
+        let on = beginning(text, Some("/Game/Maps/DM-New"));
+        assert!(on.contains("[/Script/EngineSettings.GameMapsSettings]"));
+        assert!(on.contains("GameDefaultMap=/Game/Maps/DM-New"));
+        let other = beginning(&on, Some("/Game/CTF-New"));
+        assert_eq!(other.matches("GameDefaultMap").count(), 1);
+        assert!(!beginning(&other, None).contains("GameDefaultMap"));
+        assert_eq!(beginning(text, None), text);
+    }
 
     #[test]
     fn the_voice_chat_of_ut3_goes_off_and_on_again() {

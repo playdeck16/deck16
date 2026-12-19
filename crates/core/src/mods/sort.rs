@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::archive::Kind;
+use super::later;
 
 pub const MAPS: &str = "Maps";
 
@@ -112,6 +113,9 @@ pub fn walk(folder: &Path, each: &mut dyn FnMut(&Path)) {
 
 /// Looks through an unpacked mod.
 pub fn sort(game: &str, unpacked: &Path) -> io::Result<Result> {
+    if later::is(game) {
+        return later::sort(game, unpacked);
+    }
     let mut all = Vec::new();
     walk(unpacked, &mut |path| all.push(path.to_owned()));
     let mut result = Result::default();
@@ -174,7 +178,10 @@ pub fn sort(game: &str, unpacked: &Path) -> io::Result<Result> {
 
 /// What kind of mod it is, by what is in it. The small texts beside the
 /// packages say what a package brings.
-pub fn kind(unpacked: &Path) -> Kind {
+pub fn kind(game: &str, unpacked: &Path) -> Kind {
+    if later::is(game) {
+        return later::kind(game, unpacked);
+    }
     let mut maps = 0;
     let mut said = String::new();
     let (mut own, mut models, mut textures, mut code) = (false, false, false, false);
@@ -290,7 +297,7 @@ fn inside((folder, name): &(PathBuf, String), file: &Path) -> Option<String> {
 }
 
 /// The text to read among several: one that says so, or else the longest.
-fn readme(texts: &[PathBuf]) -> Option<String> {
+pub(super) fn readme(texts: &[PathBuf]) -> Option<String> {
     let best = texts
         .iter()
         .filter_map(|path| {

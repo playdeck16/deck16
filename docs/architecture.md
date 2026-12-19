@@ -351,11 +351,14 @@ texts, each with the source it was read at.
 
 ### Mods
 
-Maps, mutators, skins and whole mods for Unreal, Unreal Tournament, UT2003
-and UT2004 come from the [Unreal Archive](https://unrealarchive.org). The
+Maps, mutators, skins and whole mods for Unreal, Unreal Tournament, UT2003,
+UT2004 and Unreal Tournament 3 come from the [Unreal Archive](https://unrealarchive.org). The
 interface names a page of the archive; `crates/core/src/mods/archive.rs`
 builds the address, reads the page and asks only the archive and the stores
 of files it has. A download has to have the checksum the archive names.
+Those for the Unreal Tournament of 2014 come from
+[UT Custom Content](https://utcustomcontent.com), which gives its lists and
+pages as JSON (`utcc.rs`); there the checksum is the MD5 the game goes by.
 
 Searching goes to a local index where there is one:
 `scripts/build-mod-index.py` reads a clone of the archive's data
@@ -388,6 +391,14 @@ libraries for an operating system stay out, and installers are never run; the
 packages of the games' own installer (`.umod` and its relatives) are read by
 `umod.rs`. Mods that are a game of their own, such as Killing Floor, are told
 by the file that marks them and started with `-mod=`.
+
+The two later games keep what is added to them in the documents of the user
+(`later.rs`): Unreal Tournament 3 in a tree like its own, where the last
+known folder in the path of a file says where it belongs, the game of 2014 as
+whole packages in `Saved/Paks/DownloadedPaks`, whose list says which maps are
+in them. That game takes no map from its command line, so Deck16 writes the
+map it is to begin on into its `Engine.ini` and takes the line out again at
+the next start.
 
 Which mods Deck16 recommends is in `ui/src/data/picks.ts`. Only what has been
 seen running out of the library goes onto that list.

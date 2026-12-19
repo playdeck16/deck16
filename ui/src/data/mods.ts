@@ -2,14 +2,14 @@
 
 // What the page of mods knows by itself: for which games there are any, what
 // the kinds are called, and the ones Deck16 recommends. All others come from
-// the Unreal Archive when somebody looks for them.
+// the Unreal Archive and UT Custom Content when somebody looks for them.
 
 import type { Mod, ModEntry, ModKind, ModProgress, Server } from "../core/types.ts";
 import type { TextKey } from "../i18n/index.ts";
 import type { Title } from "./titles.ts";
 
 /** The games the core can put mods into, see crates/core/src/mods. */
-export const MOD_GAMES = ["unreal", "ut99", "ut2003", "ut2004"] as const;
+export const MOD_GAMES = ["unreal", "ut99", "ut2003", "ut2004", "ut3", "ut4"] as const;
 export type ModGame = (typeof MOD_GAMES)[number];
 
 export const modGameOf = (title: Title): ModGame | null =>
@@ -25,18 +25,23 @@ export const KINDS: Record<ModKind, { one: TextKey; many: TextKey }> = {
   voice: { one: "mods.voice", many: "mods.voices" },
 };
 
+/** What the way to the page of a mod is called. */
+export const siteOf = (page: string): TextKey => (page.startsWith("cc/") ? "mods.atUtcc" : "mods.atArchive");
+
 /** `2002-09-01` and `09-2002` are both found in the archive. */
 export const yearOf = ({ date }: ModEntry): string => /(?:19|20)\d\d/.exec(date)?.[0] ?? "";
 
 // ------------------------------------------------------------ the library
 
 const FOLDERS: [RegExp, TextKey][] = [
-  [/(^|\/)Maps(\/|$)/i, "mods.inMaps"],
+  [/(^|\/)(Custom)?Maps(\/|$)/i, "mods.inMaps"],
   [/(^|\/)Music(\/|$)/i, "mods.inMusic"],
   [/(^|\/)Textures(\/|$)/i, "mods.inTextures"],
   [/(^|\/)(Sounds|Speech)(\/|$)/i, "mods.inSounds"],
   [/(^|\/)(StaticMeshes|Animations|Meshes|KarmaData)(\/|$)/i, "mods.inModels"],
-  [/(^|\/)System(\/|$)/i, "mods.inCode"],
+  [/(^|\/)(System|Script)(\/|$)/i, "mods.inCode"],
+  // The later games: one package can hold all of that.
+  [/^(Published\/CookedPC|DownloadedPaks)(\/(?!Localization)|$)/i, "mods.inPackages"],
 ];
 
 /** How many files of which sort a mod brings, the most telling first. */
@@ -62,7 +67,7 @@ export function playedMaps(servers: readonly Server[], most: number): { map: str
   const maps = new Map<string, { map: string; servers: number; players: number }>();
   for (const { map, players } of servers) {
     // Some servers write the ending along.
-    const name = map.replace(/\.(unr|ut2)$/i, "");
+    const name = map.replace(/\.(unr|ut2|ut3)$/i, "");
     if (players === 0 || name.length < 3) continue;
     const before = maps.get(name.toLowerCase()) ?? { map: name, servers: 0, players: 0 };
     before.servers += 1;

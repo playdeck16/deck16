@@ -2,16 +2,21 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
 # Builds the local index of mods that Deck16 searches: one SQLite file with
-# full-text search over everything from the Unreal Archive and GameBanana,
+# full-text search over everything from the Unreal Archive, UT Custom Content
+# and GameBanana,
 # so that one search finds all of it, at once and without asking any site
 # while the user types.
 #
 #   scripts/build-mod-index.py <unreal-archive-data folder> <index file> [<ModDB pictures>]
 #   scripts/build-mod-index.py --refresh <unreal-archive-data folder> <index file>
+#   scripts/build-mod-index.py --utcc <index file>
 #   git clone --depth 1 https://github.com/unreal-archive/unreal-archive-data
 #
 # The second form asks no site: it adds to an index that is there the large
 # mods of the archive, and which mod brings the packages that others lack.
+#
+# The third one reads only UT Custom Content again, where the mods for the
+# Unreal Tournament of 2014 are: three lists, and nothing more is asked.
 #
 # GameBanana is read through its open interface, slowly; what it marks for
 # grown-ups comes along with a mark, and the user's filter decides. ModDB
@@ -201,6 +206,57 @@ def gamebanana():
             page += 1
             # Gently: one question a second.
             time.sleep(1)
+
+
+UTCC = "https://utcustomcontent.com/"
+UTCC_KINDS = {"MAP": "map", "MUTATOR": "mutator", "GAMEMODE": "gametype"}
+
+
+def utcc():
+    """Everything for the Unreal Tournament of 2014, as crates/core/src/mods/utcc.rs
+    reads it. What came with the game is no mod."""
+    for content, kind in UTCC_KINDS.items():
+        for thing in fetch(f"{UTCC}content/all?type={content}")["content"]:
+            if thing.get("stock"):
+                continue
+            image = thing.get("image") or ""
+            own = image.startswith("/ct-image/")
+            picture = "c/" + image[len("/ct-image/"):].replace(".thumb.", ".media.") if own else None
+            modes = [mode.get("name", "") for mode in thing.get("gametypes") or []]
+            updated = thing.get("lastUpdate") or thing.get("addDate") or 0
+            yield {
+                "game": "ut4",
+                "kind": kind,
+                "name": thing["name"].strip(),
+                "author": (thing.get("creator") or "").strip(),
+                "date": time.strftime("%Y-%m", time.gmtime((thing.get("addDate") or 0) / 1000)),
+                "description": ", ".join(modes),
+                "page": f"cc/{thing['id']}",
+                "link": f"{UTCC}map/{thing['id']}",
+                "picture": picture,
+                "source": "utcc",
+                "words": " ".join(mode.get("code", "") for mode in thing.get("gametypes") or []),
+                "size": 0,
+                "sha1": "",
+                "adult": 0,
+                # With a picture first, and of those what was worked on last.
+                "score": 1.0 + (2.0 if own else 0.0) + max(0, updated / 1000 - 1483228800) / 400_000_000,
+            }
+
+
+def refresh_utcc(target):
+    db = sqlite3.connect(target)
+    entries = list(utcc())
+    columns = "name, author, words, description"
+    db.execute(f"INSERT INTO search (search, rowid, {columns}) SELECT 'delete', id, {columns} FROM entries WHERE source = 'utcc'")
+    db.execute("DELETE FROM entries WHERE source = 'utcc'")
+    for entry in entries:
+        new = db.execute(INSERT, entry).lastrowid
+        db.execute(f"INSERT INTO search (rowid, {columns}) SELECT id, {columns} FROM entries WHERE id = ?", (new,))
+    db.commit()
+    db.execute("VACUUM")
+    db.close()
+    print(f"UT Custom Content: {len(entries)} entries", file=sys.stderr)
 
 
 def moddb(pictures=None):
@@ -424,6 +480,9 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == "--refresh":
         refresh(*sys.argv[2:])
         return
+    if len(sys.argv) == 3 and sys.argv[1] == "--utcc":
+        refresh_utcc(sys.argv[2])
+        return
     if len(sys.argv) not in (3, 4):
         sys.exit("usage: build-mod-index.py <unreal-archive-data> <index file> [<ModDB pictures>]")
     root, target = sys.argv[1:3]
@@ -472,6 +531,9 @@ def main():
         entries.append(record)
         curated += 1
     print(f"ModDB by hand: {curated} more", file=sys.stderr)
+    there = len(entries)
+    entries.extend(utcc())
+    print(f"UT Custom Content: {len(entries) - there} more", file=sys.stderr)
 
     temporary = target + ".tmp"
     if os.path.exists(temporary):

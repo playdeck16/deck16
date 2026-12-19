@@ -66,6 +66,11 @@ pub(super) fn shelf(game: &str) -> Option<Shelf> {
             "unreal-tournament-2004",
             "@game:\"Unreal Tournament 2004\"",
         ),
+        "ut3" => (
+            "Unreal Tournament 3",
+            "unreal-tournament-3",
+            "@game:\"Unreal Tournament 3\"",
+        ),
         _ => return None,
     };
     Some(Shelf { name, slug, query })
@@ -153,7 +158,7 @@ pub struct Entry {
     /// Its page on the site it comes from, for opening in a browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
-    /// That site: unrealarchive, gamebanana or moddb.
+    /// That site: unrealarchive, utcc, gamebanana or moddb.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Marked by its site as for grown-ups only.
@@ -333,6 +338,10 @@ pub struct Download {
     pub needs: Vec<String>,
     #[serde(skip)]
     pub(super) addresses: Vec<String>,
+    /// Where a site goes by this sum instead; the other one then only names
+    /// the file.
+    #[serde(skip)]
+    pub(super) md5: Option<String>,
 }
 
 /// What the page of something says.
@@ -490,6 +499,7 @@ fn download(html: &str) -> Option<Download> {
         files,
         needs,
         addresses,
+        md5: None,
     })
 }
 
@@ -533,6 +543,9 @@ fn page(address: &str) -> Option<String> {
 
 /// The address of a page, for opening it in a browser.
 pub fn address(page_name: &str) -> Option<String> {
+    if page_name.starts_with("cc/") {
+        return super::utcc::address(page_name);
+    }
     // A mod at GameBanana, from the index: only its number.
     if let Some(number) = page_name.strip_prefix("gb/") {
         let plain =
@@ -586,6 +599,8 @@ pub(crate) fn picture_address(name: &str) -> Option<String> {
         "s" => SITE,
         // GameBanana's pictures, in the index of mods.
         "g" => "https://images.gamebanana.com/img/ss/mods/",
+        // UT Custom Content's.
+        "c" => "https://utcustomcontent.com/ct-image/",
         _ => return None,
     };
     let plain = path

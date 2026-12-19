@@ -160,7 +160,9 @@ impl ModsCommand {
                 let name = page.rsplit('/').find(|part| *part != "index.html");
                 let entry = Entry {
                     name: name.unwrap_or(&page).to_owned(),
+                    // The pages of UT Custom Content are numbers; most are maps.
                     kind: Kind::in_page(&page)
+                        .or(page.starts_with("cc/").then_some(Kind::Map))
                         .ok_or_else(|| failed(ModError::Unknown(page.clone())))?,
                     author: String::new(),
                     date: String::new(),

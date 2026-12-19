@@ -849,6 +849,7 @@ dependencies = [
  "deck16-archive-sys",
  "ed25519-dalek",
  "jsonschema",
+ "md-5",
  "rusqlite",
  "rustls",
  "semver",

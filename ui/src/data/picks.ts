@@ -117,6 +117,9 @@ export const PICKS: Record<ModGame, readonly Pick[]> = {
     pick(`${U4}/C/carball`, "Carball", "Carball Dev Team", "2006-06-14", "title.png", "pick.carball",
       { cover: "gallery/cb27734.jpg" }),
   ],
+  // None yet: only what ran on a Mac out of Deck16 comes here.
+  ut3: [],
+  ut4: [],
 };
 
 /** The maps of a mod, the one it begins on first. */

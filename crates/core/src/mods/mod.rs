@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Maps, mutators, skins and whole mods: fetched from the Unreal Archive,
-//! kept in a library of Deck16's own, and switched on and off from there.
+//! Maps, mutators, skins and whole mods: fetched from the Unreal Archive
+//! or, for the Unreal Tournament of 2014, from UT Custom Content, kept in a library of Deck16's own, and switched on and off from there.
 //!
 //! A mod never lives in the game. It lies whole in Deck16's folder, and
 //! being "on" means that a copy of its files is where the game looks for
@@ -21,9 +21,11 @@
 
 pub mod archive;
 pub mod index;
+mod later;
 mod own;
 mod sort;
 pub mod umod;
+mod utcc;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -34,12 +36,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
+use md5::Md5;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::extract::{extract_archive_watched, hex, ExtractError, ExtractLimits};
 use crate::install::download::{read_aside, PATIENCE};
 use crate::install::{Cancel, DOWNLOADS_DIR_NAME};
+use crate::online;
 use crate::play::{self, Installed, Place};
 use crate::tidy;
 use crate::web::{self, WebError};
@@ -200,11 +204,29 @@ struct Owned {
     /// The folder of a mod that is started as a game of its own.
     #[serde(default)]
     start: Option<String>,
+    /// Its maps, where the names of its files do not say: as the game calls
+    /// them, with the folder in its package.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    maps: Vec<String>,
 }
 
 const SYSTEM: &str = "System";
 
 impl Owned {
+    /// Its maps, by the names the game starts them with.
+    fn map_names(&self) -> Vec<String> {
+        if !self.maps.is_empty() {
+            let last = |map: &String| map.rsplit('/').next().unwrap_or(map).to_owned();
+            return self.maps.iter().map(last).collect();
+        }
+        if self.game == later::UT3 {
+            return later::maps_in_ut3(self.pieces.iter().map(|piece| piece.name.as_str()));
+        }
+        let maps = self.pieces.iter().filter(|one| one.folder == sort::MAPS);
+        maps.filter_map(|piece| Some(piece.name.rsplit_once('.')?.0.to_owned()))
+            .collect()
+    }
+
     /// The names of its files beside the programs of the game.
     fn in_system(&self) -> Vec<&str> {
         let there = |piece: &&Piece| piece.folder.eq_ignore_ascii_case(SYSTEM);
@@ -388,7 +410,7 @@ impl Own {
 
 /// Whether Deck16 can handle mods for a game.
 pub fn possible(game: &str) -> bool {
-    archive::shelf(game).is_some()
+    archive::shelf(game).is_some() || utcc::knows(game)
 }
 
 /// Searches the local index if there is one, else the Unreal Archive. An
@@ -397,15 +419,24 @@ pub fn search(wish: &Wish) -> Result<Found, ModError> {
     if index::here() {
         return index::search(wish);
     }
+    if utcc::knows(&wish.game) {
+        return utcc::search(wish);
+    }
     archive::search(wish)
 }
 
 /// What came to the archive last, for one game.
 pub fn news(game: &str) -> Result<Vec<Entry>, ModError> {
+    if utcc::knows(game) {
+        return utcc::news();
+    }
     archive::news(game)
 }
 
 pub fn details(page: &str) -> Result<Details, ModError> {
+    if utcc::number(page).is_some() {
+        return utcc::details(page);
+    }
     archive::details(page)
 }
 
@@ -459,7 +490,12 @@ impl Mods {
         let there: HashMap<&str, Contents> = games
             .iter()
             .filter(|game| mods.iter().any(|owned| owned.game == game.game))
-            .map(|game| (game.game.as_str(), Contents::of(&game.place, &mods)))
+            .map(|game| {
+                (
+                    game.game.as_str(),
+                    Contents::of(&game.game, &game.place, &mods),
+                )
+            })
             .collect();
         let shown = mods.iter().map(|owned| {
             let contents = there.get(owned.game.as_str());
@@ -467,9 +503,8 @@ impl Mods {
             for piece in &owned.pieces {
                 *folders.entry(piece.folder.clone()).or_default() += 1;
             }
-            let stands = |piece: &&Piece| {
-                contents.is_some_and(|contents| contents.files.contains_key(&piece.key()))
-            };
+            let stands =
+                |piece: &&Piece| contents.is_some_and(|contents| contents.find(piece).is_some());
             Shown {
                 id: owned.id.clone(),
                 game: owned.game.clone(),
@@ -478,12 +513,7 @@ impl Mods {
                 on: owned.on,
                 size: owned.pieces.iter().map(|piece| piece.size).sum(),
                 folders,
-                maps: owned
-                    .pieces
-                    .iter()
-                    .filter(|piece| piece.folder == sort::MAPS)
-                    .filter_map(|piece| Some(piece.name.rsplit_once('.')?.0.to_owned()))
-                    .collect(),
+                maps: owned.map_names(),
                 kept: owned
                     .pieces
                     .iter()
@@ -531,6 +561,29 @@ impl Mods {
                 .join(format!("{folder}.ini")),
             arguments: vec![format!("-mod={folder}")],
         }))
+    }
+
+    /// Gets a game ready to begin on a map, or in its menu as always. What
+    /// it has to be told for that, if anything: the game of 2014 takes no
+    /// map from its command line, only from its settings.
+    pub fn begin_on(&self, installed: &Installed, map: Option<&str>) -> Option<String> {
+        if installed.game != later::UT4 {
+            return play::map_argument(installed, map?);
+        }
+        let whole = map.and_then(|map| self.whole_map(installed, map));
+        online::begin_on(&installed.place, whole.as_deref());
+        None
+    }
+
+    /// A map as the game of 2014 calls it, from a mod that is on.
+    fn whole_map(&self, installed: &Installed, map: &str) -> Option<String> {
+        let mods = self.load().mods;
+        let here = mods
+            .iter()
+            .filter(|owned| owned.on && owned.game == installed.game);
+        let mut maps = here.flat_map(|owned| &owned.maps);
+        let whole = maps.find(|whole| whole.rsplit('/').next() == Some(map))?;
+        later::is_whole_map(whole).then(|| whole.clone())
     }
 
     /// The settings of a mod that bring up a menu of its own, see [`own`].
@@ -657,7 +710,7 @@ impl Mods {
         let entry = known.unwrap_or_else(|| Entry {
             page: format!("{OWN_PAGE}{id}"),
             name: own.name.clone(),
-            kind: sort::kind(&unpacked),
+            kind: sort::kind(&game, &unpacked),
             author: String::new(),
             date: String::new(),
             description: String::new(),
@@ -725,6 +778,13 @@ impl Mods {
         if sorted.files.is_empty() {
             return Err(ModError::Nothing(download.file.clone()));
         }
+        let mut maps = Vec::new();
+        if game == later::UT4 {
+            for file in &sorted.files {
+                // One that cannot be read may still be of use to the game.
+                maps.extend(later::maps_in_pak(&file.from).unwrap_or_default());
+            }
+        }
         let ready = work.0.join("ready");
         let mut pieces = Vec::new();
         for sort::Sorted { from, folder, name } in sorted.files {
@@ -775,6 +835,7 @@ impl Mods {
             needs: download.needs.clone(),
             programs: sorted.programs,
             start: sorted.start,
+            maps,
         });
         self.save(&library)
     }
@@ -910,10 +971,11 @@ impl Mods {
     }
 
     fn on(&self, library: &mut Library, place: &Place, id: &str) -> Result<(), ModError> {
-        let contents = Contents::of(place, &library.mods);
         let Some(at) = library.mods.iter().position(|owned| owned.id == id) else {
             return Err(ModError::Unknown(id.to_owned()));
         };
+        let contents = Contents::of(&library.mods[at].game, place, &library.mods);
+        let root = later::root(&library.mods[at].game, place);
         let brought: HashSet<Key> = brought(library, &library.mods[at].game, id)
             .into_keys()
             .collect();
@@ -922,7 +984,7 @@ impl Mods {
             let key = piece.key();
             piece.standing = if brought.contains(&key) {
                 Standing::Shared
-            } else if let Some(there) = contents.files.get(&key) {
+            } else if let Some(there) = contents.find(piece) {
                 if is_same(there, piece) {
                     Standing::Same
                 } else {
@@ -940,9 +1002,7 @@ impl Mods {
         let placed = pieces
             .iter()
             .filter(|piece| piece.standing == Standing::Placed)
-            .try_for_each(|piece| {
-                lay(&from.join(piece.path()), &place.data_dir.join(piece.path()))
-            });
+            .try_for_each(|piece| lay(&from.join(piece.path()), &root.join(piece.path())));
         if let Err(error) = placed {
             let _ = self.off(library, place, id);
             return Err(error);
@@ -964,10 +1024,11 @@ impl Mods {
             own::away(&system, name, &owned.in_system(), &kept).map_err(write_error(&system))?;
         }
         let game = library.mods[at].game.clone();
+        let root = later::root(&game, place);
         let mut pieces = library.mods[at].pieces.clone();
         for piece in &mut pieces {
             if piece.standing == Standing::Placed && !hand_over(library, &game, id, piece) {
-                let target = place.data_dir.join(piece.path());
+                let target = root.join(piece.path());
                 let failed = write_error(&target);
                 if piece.is_settings() && target.is_file() {
                     let kept = self.folder.join(id).join(piece.path());
@@ -984,6 +1045,9 @@ impl Mods {
         let owned = &mut library.mods[at];
         if let Some(start) = &owned.start {
             crate::remove::remove_empty_folders(&place.data_dir.join(start));
+        }
+        if game == later::UT3 {
+            later::forget_maps(&root, pieces.iter().map(Piece::path));
         }
         owned.pieces = pieces;
         owned.on = false;
@@ -1074,11 +1138,17 @@ fn conflicts(library: &Library, id: &str) -> Vec<Conflict> {
 /// The files of a game, in all the folders it looks into.
 struct Contents {
     files: HashMap<Key, PathBuf>,
+    /// The packages of a later game itself, which it tells apart by their
+    /// names alone, wherever they are.
+    packages: HashMap<String, PathBuf>,
 }
 
 impl Contents {
     /// `mods` may have folders of their own in the game.
-    fn of(place: &Place, mods: &[Owned]) -> Self {
+    fn of(game: &str, place: &Place, mods: &[Owned]) -> Self {
+        if later::is(game) {
+            return Self::of_later(game, place);
+        }
         let own = mods.iter().filter(|owned| owned.start.is_some());
         let own: HashSet<&str> = own
             .flat_map(|owned| owned.pieces.iter().map(|piece| piece.folder.as_str()))
@@ -1105,13 +1175,51 @@ impl Contents {
                 }
             }
         }
-        Contents { files }
+        Contents {
+            files,
+            packages: HashMap::new(),
+        }
+    }
+
+    fn of_later(game: &str, place: &Place) -> Self {
+        let root = later::root(game, place);
+        let mut files = HashMap::new();
+        sort::walk(&root, &mut |path| {
+            let folder = path.parent().and_then(|one| one.strip_prefix(&root).ok());
+            let (Some(folder), Some(name)) = (folder, path.file_name()) else {
+                return;
+            };
+            let folder: Vec<_> = folder.iter().map(|part| part.to_string_lossy()).collect();
+            files.insert(
+                key(&folder.join("/"), &name.to_string_lossy()),
+                path.to_owned(),
+            );
+        });
+        let mut packages = HashMap::new();
+        if let Some(own) = later::own_packages(game, place) {
+            sort::walk(&own, &mut |path| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                if later::is_package(&name) {
+                    packages.insert(name.to_lowercase(), path.to_owned());
+                }
+            });
+        }
+        Contents { files, packages }
+    }
+
+    /// The file that is there already under the name of one of a mod.
+    fn find(&self, piece: &Piece) -> Option<&PathBuf> {
+        let name = piece.name.to_lowercase();
+        self.files
+            .get(&piece.key())
+            .or_else(|| self.packages.get(&name))
     }
 
     /// Whether a package is there, in whichever kind of file.
     fn has(&self, package: &str) -> bool {
         let package = package.to_lowercase();
-        self.files.keys().any(|(_, name)| {
+        let names = self.files.keys().map(|(_, name)| name);
+        names.chain(self.packages.keys()).any(|name| {
             name.rsplit_once('.')
                 .is_some_and(|(stem, _)| stem == package)
         })
@@ -1200,6 +1308,14 @@ fn unpack_one(
     to: &Path,
     watch: &mut dyn FnMut(u64) -> bool,
 ) -> Result<(), ModError> {
+    if name.to_ascii_lowercase().ends_with(".pak") {
+        // Already what the game reads.
+        let target = to.join(name);
+        fs::create_dir_all(to)
+            .and_then(|()| fs::copy(file, &target))
+            .map_err(write_error(&target))?;
+        return Ok(());
+    }
     if !umod::is_package(name) {
         extract_archive_watched(file, to, &LIMITS, watch)?;
         return Ok(());
@@ -1262,6 +1378,12 @@ fn load_from(
     let chunks = read_aside(open(address)?);
     let mut file = fs::File::create(to).map_err(write_error(to))?;
     let mut hasher = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+    let mut other = download.md5.as_ref().map(|_| Md5::default());
+    // Some sites do not say how large a file is.
+    let most = match download.size {
+        0 => LIMITS.max_total_bytes,
+        size => size + size / 50 + ROUNDED,
+    };
     let mut done = 0;
     let mut last = Instant::now();
     loop {
@@ -1272,10 +1394,13 @@ fn load_from(
             Ok(Ok(chunk)) => {
                 last = Instant::now();
                 done += chunk.len() as u64;
-                if done > download.size + download.size / 50 + ROUNDED {
+                if done > most {
                     return Err(ModError::WrongFile);
                 }
                 hasher.update(&chunk);
+                if let Some(other) = &mut other {
+                    md5::Digest::update(other, &chunk);
+                }
                 file.write_all(&chunk).map_err(write_error(to))?;
                 tell(Progress {
                     step: Step::Load,
@@ -1291,7 +1416,11 @@ fn load_from(
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
-    if hex(hasher.finish().as_ref()) != download.sha1 {
+    let right = match (other, &download.md5) {
+        (Some(other), Some(md5)) => hex(&md5::Digest::finalize(other)) == *md5,
+        _ => hex(hasher.finish().as_ref()) == download.sha1,
+    };
+    if !right {
         return Err(ModError::WrongFile);
     }
     Ok(())

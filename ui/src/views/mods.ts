@@ -22,6 +22,8 @@ import type { TextKey } from "../i18n/index.ts";
 import { modLibrary } from "./mod-library.ts";
 import type { View } from "./view.ts";
 
+/** The sites Deck16 can fetch from; what others have opens there. */
+const FETCHED: readonly string[] = ["unrealarchive", "utcc"];
 /** Results asked for at a time. */
 const AT_ONCE = 24;
 /** How long to wait for the next letter before the archive is asked. */
@@ -82,7 +84,7 @@ export function modsView(app: App): View {
   const card = (entry: ModEntry, note?: string): HTMLElement => {
     const own = entry.game ?? game!;
     // What Deck16 cannot bring itself opens on its site.
-    const elsewhere = (entry.source !== undefined && entry.source !== "unrealarchive") ||
+    const elsewhere = (entry.source !== undefined && !FETCHED.includes(entry.source)) ||
       !(MOD_GAMES as readonly string[]).includes(own);
     const open = () =>
       elsewhere

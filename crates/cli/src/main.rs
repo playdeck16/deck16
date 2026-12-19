@@ -233,6 +233,9 @@ enum Command {
         /// Start this mod of the library with the menu of its own
         #[arg(long = "mod", value_name = "ID", conflicts_with = "style")]
         own: Option<String>,
+        /// Begin on this map, without its ending
+        #[arg(long, value_name = "MAP", conflicts_with_all = ["own", "server"])]
+        map: Option<String>,
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
@@ -450,6 +453,7 @@ fn main() -> ExitCode {
             size,
             on,
             own,
+            map,
             json,
         } => {
             let opening = Opening {
@@ -458,6 +462,7 @@ fn main() -> ExitCode {
                 size,
                 on,
                 own,
+                map,
             };
             play_command(&app, &game, server.as_deref(), watch, opening, json)
         }
@@ -1703,6 +1708,8 @@ struct Opening {
     on: Option<deck16_core::screen::OnScreen>,
     /// A mod that is a game of its own.
     own: Option<String>,
+    /// The map to begin on.
+    map: Option<String>,
 }
 
 fn play_command(
@@ -1811,6 +1818,11 @@ fn play_command(
             if let Err(error) = screen::prepare(&installed.place, screen, size) {
                 eprintln!("The screen mode could not be set: {error}");
             }
+        }
+        // The games read it before everything else.
+        let mods = deck16_core::mods::Mods::new(&app.data_dir()?);
+        if let Some(map) = mods.begin_on(&installed, opening.map.as_deref()) {
+            more.insert(0, map);
         }
         let child =
             play::start(&installed, visitor, &more).map_err(|error| ErrorInfo::from(&error))?;

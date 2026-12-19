@@ -1129,7 +1129,7 @@ impl Shell {
         })?;
         let own = own.flatten();
         first.extend(own.iter().flat_map(|own| own.arguments.clone()));
-        first.extend(map.and_then(|map| play::map_argument(&installed, &map)));
+        first.extend(self.mods.begin_on(&installed, map.as_deref()));
         let visitor = server
             .map(|address| self.server_result(self.servers.check(game, address)))
             .transpose()?

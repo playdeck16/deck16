@@ -25,6 +25,7 @@ const PROJECTS = [
   { link: "ut4ever", mark: "U4", name: "UT4ever · UT4 Master Server", gives: false },
   { link: "ut3sk", mark: "U3", name: "UT3.sk", gives: false },
   { link: "unreal-archive", mark: "UA", name: "Unreal Archive", gives: false },
+  { link: "utcc", mark: "CC", name: "UT Custom Content", gives: false },
   { link: "launchbox", mark: "LB", name: "LaunchBox Games Database", gives: false },
   { link: "epic", mark: "EP", name: "Epic Games", gives: false },
 ] as const;

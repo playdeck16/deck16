@@ -13,7 +13,7 @@
 //! whatever is changed in its own menus.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -257,6 +257,64 @@ pub fn has_hd_textures(place: &Place) -> bool {
     })
 }
 
+/// Which better textures Deck16 has laid, by game. Only these it takes away.
+const HD_NOTE: &str = "hd-textures.json";
+
+fn hd_notes(data_dir: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    fs::read(data_dir.join(HD_NOTE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn keep_hd_notes(data_dir: &Path, notes: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
+    let half = data_dir.join(HD_NOTE).with_extension("half");
+    fs::write(&half, serde_json::to_vec_pretty(notes)?)?;
+    fs::rename(half, data_dir.join(HD_NOTE))
+}
+
+/// Remembers what was laid into the folder for better textures.
+pub fn note_hd_textures(data_dir: &Path, game: &str, names: Vec<String>) -> io::Result<()> {
+    let mut notes = hd_notes(data_dir);
+    notes.entry(game.to_owned()).or_default().extend(names);
+    keep_hd_notes(data_dir, &notes)
+}
+
+/// The better textures Deck16 has laid and that are still there.
+fn own_hd_textures(data_dir: &Path, game: &str, place: &Place) -> Vec<PathBuf> {
+    let folder = hd_folder(place);
+    let names = hd_notes(data_dir).remove(game).unwrap_or_default();
+    // A name only, never a way out of the folder.
+    let plain = |name: &String| Path::new(name).file_name() == Some(name.as_ref());
+    let files = names.iter().filter(|name| plain(name));
+    files
+        .map(|name| folder.join(name))
+        .filter(|file| file.is_file())
+        .collect()
+}
+
+/// Whether there are better textures that Deck16 can take away again.
+pub fn can_remove_hd_textures(data_dir: &Path, game: &str, place: &Place) -> bool {
+    !own_hd_textures(data_dir, game, place).is_empty()
+}
+
+/// Takes the better textures away that Deck16 has laid, and leaves what the
+/// user put beside them. Answers with the bytes that became free.
+pub fn remove_hd_textures(data_dir: &Path, game: &str, place: &Place) -> io::Result<u64> {
+    let mut freed = 0;
+    for file in own_hd_textures(data_dir, game, place) {
+        let size = file.metadata().map_or(0, |about| about.len());
+        fs::remove_file(&file)?;
+        freed += size;
+    }
+    // Fails while something of the user is in it, which is the point.
+    let _ = fs::remove_dir(hd_folder(place));
+    let mut notes = hd_notes(data_dir);
+    notes.remove(game);
+    keep_hd_notes(data_dir, &notes)?;
+    Ok(freed)
+}
+
 /// What the interface needs to offer the styles of one game.
 #[derive(Debug, Clone, Serialize)]
 pub struct Offer {
@@ -265,6 +323,8 @@ pub struct Offer {
     pub tuning: Tuning,
     /// Better textures are there and can be switched on.
     pub hd_ready: bool,
+    /// Deck16 has laid them and can take them away again.
+    pub hd_removable: bool,
 }
 
 /// How a game is to be opened.
@@ -1115,5 +1175,34 @@ mod tests {
         assert_eq!(Styles::load(directory.path()), styles);
         put(&directory.path().join(FILE), "{\"games\": 3}");
         assert_eq!(Styles::load(directory.path()), Styles::default());
+    }
+
+    #[test]
+    fn better_textures_go_again_and_what_is_the_users_stays() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("deck16");
+        let folder = home.path().join("game").join(HD_FOLDER);
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let place = Place {
+            data_dir: home.path().join("game"),
+            install_dir: home.path().join("game"),
+            executable: home.path().join("game/System/game"),
+            settings: None,
+        };
+        for name in ["Ancient.utx", "Mine.utx"] {
+            fs::write(folder.join(name), b"sharp").unwrap();
+        }
+        fs::write(home.path().join("game/out.utx"), b"own").unwrap();
+        assert!(!can_remove_hd_textures(&data, "ut99", &place));
+        let laid = ["Ancient.utx", "../out.utx"].map(str::to_owned).to_vec();
+        note_hd_textures(&data, "ut99", laid).unwrap();
+        assert!(can_remove_hd_textures(&data, "ut99", &place));
+        assert!(!can_remove_hd_textures(&data, "unreal", &place));
+        assert_eq!(remove_hd_textures(&data, "ut99", &place).unwrap(), 5);
+        assert!(!folder.join("Ancient.utx").exists());
+        assert!(folder.join("Mine.utx").exists());
+        assert!(home.path().join("game/out.utx").exists());
+        assert!(!can_remove_hd_textures(&data, "ut99", &place));
     }
 }

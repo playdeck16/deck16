@@ -592,7 +592,7 @@ pub fn bring_textures(
     files: &[PathBuf],
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
-) -> Result<(), InstallError> {
+) -> Result<Vec<String>, InstallError> {
     let none = || InstallError::NoTextures(files.first().cloned().unwrap_or_default());
     let mut todo: Vec<PathBuf> = files
         .iter()
@@ -611,11 +611,14 @@ pub fn bring_textures(
             all_with(&workshop, &["utx"], DEPTH, &mut textures);
             if !textures.is_empty() {
                 fs::create_dir_all(folder).map_err(write_error(folder))?;
+                let mut laid = Vec::new();
                 for texture in textures {
-                    let target = folder.join(texture.file_name().unwrap_or_default());
+                    let name = texture.file_name().unwrap_or_default();
+                    let target = folder.join(name);
                     fs::rename(&texture, &target).map_err(write_error(&target))?;
+                    laid.push(name.to_string_lossy().into_owned());
                 }
-                return Ok(());
+                return Ok(laid);
             }
             let mut inner = Vec::new();
             all_with(&workshop, ARCHIVES, DEPTH, &mut inner);
@@ -1016,7 +1019,7 @@ mod tests {
         assert_eq!(refused.code(), "archive-without-textures");
         // Twice, as with a newer edition.
         bring(archive.clone()).unwrap();
-        bring(archive).unwrap();
+        assert_eq!(bring(archive).unwrap(), ["Ancient.utx"]);
         let read = |path: &str| fs::read(game.join(path)).unwrap();
         assert_eq!(read("TexturesHD/Ancient.utx"), b"sharp");
         assert_eq!(read("Textures/Ancient.utx"), b"own");

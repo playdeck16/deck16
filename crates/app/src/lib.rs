@@ -314,6 +314,12 @@ fn remove_game(
     shell.remove_game(&game, keep_settings)
 }
 
+/// Takes the better textures of a game away again that Deck16 has laid.
+#[tauri::command(async)]
+fn remove_hd_textures(shell: State<'_, Shell>, game: String) -> Result<u64, ErrorInfo> {
+    shell.remove_hd_textures(&game)
+}
+
 /// The emulators and Wines on this machine: which version runs, and whether
 /// the one before it is still there to go back to.
 #[tauri::command(async)]
@@ -1240,6 +1246,7 @@ pub fn run() {
             choose_own,
             removal_plan,
             remove_game,
+            remove_hd_textures,
             components,
             choose_version,
             look_dropped,

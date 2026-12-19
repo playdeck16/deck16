@@ -158,6 +158,7 @@
   "style.hdText": "Pareti, pavimenti e cieli più nitidi. Le texture del gioco restano intatte.",
   "style.hdGet": "Scarica «Unreal HD Remastered» dai suoi autori e trascina l’archivio sulla pagina di questo gioco. Al resto pensa Deck16.",
   "style.hdLink": "Alle texture HD",
+  "style.hdRemove": "Deck16 elimina solo le texture che ha aggiunto lui stesso. Il gioco torna a usare le proprie. Per spegnerle basta disattivarle.",
   "style.hdDone": "Le texture HD di {game} sono pronte e attive.",
   "style.sound": "Audio per",
   "style.soundText": "Con le cuffie senti da dove arriva un suono, anche dall’alto e da dietro.",

@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "choose_own",
     "removal_plan",
     "remove_game",
+    "remove_hd_textures",
     "components",
     "choose_version",
     "look_dropped",

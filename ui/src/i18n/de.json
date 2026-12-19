@@ -158,6 +158,7 @@
   "style.hdText": "Schärfere Wände, Böden und Himmel. Die eigenen Texturen des Spiels bleiben unberührt.",
   "style.hdGet": "Lade „Unreal HD Remastered“ bei den Machern und zieh das Archiv dann auf die Seite dieses Spiels. Den Rest macht Deck16.",
   "style.hdLink": "Zu den HD-Texturen",
+  "style.hdRemove": "Deck16 löscht nur die Texturen, die es selbst dazugelegt hat. Das Spiel nimmt dann wieder seine eigenen. Zum Ausschalten reicht „Aus“.",
   "style.hdDone": "Die HD-Texturen für {game} sind da und eingeschaltet.",
   "style.sound": "Klang für",
   "style.soundText": "Mit Kopfhörern hörst du, woher etwas kommt, auch von oben und hinten.",

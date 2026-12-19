@@ -6,12 +6,14 @@
 // starting points for its second pair of settings files.
 
 import type { App } from "../app.ts";
+import * as commands from "../core/commands.ts";
 import type { Effects, Offer, Renderer, Tuning } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import type { Game } from "../data/games.ts";
 import type { TextKey } from "../i18n/index.ts";
 import { button, type Choice, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
+import { toast } from "./toast.ts";
 
 const RENDERERS: Record<Renderer, string> = {
   metal: "Metal",
@@ -72,7 +74,7 @@ export function levelOf({ tuning, hd_ready }: Offer): Preset | null {
  * can be chosen for this game on this system.
  */
 export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
-  const { hd_ready, renderers, ...can } = offer;
+  const { hd_ready, hd_removable: _, renderers, ...can } = offer;
   const onOff = (on: boolean) => app.text(on ? "style.on" : "style.off");
   const line = (title: TextKey, value: string) => `${app.text(title)}: ${value}`;
   const drawn = renderers.length > 0;
@@ -91,6 +93,34 @@ export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
     can.large_hud ? line("style.hud", onOff(tuning.large_hud)) : "",
     line("style.music", onOff(tuning.music)),
   ].filter(Boolean);
+}
+
+/** Asks first: they are large, and Deck16 cannot fetch them by itself. */
+function askToRemoveHd(app: App, game: Game): void {
+  const close = openDialog(
+    app,
+    app.text("mods.removeTitle", { name: app.text("style.hd") }),
+    h("p", { class: "lead" }, app.text("style.hdRemove")),
+    h(
+      "div",
+      { class: "find-buttons" },
+      button({
+        label: app.text("mods.remove"),
+        kind: "danger",
+        onClick: async () => {
+          try {
+            const freed = await commands.removeHdTextures(game.id);
+            toast(app.text("storage.cleared", { size: app.state.i18n.size(freed) }));
+          } catch (thrown) {
+            toast(app.errorText(thrown));
+          }
+          await app.refreshStyles();
+          close();
+        },
+      }),
+      button({ label: app.text("install.cancel"), onClick: () => close() }),
+    ),
+  );
 }
 
 const LIMITS = [60, 120, 144, 240];
@@ -121,7 +151,7 @@ export function openRemastered(app: App, game: Game): void {
     );
 
   const draw = () => {
-    const { tuning, hd_ready, ...choices } = offer();
+    const { tuning, hd_ready, hd_removable, ...choices } = offer();
     rows.replaceChildren(
       choose<Preset | "">(
         "style.preset", "style.presetText",
@@ -138,7 +168,21 @@ export function openRemastered(app: App, game: Game): void {
       onOff("style.wide", "style.wideText", tuning.widescreen, (widescreen) => change({ widescreen })),
       choices.hd_textures
         ? hd_ready
-          ? onOff("style.hd", "style.hdText", tuning.hd_textures, (hd_textures) => change({ hd_textures }))
+          ? row(
+              "style.hd", "style.hdText",
+              h(
+                "div",
+                { class: "style-controls" },
+                hd_removable &&
+                  button({ label: app.text("mods.remove"), icon: "trash", small: true, onClick: () => askToRemoveHd(app, game) }),
+                segment(
+                  app.text("style.hd"),
+                  [{ value: "on", label: app.text("style.on") }, { value: "off", label: app.text("style.off") }],
+                  tuning.hd_textures ? "on" : "off",
+                  (value) => change({ hd_textures: value === "on" }),
+                ),
+              ),
+            )
           : row(
               "style.hd", "style.hdGet",
               button({

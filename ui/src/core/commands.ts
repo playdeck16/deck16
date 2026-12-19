@@ -74,6 +74,7 @@ export const chooseDisc = (game: string, prompt: string) =>
 export const removalPlan = (game: string) => call<RemovalPlan>("removal_plan", { game });
 
 /** Takes a game off the machine; answers with the bytes that became free. */
+export const removeHdTextures = (game: string) => call<number>("remove_hd_textures", { game });
 export const removeGame = (game: string, keepSettings: boolean) =>
   call<number>("remove_game", { game, keepSettings });
 

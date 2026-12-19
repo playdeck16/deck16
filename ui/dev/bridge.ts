@@ -74,7 +74,7 @@ const components: ComponentState[] = [
 
 const offer = (change: Partial<Offer>): Offer => ({
   renderers: ["direct3d11", "direct3d9", "opengl"],
-  hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false,
+  hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false, hd_removable: false,
   tuning: {
     widescreen: true, hd_textures: false, renderer: null, frame_limit: 240, vsync: false,
     raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true, effects: "standard",
@@ -86,7 +86,7 @@ const styles: Styles = {
   last: { ut99: "remastered" },
   games: {
     ut2004: offer({}),
-    ut99: offer({ hd_textures: true, hd_ready: wishes.has("hd") }),
+    ut99: offer({ hd_textures: true, hd_ready: wishes.has("hd"), hd_removable: wishes.has("hd") }),
     unreal: offer({ hd_textures: true }),
   },
 };
@@ -229,6 +229,9 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         places: ["/Applications/UT2004.app", "/Users/you/Library/Application Support/UT2004"],
         ...(args?.["game"] === "ps2" && { stays: ["/Users/you/Games/Unreal Tournament (USA).iso"] }),
       } as T;
+    case "remove_hd_textures":
+      styles.games["ut99"] = offer({ hd_textures: true });
+      return 1_900_000_000 as T;
     case "remove_game":
       await wait(1200);
       return (args?.["keepSettings"] ? 5_912_000_000 : 5_934_000_000) as T;

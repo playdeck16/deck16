@@ -337,6 +337,9 @@ impl Shell {
                     choices,
                     tuning: styles.tuning(game),
                     hd_ready: place.is_some_and(|game| style::has_hd_textures(&game.place)),
+                    hd_removable: place.is_some_and(|found| {
+                        style::can_remove_hd_textures(&self.data_dir, game, &found.place)
+                    }),
                 };
                 Some((game, offer))
             })
@@ -370,6 +373,25 @@ impl Shell {
             };
             self.logged("styles-not-saved", error)
         })
+    }
+
+    /// Takes the better textures away again that Deck16 has laid. Answers
+    /// with the bytes that became free.
+    pub fn remove_hd_textures(&self, game: &str) -> Result<u64, ErrorInfo> {
+        let found = play::find(self.catalog()?, game).ok_or_else(|| ErrorInfo {
+            code: "game-not-installed",
+            message: format!("{game} is not installed"),
+            details: Vec::new(),
+        })?;
+        let freed = style::remove_hd_textures(&self.data_dir, game, &found.place)
+            .map_err(|error| self.expert_error(error))?;
+        self.change_styles(|styles| {
+            let mut tuning = styles.tuning(game);
+            tuning.hd_textures = false;
+            styles.games.insert(game.to_owned(), tuning);
+        })?;
+        self.write(Level::Info, "textures-removed", game);
+        Ok(freed)
     }
 
     /// The settings files of a game, for changing them by hand.
@@ -935,15 +957,20 @@ impl Shell {
             // The game is there already, so this can only be textures for it.
             Some(files) if patched.is_some() => {
                 let folder = patched.as_ref().map(|game| style::hd_folder(&game.place));
-                own::bring_textures(&folder.unwrap_or_default(), &files, &cancel, tell).map(|()| {
-                    let mut styles = Styles::load(&self.data_dir);
-                    let mut tuning = styles.tuning(game);
-                    tuning.hd_textures = true;
-                    styles.games.insert(game.to_owned(), tuning);
-                    styles.last.insert(game.to_owned(), Style::Remastered);
-                    self.keep_styles(&styles);
-                    patched
-                })
+                own::bring_textures(&folder.unwrap_or_default(), &files, &cancel, tell).map(
+                    |laid| {
+                        if let Err(error) = style::note_hd_textures(&self.data_dir, game, laid) {
+                            self.write(Level::Warning, "textures-not-noted", &error.to_string());
+                        }
+                        let mut styles = Styles::load(&self.data_dir);
+                        let mut tuning = styles.tuning(game);
+                        tuning.hd_textures = true;
+                        styles.games.insert(game.to_owned(), tuning);
+                        styles.last.insert(game.to_owned(), Style::Remastered);
+                        self.keep_styles(&styles);
+                        patched
+                    },
+                )
             }
             Some(files) => own::bring(game, &files, &cancel, tell)
                 .and_then(|brought| self.brought(game, brought, started, &cancel)),

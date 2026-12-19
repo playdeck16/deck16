@@ -88,6 +88,7 @@ export interface Offer {
   large_hud: boolean;
   tuning: Tuning;
   hd_ready: boolean;
+  hd_removable: boolean;
 }
 
 export interface Profile {

@@ -158,6 +158,7 @@
   "style.hdText": "Sharper walls, floors and skies. The game’s own textures stay untouched.",
   "style.hdGet": "Download “Unreal HD Remastered” from its makers, then drop the archive onto this game’s page. Deck16 does the rest.",
   "style.hdLink": "To the HD textures",
+  "style.hdRemove": "Deck16 deletes only the textures it added itself. The game then uses its own again. To switch them off, “Off” is enough.",
   "style.hdDone": "The HD textures for {game} are in and switched on.",
   "style.sound": "Sound for",
   "style.soundText": "With headphones you hear where a sound comes from, above and behind you too.",

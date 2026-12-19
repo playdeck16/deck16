@@ -608,7 +608,7 @@ pub fn look_after(game: &Path, frame: Option<(i32, i32, u32, u32)>) {
         return;
     };
     if let Some(hand) = HAND.get().filter(|_| prefix.ends_with("ut4")) {
-        beside(wine(prefix).arg(hand).arg(name));
+        beside(name, wine(prefix).arg(hand).arg(name));
     }
     let Some(placer) = PLACER.get() else {
         return;
@@ -617,6 +617,7 @@ pub fn look_after(game: &Path, frame: Option<(i32, i32, u32, u32)>) {
         return;
     }
     beside(
+        name,
         wine(prefix)
             .arg(placer)
             .arg(name)
@@ -631,16 +632,80 @@ pub fn look_after(game: &Path, frame: Option<(i32, i32, u32, u32)>) {
     );
 }
 
-/// Starts a little helper, and waits for nothing.
-fn beside(command: &mut Command) {
+/// How long a helper lets a game that runs go ahead. The first program in a
+/// Windows folder opens the desktop all of them share. Where several begin
+/// at once, each tries to, and often none has one in the end: the game then
+/// ends after half a minute without ever having shown a window.
+const GO_AHEAD: Duration = Duration::from_secs(3);
+
+/// How long a helper waits for the game to run at all.
+const STARTS_WITHIN: Duration = Duration::from_secs(60);
+
+/// Starts a little helper for a game once the game has had its head start,
+/// and waits for nothing.
+fn beside(game: &std::ffi::OsStr, command: &mut Command) {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Ok(mut child) = command.spawn() {
-        // Somebody has to hear of its end.
-        std::thread::spawn(move || child.wait());
+    let mut command = std::mem::replace(command, Command::new(""));
+    let game = game.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let until = std::time::Instant::now() + STARTS_WITHIN;
+        while !running(&game) {
+            if std::time::Instant::now() > until {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        std::thread::sleep(GO_AHEAD);
+        if let Ok(mut child) = command.spawn() {
+            // Somebody has to hear of its end.
+            let _ = child.wait();
+        }
+    });
+}
+
+/// Whether Wine has the program of this name running, not only on its way.
+fn running(game: &str) -> bool {
+    let pattern: String = game
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '.'
+            }
+        })
+        .collect();
+    Command::new("/usr/bin/pgrep")
+        .args(["-f", "-l", "-i", &pattern])
+        .output()
+        .is_ok_and(|found| {
+            String::from_utf8_lossy(&found.stdout)
+                .lines()
+                .any(|line| is_it(line, game))
+        })
+}
+
+/// Whether this line of pgrep, its number first, is the program itself:
+/// Wine names it by its path in Windows, or by a file of that name of its
+/// own. Whatever starts it, looks for it or looks after it has the name
+/// further back.
+fn is_it(line: &str, game: &str) -> bool {
+    let (line, game) = (line.to_lowercase(), game.to_lowercase());
+    let Some((_, command)) = line.split_once(' ') else {
+        return false;
+    };
+    let first = command.split(' ').next().unwrap_or_default();
+    if first.rsplit('/').next() == Some(&game) {
+        return true;
     }
+    let in_windows = command.get(1..3) == Some(":\\");
+    in_windows
+        && command
+            .find(&game)
+            .is_some_and(|at| !command[..at].contains(".exe"))
 }
 
 /// Ends whatever still runs in the Windows folder of a game once the game
@@ -1816,6 +1881,34 @@ mod tests {
             "/Users/x/Bottles/Steam/drive_c/UT2003/System/UT2003.exe",
         ] {
             assert_eq!(prefix_of(Path::new(other)), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_game_is_told_from_what_starts_it_and_what_looks_after_it() {
+        let game = "UE4-Win64-Shipping.exe";
+        for (line, it) in [
+            (
+                r"7 /T//winetemp-7-0/UE4-Win64-Shipping.exe C:\G\UE4-Win64-Shipping.exe -x",
+                true,
+            ),
+            (r"7 C:\G\UE4-Win64-Shipping.exe UnrealTournament", true),
+            (
+                "7 /T//winetemp-7-0/wine start.exe /exec /U/a b/drive_c/UE4-Win64-Shipping.exe",
+                false,
+            ),
+            (
+                "7 /U/wine/bin/wine /U/ut4/drive_c/UE4-Win64-Shipping.exe",
+                false,
+            ),
+            (
+                r"7 /T//w/hand.exe Z:\hand.exe UE4-Win64-Shipping.exe",
+                false,
+            ),
+            (r"7 C:\windows\system32\explorer.exe /desktop", false),
+            ("7 /usr/bin/pgrep -i -x UE4-Win64-Shipping.exe", false),
+        ] {
+            assert_eq!(is_it(line, game), it, "{line}");
         }
     }
 }

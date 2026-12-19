@@ -69,6 +69,11 @@ clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 
     -Wl,-U,_SDL_JoystickGetButton -Wl,-U,_SDL_GetJoystickButton \
     -o "$work/image/Deck16.app/Contents/Resources/pads.dylib" packaging/mac/pads.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/pads.dylib"
+# The one that counts the pictures of a game.
+clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
+    -mmacosx-version-min=13.0 -framework Foundation -Wl,-U,_SDL_GL_SwapWindow \
+    -o "$work/image/Deck16.app/Contents/Resources/meter.dylib" packaging/mac/meter.m
+codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/meter.dylib"
 # The one that lets Flycast take the mouse with a click.
 clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
     -mmacosx-version-min=13.0 -framework AppKit \

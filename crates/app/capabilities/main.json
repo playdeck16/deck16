@@ -68,6 +68,7 @@
     "allow-set-fine",
     "allow-demos",
     "allow-show-demo",
+    "allow-measured",
     "allow-expert-usual",
     "allow-expert-read",
     "allow-expert-save",

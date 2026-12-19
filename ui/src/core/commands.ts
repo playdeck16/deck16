@@ -138,6 +138,8 @@ export interface First {
   own?: string;
   /** A recorded match to watch. */
   demo?: string;
+  /** Count its pictures in a scene that is always the same. */
+  measure?: boolean;
   /** Mouse and keyboard straight from the devices, where the game can. */
   rawInput?: boolean;
   /** The game may open the microphone, for its voice chat. */
@@ -226,6 +228,19 @@ export const setControls = (game: string | null, profile: PadProfile | null) =>
 export const pads = () => call<ConnectedPad[]>("pads");
 /** The next button pressed on a controller, or null after a few seconds. */
 export const padPress = () => call<PadControl | null>("pad_press");
+
+/** How fast a game ran in its scene. */
+export interface Measured {
+  /** In seconds since 1970. */
+  time: number;
+  remastered: boolean;
+  /** Pictures per second, and the same for the slowest hundredth. */
+  average: number;
+  low: number;
+}
+
+/** What was measured of a game, the newest first. `null` where that is not possible. */
+export const measured = (game: string) => call<Measured[] | null>("measured", { game });
 
 /** A match recorded in a game. */
 export interface Demo {

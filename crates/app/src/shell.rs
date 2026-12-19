@@ -20,6 +20,7 @@ use deck16_core::install::own::{self, Brought};
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress, Step};
 use deck16_core::known;
 use deck16_core::log::{Level, Log};
+use deck16_core::measure;
 use deck16_core::mods::{self, Mods};
 use deck16_core::online;
 use deck16_core::platform::Os;
@@ -168,6 +169,9 @@ pub struct How {
     /// A recorded match to watch.
     #[serde(default)]
     pub demo: Option<String>,
+    /// Count its pictures in a scene that is always the same.
+    #[serde(default)]
+    pub measure: bool,
     /// The game may read mouse and keyboard past the system, where it can.
     /// macOS asks for "Input Monitoring" once before it allows that.
     #[serde(default)]
@@ -1039,6 +1043,7 @@ impl Shell {
             map,
             own,
             demo,
+            measure: measured,
             raw_input,
             voice_chat,
         } = how;
@@ -1229,7 +1234,22 @@ impl Shell {
             deck16_core::wine::screen_is_sharp(display.sharp);
         }
         let mut started = installed.clone();
-        if let (false, Some(pad)) = (installed.running, crate::pad::buttons()) {
+        if measured && !installed.running {
+            let ready = measure::prepare(game, &self.data_dir, remastered).and_then(|scene| {
+                first.insert(0, scene.to_owned());
+                early_pads::plain_copy(game, &installed.place, &self.data_dir)
+            });
+            started.place.executable = ready.map_err(|error| {
+                self.logged(
+                    "game-not-started",
+                    ErrorInfo {
+                        code: "io-error",
+                        message: format!("{game} cannot be measured: {error}"),
+                        details: Vec::new(),
+                    },
+                )
+            })?;
+        } else if let (false, Some(pad)) = (installed.running, crate::pad::buttons()) {
             let controls = self.controls();
             let profile = controls.for_game(game);
             match early_pads::program(game, &installed.place, &self.data_dir, profile, &pad) {
@@ -1243,7 +1263,9 @@ impl Shell {
                 ),
             }
         }
-        let child = play::start(&started, visitor, &first).map_err(refused)?;
+        let child = play::start(&started, visitor, &first);
+        measure::forget();
+        let child = child.map_err(refused)?;
         deck16_core::wine::look_after(&installed.place.executable, frame);
         if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
@@ -1270,6 +1292,19 @@ impl Shell {
     pub fn demos(&self, game: &str) -> Result<Option<Vec<demos::Demo>>, ErrorInfo> {
         let installed = play::find(self.catalog()?, game);
         Ok(installed.and_then(|installed| demos::list(game, &installed.place)))
+    }
+
+    /// What was measured of a game, `None` where that is not possible.
+    pub fn measured(&self, game: &str) -> Result<Option<Vec<measure::Measured>>, ErrorInfo> {
+        if !measure::possible(game) {
+            return Ok(None);
+        }
+        let all = measure::list(game, &self.data_dir).map_err(|error| ErrorInfo {
+            code: "io-error",
+            message: format!("what was measured cannot be read: {error}"),
+            details: Vec::new(),
+        })?;
+        Ok(Some(all))
     }
 
     /// The file through which a started game is played with the mouse, if its

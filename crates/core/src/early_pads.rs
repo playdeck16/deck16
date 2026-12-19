@@ -92,6 +92,12 @@ pub fn program(
     Ok(Some(program))
 }
 
+/// The copy of a game alone, for what else Deck16 loads into it, see
+/// [`crate::measure`].
+pub fn plain_copy(game: &str, place: &Place, data_dir: &Path) -> io::Result<PathBuf> {
+    copy(place, &data_dir.join(FOLDER).join(game))
+}
+
 /// The game is being removed, and its copy goes with it.
 pub(crate) fn forget(game: &str, data_dir: &Path) {
     let _ = fs::remove_dir_all(data_dir.join(FOLDER).join(game));
@@ -100,6 +106,9 @@ pub(crate) fn forget(game: &str, data_dir: &Path) {
 /// What a program needs in its surroundings, if it is one of the copies.
 pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
     let ours = program.components().any(|part| part.as_os_str() == FOLDER);
+    if let Some(measured) = crate::measure::environment() {
+        return if ours { measured.into() } else { Vec::new() };
+    }
     // A program that is to load what is not there does not start at all.
     let Some(library) = LIBRARY.get().filter(|file| ours && file.is_file()) else {
         return Vec::new();

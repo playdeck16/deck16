@@ -71,6 +71,7 @@ const COMMANDS: &[&str] = &[
     "set_fine",
     "demos",
     "show_demo",
+    "measured",
     "expert_usual",
     "expert_read",
     "expert_save",

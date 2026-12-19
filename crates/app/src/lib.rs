@@ -532,6 +532,15 @@ fn demos(
     shell.demos(&game)
 }
 
+/// What was measured of a game.
+#[tauri::command(async)]
+fn measured(
+    shell: State<'_, Shell>,
+    game: String,
+) -> Result<Option<Vec<deck16_core::measure::Measured>>, ErrorInfo> {
+    shell.measured(&game)
+}
+
 /// Shows a recorded match in the file manager.
 #[tauri::command(async)]
 fn show_demo(shell: State<'_, Shell>, game: String, name: String) -> Result<(), ErrorInfo> {
@@ -1096,6 +1105,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         deck16_core::wine::set_hand(resources.join("hand.exe"));
         deck16_core::early_pads::set_library(resources.join("pads.dylib"));
         deck16_core::early_pads::set_catch(resources.join("catch.dylib"));
+        deck16_core::measure::set_library(resources.join("meter.dylib"));
     }
     deck16_core::mods::index::open_in(&art_folders);
     let shell = Shell::new(data_dir.clone(), built_in_catalog, art_folders);
@@ -1263,6 +1273,7 @@ pub fn run() {
             warm_pictures,
             demos,
             show_demo,
+            measured,
             fine,
             set_fine,
             expert_files,

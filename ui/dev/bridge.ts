@@ -277,6 +277,11 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         { name: "ctf-final", size: 4_812_000, time: 1_796_900_000, playable: true },
         { name: "duel morpheus", size: 1_204_000, time: 1_796_400_000, playable: false },
       ] as T;
+    case "measured":
+      return [
+        { time: 1_797_000_000, remastered: true, average: 107.7, low: 65.7 },
+        { time: 1_796_900_000, remastered: false, average: 250.8, low: 125.2 },
+      ] as T;
     case "fine":
       return { ...fine, hertz: 60, can: FINE_CAN } as T;
     case "set_fine":

@@ -66,6 +66,7 @@ pub mod fine;
 pub mod install;
 pub mod known;
 pub mod log;
+pub mod measure;
 pub mod mods;
 pub mod music;
 pub mod online;

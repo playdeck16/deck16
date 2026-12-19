@@ -391,6 +391,34 @@ pub fn plan(catalog: &Catalog, game: &str, data_directory: &Path) -> Result<Plan
     Ok(plan_for(&job, &data_directory.join(DOWNLOADS_DIR_NAME)))
 }
 
+/// A disc that is all a game needs to be installed here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ready {
+    pub game: String,
+    pub sha256: String,
+    /// The room it takes, with the disc staying where it is.
+    pub space: u64,
+}
+
+/// The discs of the games that can be installed here and are not yet.
+pub fn discs(catalog: &Catalog, data_directory: &Path) -> Vec<Ready> {
+    let downloads = data_directory.join(DOWNLOADS_DIR_NAME);
+    let ready = |game: &Game| {
+        let job = job(catalog, &game.id).ok()?;
+        let disc = &job.data.as_ref()?.wanted;
+        let fetched = match disc.urls.is_empty() {
+            true => 0,
+            false => disc.size - already_there(&downloads, disc),
+        };
+        Some(Ready {
+            game: game.id.clone(),
+            sha256: disc.sha256.to_owned(),
+            space: plan_for(&job, &downloads).space - fetched,
+        })
+    };
+    catalog.games.iter().filter_map(ready).collect()
+}
+
 /// Keeps the parts of the progress in one line from 0 to 1000.
 struct Reporter<'a> {
     tell: &'a mut dyn FnMut(Progress),

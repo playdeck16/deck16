@@ -80,7 +80,7 @@ function whereText(app: App, find: Find): string {
     return "";
   }
   if (what.kind === "disc") return app.text("finds.discLater");
-  if (what.kind === "download") return app.text("finds.own");
+  if (what.kind === "download") return app.text(what.installs ? "finds.installs" : "finds.own");
   if (what.kind === "additions" && (MOD_GAMES as readonly string[]).includes(what.game)) {
     return app.text("finds.toMods", { game: app.nameOf(what.game) });
   }
@@ -331,6 +331,17 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
           problem.textContent = app.errorText(thrown);
         }
       };
+      const installs = usable.some(({ what }) => what.kind === "download" && what.installs);
+      const terms = h(
+        "p",
+        { class: "note" },
+        `${app.text("finds.terms")} `,
+        h(
+          "button",
+          { type: "button", class: "link", on: { click: () => void app.openLink("epic-terms") } },
+          app.text("install.termsLink"),
+        ),
+      );
       bar.hidden = true;
       where.hidden = true;
       where.textContent = "";
@@ -338,6 +349,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
         h("p", { class: "lead" }, app.text(usable.length > 0 ? "finds.lead" : "finds.none")),
         h("div", { class: "find-list" }, ...rows.map(({ element }) => element), others),
         ...(usable.length > 0 ? [room] : []),
+        ...(installs ? [terms] : []),
         bar,
         where,
         problem,

@@ -281,6 +281,8 @@
   "finds.library": "{game}, per giochi ed emulatori su Windows",
   "finds.online": "File per giocare online a {game}",
   "finds.own": "Deck16 usa il tuo file e non lo scarica di nuovo.",
+  "finds.installs": "Deck16 installa subito il gioco da questo file. Il file resta dov’è.",
+  "finds.terms": "Per questi giochi valgono le condizioni di Epic Games. Installandoli, le accetti.",
   "finds.otherVersion": "Un’altra versione. Deck16 usa {wanted} e lo scarica da sé.",
   "finds.changed": "Si chiama come {wanted}, ma non è quel file: danneggiato, incompleto o un’altra edizione. Deck16 scarica da sé quello giusto.",
   "finds.otherSystem": "Per {systems}. Su questo computer Deck16 non ne ha bisogno.",

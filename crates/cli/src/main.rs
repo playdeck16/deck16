@@ -1501,6 +1501,8 @@ fn drop_command(
         remembered: u32,
     }
     let work = || -> Result<Dropped, ErrorInfo> {
+        let catalog = catalog_in_use(app)?;
+        let data_dir = app.data_dir()?;
         let installed = find_installed(app)?;
         let hd_textures = installed
             .iter()
@@ -1511,8 +1513,9 @@ fn drop_command(
             in_view,
             installed,
             hd_textures,
-            data_dir: app.data_dir()?,
-            known: deck16_core::known::all(&catalog_in_use(app)?),
+            data_dir: data_dir.clone(),
+            known: deck16_core::known::all(&catalog),
+            discs: install::discs(&catalog, &data_dir),
             library: false,
         };
         let files: Vec<PathBuf> = files
@@ -1566,6 +1569,11 @@ fn drop_command(
                 // A game that cannot be changed still plays.
                 let _ = deck16_core::online::set_up(&game, place, &context.data_dir, &cancel);
             }
+            done.games.push(game);
+        }
+        for game in brought.from_discs {
+            install::install(&catalog, &game, None, &data_dir, &cancel, &mut tell)
+                .map_err(|error| ErrorInfo::from(&error))?;
             done.games.push(game);
         }
         done.titles = brought.titles;

@@ -18,7 +18,7 @@ use crate::emulator::set_up::GAMES_DIR_NAME;
 use crate::emulator::{Consoles, Taken, DIR_NAME};
 use crate::extract::{extract_some, is_later_volume, list_archive, volumes, ExtractLimits, Listed};
 use crate::install::common::write_error;
-use crate::install::{free_space, own, Cancel, InstallError, Progress, Step};
+use crate::install::{free_space, own, Cancel, InstallError, Progress, Ready, Step};
 use crate::known::{self, Known, Near, Part};
 use crate::mods::{self, umod};
 use crate::platform::Os;
@@ -113,6 +113,8 @@ pub enum What {
     Download {
         part: Part,
         of: String,
+        /// The disc of a game that is not here yet: it is installed from it.
+        installs: bool,
         #[serde(skip)]
         sha256: String,
     },
@@ -211,6 +213,8 @@ pub struct Context {
     pub data_dir: PathBuf,
     /// The files Deck16 would fetch, see [`known::all`].
     pub known: Vec<Known>,
+    /// The discs a game would be installed from, see [`install::discs`].
+    pub discs: Vec<Ready>,
     /// Maps and the like are handed back for the library of mods, where
     /// they can be switched off again, instead of going into the game.
     pub library: bool,
@@ -219,6 +223,11 @@ pub struct Context {
 impl Context {
     fn place(&self, game: &str) -> Option<&Installed> {
         self.installed.iter().find(|found| found.game == game)
+    }
+
+    /// The game that is to be installed from this disc.
+    fn disc(&self, sha256: &str) -> Option<&Ready> {
+        self.discs.iter().find(|disc| disc.sha256 == sha256)
     }
 
     /// A game for Windows that can be brought here and is not there yet.
@@ -423,6 +432,7 @@ fn look_files(
                 let what = What::Download {
                     part: known.part,
                     of: known.of.clone(),
+                    installs: context.disc(&known.sha256).is_some(),
                     sha256: known.sha256.clone(),
                 };
                 finds.push(find(name, size, what, Source::Files(vec![file])));
@@ -1108,6 +1118,11 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
     let mut all: Vec<Find> = Vec::new();
     for mut find in finds {
         let packed = matches!(find.source, Source::Packed { .. });
+        // One of two copies of a disc is enough to install the game from.
+        let again = all.iter().any(|before| before.what == find.what);
+        if let What::Download { installs, .. } = &mut find.what {
+            *installs &= !again;
+        }
         // What is in an archive is larger than the archive; where that is
         // not known, the archive is the least it can be.
         let content = if packed {
@@ -1129,6 +1144,11 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
                 (if packed { content } else { 0 }, emulator)
             }
             What::Disc | What::System { .. } if packed => (content, None),
+            What::Download {
+                installs: true,
+                sha256,
+                ..
+            } => (context.disc(sha256).map_or(0, |disc| disc.space), None),
             _ => (0, None),
         };
         find.needs = needs;
@@ -1267,6 +1287,8 @@ impl Source {
 pub struct Brought {
     /// Games to install now, with the files for it.
     pub games: Vec<(String, Vec<PathBuf>)>,
+    /// Games to install now from a disc that is remembered.
+    pub from_discs: Vec<String>,
     /// Titles for consoles that got something.
     pub titles: Vec<String>,
     /// Maps and the like that are in their game now, by game.
@@ -1357,6 +1379,11 @@ pub fn bring(
                     .collect();
                 known::remember(&context.data_dir, &own).map_err(write_error(&context.data_dir))?;
                 brought.remembered += 1;
+                if let Some(disc) = context.disc(sha256) {
+                    if !brought.from_discs.contains(&disc.game) {
+                        brought.from_discs.push(disc.game.clone());
+                    }
+                }
                 continue;
             }
             (_, Source::Files(files)) => match consoles.take(&keep_opened(files, context), in_view)
@@ -1612,6 +1639,7 @@ mod tests {
             hd_textures: Vec::new(),
             data_dir: dir.join("deck16"),
             known: Vec::new(),
+            discs: Vec::new(),
             library: false,
         }
     }
@@ -1844,11 +1872,14 @@ mod tests {
         let wanted = "OldUnreal-UTPatch469e-macOS.dmg".to_owned();
         assert_eq!(older.note, Some(Note::OtherVersion { wanted }));
 
+        assert!(finds.iter().all(|find| find.needs == 0));
+        assert!(matches!(&ours.what, What::Download { installs, .. } if !installs));
+
         // Taking them writes down where they are, and nothing else.
         let ids: Vec<u32> = finds.iter().map(|find| find.id).collect();
         let cancel = Cancel::default();
         let brought = bring(&finds, &ids, &context, &cancel, &mut |_| {}).unwrap();
-        assert_eq!(brought.remembered, 1);
+        assert_eq!((brought.remembered, brought.from_discs.len()), (1, 0));
         let downloads = context.data_dir.join(crate::install::DOWNLOADS_DIR_NAME);
         assert_eq!(
             known::own_copy(&downloads, &sum(b"the patch"), 9),
@@ -1858,6 +1889,39 @@ mod tests {
             known::own_copy(&downloads, &sum(b"the other patch"), 15),
             None
         );
+    }
+
+    #[test]
+    fn a_game_is_installed_from_the_disc_it_waits_for() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["one.iso", "the same.iso"] {
+            put(&dir.path().join("mine").join(name), b"the disc");
+        }
+        let sha256 = crate::extract::hex(&<sha2::Sha256 as sha2::Digest>::digest(b"the disc"));
+        let mut context = context(dir.path(), None, &[]);
+        context.known = vec![Known {
+            name: "UT_GOTY_CD1.ISO".to_owned(),
+            size: 8,
+            sha256: sha256.clone(),
+            part: Part::Disc,
+            of: "ut99".to_owned(),
+            systems: Vec::new(),
+        }];
+        context.discs = vec![Ready {
+            game: "ut99".to_owned(),
+            sha256,
+            space: 13,
+        }];
+        let finds = look(&[dir.path().join("mine")], &context, &mut || true);
+        assert_eq!(finds.len(), 2, "{finds:?}");
+        assert_eq!(finds[0].needs, 13);
+        assert_eq!(finds[1].needs, 0, "the second copy takes no room");
+        assert!(matches!(&finds[0].what, What::Download { installs, .. } if *installs));
+        let cancel = Cancel::default();
+        let none = bring(&finds, &[], &context, &cancel, &mut |_| {}).unwrap();
+        assert!(none.from_discs.is_empty());
+        let brought = bring(&finds, &[0, 1], &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.from_discs, ["ut99"], "once, whoever has two copies");
     }
 
     #[test]

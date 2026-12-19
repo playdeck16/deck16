@@ -762,6 +762,10 @@ impl Shell {
             hd_textures,
             data_dir: self.data_dir.clone(),
             known: self.catalog().map(known::all).unwrap_or_default(),
+            discs: self
+                .catalog()
+                .map(|catalog| install::discs(catalog, &self.data_dir))
+                .unwrap_or_default(),
             library: true,
         }
     }
@@ -796,7 +800,8 @@ impl Shell {
                 Err(error) => return Err(self.mod_error(&error)),
             }
         }
-        let games = brought.games.iter().map(|(game, _)| game.clone()).collect();
+        let games = brought.games.iter().map(|(game, _)| game.clone());
+        let games: Vec<String> = games.chain(brought.from_discs).collect();
         for (game, files) in brought.games {
             self.keep_own(&game, files);
         }

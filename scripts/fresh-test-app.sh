@@ -59,5 +59,9 @@ rights="$(dirname "$0")/../crates/app/entitlements.plist"
 codesign --force --sign - --options runtime --entitlements "$rights" "$app/Contents/MacOS/$program"
 codesign --force --sign - --options runtime --entitlements "$rights" "$app"
 codesign --verify --deep --strict "$app"
+# macOS remembers the seal of an app it has started. One of the same name in
+# its place would be ended at once ("launch constraint violation").
+touch "$app"
+"$lsregister" -f "$app"
 echo "$app"
 echo "its home: $home"

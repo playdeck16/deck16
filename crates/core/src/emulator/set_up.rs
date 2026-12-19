@@ -337,6 +337,7 @@ impl Consoles {
         for (name, value) in environment(Os::current(), &data) {
             command.env(name, value);
         }
+        command.envs(crate::early_pads::catching(&emulator.id));
         let child = launch(command)?;
         if later {
             hand_over(child.id(), program, game.path.clone());
@@ -522,7 +523,8 @@ impl Consoles {
                     super::ps2_card::ensure(&card)?;
                 }
                 let file = root.join("inis").join("PCSX2.ini");
-                change(&file, PCSX2_CONTROLS, &values)
+                change(&file, PCSX2_CONTROLS, &values)?;
+                pcsx2_second(&file, crate::controls::pcsx2_jump(profile))
             }
             "rpcs3" => {
                 // Asks nothing and looks for nothing new by itself. Without
@@ -606,6 +608,12 @@ impl Consoles {
                         let values = [
                             ("input", "device2", "5".to_owned()),
                             ("input", "device3", "6".to_owned()),
+                            ("input", "maple_sdl_keyboard", "1".to_owned()),
+                            ("input", "maple_sdl_mouse", "2".to_owned()),
+                            // The console's processor half again as fast:
+                            // with its own pace, matches fall to 40
+                            // pictures a second, as they did back then.
+                            ("config", "Sh4Clock", "300".to_owned()),
                             // Three times the console's 480 lines.
                             ("config", "rend.Resolution", "1440".to_owned()),
                         ];
@@ -904,8 +912,7 @@ fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
     written.save()
 }
 
-/// Keyboard and the first controller at the same time. PCSX2 by itself knows
-/// only the keyboard until somebody has gone through its settings.
+/// What the pad of a PlayStation 2 has besides what its profile lays out.
 const PCSX2_CONTROLS: &str = "\
 [InputSources]
 Keyboard = true
@@ -919,57 +926,65 @@ ToggleFullscreen = Keyboard/Alt & Keyboard/Return
 
 [Pad1]
 Type = DualShock2
-Up = Keyboard/Up
-Up = SDL-0/DPadUp
-Right = Keyboard/Right
-Right = SDL-0/DPadRight
-Down = Keyboard/Down
-Down = SDL-0/DPadDown
-Left = Keyboard/Left
-Left = SDL-0/DPadLeft
-Triangle = Keyboard/I
-Triangle = SDL-0/FaceNorth
-Circle = Keyboard/L
-Circle = SDL-0/FaceEast
-Cross = Keyboard/K
-Cross = SDL-0/FaceSouth
-Square = Keyboard/J
-Square = SDL-0/FaceWest
-Select = Keyboard/Backspace
-Select = SDL-0/Back
-Start = Keyboard/Return
-Start = SDL-0/Start
-L1 = Keyboard/Q
-L1 = SDL-0/LeftShoulder
-L2 = Keyboard/1
-L2 = SDL-0/+LeftTrigger
-R1 = Keyboard/E
-R1 = SDL-0/RightShoulder
-R2 = Keyboard/3
-R2 = SDL-0/+RightTrigger
-L3 = Keyboard/2
-L3 = SDL-0/LeftStick
-R3 = Keyboard/4
-R3 = SDL-0/RightStick
-LUp = Keyboard/W
-LUp = SDL-0/-LeftY
-LRight = Keyboard/D
-LRight = SDL-0/+LeftX
-LDown = Keyboard/S
-LDown = SDL-0/+LeftY
-LLeft = Keyboard/A
-LLeft = SDL-0/-LeftX
-RUp = Keyboard/T
-RUp = SDL-0/-RightY
-RRight = Keyboard/H
-RRight = SDL-0/+RightX
-RDown = Keyboard/G
-RDown = SDL-0/+RightY
-RLeft = Keyboard/F
-RLeft = SDL-0/-RightX
 LargeMotor = SDL-0/LargeMotor
 SmallMotor = SDL-0/SmallMotor
 ";
+
+/// Keys that press the pad, beside the USB keyboard that Unreal Tournament
+/// knows as well. With that one it moves by the arrow keys, jumps with the
+/// space bar, ducks with C and walks with Shift; here come the keys of today
+/// for the same hand, see [`crate::controls::pcsx2_pad`].
+const PCSX2_KEYS: [(&str, &str); 7] = [
+    ("RUp", "W"),
+    ("RDown", "S"),
+    ("LLeft", "A"),
+    ("LRight", "D"),
+    ("Triangle", "E"),
+    ("Circle", "Q"),
+    ("Square", "Tab"),
+];
+
+/// Lays [`PCSX2_KEYS`] beside the controller, and the jump onto the button
+/// everybody jumps with. The controller's own lines come first, and these
+/// are the second ones of the same name. What the user lays there stays.
+fn pcsx2_second(file: &Path, jump: String) -> io::Result<()> {
+    const ID: &str = "Pad1/second";
+    let text = fs::read_to_string(file)?;
+    let mut written = Written::load(file);
+    let mut wanted = PCSX2_KEYS
+        .map(|(name, key)| format!("{name} = Keyboard/{key}"))
+        .to_vec();
+    wanted.push(format!("L2 = {jump}"));
+    let (mut lines, mut second) = (Vec::new(), Vec::new());
+    let (mut names, mut inside, mut end) = (BTreeSet::new(), false, 0);
+    for line in text.lines() {
+        if line.trim_start().starts_with('[') {
+            inside = line.trim() == "[Pad1]";
+        } else if let Some((name, _)) = line.split_once('=').filter(|_| inside) {
+            if !names.insert(name.trim()) {
+                second.push(line.trim());
+                continue;
+            }
+        }
+        lines.push(line);
+        if inside && !line.trim().is_empty() {
+            end = lines.len();
+        }
+    }
+    // PCSX2 sorts them its own way when it writes the file.
+    second.sort_unstable();
+    wanted.sort_unstable();
+    if !written.may_write(ID, Some(&second.join(", "))) {
+        return Ok(());
+    }
+    lines.splice(end..end, wanted.iter().map(String::as_str));
+    let now = lines.join("\n") + "\n";
+    if now != text {
+        fs::write(file, now)?;
+    }
+    written.note(ID, &wanted.join(", "));
+    written.save()
+}
 
 /// Sets values in a settings file and leaves the rest of it alone. A new file
 /// begins with `fresh`. A value the user changed by hand since Deck16 last
@@ -1672,6 +1687,31 @@ pub(crate) fn with_folders(files: &[PathBuf]) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pcsx2_keeps_one_line_of_each_and_our_keys_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("PCSX2.ini");
+        let jump = || "SDL-0/FaceSouth".to_owned();
+        // As earlier versions left it.
+        fs::write(
+            &file,
+            "[Pad1]\nUp = SDL-0/DPadUp\nUp = SDL-0/DPadUp\nRUp = SDL-0/-LeftY\nRUp = Keyboard/T\n\n[UI]\nA = 1\nA = 1\n",
+        )
+        .unwrap();
+        pcsx2_second(&file, jump()).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("[Pad1]\nUp = SDL-0/DPadUp\nRUp = SDL-0/-LeftY\n"));
+        assert!(text.contains("RUp = Keyboard/W") && !text.contains("Keyboard/T\n"));
+        assert!(text.ends_with("\n\n[UI]\nA = 1\nA = 1\n"));
+        pcsx2_second(&file, jump()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        // The user's own choice.
+        let own = text.replace("RUp = Keyboard/W", "RUp = Keyboard/Z");
+        fs::write(&file, &own).unwrap();
+        pcsx2_second(&file, jump()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), own);
+    }
 
     #[test]
     fn rpcs3_starts_in_a_window_unless_asked() {

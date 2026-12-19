@@ -269,6 +269,10 @@ export function gameView(app: App): View {
         const key = title.port ? "console.portMenuKey" : "console.menuKey";
         notes.push(app.text(key, { name: title.emulator, key: title.menu_key }));
       }
+      if (!running && (game.id === "ps2" || game.id === "dc")) {
+        const held = app.start.build.os === "macos" ? "console.mouseClick" : "console.mouseKeys";
+        notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held)].filter(Boolean).join(" "));
+      }
       if (wine && !running) notes.push(app.text("wine.text"));
       // Rosetta is slow with the old arithmetic of this game; UT2004 runs
       // on the Mac itself and brings most of its maps along.

@@ -69,6 +69,11 @@ clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 
     -Wl,-U,_SDL_JoystickGetButton -Wl,-U,_SDL_GetJoystickButton \
     -o "$work/image/Deck16.app/Contents/Resources/pads.dylib" packaging/mac/pads.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/pads.dylib"
+# The one that lets Flycast take the mouse with a click.
+clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
+    -mmacosx-version-min=13.0 -framework AppKit \
+    -o "$work/image/Deck16.app/Contents/Resources/catch.dylib" packaging/mac/catch.m
+codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/catch.dylib"
 # Seals everything, the pictures included.
 codesign --force --sign - --options runtime --entitlements crates/app/entitlements.plist \
     "$work/image/Deck16.app"

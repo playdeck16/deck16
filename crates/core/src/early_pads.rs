@@ -29,6 +29,8 @@ const FOLDER: &str = "with-controller";
 const STAMP: &str = "made-from.txt";
 
 static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
+/// The one for Flycast, see `packaging/mac/catch.m`.
+static CATCH: OnceLock<PathBuf> = OnceLock::new();
 /// Two buttons that change places in the game started next.
 static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 
@@ -50,6 +52,20 @@ pub fn set_library(library: PathBuf) {
     if library.is_file() {
         let _ = LIBRARY.set(library);
     }
+}
+
+/// Tells where the one is with which a click into the picture is enough for
+/// Flycast to take the mouse.
+pub fn set_catch(library: PathBuf) {
+    if library.is_file() {
+        let _ = CATCH.set(library);
+    }
+}
+
+/// What the emulator needs in its surroundings for that.
+pub(crate) fn catching(emulator: &str) -> Option<(&'static str, OsString)> {
+    let library = CATCH.get().filter(|file| file.is_file())?;
+    (emulator == "flycast").then(|| ("DYLD_INSERT_LIBRARIES", library.into()))
 }
 
 /// The program to start in place of the game's own, if it is one of those

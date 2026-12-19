@@ -981,6 +981,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         deck16_core::wine::set_nearer(resources.join("near.dll"));
         deck16_core::wine::set_hand(resources.join("hand.exe"));
         deck16_core::early_pads::set_library(resources.join("pads.dylib"));
+        deck16_core::early_pads::set_catch(resources.join("catch.dylib"));
     }
     deck16_core::mods::index::open_in(&art_folders);
     let shell = Shell::new(data_dir.clone(), built_in_catalog, art_folders);

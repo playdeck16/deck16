@@ -351,8 +351,18 @@ fn move_crossed(text: &str) -> String {
     out
 }
 
+/// The button everybody jumps with, for PCSX2. The game there uses it only
+/// in its menus, and to walk slowly.
+pub(crate) fn pcsx2_jump(profile: &Profile) -> String {
+    format!("SDL-0/{}", profile.pressed_for(Control::South).sdl_name())
+}
+
 /// The controls of a PlayStation 2 controller for PCSX2: each of its
-/// buttons and in which place of the controller in the hand.
+/// buttons and in which place of the controller in the hand. Unreal
+/// Tournament, the one game there, looks up and down with the left stick and
+/// walks with the right one. Here it is played as shooters are today: the
+/// left stick moves, the right one looks, and the triggers fire, which the
+/// console had on the buttons above and beside them.
 pub(crate) fn pcsx2_pad(profile: &Profile) -> Vec<(&'static str, String)> {
     let at = |wanted: Control| format!("SDL-0/{}", profile.pressed_for(wanted).sdl_name());
     let look = |plain: &str, inverted: &str| {
@@ -373,13 +383,19 @@ pub(crate) fn pcsx2_pad(profile: &Profile) -> Vec<(&'static str, String)> {
         ("Select", at(Control::Back)),
         ("Start", at(Control::Start)),
         ("L1", at(Control::LeftShoulder)),
-        ("L2", at(Control::LeftTrigger)),
-        ("R1", at(Control::RightShoulder)),
-        ("R2", at(Control::RightTrigger)),
+        ("L2", at(Control::RightShoulder)),
+        ("R1", at(Control::RightTrigger)),
+        ("R2", at(Control::LeftTrigger)),
         ("L3", at(Control::LeftStick)),
         ("R3", at(Control::RightStick)),
-        ("RUp", look("-RightY", "+RightY")),
-        ("RDown", look("+RightY", "-RightY")),
+        ("LUp", look("-RightY", "+RightY")),
+        ("LDown", look("+RightY", "-RightY")),
+        ("LLeft", "SDL-0/-LeftX".to_owned()),
+        ("LRight", "SDL-0/+LeftX".to_owned()),
+        ("RUp", "SDL-0/-LeftY".to_owned()),
+        ("RDown", "SDL-0/+LeftY".to_owned()),
+        ("RLeft", "SDL-0/-RightX".to_owned()),
+        ("RRight", "SDL-0/+RightX".to_owned()),
     ]
 }
 
@@ -447,6 +463,7 @@ mod tests {
         let of = |name| pad.iter().find(|(key, _)| *key == name).unwrap().1.clone();
         assert_eq!(of("Cross"), "SDL-0/FaceEast");
         assert_eq!(of("Circle"), "SDL-0/FaceSouth");
-        assert_eq!(of("L2"), "SDL-0/+LeftTrigger");
+        assert_eq!(of("R1"), "SDL-0/+RightTrigger");
+        assert_eq!(of("R2"), "SDL-0/+LeftTrigger");
     }
 }

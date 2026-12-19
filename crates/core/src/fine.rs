@@ -59,7 +59,7 @@ impl Default for Mouse {
 }
 
 /// The choices for one game.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Choice {
     /// The angle from the left edge of the picture to the right, in degrees.
@@ -70,12 +70,30 @@ pub struct Choice {
     pub slow_line: bool,
     /// The game records every match by itself.
     pub record: bool,
+    /// How quick the mouse is, in the number the game itself shows. A chosen
+    /// way for a full turn goes before it.
+    pub sensitivity: Option<f64>,
+    /// The mouse pushed away looks down.
+    pub invert: Option<bool>,
+    /// How loud, in percent of the loudest the game knows.
+    pub music: Option<u8>,
+    pub effects: Option<u8>,
+    pub voice: Option<u8>,
+    /// Pictures only whole, at the beat of the screen.
+    pub sync: Option<bool>,
+    /// The pictures a second in a corner of the game.
+    pub show_fps: bool,
 }
+
+/// The longest name all these games take.
+const NAME: usize = 15;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fine {
     pub mouse: Mouse,
+    /// What the player is called, in every game that has no account.
+    pub player: Option<String>,
     pub games: BTreeMap<String, Choice>,
 }
 
@@ -90,6 +108,27 @@ pub struct Can {
     /// The way of the mouse can be set by Deck16.
     pub turn: bool,
     pub record: bool,
+    /// The slowest and the quickest mouse on the scale that is shown.
+    pub sensitivity: Option<(f64, f64)>,
+    pub invert: bool,
+    pub music: bool,
+    pub effects: bool,
+    pub voice: bool,
+    pub sync: bool,
+    pub show_fps: bool,
+    pub name: bool,
+}
+
+/// What a game is set to at the moment, where it says so.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Now {
+    pub sensitivity: Option<f64>,
+    pub music: Option<u8>,
+    pub effects: Option<u8>,
+    pub voice: Option<u8>,
+    pub invert: Option<bool>,
+    pub sync: Option<bool>,
+    pub name: Option<String>,
 }
 
 /// The games there is something to choose for.
@@ -98,6 +137,43 @@ pub const GAMES: [&str; 7] = [
 ];
 
 pub fn can(game: &str) -> Can {
+    let old = matches!(game, "ut99" | "unreal" | "ut2003" | "ut2004" | "unreal2");
+    let Can {
+        view,
+        pace,
+        line,
+        straight,
+        turn,
+        record,
+        ..
+    } = exact(game);
+    Can {
+        view,
+        pace,
+        line,
+        straight,
+        turn,
+        record,
+        sensitivity: match game {
+            "ut3" => Some((1.0, 60.0)),
+            "ut4" => Some((0.01, 0.5)),
+            _ => old.then_some((0.25, 12.0)),
+        },
+        invert: old,
+        music: old || game == "ut4",
+        effects: old || game == "ut4",
+        voice: matches!(game, "ut99" | "ut2003" | "ut2004" | "ut4"),
+        sync: old || matches!(game, "ut3" | "ut4"),
+        // The Mac shows them by itself over everything drawn with Metal.
+        show_fps: cfg!(target_os = "macos")
+            && (game == "ut4"
+                || (matches!(game, "ut3" | "ut2003" | "unreal2") && crate::wine::is_quick_mac())),
+        name: old,
+    }
+}
+
+/// What those who know exactly can choose.
+fn exact(game: &str) -> Can {
     match game {
         "ut99" => Can {
             view: Some((80, 130)),
@@ -106,6 +182,7 @@ pub fn can(game: &str) -> Can {
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
             record: true,
+            ..Can::default()
         },
         "unreal" => Can {
             view: Some((80, 130)),
@@ -114,6 +191,7 @@ pub fn can(game: &str) -> Can {
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
             record: false,
+            ..Can::default()
         },
         "ut2004" => Can {
             view: Some((80, 130)),
@@ -122,6 +200,7 @@ pub fn can(game: &str) -> Can {
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
             record: true,
+            ..Can::default()
         },
         "ut2003" => Can {
             view: Some((80, 100)),
@@ -175,6 +254,13 @@ impl Fine {
         let turn = |turn: f64| (turn.is_finite() && turn > 0.0).then(|| turn.clamp(5.0, 200.0));
         self.mouse.turn = self.mouse.turn.and_then(turn);
         self.mouse.dpi = self.mouse.dpi.clamp(100, 32_000);
+        self.player = self.player.and_then(|name| {
+            // What would end the line or the address a match is started with.
+            let fits = |c: &char| c.is_ascii_graphic() && !"?=\"\\/#,:|%".contains(*c);
+            let name: String = name.trim().replace(' ', "_");
+            let name: String = name.chars().filter(fits).take(NAME).collect();
+            (!name.is_empty()).then_some(name)
+        });
         self.games.retain(|game, choice| {
             let can = can(game);
             choice.view = match (choice.view, can.view) {
@@ -184,6 +270,23 @@ impl Fine {
             choice.pace = choice.pace.filter(|_| can.pace);
             choice.slow_line &= can.line;
             choice.record &= can.record;
+            choice.sensitivity = match (choice.sensitivity, can.sensitivity) {
+                (Some(quick), Some((_, most))) if quick.is_finite() && quick > 0.0 => {
+                    // More than the scale shows can be typed.
+                    Some(quick.clamp(0.001, most * 5.0))
+                }
+                _ => None,
+            };
+            choice.invert = choice.invert.filter(|_| can.invert);
+            choice.sync = choice.sync.filter(|_| can.sync);
+            choice.show_fps &= can.show_fps;
+            for (loud, can) in [
+                (&mut choice.music, can.music),
+                (&mut choice.effects, can.effects),
+                (&mut choice.voice, can.voice),
+            ] {
+                *loud = loud.filter(|_| can).map(|loud| loud.min(100));
+            }
             *choice != Choice::default()
         });
         self
@@ -244,10 +347,7 @@ impl Set {
 /// whether anything had to be changed.
 pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::Result<bool> {
     let note = data_dir.join(BEFORE);
-    let mut all: BTreeMap<String, Vec<Set>> = fs::read(&note)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+    let mut all = noted(data_dir);
     let noted = all.remove(wish.game).unwrap_or_default();
     let files = Files::of(place, wish);
     let wanted = wanted(fine, wish, &files);
@@ -271,7 +371,7 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
         let Some((_, text, _)) = texts.get_mut(&old.file) else {
             continue;
         };
-        if value_of(text, &old.section, &old.key) == Some(old.value.as_str()) {
+        if value_of(text, &old.section, &old.key).is_some_and(|now| is_same(now, &old.value)) {
             *text = match &old.before {
                 Some(before) => with_added(text, &old.section, &old.key, before),
                 None => without(text, &old.section, &old.key),
@@ -283,9 +383,18 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
         let Some((_, text, _)) = texts.get_mut(&set.file) else {
             continue;
         };
-        set.before = match noted.iter().find(|old| old.is_for(&set)) {
+        let old = noted.iter().find(|old| old.is_for(&set));
+        let there = value_of(text, &set.section, &set.key);
+        if let Some(old) = old.filter(|old| set.key == "Name" && old.value == set.value) {
+            if there.is_some_and(|there| !is_same(there, &old.value)) {
+                // Somebody took another name in this one game.
+                sets.push(old.clone());
+                continue;
+            }
+        }
+        set.before = match old {
             Some(old) => old.before.clone(),
-            None => value_of(text, &set.section, &set.key).map(str::to_owned),
+            None => there.map(str::to_owned),
         };
         *text = with_added(text, &set.section, &set.key, &set.value);
         sets.push(set);
@@ -308,6 +417,63 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
         }
     }
     Ok(changed)
+}
+
+/// The choices the games have in their own menus too.
+const ALSO_IN_GAME: [fn(&mut Choice); 6] = [
+    |choice| choice.sensitivity = None,
+    |choice| choice.invert = None,
+    |choice| choice.music = None,
+    |choice| choice.effects = None,
+    |choice| choice.voice = None,
+    |choice| choice.sync = None,
+];
+
+/// Lets go of what was changed in the game itself since Deck16 set it: the
+/// last word counts, wherever it was said. `None`: nothing was.
+pub fn after_game(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> Option<Fine> {
+    let noted = noted(data_dir).remove(wish.game)?;
+    let files = Files::of(place, wish);
+    let mut kept = fine.clone();
+    for forget in ALSO_IN_GAME {
+        let mut less = kept.clone();
+        forget(less.games.get_mut(wish.game)?);
+        if less == kept {
+            continue;
+        }
+        let without = wanted(&less, wish, &files);
+        let changed = wanted(&kept, wish, &files).into_iter().any(|set| {
+            let Some(ours) = noted.iter().find(|old| old.is_for(&set)) else {
+                return false;
+            };
+            let now = files
+                .read(&set.file)
+                .and_then(|(text, _)| value_of(&text, &set.section, &set.key).map(str::to_owned));
+            !without.contains(&set)
+                && ours.value == set.value
+                && now.is_some_and(|now| !is_same(&now, &set.value))
+        });
+        if changed {
+            kept = less;
+        }
+    }
+    (kept != *fine).then(|| kept.checked())
+}
+
+/// The games write numbers their own way, and not always to the last digit.
+fn is_same(one: &str, other: &str) -> bool {
+    match (one.trim().parse::<f64>(), other.trim().parse::<f64>()) {
+        (Ok(one), Ok(other)) => (one - other).abs() <= 0.002 * one.abs().max(other.abs()),
+        _ => one.trim().eq_ignore_ascii_case(other.trim()),
+    }
+}
+
+/// What stood in the files before, for every game.
+fn noted(data_dir: &Path) -> BTreeMap<String, Vec<Set>> {
+    fs::read(data_dir.join(BEFORE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// The text without one line of one section.
@@ -472,7 +638,172 @@ fn in_profiles(
                     false => (wanted as f32).to_string(),
                 },
             );
+        } else if let Some(quick) = choice.sensitivity {
+            set(
+                sensitivity,
+                match third {
+                    true => (quick * 100.0).round().max(1.0).to_string(),
+                    false => (quick as f32).to_string(),
+                },
+            );
         }
+    }
+}
+
+/// Where a game keeps how loud something is, and the number it has there for
+/// the loudest.
+struct Loud {
+    file: Option<PathBuf>,
+    section: String,
+    key: &'static str,
+    most: f64,
+}
+
+const UT4_OWN: &str = "/Script/UnrealTournament.UTGameUserSettings";
+
+/// For music, effects and voices, in this order.
+fn volumes(game: &str, files: &Files) -> [Vec<Loud>; 3] {
+    let mut all = [Vec::new(), Vec::new(), Vec::new()];
+    let can = can(game);
+    if game == "ut4" {
+        let keys = [
+            "SoundClassVolumes[1]",
+            "SoundClassVolumes[2]",
+            "SoundClassVolumes[3]",
+        ];
+        for folder in &files.folders {
+            for (list, key) in all.iter_mut().zip(keys) {
+                list.push(Loud {
+                    file: Some(folder.join("GameUserSettings.ini")),
+                    section: UT4_OWN.into(),
+                    key,
+                    most: 1.0,
+                });
+            }
+        }
+        return all;
+    }
+    if !can.music {
+        return all;
+    }
+    let said = files.game.as_deref().and_then(|file| files.read(file));
+    let said = said.map(|(text, _)| text).unwrap_or_default();
+    let section = value_of(&said, "Engine.Engine", "AudioDevice")
+        .unwrap_or("ALAudio.ALAudioSubsystem")
+        .to_owned();
+    let first = matches!(game, "ut99" | "unreal");
+    let most = if first { 255.0 } else { 1.0 };
+    let mut own = |at: usize, key| {
+        all[at].push(Loud {
+            file: files.game.clone(),
+            section: section.clone(),
+            key,
+            most,
+        });
+    };
+    own(0, "MusicVolume");
+    own(1, "SoundVolume");
+    if first && value_of(&said, &section, "SpeechVolume").is_some() && can.voice {
+        own(2, "SpeechVolume");
+    }
+    if can.voice {
+        // The one who calls out what happens in the match.
+        all[2].push(Loud {
+            file: files.user.clone(),
+            section: match first {
+                true => "Botpack.TournamentPlayer",
+                false => "Engine.PlayerController",
+            }
+            .into(),
+            key: "AnnouncerVolume",
+            most: 4.0,
+        });
+    }
+    all
+}
+
+/// The section in which the first and second engine keep what is said of
+/// the mouse.
+fn mouse_section(game: &str) -> &'static str {
+    match game {
+        "ut99" | "unreal" => "Engine.PlayerPawn",
+        _ => "Engine.PlayerInput",
+    }
+}
+
+/// Where a game says whether it waits for the beat of the screen, and how
+/// it calls that.
+fn whole_pictures(game: &str, files: &Files) -> Vec<(Option<PathBuf>, String, &'static str)> {
+    let each = |name: &str, section: &str, key| {
+        let all = files.folders.iter();
+        all.map(|folder| (Some(folder.join(name)), section.to_owned(), key))
+            .collect()
+    };
+    let key = match game {
+        "ut3" => return each("UTEngine.ini", "SystemSettings", "UseVsync"),
+        "ut4" => return each("GameUserSettings.ini", UT4_OWN, "bUseVSync"),
+        "ut99" | "unreal" => "GameRenderDevice",
+        _ => "RenderDevice",
+    };
+    let said = files.game.as_deref().and_then(|file| files.read(file));
+    let driver = said
+        .as_ref()
+        .and_then(|(text, _)| value_of(text, "Engine.Engine", key));
+    let driver = driver.map(|driver| (files.game.clone(), driver.to_owned(), "UseVSync"));
+    driver.into_iter().collect()
+}
+
+/// What a game is set to without the choices made here, for the scales to
+/// begin there.
+pub fn now(data_dir: &Path, place: &Place, wish: &Wish) -> Now {
+    let files = Files::of(place, wish);
+    let game = wish.game;
+    let noted = noted(data_dir);
+    let of = |file: &Path, section: &str, key: &str| {
+        let (text, _) = files.read(file)?;
+        let there = value_of(&text, section, key)?.to_owned();
+        let ours = noted.get(game)?.iter().find(|set| {
+            set.file == file
+                && set.section.eq_ignore_ascii_case(section)
+                && set.key.eq_ignore_ascii_case(key)
+        });
+        match ours.filter(|set| is_same(&set.value, &there)) {
+            Some(set) => set.before.clone(),
+            None => Some(there),
+        }
+    };
+    let number = |text: Option<String>| text?.parse::<f64>().ok();
+    let yes = |text: Option<String>| {
+        text.map(|text| matches!(&*text.to_ascii_lowercase(), "true" | "on" | "1"))
+    };
+    let user = files.user.as_deref();
+    let in_user = |section: &str, key: &str| user.and_then(|user| of(user, section, key));
+    let in_profile = |key: &str| {
+        let mut all = files.profiles.iter();
+        all.find_map(|file| number(of(file, profile::SECTION, key)))
+    };
+    let sensitivity = match game {
+        "ut3" => in_profile("423").map(|hundredths| hundredths / 100.0),
+        "ut4" => in_profile("MouseSensitivity"),
+        _ => number(in_user(mouse_section(game), "MouseSensitivity")),
+    };
+    let percent = |loud: &Loud| {
+        let now = number(of(loud.file.as_deref()?, &loud.section, loud.key))?;
+        Some((now / loud.most * 100.0).round().clamp(0.0, 100.0) as u8)
+    };
+    let [music, effects, voice] = volumes(game, &files).map(|all| all.iter().find_map(percent));
+    let sync = whole_pictures(game, &files);
+    let can = can(game);
+    Now {
+        sensitivity: sensitivity.map(|quick| (quick * 1000.0).round() / 1000.0),
+        music,
+        effects,
+        voice,
+        invert: yes(in_user(mouse_section(game), "bInvertMouse")).filter(|_| can.invert),
+        sync: sync
+            .iter()
+            .find_map(|(file, section, key)| yes(of(file.as_deref()?, section, key))),
+        name: in_user("DefaultPlayer", "Name").filter(|name| can.name && !name.is_empty()),
     }
 }
 
@@ -572,12 +903,57 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
             .filter(|speed| *speed > 0.0)
             .unwrap_or(2.0);
         let sensitivity = 360.0 / (counts * one * speed);
-        let section = if newer {
-            "Engine.PlayerInput"
-        } else {
-            controller
-        };
+        let section = mouse_section(wish.game);
         add(user, section, "MouseSensitivity", degrees(sensitivity));
+    } else if let Some(quick) = choice.sensitivity.filter(|_| !later) {
+        let section = mouse_section(wish.game);
+        add(user, section, "MouseSensitivity", degrees(quick));
+    }
+    if let Some(invert) = choice.invert.filter(|_| can.invert) {
+        let invert = if invert { "True" } else { "False" };
+        add(
+            user,
+            mouse_section(wish.game),
+            "bInvertMouse",
+            invert.into(),
+        );
+    }
+
+    // ---------------------------------------------------------- the name
+    if let Some(name) = fine.player.as_ref().filter(|_| can.name) {
+        add(user, "DefaultPlayer", "Name", name.clone());
+    }
+
+    // --------------------------------------------------------- the sounds
+    let louds = [choice.music, choice.effects, choice.voice];
+    for (spots, loud) in volumes(wish.game, files).into_iter().zip(louds) {
+        let Some(loud) = loud else {
+            continue;
+        };
+        for spot in spots {
+            let value = f64::from(loud) / 100.0 * spot.most;
+            let value = match spot.most > 1.0 {
+                // Whole steps, and nothing that was chosen is left silent.
+                true if loud > 0 => value.round().max(1.0).to_string(),
+                true => "0".into(),
+                false => degrees(value),
+            };
+            add(&spot.file, &spot.section, spot.key, value);
+        }
+    }
+
+    // ------------------------------------------------------- whole pictures
+    if let Some(sync) = choice.sync.filter(|_| can.sync) {
+        for (file, section, key) in whole_pictures(wish.game, files) {
+            // One of the drivers says it in its own way.
+            let value = match (section.starts_with("XOpenGLDrv."), sync) {
+                (true, true) => "On",
+                (true, false) => "Off",
+                (false, true) => "True",
+                (false, false) => "False",
+            };
+            add(&file, &section, key, value.into());
+        }
     }
 
     // ------------------------------------------------ pictures per second
@@ -621,9 +997,8 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
             "ut4" => {
                 for folder in &files.folders {
                     let file = Some(folder.join("GameUserSettings.ini"));
-                    let section = "/Script/UnrealTournament.UTGameUserSettings";
                     let limit = format!("{}.000000", limit.unwrap_or(0));
-                    add(&file, section, "FrameRateLimit", limit);
+                    add(&file, UT4_OWN, "FrameRateLimit", limit);
                 }
             }
             _ => {}
@@ -712,8 +1087,8 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
 mod tests {
     use super::*;
 
-    const GAME: &str = "[WinDrv.WindowsClient]\nFrameRateLimit=200\n[SDLDrv.SDLClient]\nFrameRateLimit=0\n[IpDrv.TcpNetDriver]\nMaxClientRate=20000\n";
-    const USER: &str = "[Engine.Player]\nConfiguredInternetSpeed=20000\n[Engine.PlayerPawn]\nDesiredFOV=90.000000\nMine=1\n";
+    const GAME: &str = "[Engine.Engine]\nAudioDevice=Cluster.ClusterAudioSubsystem\nGameRenderDevice=OpenGLDrv.OpenGLRenderDevice\n[WinDrv.WindowsClient]\nFrameRateLimit=200\n[SDLDrv.SDLClient]\nFrameRateLimit=0\n[IpDrv.TcpNetDriver]\nMaxClientRate=20000\n[Cluster.ClusterAudioSubsystem]\nMusicVolume=64\n[OpenGLDrv.OpenGLRenderDevice]\nUseVSync=False\n";
+    const USER: &str = "[DefaultPlayer]\nName=Player\n[Botpack.TournamentPlayer]\nAnnouncerVolume=4\n[Engine.Player]\nConfiguredInternetSpeed=20000\n[Engine.PlayerPawn]\nDesiredFOV=90.000000\nMine=1\n";
 
     fn place(dir: &Path) -> Place {
         let system = dir.join("System");
@@ -751,13 +1126,23 @@ mod tests {
         let nothing = fine.clone();
         assert!(!prepare(dir.path(), &place, &nothing, &WISH).unwrap());
         fine.mouse.straight = true;
+        fine.player = Some(" Some body?x=1".into());
+        fine = fine.checked();
+        assert_eq!(fine.player.as_deref(), Some("Some_bodyx1"));
+        fine.player = Some("Some_body".into());
         fine.games.insert(
             "ut99".into(),
             Choice {
                 view: Some(106),
                 pace: Some(Pace::Screen),
-                slow_line: false,
                 record: true,
+                sensitivity: Some(4.5),
+                invert: Some(true),
+                music: Some(50),
+                effects: Some(100),
+                voice: Some(25),
+                sync: Some(true),
+                ..Choice::default()
             },
         );
         for _ in 0..2 {
@@ -773,6 +1158,24 @@ mod tests {
             assert_eq!(value_of(&user, pawn, "DesiredFOV"), Some("106.000000"));
             assert_eq!(value_of(&user, pawn, "bNoMouseSmoothing"), Some("True"));
             assert_eq!(value_of(&user, pawn, "Mine"), Some("1"));
+            assert_eq!(value_of(&user, pawn, "MouseSensitivity"), Some("4.500000"));
+            assert_eq!(value_of(&user, pawn, "bInvertMouse"), Some("True"));
+            assert_eq!(value_of(&user, "DefaultPlayer", "Name"), Some("Some_body"));
+            let announcer = value_of(&user, "Botpack.TournamentPlayer", "AnnouncerVolume");
+            assert_eq!(announcer, Some("1"));
+            let sound = "Cluster.ClusterAudioSubsystem";
+            assert_eq!(value_of(&game, sound, "MusicVolume"), Some("128"));
+            assert_eq!(value_of(&game, sound, "SoundVolume"), Some("255"));
+            let device = "OpenGLDrv.OpenGLRenderDevice";
+            assert_eq!(value_of(&game, device, "UseVSync"), Some("True"));
+            // The scales begin where the game was before.
+            let own = now(dir.path(), &place, &WISH);
+            assert_eq!(
+                (own.music, own.effects, own.voice),
+                (Some(25), None, Some(100))
+            );
+            assert_eq!((own.sync, own.invert), (Some(false), None));
+            assert_eq!(own.name.as_deref(), Some("Player"));
             let recorder = read(RECORDER);
             assert_eq!(
                 value_of(&recorder, "udemo.DemoSettings", "LevelRecord"),
@@ -780,6 +1183,25 @@ mod tests {
                 "{recorder}"
             );
         }
+        // What is changed in the game since then is not changed back.
+        let file = dir.path().join("System/UnrealTournament.ini");
+        assert_eq!(after_game(dir.path(), &place, &fine, &WISH), None);
+        let louder = read("UnrealTournament.ini").replace("MusicVolume=128", "MusicVolume=200");
+        fs::write(&file, louder).unwrap();
+        let kept = after_game(dir.path(), &place, &fine, &WISH).unwrap();
+        assert_eq!(kept.games["ut99"].music, None);
+        assert_eq!(kept.games["ut99"].effects, Some(100));
+        prepare(dir.path(), &place, &kept, &WISH).unwrap();
+        let sound = "Cluster.ClusterAudioSubsystem";
+        assert_eq!(
+            value_of(&read("UnrealTournament.ini"), sound, "MusicVolume"),
+            Some("200")
+        );
+        fs::write(
+            &file,
+            read("UnrealTournament.ini").replace("MusicVolume=200", "MusicVolume=64"),
+        )
+        .unwrap();
         // Taken back, the files are as they were.
         prepare(dir.path(), &place, &nothing, &WISH).unwrap();
         assert_eq!(read("UnrealTournament.ini"), GAME);

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The exact choices for those who know how they want to play: the way of
-// the mouse for a full turn, the angle of view, the pictures per second and
-// the line to the servers. The mouse is the same in every game. What is
-// chosen for a game can be handed on as a short code.
+// What is set in every game, said the same way for all of them: the mouse
+// and the view, how loud it is, the name of the player and the pictures per
+// second. And, apart from these, the exact choices for those who know how
+// they want to play: the way of the mouse for a full turn and the line to
+// the servers, which can be handed on as a short code.
 
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
-import type { Fine, FineChoice, FineView } from "../core/commands.ts";
+import type { Fine, FineChoice, FineView, Loud } from "../core/commands.ts";
 import { readFineCode, type SharedFine, writeFineCode } from "../core/fine-code.ts";
 import { h } from "../design/dom.ts";
 import { copyText } from "./clipboard.ts";
@@ -15,32 +16,69 @@ import { button, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 
-export const PLAIN: FineChoice = { view: null, pace: null, slowLine: false, record: false };
+export const PLAIN: FineChoice = {
+  view: null, pace: null, slowLine: false, record: false,
+  sensitivity: null, invert: null, music: null, effects: null, voice: null, sync: null, showFps: false,
+};
 
 /** Whether there is anything to choose for a game. */
 export const FINE_GAMES: readonly string[] = ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"];
 
+const LOUD = { music: "fine.music", effects: "fine.effects", voice: "fine.voice" } as const;
+
 const row = (title: string, text: string, control?: HTMLElement | null) =>
   h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
 
-/** The rows for one game. They load themselves. */
-export function fineRows(app: App, game: string): HTMLElement {
-  const rows = h("div", { class: "glass rows fine" }, h("p", { class: "note" }, "…"));
-  let view: FineView | null = null;
+/** The groups of rows for one game. They load themselves. */
+export interface FineGroups {
+  /** In the order in which they matter. */
+  blocks: HTMLElement[];
+  /** The rows for those who know exactly. */
+  exact: HTMLElement;
+}
+
+/** What was shown last, so that the page does not jump when it is drawn anew. */
+let last: { game: string; view: FineView } | null = null;
+
+export function fineGroups(app: App, game: string, more: { sound: HTMLElement[]; exact: HTMLElement[] }): FineGroups {
+  const exact = h("div", { class: "glass rows fine" });
+  const group = (title: string) => {
+    const rows = h("div", { class: "glass rows fine" });
+    const block = h("section", { class: "block", hidden: true }, h("h3", {}, title), rows);
+    return {
+      block,
+      fill: (parts: (HTMLElement | null)[]) => {
+        const there = parts.filter((part): part is HTMLElement => part !== null);
+        block.hidden = there.length === 0;
+        rows.replaceChildren(...there);
+      },
+    };
+  };
+  const hand = group(app.text("fine.hand"));
+  const sound = group(app.text("fine.sound"));
+  const player = group(app.text("fine.player"));
+  const pictures = group(app.text("fine.pictures"));
+  let view: FineView | null = last?.game === game ? last.view : null;
 
   /** Changes what is remembered now: the list of recordings sets some too. */
   const save = async (change: (now: Fine) => Partial<Fine>): Promise<boolean> => {
     if (!view) return false;
     let kept = true;
     try {
-      const { mouse, games } = await commands.fine();
-      view = { ...view, ...(await commands.setFine({ mouse, games, ...change({ mouse, games }) })) };
+      const { mouse, player, games } = await commands.fine();
+      const now = { mouse, player, games };
+      show({ ...view, ...(await commands.setFine({ ...now, ...change(now) })) });
     } catch (thrown) {
       kept = false;
       toast(app.errorText(thrown));
+      draw();
     }
-    draw();
     return kept;
+  };
+  const show = (now: FineView) => {
+    view = now;
+    last = { game, view };
+    draw();
   };
 
   const number = (label: string, value: number | null, unit: string, hint: string, set: (value: number | null) => void) => {
@@ -64,7 +102,7 @@ export function fineRows(app: App, game: string): HTMLElement {
         },
       },
     });
-    return h("label", { class: "fine-unit" }, input, h("span", {}, unit));
+    return h("label", { class: "fine-unit" }, input, unit && h("span", {}, unit));
   };
 
   const draw = () => {
@@ -76,16 +114,100 @@ export function fineRows(app: App, game: string): HTMLElement {
     const change = (part: Partial<FineChoice>) =>
       void save(({ games }) => ({ games: { ...games, [game]: { ...(games[game] ?? PLAIN), ...part } } }));
     const move = (part: Partial<Fine["mouse"]>) => void save(({ mouse }) => ({ mouse: { ...mouse, ...part } }));
-    const onOff = (label: string, on: boolean, set: (on: boolean) => void) =>
+    const onOff = (label: string, on: boolean, set: (on: boolean) => void, off = app.text("style.off")) =>
       segment<"off" | "on">(
         label,
         [
-          { value: "off", label: app.text("fine.asGame") },
+          { value: "off", label: off },
           { value: "on", label: app.text("style.on") },
         ],
         on ? "on" : "off",
         (value) => set(value === "on"),
       );
+    const loud = (which: Loud) =>
+      can[which]
+        ? row(
+            app.text(LOUD[which]),
+            "",
+            scale({
+              label: app.text(LOUD[which]), least: 0, most: 100, step: 5,
+              value: choice[which], own: view!.now[which], said: (value) => `${value} %`,
+              set: (value) => change({ [which]: value }),
+            }),
+          )
+        : null;
+    /** Chosen as the game has it already, there is nothing to choose. */
+    const unlike = (value: boolean, own: boolean | null) => (value === (own ?? false) ? null : value);
+
+    const quick = can.sensitivity;
+    const ways = can.turn && mouse.turn;
+    hand.fill([
+      quick
+        ? row(
+            app.text("fine.sensitivity"),
+            app.text(ways ? "fine.sensitivityTurn" : "fine.sensitivityText"),
+            ways
+              ? button({ label: app.text("fine.turnOff"), small: true, onClick: () => move({ turn: null }) })
+              : scale({
+                  label: app.text("fine.sensitivity"), least: quick[0], most: quick[1],
+                  step: quick[1] > 20 ? 0.5 : quick[1] > 1 ? 0.05 : 0.005,
+                  value: choice.sensitivity, own: view.now.sensitivity,
+                  set: (sensitivity) => change({ sensitivity }),
+                }),
+          )
+        : null,
+      can.view ? row(app.text("fine.view"), app.text("fine.viewText"), angle(can.view, choice.view, change)) : null,
+      can.invert
+        ? row(
+            app.text("fine.invert"),
+            app.text("fine.invertText"),
+            onOff(app.text("fine.invert"), choice.invert ?? view.now.invert ?? false, (invert) =>
+              change({ invert: unlike(invert, view!.now.invert) }),
+            ),
+          )
+        : null,
+    ]);
+    sound.fill([loud("music"), loud("effects"), loud("voice"), ...more.sound]);
+    player.fill([can.name ? row(app.text("fine.name"), app.text("fine.nameText"), called(view)) : null]);
+    pictures.fill([
+      can.pace
+        ? row(
+            app.text("style.limit"),
+            // Players tell of it; Deck16 has not measured it.
+            game === "ut99" && (choice.pace === "free" || (choice.pace === "screen" && (hertz ?? 0) > 250))
+              ? `${app.text("fine.paceText")} ${app.text("fine.fast")}`
+              : app.text("fine.paceText"),
+            segment<"" | "screen" | "free">(
+              app.text("style.limit"),
+              [
+                { value: "", label: app.text("fine.asGame") },
+                ...(hertz
+                  ? [{ value: "screen" as const, label: app.text("fine.paceScreen", { hertz: String(hertz) }) }]
+                  : []),
+                { value: "free", label: app.text("style.noLimit") },
+              ],
+              choice.pace ?? "",
+              (pace) => change({ pace: pace || null }),
+            ),
+          )
+        : null,
+      can.sync
+        ? row(
+            app.text("fine.sync"),
+            app.text("fine.syncText"),
+            onOff(app.text("fine.sync"), choice.sync ?? view.now.sync ?? false, (sync) =>
+              change({ sync: unlike(sync, view!.now.sync) }),
+            ),
+          )
+        : null,
+      can.show_fps
+        ? row(
+            app.text("fine.showFps"),
+            app.text("fine.showFpsText"),
+            onOff(app.text("fine.showFps"), choice.showFps, (showFps) => change({ showFps })),
+          )
+        : null,
+    ]);
     const parts: (HTMLElement | null)[] = [
       can.turn
         ? row(
@@ -109,45 +231,79 @@ export function fineRows(app: App, game: string): HTMLElement {
           )
         : null,
       // A chosen way of the mouse is only exact without smoothing: no choice.
-      can.straight && !(can.turn && mouse.turn)
+      can.straight && !ways
         ? row(
             app.text("fine.straight"),
             app.text("fine.straightText"),
-            onOff(app.text("fine.straight"), mouse.straight, (straight) => move({ straight })),
+            onOff(app.text("fine.straight"), mouse.straight, (straight) => move({ straight }), app.text("fine.asGame")),
           )
         : null,
-      can.view ? row(app.text("fine.view"), app.text("fine.viewText"), angle(can.view, choice.view, change)) : null,
-      can.pace
-        ? row(
-            app.text("style.limit"),
-            // Players tell of it; Deck16 has not measured it.
-            game === "ut99" && (choice.pace === "free" || (choice.pace === "screen" && (hertz ?? 0) > 250))
-              ? `${app.text("fine.paceText")} ${app.text("fine.fast")}`
-              : app.text("fine.paceText"),
-            segment<"" | "screen" | "free">(
-              app.text("style.limit"),
-              [
-                { value: "", label: app.text("fine.asGame") },
-                ...(hertz
-                  ? [{ value: "screen" as const, label: app.text("fine.paceScreen", { hertz: String(hertz) }) }]
-                  : []),
-                { value: "free", label: app.text("style.noLimit") },
-              ],
-              choice.pace ?? "",
-              (pace) => change({ pace: pace || null }),
-            ),
-          )
-        : null,
+      ...more.exact,
       can.line
         ? row(
             app.text("style.net"),
             app.text("style.netText"),
-            onOff(app.text("style.net"), !choice.slowLine, (on) => change({ slowLine: !on })),
+            onOff(app.text("style.net"), !choice.slowLine, (on) => change({ slowLine: !on }), app.text("fine.asGame")),
           )
         : null,
       share(choice),
     ];
-    rows.replaceChildren(...parts.filter((part): part is HTMLElement => part !== null));
+    exact.replaceChildren(...parts.filter((part): part is HTMLElement => part !== null));
+  };
+
+  /** A scale that begins where the game is. Once something is chosen, there
+   *  is a way back to that. Without `said` the number can be typed. */
+  const scale = (of: {
+    label: string; least: number; most: number; step: number;
+    value: number | null; own: number | null;
+    said?: (value: number) => string; set: (value: number | null) => void;
+  }) => {
+    const { least, most, step, own, set } = of;
+    const start = of.value ?? own;
+    const range = h("input", {
+      type: "range",
+      min: String(least),
+      max: String(most),
+      step: String(step),
+      "aria-label": of.label,
+      on: { input: () => drawn(Number(range.value)), change: () => set(Number(range.value)) },
+    }) as HTMLInputElement;
+    range.value = String(start ?? (least + most) / 2);
+    const output = h("output", {});
+    const typed = of.said ? null : number(of.label, start, "", "", set);
+    const field = typed?.querySelector("input");
+    const drawn = (value: number | null) => {
+      const at = Math.min(Math.max(value ?? (least + most) / 2, least), most);
+      range.style.setProperty("--level", `${((at - least) / (most - least)) * 100}%`);
+      if (of.said) output.textContent = value === null ? "–" : of.said(value);
+      else if (field && value !== null) {
+        field.value = value.toLocaleString(app.state.i18n.language, { maximumFractionDigits: 3, useGrouping: false });
+      }
+    };
+    drawn(start);
+    return h(
+      "div",
+      { class: "actions" },
+      of.value !== null && button({ label: app.text("fine.asGame"), small: true, onClick: () => set(null) }),
+      h("div", { class: "music-volume pad-speed" }, range, of.said ? output : null),
+      typed,
+    );
+  };
+
+  /** The name of the player, the same in every game. */
+  const called = ({ player: name, now }: FineView) => {
+    const input = h("input", {
+      type: "text",
+      class: "style-name fine-name",
+      maxlength: "15",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": app.text("fine.name"),
+      placeholder: now.name ?? "",
+      value: name ?? "",
+      on: { change: () => void save(() => ({ player: input.value.trim() || null })) },
+    });
+    return input;
   };
 
   /** The angle on a scale; its left end is "as in the game". */
@@ -244,6 +400,7 @@ export function fineRows(app: App, game: string): HTMLElement {
             kind: "primary",
             onClick: async () => {
               const taken = await save((kept) => ({
+                ...kept,
                 mouse: { ...kept.mouse, ...mouse },
                 games: { ...kept.games, [game]: { ...(kept.games[game] ?? PLAIN), ...theirs } },
               }));
@@ -275,12 +432,7 @@ export function fineRows(app: App, game: string): HTMLElement {
     );
   };
 
-  void commands.fine().then(
-    (found) => {
-      view = found;
-      draw();
-    },
-    (thrown) => toast(app.errorText(thrown)),
-  );
-  return rows;
+  draw();
+  void commands.fine(game).then(show, (thrown) => toast(app.errorText(thrown)));
+  return { blocks: [hand.block, sound.block, player.block, pictures.block], exact };
 }

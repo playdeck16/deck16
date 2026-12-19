@@ -65,8 +65,8 @@ export function demoRows(app: App, game: string): HTMLElement {
     );
   const setAuto = async (record: boolean) => {
     try {
-      const { mouse, games } = await commands.fine();
-      await commands.setFine({ mouse, games: { ...games, [game]: { ...(games[game] ?? PLAIN), record } } });
+      const { mouse, player, games } = await commands.fine();
+      await commands.setFine({ mouse, player, games: { ...games, [game]: { ...(games[game] ?? PLAIN), record } } });
     } catch (thrown) {
       toast(app.errorText(thrown));
       drawAuto(!record);

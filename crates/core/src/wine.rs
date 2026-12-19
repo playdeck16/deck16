@@ -501,6 +501,15 @@ pub fn screen_is_sharp(sharp: bool) {
     COARSE.store(!sharp, Ordering::Relaxed);
 }
 
+/// The next game shows its pictures a second in a corner.
+static COUNTED: AtomicBool = AtomicBool::new(false);
+
+/// Tells whether the next game shows how many pictures a second it draws.
+/// macOS does it by itself for everything drawn with Metal.
+pub fn show_pictures(shown: bool) {
+    COUNTED.store(shown, Ordering::Relaxed);
+}
+
 /// How a program in one of our Windows folders is started.
 pub(crate) fn command(program: &Path) -> Option<Command> {
     let prefix = prefix_of(program)?;
@@ -512,6 +521,10 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let mut command = wine(prefix);
     command.arg(program);
+    if COUNTED.load(Ordering::Relaxed) {
+        command.env("MTL_HUD_ENABLED", "1");
+        command.env("MTL_HUD_ELEMENTS", "fps");
+    }
     if let Some(folder) = program.parent() {
         command.current_dir(folder);
         // Wine prefers its own file of that name to one beside the program.

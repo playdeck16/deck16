@@ -608,9 +608,9 @@ fn show_demo(shell: State<'_, Shell>, game: String, name: String) -> Result<(), 
 
 /// The fine choices and, for each game, what can be chosen.
 #[tauri::command(async)]
-fn fine(shell: State<'_, Shell>, window: WebviewWindow) -> shell::FineView {
+fn fine(shell: State<'_, Shell>, window: WebviewWindow, game: Option<String>) -> shell::FineView {
     let hertz = window.current_monitor().ok().flatten();
-    shell.fine(hertz.as_ref().and_then(hertz_of))
+    shell.fine(game.as_deref(), hertz.as_ref().and_then(hertz_of))
 }
 
 #[tauri::command(async)]

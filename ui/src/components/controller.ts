@@ -185,7 +185,8 @@ export function controllerRows(app: App, game?: string): HTMLElement {
     }
     parts.push(
       h("p", { class: "note" }, app.text(editable() ? "pad.text" : "pad.followsAll")),
-      h("div", { class: "pad-places" }, ...PLACES.map(tile)),
+      // What cannot be changed here is only in the way.
+      editable() ? h("div", { class: "pad-places" }, ...PLACES.map(tile)) : null,
       row(
         app.text("pad.invert"),
         app.text("pad.invertText"),
@@ -200,16 +201,18 @@ export function controllerRows(app: App, game?: string): HTMLElement {
         ),
       ),
       !game || LOOK_SPEED_GAMES.includes(game) ? row(app.text("pad.speed"), app.text("pad.speedText"), speed()) : null,
-      row(
-        app.text("pad.reset"),
-        app.text("pad.resetText"),
-        button({
-          label: app.text("pad.reset"),
-          small: true,
-          disabled: !editable() || isPlain(shown()),
-          onClick: () => void save(game ? { ...PLAIN } : null),
-        }),
-      ),
+      editable()
+        ? row(
+            app.text("pad.reset"),
+            app.text("pad.resetText"),
+            button({
+              label: app.text("pad.reset"),
+              small: true,
+              disabled: isPlain(shown()),
+              onClick: () => void save(game ? { ...PLAIN } : null),
+            }),
+          )
+        : null,
     );
     rows.replaceChildren(...parts.filter((part): part is HTMLElement => part !== null));
   };

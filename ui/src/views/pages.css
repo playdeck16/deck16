@@ -422,7 +422,7 @@
   color: #f2c26b;
 }
 
-.pad-speed {
+.music-volume.pad-speed {
   width: 230px;
   margin: 0;
   padding: 0;
@@ -484,11 +484,28 @@
   width: 220px;
 }
 
+.fine-name {
+  width: 220px;
+}
+
+.music-volume.fine-angle {
+  width: 280px;
+}
+
 .fine-angle output {
   min-width: 92px;
 }
 
+/* A scale with a number to type beside it. */
+.fine .pad-speed + .fine-unit .fine-number {
+  width: 76px;
+}
+
 /* ------------------------------------------------- settings of one game */
+
+.game-settings > div > .note {
+  margin: 0 0 26px;
+}
 
 .box-strip {
   max-width: 1100px;

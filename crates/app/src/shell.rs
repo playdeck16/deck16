@@ -133,6 +133,8 @@ pub struct FineView {
     pub fine: Fine,
     pub can: BTreeMap<&'static str, fine::Can>,
     pub hertz: Option<u32>,
+    /// What the game that was asked for is set to by itself.
+    pub now: fine::Now,
 }
 
 /// Everything about "Original" and "Remastered", in one answer.
@@ -1327,7 +1329,12 @@ impl Shell {
                 hertz: display.and_then(|display| display.hertz),
                 sharp: display.is_some_and(|display| display.sharp),
             };
-            let fine = Fine::load(&self.data_dir);
+            let mut fine = Fine::load(&self.data_dir);
+            if let Some(kept) = fine::after_game(&self.data_dir, &installed.place, &fine, &wish) {
+                // Kept or not, the last word said in the game counts.
+                let _ = kept.save(&self.data_dir);
+                fine = kept;
+            }
             match fine::prepare(&self.data_dir, &installed.place, &fine, &wish) {
                 Ok(_) => {}
                 // Better without them than no game.
@@ -1355,6 +1362,13 @@ impl Shell {
         if let Some(display) = display {
             wine::screen_is_sharp(display.sharp);
         }
+        let counted = Fine::load(&self.data_dir);
+        wine::show_pictures(
+            counted
+                .games
+                .get(game)
+                .is_some_and(|choice| choice.show_fps),
+        );
         let mut started = installed.clone();
         if measured && !installed.running {
             let ready = measure::prepare(game, &self.data_dir, remastered).and_then(|scene| {
@@ -1445,12 +1459,33 @@ impl Shell {
         deck16_core::emulator::mouse_script(game, &self.data_dir)
     }
 
-    pub fn fine(&self, hertz: Option<u32>) -> FineView {
+    pub fn fine(&self, game: Option<&str>, hertz: Option<u32>) -> FineView {
+        let installed = game.and_then(|game| play::find(self.catalog().ok()?, game));
+        let mut fine = Fine::load(&self.data_dir);
+        let now = installed.map(|installed| {
+            let game = installed.game.as_str();
+            let wish = fine::Wish {
+                game,
+                os: Os::current(),
+                remastered: Styles::load(&self.data_dir).last.get(game) == Some(&Style::Remastered),
+                size: None,
+                hertz,
+                sharp: false,
+            };
+            let place = &installed.place;
+            let kept = fine::after_game(&self.data_dir, place, &fine, &wish);
+            if let Some(kept) = kept.filter(|_| !installed.running) {
+                let _ = kept.save(&self.data_dir);
+                fine = kept;
+            }
+            fine::now(&self.data_dir, place, &wish)
+        });
         let can = fine::GAMES.into_iter().map(|game| (game, fine::can(game)));
         FineView {
-            fine: Fine::load(&self.data_dir),
+            fine,
             can: can.collect(),
             hertz,
+            now: now.unwrap_or_default(),
         }
     }
 

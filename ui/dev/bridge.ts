@@ -94,13 +94,17 @@ const styles: Styles = {
 };
 
 /** ?mods puts some into the library, one of them in the way of another. */
-let fine: Fine = { mouse: { turn: 30, dpi: 800, straight: false }, games: {} };
+let fine: Fine = { mouse: { turn: null, dpi: 800, straight: false }, player: null, games: {} };
 const fineCan = (view: [number, number] | null, change = {}) => ({
-  view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false, ...change,
+  view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false,
+  sensitivity: [0.25, 12] as [number, number], invert: true, music: true, effects: true, voice: true, sync: true,
+  show_fps: false, name: true, ...change,
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
-  ut2003: fineCan([80, 100], { pace: false }), ut3: fineCan([80, 100]), ut4: fineCan([80, 120]),
+  ut2003: fineCan([80, 100], { pace: false, turn: false, show_fps: true }),
+  ut3: fineCan([80, 100], { sensitivity: [1, 60], invert: false, music: false, effects: false, voice: false, show_fps: true, name: false }),
+  ut4: fineCan([80, 120], { sensitivity: [0.01, 0.5], invert: false, show_fps: true, name: false }),
 };
 
 const archive = recordedMods as (ModEntry & { game: string })[];
@@ -302,7 +306,10 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         { time: 1_796_900_000, remastered: false, average: 250.8, low: 125.2 },
       ] as T;
     case "fine":
-      return { ...fine, hertz: 60, can: FINE_CAN } as T;
+      return {
+        ...fine, hertz: 60, can: FINE_CAN,
+        now: { sensitivity: args["game"] === "ut4" ? 0.1 : args["game"] === "ut3" ? 25 : 3, music: 25, effects: 80, voice: 100, invert: false, sync: false, name: "Player" },
+      } as T;
     case "set_fine":
       fine = args["fine"] as typeof fine;
       return fine as T;

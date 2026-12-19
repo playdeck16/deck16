@@ -312,23 +312,44 @@ export interface FineChoice {
   slowLine: boolean;
   /** The game records every match by itself. */
   record: boolean;
+  /** As the game itself counts it. A chosen way for a full turn goes before it. */
+  sensitivity: number | null;
+  invert: boolean | null;
+  /** How loud, in percent. */
+  music: number | null;
+  effects: number | null;
+  voice: number | null;
+  sync: boolean | null;
+  showFps: boolean;
 }
+
+/** What the games call the same thing, for those that can be told. */
+export type Loud = "music" | "effects" | "voice";
 
 export interface Fine {
   /** The same in every game; `turn` in centimetres. */
   mouse: { turn: number | null; dpi: number; straight: boolean };
+  /** What the player is called in every game without an account. */
+  player: string | null;
   games: Record<string, FineChoice>;
 }
 
 export interface FineView extends Fine {
   can: Record<string, {
     view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean; record: boolean;
+    sensitivity: [number, number] | null; invert: boolean; music: boolean; effects: boolean; voice: boolean;
+    sync: boolean; show_fps: boolean; name: boolean;
   }>;
+  /** What the game is set to by itself, where it says so. */
+  now: {
+    sensitivity: number | null; music: number | null; effects: number | null; voice: number | null;
+    invert: boolean | null; sync: boolean | null; name: string | null;
+  };
   /** The pictures a second of the screen Deck16 is on. */
   hertz: number | null;
 }
 
-export const fine = () => call<FineView>("fine");
+export const fine = (game: string | null = null) => call<FineView>("fine", { game });
 /** Answers what was kept, held to what makes sense. */
 export const setFine = (fine: Fine) => call<Fine>("set_fine", { fine });
 

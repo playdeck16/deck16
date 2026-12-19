@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The settings of the game chosen on the left: what matters when it starts
-// at the top, under its boxes. Deck16's own settings, which are for all
-// games, stand small below them.
+// The settings of the game chosen on the left, what matters most at the
+// top: the picture, the mouse, the sound. What only those want who know
+// exactly is folded up below, and the choice of the box comes last. Deck16's
+// own settings, which are for all games, stand small below them.
 
 import type { App } from "../app.ts";
 import { controllerRows, LOOK_SPEED_GAMES } from "../components/controller.ts";
 import { DEMO_GAMES, demoRows } from "../components/demos.ts";
 import { MEASURE_GAMES, measureRows } from "../components/measure.ts";
 import { expertRows } from "../components/expert.ts";
-import { FINE_GAMES, fineRows } from "../components/fine.ts";
+import { FINE_GAMES, fineGroups } from "../components/fine.ts";
 import { button, segment } from "../components/controls.ts";
 import { levelChoices, levelOf, levelTuning, openRemastered, type Preset } from "../components/remastered.ts";
 import { askToRemove } from "../components/uninstall.ts";
@@ -30,6 +31,9 @@ const block = (title: string, ...content: (HTMLElement | null | false)[]) =>
 const row = (title: string, text: string, control?: HTMLElement | null) =>
   h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
 
+/** Whether the part for experts is open: it stays so from game to game. */
+let exactOpen = false;
+
 export function gameSettingsView(app: App): View {
   const own = h("div", {});
   const element = h("section", { class: "page game-settings" }, own, appSettings(app));
@@ -43,6 +47,8 @@ export function gameSettingsView(app: App): View {
 
     // ----------------------------------------------------- how it starts
     const start: HTMLElement[] = [];
+    const sound: HTMLElement[] = [];
+    const exact: HTMLElement[] = [];
     if (offer) {
       const original = app.styleOf(game.id) === "original";
       const level = original ? "original" : levelOf(offer);
@@ -91,7 +97,7 @@ export function gameSettingsView(app: App): View {
       ),
     );
     if (app.start.build.os === "macos" && RAW_INPUT.includes(game.id)) {
-      start.push(
+      exact.push(
         row(
           app.text("gameSettings.rawInput"),
           app.text("gameSettings.rawInputText"),
@@ -109,7 +115,7 @@ export function gameSettingsView(app: App): View {
     }
 
     if (app.start.build.os === "macos" && VOICE_CHAT.includes(game.id)) {
-      start.push(
+      sound.push(
         row(
           app.text("gameSettings.voiceChat"),
           app.text("gameSettings.voiceChatText"),
@@ -161,26 +167,33 @@ export function gameSettingsView(app: App): View {
         ? h("div", { class: "editions box-strip", role: "group", "aria-label": app.text("settings.boxArt") }, ...boxes)
         : null;
 
+    const fine = installed && FINE_GAMES.includes(game.id) ? fineGroups(app, game.id, { sound, exact }) : null;
+    const playable = Boolean(installed || app.state.consoles[game.id]);
+    const experts = h(
+      "details",
+      { class: "block more-about", open: exactOpen, on: { toggle: () => (exactOpen = experts.open) } },
+      h("summary", {}, app.text("expert.title"), h("span", {}, app.text("expert.about"))),
+      fine && block(app.text("fine.title"), h("p", { class: "note" }, app.text("fine.lead")), fine.exact),
+      installed && app.start.build.os === "macos" && MEASURE_GAMES.includes(game.id)
+        && block(app.text("measure.title"), h("p", { class: "note" }, app.text("measure.lead")), measureRows(app, game.id)),
+      installed && DEMO_GAMES.includes(game.id)
+        && block(app.text("demos.title"), h("p", { class: "note" }, app.text("demos.lead")), demoRows(app, game.id)),
+      block(app.text("expert.files"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id)),
+    ) as HTMLDetailsElement;
+
     own.replaceChildren(
       h("p", { class: "room" }, app.text("nav.settings")),
       h("h2", {}, game.name),
       h("p", { class: "lead" }, [systemOf(game), look.year].filter(Boolean).join(" · ")),
-      box ?? "",
-      block(app.text("gameSettings.start"), h("div", { class: "glass rows" }, ...start)),
-      app.state.consoles[game.id] || LOOK_SPEED_GAMES.includes(game.id) ? block(app.text("pad.title"), controllerRows(app, game.id)) : "",
-      installed && FINE_GAMES.includes(game.id)
-        ? block(app.text("fine.title"), h("p", { class: "note" }, app.text("fine.lead")), fineRows(app, game.id))
+      fine ? h("p", { class: "note" }, app.text("gameSettings.lead")) : "",
+      block(app.text("gameSettings.picture"), h("div", { class: "glass rows" }, ...start)),
+      ...(fine?.blocks ?? []),
+      app.state.consoles[game.id] || LOOK_SPEED_GAMES.includes(game.id)
+        ? block(app.text("pad.title"), controllerRows(app, game.id))
         : "",
-      installed && app.start.build.os === "macos" && MEASURE_GAMES.includes(game.id)
-        ? block(app.text("measure.title"), h("p", { class: "note" }, app.text("measure.lead")), measureRows(app, game.id))
-        : "",
-      installed && DEMO_GAMES.includes(game.id)
-        ? block(app.text("demos.title"), h("p", { class: "note" }, app.text("demos.lead")), demoRows(app, game.id))
-        : "",
+      playable ? experts : "",
       here ?? "",
-      installed || app.state.consoles[game.id]
-        ? block(app.text("expert.title"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id))
-        : "",
+      box ? block(app.text("settings.boxArt"), box) : "",
     );
   };
   draw();

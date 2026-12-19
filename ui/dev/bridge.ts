@@ -8,11 +8,12 @@
 // and #servers or another page at the end.
 
 import type {
-  ComponentState, ConsoleTitle, GameEnd, Mod, ModEntry, ModKind, ModLibrary, ModProgress, ModWish, Offer, Settings, Start, Style, Styles, Tuning,
+  ComponentState, ConsoleTitle, GameEnd, Mod, ModEntry, ModKind, ModLibrary, ModProgress, ModWish, Offer, Rated, Settings, Start, Style, Styles, Tuning,
 } from "../src/core/types.ts";
 import * as servers from "./servers.ts";
 import catalog from "../../crates/core/src/music/catalog.json" with { type: "json" };
 import recordedMods from "./mods.json" with { type: "json" };
+import ratings from "../../crates/core/src/ratings.json" with { type: "json" };
 import recorded from "./start.json" with { type: "json" };
 
 const wishes = new URLSearchParams(location.search);
@@ -140,6 +141,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         server_games: ["unreal", "ut99", "ut2004", "ut4"],
         consoles: consoles(),
         installs: os === "macos",
+        ratings: (ratings as (Rated & { os: string })[]).filter((rated) => rated.os === os),
         ...(wishes.has("damaged") && {
           settings_problem: { code: "settings-damaged", message: "recorded problem" },
         }),

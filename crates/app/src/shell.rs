@@ -22,6 +22,7 @@ use deck16_core::mods::{self, Mods};
 use deck16_core::online;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
+use deck16_core::ratings::{ratings, Rated};
 use deck16_core::remove;
 use deck16_core::screen::{self, Screen, Screens};
 use deck16_core::servers::{
@@ -83,6 +84,8 @@ pub struct Start {
     pub consoles: Vec<TitleState>,
     /// Whether Deck16 can install games on this system.
     pub installs: bool,
+    /// How well the versions run on this system.
+    pub ratings: Vec<&'static Rated>,
 }
 
 /// What became of the dropped things the user chose.
@@ -274,6 +277,7 @@ impl Shell {
             server_games: listed_games(),
             consoles: self.consoles(),
             installs: install::POSSIBLE,
+            ratings: ratings(Os::current()),
         };
         self.write(Level::Info, graphics::READY, deck16_core::APP_VERSION);
         Ok(start)
@@ -1568,6 +1572,7 @@ mod tests {
             "art",
             "server_games",
             "installs",
+            "ratings",
         ] {
             assert!(json.get(part).is_some(), "{part}");
         }

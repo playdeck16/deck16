@@ -298,6 +298,68 @@
   color: var(--mute);
 }
 
+/* How well it runs here: a small sign, a word, a number. */
+
+.rating {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: fit-content;
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--soft);
+}
+
+.rating b {
+  font-weight: 600;
+  color: #eef3f5;
+}
+
+.rating em {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  font: 600 11.5px/1 var(--display);
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  border: 1px solid currentcolor;
+}
+
+.rating.none {
+  color: var(--mute);
+}
+
+.rating-sign {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: var(--state, var(--dim));
+  transform: rotate(45deg);
+}
+
+.rating-sign.perfect {
+  --state: #6fdc8c;
+}
+
+.rating-sign.great {
+  --state: #b4dc6f;
+}
+
+.rating-sign.playable {
+  --state: #f2c14e;
+}
+
+.rating-sign.not-recommended {
+  --state: #e5674f;
+}
+
+.way b .rating-sign {
+  display: inline-block;
+  margin: 0 10px 2px 2px;
+}
+
 /* The same game for other systems: there, but never louder than the card. */
 
 .info .ways {

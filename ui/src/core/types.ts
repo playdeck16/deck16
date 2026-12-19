@@ -122,6 +122,21 @@ export interface Start {
   consoles: ConsoleTitle[];
   /** Whether Deck16 can install games on this system. */
   installs: boolean;
+  /** How well the versions run on this system, as far as they were tried. */
+  ratings: Rated[];
+}
+
+/** Defined in crates/core/src/ratings.rs. */
+export interface Rated {
+  title: string;
+  rating: "perfect" | "great" | "playable" | "not-recommended";
+  /** Pictures a second: the fewest and the most. */
+  fps?: [number, number];
+  in_match: boolean;
+  /** About the port of a console title, not about its emulator. */
+  port: boolean;
+  note?: "console-speed" | "translated" | "sound" | "falls-over";
+  recommended: boolean;
 }
 
 // ------------------------------------------------- servers, installed games

@@ -161,7 +161,9 @@ export class App {
   entrance(title: Title): Game {
     const { game } = this;
     if (title.versions.includes(game) && this.has(game.id)) return game;
-    return title.versions.find(({ id }) => this.has(id)) ?? title.versions[0];
+    const here = title.versions.filter(({ id }) => this.has(id));
+    const best = new Set(this.start.ratings.filter(({ recommended }) => recommended).map((rated) => rated.title));
+    return here.find(({ id }) => best.has(id)) ?? here[0] ?? title.versions[0];
   }
 
   nameOf(id: string): string {

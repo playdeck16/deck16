@@ -71,6 +71,7 @@ pub mod patch;
 pub mod paths;
 pub mod platform;
 pub mod play;
+pub mod ratings;
 pub mod remove;
 pub mod screen;
 pub mod servers;

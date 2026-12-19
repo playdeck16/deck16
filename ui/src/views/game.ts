@@ -13,6 +13,7 @@ import {
   levelChoices, levelOf, levelTuning, openRemastered, type Preset, tuningLines,
 } from "../components/remastered.ts";
 import { createPad, light } from "../components/pad.ts";
+import { ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
 import type { ConsoleTitle, SystemFile } from "../core/types.ts";
@@ -67,11 +68,12 @@ function ways(app: App, coming: Coming): HTMLElement {
     { class: "ways-here" },
     ...(Object.keys(SYSTEMS) as (keyof typeof SYSTEMS)[]).map((os) => {
       const way = coming.ways[os];
+      const rated = os === app.start.build.os ? ratingOf(app, app.game) : undefined;
       return h(
         "li",
         { class: way.level },
         h("b", {}, systemMark(os, 15), SYSTEMS[os]),
-        h("span", {}, app.text(LEVELS[way.level])),
+        h("span", {}, rated ? app.text(`rating.${rated.rating}`) : app.text(LEVELS[way.level])),
         h("small", {}, app.text(way.how, { name: way.with ?? "" })),
       );
     }),
@@ -480,6 +482,7 @@ export function gameView(app: App): View {
           { class: `status ${installed ? "available" : availability.kind}` },
           statusText(app, game),
         ),
+        ratingLine(app, game),
         facts.length > 0 &&
           h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
         online,
@@ -527,7 +530,9 @@ export function gameView(app: App): View {
     if (others.length === 0) return null;
     const os = app.start.build.os;
     const how = (version: Game): string => {
-      if (version === best) return app.text("ways.best");
+      const rated = ratingOf(app, version);
+      if (rated) return ratingText(app, rated);
+      if (version === best && !app.start.ratings.length) return app.text("ways.best");
       const way = os === "unknown" ? undefined : COMING[version.id]?.ways[os];
       return way ? app.text(LEVELS[way.level]) : "";
     };
@@ -544,7 +549,7 @@ export function gameView(app: App): View {
             tip: app.text("ways.tip", { system: systemOf(version) }),
             on: { click: () => app.choose(version.id) },
           },
-          h("b", {}, systemOf(version)),
+          h("b", {}, ratingOf(app, version) && ratingSign(ratingOf(app, version)!), systemOf(version)),
           h("span", {}, [how(version), statusText(app, version)].filter(Boolean).join(" · ")),
           icon("right", 14),
         ),

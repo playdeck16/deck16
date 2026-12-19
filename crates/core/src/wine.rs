@@ -265,6 +265,8 @@ const DRIVE: &str = "drive_c";
 const SHARP: &str = "deck16-sharp";
 /// There once controllers look like those of an Xbox.
 const PADS: &str = "deck16-pads";
+/// There once no film is shown in the wrong colours.
+const FILMS: &str = "deck16-films";
 /// Written when a Windows folder is complete.
 const READY: &str = "deck16-ready";
 /// What is written into it if Mach9 made the folder.
@@ -506,6 +508,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     let (folder, name) = place(prefix.parent().unwrap_or(prefix), build_of(prefix));
     steady(&folder.join(name));
     set_pads(prefix);
+    set_films(prefix);
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let mut command = wine(prefix);
     command.arg(program);
@@ -529,7 +532,8 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
 
 /// A little library of ours for Windows (packaging/wine/near.c) that keeps
 /// the walls of the Unreal Tournament of 2014 from turning into black grain
-/// under DXMT. Comes with the app for the Mac.
+/// under DXMT, and keeps the game from waiting for the graphics chip half of
+/// the time. Comes with the app for the Mac.
 static NEARER: OnceLock<PathBuf> = OnceLock::new();
 /// The name the game loads it by.
 const NEARER_NAME: &str = "d3d9.dll";
@@ -1055,6 +1059,35 @@ fn set_pads(prefix: &Path) {
         let _ = fs::write(mark, "");
         // It is read when Windows starts, and that has just happened.
         end_in(prefix);
+    }
+}
+
+/// Keeps the films of the game of 2014 away under Mach9, as they always have
+/// been under the other Wine: while it loads, the screen is black. The part
+/// of Mach9 that turns their colours into those of a screen gets every other
+/// four of them wrong, yellow and violet stripes over the whole picture. It
+/// is taken out of the way by naming a library that does not do this work.
+fn set_films(prefix: &Path) {
+    let mark = prefix.join(FILMS);
+    if mark.exists()
+        || !prefix.ends_with("ut4")
+        || !prefix.join(READY).is_file()
+        || build_of(prefix).id != QUICK.id
+    {
+        return;
+    }
+    let mut change = wine(prefix);
+    change.args([
+        "reg",
+        "add",
+        r"HKLM\Software\Classes\CLSID\{98230571-0087-4204-B020-3282538E57D3}\InprocServer32",
+        "/ve",
+        "/d",
+        r"C:\windows\system32\winegstreamer.dll",
+        "/f",
+    ]);
+    if run(change, &Cancel::default()).unwrap_or(false) {
+        let _ = fs::write(mark, "");
     }
 }
 

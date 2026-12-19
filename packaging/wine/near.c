@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  *
- * Keeps the walls and floors of the Unreal Tournament of 2014 from turning
- * into black grain under DXMT on a Mac.
+ * For the Unreal Tournament of 2014 on a Mac: keeps its walls and floors
+ * from turning into black grain under DXMT, and lets it draw half as many
+ * pictures more where there is much to see.
  *
  * The game draws its world twice: first only how far everything is, then
  * the picture, of which it keeps a pixel only where it is as near as the
@@ -17,8 +18,22 @@
  * into a picture, and tested for being as near as what is there, is drawn
  * a few of the smallest steps of depth nearer. That is some thousandths of
  * a millimetre at arm's length and cannot be seen; the disagreement is
- * smaller still. Nothing of the game and nothing of DXMT is changed on the
- * disk.
+ * smaller still.
+ *
+ * The pictures: the game asks the graphics chip which things are hidden
+ * behind others, and before each picture it waits for the answers to the
+ * one before. Windows has them by then. Here it stood still for nearly half
+ * of the time, asking again millions of times a second, and neither the
+ * processor nor the graphics chip had enough to do. The game can also take
+ * the answers of the picture before that, which it does on machines with
+ * two graphics cards. Its renderer is told that there are two, and nothing
+ * else in the game is.
+ *
+ * And the clock: it reads the time nine million times a second. Under Wine
+ * each time is a way into the system and back. Here the counter of the
+ * processor is read instead, and turned into the same time.
+ *
+ * Nothing of the game and nothing of DXMT is changed on the disk.
  *
  * Built by scripts/build-dmg.sh, laid by crates/core/src/wine.rs. */
 
@@ -26,6 +41,9 @@
 #define CINTERFACE
 #include <windows.h>
 #include <d3d11.h>
+#include <psapi.h>
+#include <string.h>
+#include <x86intrin.h>
 
 /* The module of the game that draws with Direct3D 11, and that loads this. */
 #define RENDERER L"UE4-D3D11RHI-Win64-Shipping.dll"
@@ -296,6 +314,100 @@ static void instead(void **entry, void *ours, void **real)
     VirtualProtect(entry, sizeof *entry, before, &before);
 }
 
+/* The time Windows counts, and what the processor counted at that moment.
+ * `rate` turns the one into the other, in parts of 2^64. */
+static LONGLONG time_then;
+static unsigned long long count_then, rate;
+
+static BOOL WINAPI quick_time(LARGE_INTEGER *now)
+{
+    unsigned __int128 since = __rdtsc() - count_then;
+    now->QuadPart = time_then + (LONGLONG)((since * rate) >> 64);
+    return TRUE;
+}
+
+/* Finds out how fast the processor counts. Both ways to run this program on
+ * a Mac pass on a counter of Apple's chips, some power of two times as fast.
+ * With any other the game keeps the way it has. */
+static BOOL count_is_known(void)
+{
+    static const double speeds[] = { 24e6, 1e9 };
+    LARGE_INTEGER second, before, after;
+    unsigned long long from, to;
+    double speed;
+    int i, twice;
+    QueryPerformanceFrequency(&second);
+    QueryPerformanceCounter(&before);
+    from = __rdtsc();
+    Sleep(200);
+    QueryPerformanceCounter(&after);
+    to = __rdtsc();
+    speed = (double)(to - from) * second.QuadPart / (after.QuadPart - before.QuadPart);
+    for (i = 0; i < 2; i++) {
+        for (twice = 0; twice < 10; twice++) {
+            double exact = speeds[i] * (1 << twice);
+            if (speed > exact * 0.999 && speed < exact * 1.001) {
+                rate = (unsigned long long)(second.QuadPart / exact * 18446744073709551616.0);
+                time_then = after.QuadPart;
+                count_then = to;
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+/* Has one part of the game find `ours` where it looks for `real`. */
+static void find_instead(HMODULE part, void *real, void *ours)
+{
+    BYTE *at = (BYTE *)part;
+    IMAGE_NT_HEADERS *head = (IMAGE_NT_HEADERS *)(at + ((IMAGE_DOS_HEADER *)at)->e_lfanew);
+    DWORD list = head->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+    IMAGE_IMPORT_DESCRIPTOR *from = (IMAGE_IMPORT_DESCRIPTOR *)(at + list);
+    DWORD before;
+    void **entry;
+    if (!real || !list)
+        return;
+    for (; from->Name; from++) {
+        for (entry = (void **)(at + from->FirstThunk); *entry; entry++) {
+            if (*entry == real && VirtualProtect(entry, sizeof *entry, PAGE_READWRITE, &before)) {
+                *entry = ours;
+                VirtualProtect(entry, sizeof *entry, before, &before);
+            }
+        }
+    }
+}
+
+/* For all parts of the game that are there by now. */
+static void lay_clock(void)
+{
+    HMODULE parts[1024];
+    char name[MAX_PATH];
+    DWORD size, i;
+    void *real = (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+        "QueryPerformanceCounter");
+    if (!K32EnumProcessModules(GetCurrentProcess(), parts, sizeof parts, &size))
+        return;
+    if (size > sizeof parts)
+        size = sizeof parts;
+    for (i = 0; i < size / sizeof *parts; i++)
+        if (GetModuleFileNameA(parts[i], name, sizeof name) && strstr(name, "UE4-"))
+            find_instead(parts[i], real, (void *)quick_time);
+}
+
+/* How many pictures back the answers may be from. The game knows no more
+ * than two. */
+static int pictures_back = 2;
+
+static void answers_may_be_older(void)
+{
+    HMODULE asks = GetModuleHandleW(L"UE4-Renderer-Win64-Shipping.dll");
+    HMODULE knows = GetModuleHandleW(L"UE4-RHI-Win64-Shipping.dll");
+    if (asks && knows)
+        find_instead(asks, (void *)GetProcAddress(knows, "?GNumActiveGPUsForRendering@@3HA"),
+            &pictures_back);
+}
+
 /* All contexts of DXMT find their functions in one table. A device of our
  * own, made and let go at once, shows where that table is. */
 static DWORD WINAPI start(void *unused)
@@ -308,10 +420,13 @@ static DWORD WINAPI start(void *unused)
     ID3D11DeviceContextVtbl *table;
     HMODULE direct3d;
     FARPROC create;
+    int i;
     (void)unused;
     /* Only in the game itself, not in the helpers it starts from its folder. */
     if (!GetModuleHandleW(RENDERER))
         return 0;
+    /* Before the first picture: the renderer is there as soon as this is. */
+    answers_may_be_older();
     direct3d = LoadLibraryW(L"d3d11.dll");
     create = direct3d ? GetProcAddress(direct3d, "D3D11CreateDevice") : NULL;
     if (!create)
@@ -330,6 +445,11 @@ static DWORD WINAPI start(void *unused)
     LeaveCriticalSection(&one_at_a_time);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
+    /* More parts of the game come while it starts. */
+    for (i = 0; i < 12 && (i || count_is_known()); i++) {
+        lay_clock();
+        Sleep(5000);
+    }
     return 0;
 }
 

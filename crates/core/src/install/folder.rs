@@ -47,7 +47,7 @@ pub(super) fn put_in_place(
     cancel.check()?;
     lay_over(&program, &ready)?;
     if package.installer.is_none() {
-        take::take_missing_code(&content, &ready)?;
+        take::take_missing(&content, &ready)?;
     }
 
     reporter.next_placing(0.05);
@@ -117,8 +117,9 @@ mod tests {
         for name in ["Window.u", "CORE.U", "Core.dll"] {
             put(&disc.join("SYSTEM").join(name), "disc");
         }
+        put(&disc.join("HELP/Logo.bmp"), "disc");
         put(&ready.join("System/Core.u"), "patch");
-        take::take_missing_code(&disc, &ready).unwrap();
+        take::take_missing(&disc, &ready).unwrap();
         let mut names: Vec<_> = fs::read_dir(ready.join("System"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -129,5 +130,7 @@ mod tests {
             fs::read_to_string(ready.join("System/Core.u")).unwrap(),
             "patch"
         );
+        // The program for Windows does not start without this picture.
+        assert!(ready.join("Help/Logo.bmp").is_file());
     }
 }

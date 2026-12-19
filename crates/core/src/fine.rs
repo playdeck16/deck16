@@ -371,7 +371,8 @@ fn narrow(degrees: f64, size: Option<(u32, u32)>) -> f64 {
 /// The scripts of the games say `32 * aMouseX * MouseSensitivity *
 /// DesiredFOV * 0.01111`, in steps of which 65536 make a full turn. What
 /// their drivers make of one count of the mouse is measured: so many counts
-/// until the picture was the same again.
+/// until the picture was the same again. On a Mac, and the same came out for
+/// the drivers of Windows.
 fn turn_of(game: &str, view: f64) -> Option<f64> {
     let count = match game {
         // 2370.4 counts at a sensitivity of 3 and a speed of 6.

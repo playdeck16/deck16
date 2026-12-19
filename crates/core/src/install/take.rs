@@ -65,20 +65,31 @@ fn find_folder(root: &Path, path: &str) -> Option<PathBuf> {
     })
 }
 
-/// Takes the game code (`System/*.u`) from the disc that the patch relies on
-/// but does not bring itself. `ready` already has the patch.
-pub fn take_missing_code(content: &Path, ready: &Path) -> Result<(), InstallError> {
-    let (Some(from), Some(to)) = (find_folder(content, "System"), find_folder(ready, "System"))
-    else {
-        return Ok(());
-    };
-    for entry in fs::read_dir(&from).map_err(write_error(&from))? {
-        let entry = entry.map_err(write_error(&from))?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.to_lowercase().ends_with(".u") && find_entry(&to, &name).is_none() {
-            let target = to.join(&*name);
-            fs::rename(entry.path(), &target).map_err(write_error(&target))?;
+/// Takes what the patch relies on but does not bring itself: the game code
+/// (`System/*.u`), and the folder `Help` with the pictures the program shows
+/// while it starts. Unreal Tournament for Windows stops without those.
+/// `ready` already has the patch, and nothing of it is replaced.
+pub fn take_missing(content: &Path, ready: &Path) -> Result<(), InstallError> {
+    for (folder, ending) in [("System", ".u"), ("Help", "")] {
+        let Some(from) = find_folder(content, folder) else {
+            continue;
+        };
+        let to = match find_folder(ready, folder) {
+            Some(to) => to,
+            // A patch without a program is none that code could be added to.
+            None if folder == "System" => continue,
+            None => ready.join(folder),
+        };
+        fs::create_dir_all(&to).map_err(write_error(&to))?;
+        for entry in fs::read_dir(&from).map_err(write_error(&from))? {
+            let entry = entry.map_err(write_error(&from))?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let wanted = entry.path().is_file() && name.to_lowercase().ends_with(ending);
+            if wanted && find_entry(&to, &name).is_none() {
+                let target = to.join(&*name);
+                fs::rename(entry.path(), &target).map_err(write_error(&target))?;
+            }
         }
     }
     Ok(())

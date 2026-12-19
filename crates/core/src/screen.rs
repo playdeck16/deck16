@@ -45,7 +45,8 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Makes the game open the way the user wants it. Not to be called while
 /// the game is running, because it writes its settings when it ends. `size`
 /// is that of the screen in its own pixels. The games that run with Wine need
-/// it, the others know best themselves.
+/// it, the others know best themselves, except for their very first start on
+/// Windows: there they would open as they did in their days.
 pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::Result<()> {
     let Some(file) = &place.settings else {
         return Err(io::Error::new(
@@ -64,15 +65,23 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
         })?;
         (defaults, true)
     };
-    let size =
+    let first = cfg!(windows) && (fresh || not_set_up(&place.executable, &read(&source)?.0));
+    let told =
         size.filter(|_| wine::needed(&place.executable) || counts_in_pixels(&place.executable));
     set(
         &place.executable,
         &source,
         fresh.then_some(file),
         screen,
-        size,
-    )
+        told,
+    )?;
+    match size {
+        Some(size) if first => {
+            let (text, encoding) = read(file)?;
+            write(file, &with_full_size(&text, size), encoding)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Whether a game made for the Mac counts its window in the screen's own
@@ -257,6 +266,24 @@ fn set(
 /// start that asks for the kind of graphics, and go by this number: that of
 /// their own version means it has been answered.
 const SET_UP: [(&str, u32); 2] = [("UnrealTournament", 469), ("Unreal", 227)];
+
+fn not_set_up(program: &Path, text: &str) -> bool {
+    already_set_up(program, text) != text
+}
+
+/// The full screen in the size of the screen.
+fn with_full_size(text: &str, (width, height): (u32, u32)) -> String {
+    let mut text = text.to_owned();
+    for section in SECTIONS {
+        for (key, value) in [
+            ("FullscreenViewportX", width),
+            ("FullscreenViewportY", height),
+        ] {
+            text = with_value(&text, section, key, &value.to_string());
+        }
+    }
+    text
+}
 
 /// Settings with that question answered the way the game suggests. An answer
 /// the user has given before stays.
@@ -752,6 +779,47 @@ mod tests {
         fs::remove_file(place.settings.as_ref().unwrap()).unwrap();
         prepare_sdl("ut99", &other, Some(1), false).unwrap();
         assert!(!place.settings.as_ref().unwrap().exists());
+    }
+
+    #[test]
+    fn the_first_full_screen_is_as_large_as_the_screen() {
+        let text = "[WinDrv.WindowsClient]\nWindowedViewportX=1600\nFullscreenViewportX=1024\nFullscreenViewportY=768\n";
+        assert_eq!(
+            with_full_size(text, (2560, 1440)),
+            "[WinDrv.WindowsClient]\nWindowedViewportX=1600\nFullscreenViewportX=2560\nFullscreenViewportY=1440\n"
+        );
+    }
+
+    /// The whole way on Windows itself.
+    #[cfg(windows)]
+    #[test]
+    fn only_the_first_start_on_windows_gets_the_size_of_the_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place {
+            install_dir: dir.path().to_owned(),
+            data_dir: dir.path().to_owned(),
+            executable: dir.path().join("Unreal.exe"),
+            settings: Some(dir.path().join("Unreal.ini")),
+        };
+        fs::write(
+            dir.path().join("Default.ini"),
+            "[FirstRun]\r\nFirstRun=yes\r\n[WinDrv.WindowsClient]\r\nFullscreenViewportX=1024\r\nFullscreenViewportY=768\r\n",
+        )
+        .unwrap();
+        let file = dir.path().join("Unreal.ini");
+        let size = || {
+            let text = fs::read_to_string(&file).unwrap();
+            value_of(&text, "WinDrv.WindowsClient", "FullscreenViewportX")
+                .unwrap()
+                .to_owned()
+        };
+        prepare(&place, Screen::Fullscreen, Some((2560, 1440))).unwrap();
+        assert_eq!(size(), "2560");
+        // Chosen in the game since then.
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace("2560", "800")).unwrap();
+        prepare(&place, Screen::Fullscreen, Some((2560, 1440))).unwrap();
+        assert_eq!(size(), "800");
     }
 
     #[test]

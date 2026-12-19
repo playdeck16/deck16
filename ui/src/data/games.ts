@@ -52,6 +52,10 @@ export interface Pad {
   light: string;
   /** Turns the sand-coloured mist into that colour. */
   hue: string;
+  /** The lit parts of the picture alone, drawn over it to breathe. */
+  glow?: string;
+  /** How flat a circle on the top looks: its height by its width. */
+  flat?: number;
   /** Little lamps: x, y, and 1 for the bigger ones at the side. */
   lamps: [number, number, number][];
 }
@@ -124,13 +128,9 @@ export const LOOKS: Record<string, Look> = {
       },
     ],
     pad: {
-      picture: "pad-unreal.webp", centre: 0.3211, ring: 0.1376, ratio: 0.2817,
-      shape: [6, 0.3, 0.41, 0.088],
+      picture: "pad-unreal.webp", glow: "pad-unreal-glow.webp", centre: 0.4288, ring: 0.1349, ratio: 0.3119, flat: 0.344,
       light: "176,136,255", hue: "215deg",
-      lamps: [
-        [0.732, 0.416, 0], [0.5, 0.511, 0], [0.268, 0.416, 0],
-        [0.268, 0.226, 0], [0.5, 0.131, 0], [0.732, 0.226, 0],
-      ],
+      lamps: [],
     },
   },
   ut99: {
@@ -152,14 +152,9 @@ export const LOOKS: Record<string, Look> = {
       },
     ],
     pad: {
-      picture: "pad-ut99.webp", centre: 0.3586, ring: 0.155, ratio: 0.283,
-      shape: [8, 0.368, 0.45, 0.071],
+      picture: "pad-ut99.webp", glow: "pad-ut99-glow.webp", centre: 0.4604, ring: 0.1337, ratio: 0.3226, flat: 0.346,
       light: "255,206,112", hue: "-8deg",
-      lamps: [
-        [0.779, 0.645, 1], [0.5, 0.727, 1], [0.221, 0.645, 1], [0.819, 0.452, 0],
-        [0.632, 0.584, 0], [0.368, 0.584, 0], [0.181, 0.452, 0], [0.181, 0.265, 0],
-        [0.368, 0.134, 0], [0.632, 0.134, 0], [0.819, 0.265, 0],
-      ],
+      lamps: [],
     },
   },
   ut2003: {
@@ -179,14 +174,9 @@ export const LOOKS: Record<string, Look> = {
       },
     ],
     pad: {
-      picture: "pad-ut2003.webp", centre: 0.3586, ring: 0.155, ratio: 0.283,
-      shape: [8, 0.368, 0.45, 0.071],
+      picture: "pad-ut2003.webp", centre: 0.4597, ring: 0.12, ratio: 0.3267, flat: 0.34,
       light: "120,190,255", hue: "165deg",
-      lamps: [
-        [0.779, 0.645, 1], [0.5, 0.727, 1], [0.221, 0.645, 1], [0.819, 0.452, 0],
-        [0.632, 0.584, 0], [0.368, 0.584, 0], [0.181, 0.452, 0], [0.181, 0.265, 0],
-        [0.368, 0.134, 0], [0.632, 0.134, 0], [0.819, 0.265, 0],
-      ],
+      lamps: [],
     },
   },
   unreal2: {
@@ -216,14 +206,9 @@ export const LOOKS: Record<string, Look> = {
       },
     ],
     pad: {
-      picture: "pad-unreal2.webp", centre: 0.3649, ring: 0.15, ratio: 0.3122,
-      shape: [4, 0.369, 0.44, 0.083],
-      light: "255,138,60", hue: "-28deg",
-      lamps: [
-        [0.828, 0.421, 0], [0.804, 0.56, 0], [0.588, 0.575, 0], [0.412, 0.575, 0],
-        [0.196, 0.56, 0], [0.172, 0.421, 0], [0.172, 0.308, 0], [0.196, 0.17, 0],
-        [0.412, 0.155, 0], [0.588, 0.155, 0], [0.804, 0.17, 0], [0.828, 0.308, 0],
-      ],
+      picture: "pad-unreal2.webp", glow: "pad-unreal2-glow.webp", centre: 0.5032, ring: 0.1461, ratio: 0.3312, flat: 0.347,
+      light: "255,70,50", hue: "-48deg",
+      lamps: [],
     },
   },
   ut2004: {
@@ -245,22 +230,18 @@ export const LOOKS: Record<string, Look> = {
       },
     ],
     pad: {
-      picture: "pad-ut2004.webp", centre: 0.3425, ring: 0.1484, ratio: 0.2812,
-      shape: [0, 0.375, 0.464, 0.073],
+      picture: "pad-ut2004.webp", centre: 0.4693, ring: 0.12, ratio: 0.3089, flat: 0.34,
       light: "255,200,120", hue: "-12deg",
-      lamps: [
-        [0.786, 0.641, 1], [0.5, 0.726, 1], [0.214, 0.641, 1], [0.828, 0.389, 0],
-        [0.778, 0.474, 0], [0.685, 0.54, 0], [0.565, 0.575, 0], [0.435, 0.575, 0],
-        [0.315, 0.54, 0], [0.222, 0.474, 0], [0.172, 0.389, 0], [0.172, 0.296, 0],
-        [0.222, 0.21, 0], [0.315, 0.145, 0], [0.435, 0.11, 0], [0.565, 0.11, 0],
-        [0.685, 0.145, 0], [0.778, 0.21, 0], [0.828, 0.296, 0],
-      ],
+      lamps: [],
     },
   },
 };
 
 // The two that came after: the third engine and the fourth.
-const RED_PAD: Pad = { ...LOOKS["ut2004"]!.pad, picture: "pad-ut3.webp", light: "255,96,72", hue: "-45deg" };
+const RED_PAD: Pad = {
+  picture: "pad-ut3.webp", glow: "pad-ut3-glow.webp", centre: 0.3853, ring: 0.1387, ratio: 0.3559, flat: 0.14,
+  light: "255,96,72", hue: "-45deg", lamps: [],
+};
 LOOKS["ut3"] = {
   name: "Unreal Tournament 3",
   year: "2007",
@@ -291,7 +272,10 @@ LOOKS["ut4"] = {
     front: "box/ut4-f.webp", logo: "logo/ut4.webp",
     width: 0.737, depth: 0.075, colour: "#20262c",
   }],
-  pad: { ...LOOKS["ut99"]!.pad, picture: "pad-ut2003.webp", light: "120,190,255", hue: "165deg" },
+  pad: {
+    picture: "pad-ut4.webp", glow: "pad-ut4-glow.webp", centre: 0.4178, ring: 0.2149, ratio: 0.3421, flat: 0.357,
+    light: "120,190,255", hue: "165deg", lamps: [],
+  },
 };
 
 /** What can be said about a game on this computer. */

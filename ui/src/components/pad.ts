@@ -23,6 +23,12 @@ function lamps(pad: Pad): HTMLElement[] {
   });
 }
 
+/** The lit parts of the picture, breathing over it, if it has them. */
+function sheen(app: App, pad: Pad): HTMLElement[] {
+  const address = pad.picture && pad.glow ? app.picture(pad.glow) : null;
+  return address ? [h("img", { class: "sheen", src: address, alt: "", draggable: "false" })] : [];
+}
+
 /** Stands in where there is no picture: a plain disc with a ring of light. */
 function drawnPad(pad: Pad): SVGElement {
   const width = 400;
@@ -82,13 +88,13 @@ export function createPad(app: App, pad: Pad, width: number): HTMLElement {
     h(
       "div",
       { class: "glow" },
+      ...sheen(app, pad),
       h(
         "div",
         { class: "ring" },
         h("i", { class: "pulse" }),
-        h("i", { class: "sweep" }),
-        h("i", { class: "dashes" }),
-        h("i", { class: "dashes inner" }),
+        h("i", { class: "wave" }),
+        h("i", { class: "wave later" }),
       ),
       h("div", { class: "lamps" }, ...lamps(pad)),
       h("div", { class: "beam" }, h("i", { class: "haze" })),
@@ -104,6 +110,7 @@ export function createPad(app: App, pad: Pad, width: number): HTMLElement {
     "--hue": pad.hue,
     "--centre": String(pad.centre),
     "--ring": String(pad.ring),
+    "--flat": String(pad.flat ?? 0.2),
     "--ratio": String(pad.ratio),
   });
   return element;

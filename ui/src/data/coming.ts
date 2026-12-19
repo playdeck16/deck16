@@ -35,9 +35,27 @@ const emulated = (program: string, windows: Level, macos: Level, linux: Level): 
 };
 
 
-const pad = (from: string, picture: string, light: string, hue: string): Pad => ({
-  ...LOOKS[from]!.pad, picture, light, hue,
-});
+// The two Championships keep the pads drawn for Deck16: neither game has one
+// of its own to show.
+const CHAMPIONSHIP: Pad = {
+  picture: "pad-uc.webp", centre: 0.3649, ring: 0.15, ratio: 0.3122,
+  shape: [4, 0.369, 0.44, 0.083],
+  light: "255,138,60", hue: "-28deg",
+  lamps: [
+    [0.828, 0.421, 0], [0.804, 0.56, 0], [0.588, 0.575, 0], [0.412, 0.575, 0],
+    [0.196, 0.56, 0], [0.172, 0.421, 0], [0.172, 0.308, 0], [0.196, 0.17, 0],
+    [0.412, 0.155, 0], [0.588, 0.155, 0], [0.804, 0.17, 0], [0.828, 0.308, 0],
+  ],
+};
+const CHAMPIONSHIP_2: Pad = {
+  picture: "pad-uc2.webp", centre: 0.3211, ring: 0.1376, ratio: 0.2817,
+  shape: [6, 0.3, 0.41, 0.088],
+  light: "110,232,245", hue: "145deg",
+  lamps: [
+    [0.732, 0.416, 0], [0.5, 0.511, 0], [0.268, 0.416, 0],
+    [0.268, 0.226, 0], [0.5, 0.131, 0], [0.732, 0.226, 0],
+  ],
+};
 const RED = LOOKS["ut3"]!.pad;
 
 // In the order they came out.
@@ -111,7 +129,7 @@ export const COMING: Record<string, Coming> = {
         front: "box/uc-decl-f.webp", back: "box/uc-decl-b.webp", logo: "logo/uc.webp",
         width: 0.7, depth: 0.075, colour: "#101210", shell: "xbox",
       }],
-      pad: LOOKS["unreal2"]!.pad,
+      pad: CHAMPIONSHIP,
     },
   },
   u2x: {
@@ -149,7 +167,7 @@ export const COMING: Record<string, Coming> = {
         front: "box/uc2-uk-f.webp", back: "box/uc2-uk-b.webp", logo: "logo/uc2.webp",
         width: 0.711, depth: 0.077, colour: "#101210", shell: "xbox",
       }],
-      pad: pad("unreal", "pad-uc2.webp", "110,232,245", "145deg"),
+      pad: CHAMPIONSHIP_2,
     },
   },
   ut3ps3: {

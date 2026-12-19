@@ -45,6 +45,7 @@ use crate::install::download::{read_aside, PATIENCE};
 use crate::install::{Cancel, DOWNLOADS_DIR_NAME};
 use crate::online;
 use crate::play::{self, Installed, Place};
+use crate::quick::{self, Beginning, QuickStart};
 use crate::tidy;
 use crate::web::{self, WebError};
 
@@ -566,17 +567,78 @@ impl Mods {
     /// Gets a game ready to begin on a map, or in its menu as always. What
     /// it has to be told for that, if anything: the game of 2014 takes no
     /// map from its command line, only from its settings.
-    pub fn begin_on(&self, installed: &Installed, map: Option<&str>) -> Option<String> {
+    pub fn begin_on(&self, installed: &Installed, first: Option<&Beginning>) -> Option<String> {
+        let data = self.folder.parent().unwrap_or(&self.folder);
+        let options = first.and_then(|first| quick::begin(installed, data, first));
         if installed.game != later::UT4 {
-            return play::map_argument(installed, map?);
+            return Some(first?.map.clone() + &options?);
         }
-        let whole = map.and_then(|map| self.whole_map(installed, map));
-        online::begin_on(&installed.place, whole.as_deref());
+        let whole = first.and_then(|first| self.whole_map(installed, &first.map));
+        online::begin_on(
+            &installed.place,
+            whole.as_deref(),
+            options.as_deref().unwrap_or_default(),
+        );
         None
     }
 
-    /// A map as the game of 2014 calls it, from a mod that is on.
+    /// What a match with bots can be started with.
+    pub fn quick_start(&self, installed: &Installed) -> Option<QuickStart> {
+        let data = self.folder.parent().unwrap_or(&self.folder);
+        quick::look(installed, data, &self.maps(installed))
+    }
+
+    /// The maps of a game: its own and those of mods that are on.
+    fn maps(&self, installed: &Installed) -> Vec<String> {
+        let place = &installed.place;
+        let mut maps = match installed.game.as_str() {
+            later::UT4 => later::own_maps(place)
+                .iter()
+                .filter_map(|whole| whole.rsplit('/').next())
+                .filter(|map| !later::UNFINISHED.contains(map))
+                .map(str::to_owned)
+                .collect(),
+            game => {
+                let folder = match game {
+                    "ut3" => &place.install_dir,
+                    _ => &place.data_dir.join("Maps"),
+                };
+                let mut names = Vec::new();
+                sort::walk(folder, &mut |path| {
+                    if let Some(name) = path.file_name() {
+                        names.push(name.to_string_lossy().into_owned());
+                    }
+                });
+                if game == "ut3" {
+                    later::maps_in_ut3(names.iter().map(String::as_str))
+                } else {
+                    let stems = names.iter().filter_map(|name| name.rsplit_once('.'));
+                    stems
+                        .filter(|(_, end)| {
+                            ["unr", "ut2"].iter().any(|e| end.eq_ignore_ascii_case(e))
+                        })
+                        .map(|(stem, _)| stem.to_owned())
+                        .collect()
+                }
+            }
+        };
+        let mods = self.load().mods;
+        let on = mods
+            .iter()
+            .filter(|owned| owned.on && owned.game == installed.game);
+        let theirs = on.flat_map(|owned| &owned.maps);
+        maps.extend(theirs.map(|map| map.rsplit('/').next().unwrap_or(map).to_owned()));
+        maps.sort_by_key(|map| map.to_lowercase());
+        maps.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        maps
+    }
+
+    /// A map as the game of 2014 calls it: its own, or from a mod that is on.
     fn whole_map(&self, installed: &Installed, map: &str) -> Option<String> {
+        let own = later::own_maps(&installed.place);
+        if let Some(whole) = own.iter().find(|w| w.rsplit('/').next() == Some(map)) {
+            return Some(whole.clone());
+        }
         let mods = self.load().mods;
         let here = mods
             .iter()

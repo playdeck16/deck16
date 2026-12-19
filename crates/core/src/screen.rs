@@ -401,9 +401,10 @@ const PLACED: [&str; 4] = ["ut4", "ut3", "ut2003", "unreal2"];
 
 /// Those of them that are too slow for every pixel of a sharp screen: on an
 /// M1 Pro UT3 shows 4 pictures a second with 3456 x 2234 and 18 with
-/// half of that in each direction. Unreal II is fast enough, but what it
-/// writes on the screen keeps its size in pixels and could not be read.
-const COARSE: [&str; 2] = ["ut3", "unreal2"];
+/// half of that in each direction, and UT4 17 and more than 60. Unreal II is
+/// fast enough, but what it writes on the screen keeps its size in pixels
+/// and could not be read.
+const COARSE: [&str; 3] = ["ut3", "ut4", "unreal2"];
 
 /// Those of them that read from their settings file how to open.
 const LAID_BY_SETTINGS: [&str; 2] = ["ut2003", "unreal2"];
@@ -1008,10 +1009,10 @@ mod tests {
             assert_eq!(display_for("ut3", window, &screens), SECOND);
         }
         // Nobody here to lay a full screen on the second one. So it goes to
-        // the main one, and is sharp there.
+        // the main one, where it is as coarse as on any sharp one.
         let full = display_for("ut4", Some(Screen::Fullscreen), &screens);
         if cfg!(target_os = "macos") {
-            assert_eq!((full.size, full.origin), (BUILT_IN.size, None));
+            assert_eq!((full.size, full.origin), ((1728, 1117), None));
         }
     }
 

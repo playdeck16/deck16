@@ -138,7 +138,7 @@ export function railLayout(app: App): Layout {
       tip: app.text("nav.languageTip"),
       on: { click: () => toggleMenu(Boolean(menu.hidden)) },
     },
-    icon("globe", 15),
+    icon("globe", 14),
     h("span", {}, app.state.i18n.language.toUpperCase()),
   );
   const language = h("div", { class: "language" }, languageButton, menu);

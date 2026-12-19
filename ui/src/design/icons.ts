@@ -33,7 +33,10 @@ const ICONS = {
   tune: [line("M3 5h14M3 10h14M3 15h14", 1.4), area("M11 3h3v4h-3zM5 8h3v4H5zM12 13h3v4h-3z")],
   ok: [line("M4 10.5 8 14.5 16 6", 2.2)],
   heart: [area("M10 17 3.2 10.2A4 4 0 0 1 10 5a4 4 0 0 1 6.8 5.2z")],
-  globe: [line("M4 3h9l4 4v10H4z", 1.5), line("M7 8h7M7 11h7M7 14h4", 1.5)],
+  globe: [
+    line("M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14z", 1.5),
+    line("M10 3c-4 3.6-4 10.4 0 14c4-3.6 4-10.4 0-14zM3.2 10h13.6", 1.3),
+  ],
   trash: [line("M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11M8.4 8.5v5M11.6 8.5v5", 1.4)],
   close: [line("M5 5l10 10M15 5 5 15", 1.8)],
   copy: [line("M7 7h10v10H7z", 1.5), line("M13 7V3H3v10h4", 1.5)],

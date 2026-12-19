@@ -158,4 +158,4 @@ export async function openAtArchive(app: App, page: string): Promise<void> {
 
 /** Starts a mod that is a game of its own, or the game on one of its maps. */
 export const playMod = (app: App, mod: Mod, map?: string): Promise<void> =>
-  app.play(mod.game, null, false, null, map ? { map } : { own: mod.id }, map ? undefined : mod.name);
+  app.play(mod.game, null, false, null, map ? { map: { map } } : { own: mod.id }, map ? undefined : mod.name);

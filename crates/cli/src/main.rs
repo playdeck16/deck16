@@ -36,6 +36,7 @@ use deck16_core::log::{Level, Log, LogEntry};
 use deck16_core::paths::data_dir;
 use deck16_core::platform::{Arch, Os};
 use deck16_core::play::{self, Installed, PlayError, Visitor};
+use deck16_core::quick::Beginning;
 use deck16_core::remove;
 use deck16_core::screen::{self, Screen};
 use deck16_core::servers::{Answer, SavedServers, ServerBook, ServerError, Visit};
@@ -1828,7 +1829,8 @@ fn play_command(
         }
         // The games read it before everything else.
         let mods = deck16_core::mods::Mods::new(&app.data_dir()?);
-        if let Some(map) = mods.begin_on(&installed, opening.map.as_deref()) {
+        let first = opening.map.as_deref().map(Beginning::on);
+        if let Some(map) = mods.begin_on(&installed, first.as_ref()) {
             more.insert(0, map);
         }
         let child =

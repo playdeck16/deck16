@@ -563,6 +563,15 @@ fn set_tuning(shell: State<'_, Shell>, game: String, tuning: Tuning) -> Result<(
     shell.set_tuning(game, tuning)
 }
 
+/// What a match with bots can be started with.
+#[tauri::command(async)]
+fn quick_start(
+    shell: State<'_, Shell>,
+    game: String,
+) -> Result<Option<deck16_core::quick::QuickStart>, ErrorInfo> {
+    shell.quick_start(&game)
+}
+
 /// The matches recorded in a game.
 #[tauri::command(async)]
 fn demos(
@@ -1315,6 +1324,7 @@ pub fn run() {
             window_action,
             warm_pictures,
             demos,
+            quick_start,
             show_demo,
             measured,
             fine,

@@ -957,3 +957,113 @@
     animation: none;
   }
 }
+
+/* Where to begin: missions or maps, and how a match is played. */
+.where-rules {
+  display: grid;
+  grid-template-columns: 1.5fr 1.2fr 1.1fr 0.9fr 0.9fr;
+  gap: 12px;
+}
+
+.where-rules label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.where-rules label[hidden] {
+  display: none;
+}
+
+.where-rules label > span {
+  font-size: 12px;
+  color: var(--soft);
+}
+
+.where-rules select,
+.where-rules input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: rgb(0 0 0 / 0.35);
+  border: 1px solid var(--line);
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.where-rules select {
+  padding-right: 30px;
+  text-overflow: ellipsis;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--mute) 50%) calc(100% - 17px) 50% / 6px 6px no-repeat,
+    linear-gradient(135deg, var(--mute) 50%, transparent 50%) calc(100% - 11px) 50% / 6px 6px no-repeat,
+    rgb(0 0 0 / 0.35);
+}
+
+.where-rules input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+}
+
+.where-mutators {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 14px;
+  font-size: 14px;
+}
+
+.where-tools {
+  display: flex;
+  margin-top: 20px;
+  gap: 10px;
+  align-items: center;
+}
+
+.where-tools input {
+  flex: 1;
+  min-width: 0;
+}
+
+.where-list {
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+  margin-top: 14px;
+  padding-right: 8px;
+}
+
+.where-group + .where-group {
+  margin-top: 20px;
+}
+
+.where-group h3 {
+  margin: 0 0 10px;
+}
+
+.where-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.where-grid .btn {
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.where-grid .btn span {
+  /* Room for the tails of the letters, which would be cut off. */
+  padding-block: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.where-list.where-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+}

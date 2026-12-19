@@ -96,6 +96,9 @@ export class Music {
   #stream: Stream | null = null;
   /** Where the module that plays is, and how long it is, in seconds. */
   #modulePosition = 0;
+  /** The place the track is being moved to. Until it is there, that is where
+   *  it is shown: the old place would make the bar jump back for a moment. */
+  #going: { to: number; since: number } | null = null;
   #moduleLength = 0;
   /** Counts the tracks started; what belongs to an older one is ignored. */
   #turn = 0;
@@ -181,6 +184,7 @@ export class Music {
         if (turn !== this.#turn) return;
         this.#modulePosition = 0;
         this.#moduleLength = 0;
+        this.#going = null;
         const [bytes] = parts;
         node.port.postMessage({ cmd: "play", val: bytes }, [bytes!]);
         if (from > 0) node.port.postMessage({ cmd: "setPos", val: from });
@@ -263,7 +267,7 @@ export class Music {
     if (stream) {
       const before = stream.lengths.slice(0, stream.part).reduce((sum, length) => sum + length, 0);
       const here = Math.min(Math.max(0, context.currentTime - stream.zero), stream.lengths[stream.part] ?? 0);
-      return { at: before + here, length: stream.lengths.reduce((sum, length) => sum + length, 0) };
+      return { at: this.#going?.to ?? before + here, length: stream.lengths.reduce((sum, length) => sum + length, 0) };
     }
     if (this.#moduleLength > 0) return { at: Math.min(this.#modulePosition, this.#moduleLength), length: this.#moduleLength };
     return null;
@@ -283,12 +287,18 @@ export class Music {
         at -= stream.lengths[part]!;
         part += 1;
       }
-      await this.#startPart(stream, part, Math.min(at, Math.max(0, stream.lengths[part]! - 0.05)));
+      const going = (this.#going = { to: Math.max(0, seconds), since: performance.now() });
+      try {
+        await this.#startPart(stream, part, Math.min(at, Math.max(0, stream.lengths[part]! - 0.05)));
+      } finally {
+        if (this.#going === going) this.#going = null;
+      }
       return;
     }
     if (this.#moduleLength > 0 && this.#modules) {
       const node = await this.#modules;
       this.#modulePosition = Math.max(0, seconds);
+      this.#going = { to: this.#modulePosition, since: performance.now() };
       node.port.postMessage({ cmd: "setPos", val: this.#modulePosition });
     }
   }
@@ -467,6 +477,14 @@ export class Music {
     });
   }
 
+  /** Where a module says it is. Said before it was moved, that is over. */
+  #movedTo(seconds: number): void {
+    const going = this.#going;
+    if (going && Math.abs(seconds - going.to) > 4 && performance.now() - going.since < 1000) return;
+    this.#going = null;
+    this.#modulePosition = seconds;
+  }
+
   #stopSource(): void {
     if (!this.#source) return;
     this.#source.onended = null;
@@ -481,6 +499,7 @@ export class Music {
     this.#stream = null;
     this.#modulePosition = 0;
     this.#moduleLength = 0;
+    this.#going = null;
     this.#stopSource();
     void this.#modules?.then((node) => node.port.postMessage({ cmd: "stop" }));
   }
@@ -510,7 +529,7 @@ export class Music {
       // Once through: the next track follows, as in a playlist.
       node.port.postMessage({ cmd: "config", val: { repeatCount: 0, stereoSeparation: 100, interpolationFilter: 0 } });
       node.port.onmessage = ({ data }: MessageEvent<{ cmd: string; pos?: number; meta?: { dur?: number } }>) => {
-        if (data.cmd === "pos") this.#modulePosition = data.pos ?? 0;
+        if (data.cmd === "pos") this.#movedTo(data.pos ?? 0);
         if (data.cmd === "meta") this.#moduleLength = data.meta?.dur ?? 0;
         if (data.cmd !== "end" && data.cmd !== "err") return;
         node.port.postMessage({ cmd: "stop" });

@@ -138,9 +138,46 @@ export const setTuning = (game: string, tuning: Tuning) => call<void>("set_tunin
 
 export const setProfile = (profile: Profile) => call<void>("set_profile", { profile });
 
+/** How a match with bots is played. */
+export interface Rules {
+  /** null is as many as the map is made for. */
+  bots: number | null;
+  skill: number;
+  /** null is what the game takes by itself, 0 is no end. */
+  goal: number | null;
+  time: number | null;
+  mutators: boolean;
+}
+
+export interface Beginning {
+  map: string;
+  mode?: string;
+  rules?: Rules;
+}
+
+/** What a match can be started with, and how it was played last. */
+export interface QuickStart {
+  modes: {
+    id: string;
+    name: string;
+    maps: string[];
+    /** Whether it ends at a number of points or after some minutes. */
+    ends: boolean;
+    goal: number | null;
+    time: number | null;
+  }[];
+  mode: string | null;
+  bots: number | null;
+  most_bots: number;
+  fits_map: boolean;
+  skill: number;
+  mutators: string[];
+  use_mutators: boolean;
+}
+
 /** What a game begins with: a map, or a mod that is a game of its own. */
 export interface First {
-  map?: string;
+  map?: Beginning;
   own?: string;
   /** A recorded match to watch. */
   demo?: string;
@@ -259,6 +296,9 @@ export interface Demo {
   time: number;
   playable: boolean;
 }
+
+/** What a match with bots can be started with, null for a game without. */
+export const quickStart = (game: string) => call<QuickStart | null>("quick_start", { game });
 
 export const demos = (game: string) => call<Demo[] | null>("demos", { game });
 export const showDemo = (game: string, name: string) => call<void>("show_demo", { game, name });

@@ -72,6 +72,7 @@ pub fn set_up(
             let on_metal = cfg!(target_os = "macos") && wine::prefix(&place.executable).is_some();
             for file in ut4_settings(place) {
                 changed |= with_master(&file).map_err(write_error(&file))?;
+                changed |= fetched_fast(&file).map_err(write_error(&file))?;
                 if on_metal {
                     let once = !wine::has_nearer();
                     changed |= drawn_once(&file, once).map_err(write_error(&file))?;
@@ -302,38 +303,67 @@ fn with_master(file: &Path) -> io::Result<bool> {
 }
 
 /// Where the settings of the game say which map it begins on.
-const UT4_BEGINNING: (&str, &str) = ("/Script/EngineSettings.GameMapsSettings", "GameDefaultMap");
+const UT4_BEGINNING: &str = "/Script/EngineSettings.GameMapsSettings";
+const UT4_FIRST_MAP: &str = "GameDefaultMap";
+/// What it puts behind the map.
+const UT4_FIRST_OPTIONS: &str = "LocalMapOptions";
 
 /// Has the game of 2014 begin on this map, as it calls it itself, or in its
 /// menu again: the line stays in its settings until the next start.
-pub(crate) fn begin_on(place: &Place, map: Option<&str>) {
+pub(crate) fn begin_on(place: &Place, map: Option<&str>, options: &str) {
     for file in ut4_settings(place) {
         let Ok((text, encoding)) = screen::read(&file) else {
             continue;
         };
-        let after = beginning(&text, map);
+        let after = beginning(&text, map, options);
         if after != text {
             let _ = screen::write(&file, &after, encoding);
         }
     }
 }
 
-fn beginning(text: &str, map: Option<&str>) -> String {
-    let (section, key) = UT4_BEGINNING;
-    if let Some(map) = map {
-        return with_added(text, section, key, map);
-    }
+fn beginning(text: &str, map: Option<&str>, options: &str) -> String {
     let is = |line: &str| {
-        line.split_once('=')
-            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        line.split_once('=').is_some_and(|(name, _)| {
+            [UT4_FIRST_MAP, UT4_FIRST_OPTIONS]
+                .iter()
+                .any(|key| name.trim().eq_ignore_ascii_case(key))
+        })
     };
     let lines = text.split_inclusive('\n');
-    lines.filter(|line| !is(line)).collect()
+    let mut after: String = lines.filter(|line| !is(line)).collect();
+    if let Some(map) = map {
+        after = with_added(&after, UT4_BEGINNING, UT4_FIRST_MAP, map);
+        if !options.is_empty() {
+            after = with_added(&after, UT4_BEGINNING, UT4_FIRST_OPTIONS, options);
+        }
+    }
+    after
 }
 
 /// What keeps the game from drawing its world twice, in its settings.
 const UT4_DRAWN_ONCE: [(&str, &str); 2] = [("r.EarlyZPass", "0"), ("r.DBuffer", "0")];
 const UT4_DRAWING: &str = "SystemSettings";
+
+/// How many megabytes of textures may be on their way at once. The game
+/// allows 50, and shows a new map blurred for six seconds with it; with this
+/// it is sharp after one, at the same speed.
+const UT4_ON_THE_WAY: (&str, &str) = ("r.Streaming.MaxTempMemoryAllowed", "400");
+
+/// Lets the game fetch its textures faster. A line of its owner stays.
+fn fetched_fast(file: &Path) -> io::Result<bool> {
+    let (text, encoding) = screen::read(file)?;
+    let (key, value) = UT4_ON_THE_WAY;
+    let is = |line: &str| {
+        line.split_once('=')
+            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+    };
+    if text.lines().any(is) {
+        return Ok(false);
+    }
+    screen::write(file, &with_added(&text, UT4_DRAWING, key, value), encoding)?;
+    Ok(true)
+}
 
 /// The game draws its world twice: first only how far everything is, then
 /// the picture, of which it keeps a pixel only where it is as near as the
@@ -399,13 +429,15 @@ mod tests {
     #[test]
     fn the_game_of_2014_begins_on_a_map_once() {
         let text = "[Core.System]\r\nPaths=../../../Engine/Content\r\n";
-        let on = beginning(text, Some("/Game/Maps/DM-New"));
+        let on = beginning(text, Some("/Game/Maps/DM-New"), "?BotFill=4");
         assert!(on.contains("[/Script/EngineSettings.GameMapsSettings]"));
         assert!(on.contains("GameDefaultMap=/Game/Maps/DM-New"));
-        let other = beginning(&on, Some("/Game/CTF-New"));
+        let other = beginning(&on, Some("/Game/CTF-New"), "");
         assert_eq!(other.matches("GameDefaultMap").count(), 1);
-        assert!(!beginning(&other, None).contains("GameDefaultMap"));
-        assert_eq!(beginning(text, None), text);
+        assert!(on.contains("LocalMapOptions=?BotFill=4"));
+        assert!(!other.contains("BotFill"));
+        assert!(!beginning(&other, None, "").contains("GameDefaultMap"));
+        assert_eq!(beginning(text, None, ""), text);
     }
 
     #[test]
@@ -459,6 +491,23 @@ mod tests {
         // One line alone is not ours to take.
         fs::write(&file, "[SystemSettings]\nr.DBuffer=0\n").unwrap();
         assert!(!drawn_once(&file, false).unwrap());
+    }
+
+    #[test]
+    fn ut4_fetches_its_textures_faster_unless_its_owner_says_how() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Engine.ini");
+        fs::write(&file, "[Core.System]\nPaths=x\n").unwrap();
+        assert!(fetched_fast(&file).unwrap());
+        assert!(!fetched_fast(&file).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.ends_with("[SystemSettings]\nr.Streaming.MaxTempMemoryAllowed=400\n"));
+        fs::write(
+            &file,
+            "[SystemSettings]\nr.Streaming.MaxTempMemoryAllowed=90\n",
+        )
+        .unwrap();
+        assert!(!fetched_fast(&file).unwrap());
     }
 
     #[test]

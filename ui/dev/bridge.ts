@@ -281,6 +281,16 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return "[Engine.Player]\nConfiguredInternetSpeed=20000\n[SDLDrv.SDLClient]\nFrameRateLimit=0\nMinDesiredFrameRate=30.0\nBrightness=0.5\n" as T;
     case "expert_usual":
       return "[Engine.Player]\nConfiguredInternetSpeed=2600\n[SDLDrv.SDLClient]\nFrameRateLimit=200\nMinDesiredFrameRate=30\nBrightness=0.4\n" as T;
+    case "quick_start":
+      return {
+        modes: [
+          { id: "dm", name: "Deathmatch", maps: ["DM-Deck16][", "DM-Morpheus", "DM-Tempest", "DM-Zeto", "DM-Liandri", "DM-Phobos", "DM-Turbine"], ends: true, goal: 30, time: 0 },
+          { id: "ctf", name: "Capture the Flag", maps: ["CTF-Coret", "CTF-Face"], ends: true, goal: 3, time: null },
+          { id: "as", name: "Assault", maps: ["AS-Frigate"], ends: false, goal: null, time: null },
+        ],
+        mode: "dm", bots: 4, most_bots: 16, fits_map: args["game"] === "ut2004", skill: 2,
+        mutators: ["InstaGibDM", "LowGrav"], use_mutators: true,
+      } as T;
     case "demos":
       return [
         { name: "ctf-final", size: 4_812_000, time: 1_796_900_000, playable: true },

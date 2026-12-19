@@ -159,7 +159,13 @@ fn places_beyond_the_catalog(game: &str, os: Os, env: Env) -> Vec<Place> {
             })
             .collect(),
         (_, Os::Windows | Os::Macos) => {
-            own_program(game).map_or_else(Vec::new, |name| own_copies(name, os, env))
+            own_program(game).map_or_else(Vec::new, |name| {
+                let mut copies = own_copies(name, os, env);
+                // The one Deck16 set up itself comes before any other.
+                let own = own_place(game, env);
+                copies.sort_by_key(|place| Some(&place.install_dir) != own.as_ref());
+                copies
+            })
         }
         _ => Vec::new(),
     }
@@ -627,59 +633,13 @@ fn without_questions(program: &Path) -> Option<String> {
 
 /// Whether this can be the name of a map. The games read options out of what
 /// follows a question mark, and switches out of what begins with a dash.
-fn is_map_name(name: &str) -> bool {
+pub(crate) fn is_map_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && !name.starts_with(['-', '/', '.'])
         && !name
             .chars()
             .any(|c| c.is_control() || "?#=/\\\":,".contains(c))
-}
-
-/// The game modes of Unreal Tournament by the first letters of their maps,
-/// those that came with it and the mods people play. Its own menu tells the
-/// game which one it is; started with a map alone, the game would take what
-/// the map says, and many say nothing.
-const MODES: [(&str, &str); 8] = [
-    ("DM-", "Botpack.DeathMatchPlus"),
-    ("CTF-", "Botpack.CTFGame"),
-    ("DOM-", "Botpack.Domination"),
-    ("AS-", "Botpack.Assault"),
-    ("MH-", "MonsterHunt.MonsterHunt"),
-    ("JB-", "JailBreak.JailBreak"),
-    ("RA-", "RocketArena.RocketArenaGame"),
-    ("SCR-", "Soccer.SoccerMatch"),
-];
-
-/// How many play on a map of Unreal Tournament 3 that is started by itself.
-const UT3_PLAYERS: u32 = 6;
-
-/// What a game has to be told to begin on a map. Nothing if that cannot be
-/// the name of one.
-pub fn map_argument(installed: &Installed, map: &str) -> Option<String> {
-    if !is_map_name(map) {
-        return None;
-    }
-    let of = |start: &str| {
-        map.get(..start.len())
-            .is_some_and(|first| first.eq_ignore_ascii_case(start))
-    };
-    let mode = MODES
-        .iter()
-        .find(|(start, _)| installed.game == "ut99" && of(start))
-        .map(|(_, class)| *class)
-        .filter(|class| {
-            let package = class.split('.').next().unwrap_or_default();
-            let mods = installed.place.data_dir.join("System");
-            // Without the mod the map is better than nothing.
-            package == "Botpack" || mods.join(format!("{package}.u")).is_file()
-        });
-    Some(match mode {
-        Some(class) => format!("{map}?Game={class}"),
-        // With some bots: unlike the others it has no menu to call them in.
-        None if installed.game == "ut3" => format!("{map}?NumPlay={UT3_PLAYERS}"),
-        None => map.to_owned(),
-    })
 }
 
 /// Starts a program that goes on when Deck16 is closed.
@@ -746,51 +706,6 @@ mod tests {
         fs::write(&left, "[Mine]").unwrap();
         forget_a_bad_end(&place);
         assert!(left.exists());
-    }
-
-    #[test]
-    fn a_map_is_started_in_the_mode_it_was_made_for() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut installed = Installed {
-            game: "ut99".into(),
-            version: None,
-            complete: true,
-            running: false,
-            extras: Vec::new(),
-            place: Place {
-                install_dir: dir.path().into(),
-                data_dir: dir.path().into(),
-                executable: dir.path().join("game"),
-                settings: None,
-            },
-        };
-        let argument = |installed: &Installed, map| map_argument(installed, map);
-        assert_eq!(
-            argument(&installed, "ctf-Face][").as_deref(),
-            Some("ctf-Face][?Game=Botpack.CTFGame")
-        );
-        assert_eq!(
-            argument(&installed, "SP2D-Intro").as_deref(),
-            Some("SP2D-Intro")
-        );
-        assert_eq!(argument(&installed, "DM-X?Game=Evil.Evil"), None);
-        // Only once the mod is there.
-        assert_eq!(
-            argument(&installed, "MH-Canyon").as_deref(),
-            Some("MH-Canyon")
-        );
-        std::fs::create_dir(dir.path().join("System")).unwrap();
-        std::fs::write(dir.path().join("System/MonsterHunt.u"), "").unwrap();
-        assert_eq!(
-            argument(&installed, "MH-Canyon").as_deref(),
-            Some("MH-Canyon?Game=MonsterHunt.MonsterHunt")
-        );
-        // The later games find out by themselves.
-        installed.game = "ut2004".into();
-        assert_eq!(
-            argument(&installed, "CTF-Face3").as_deref(),
-            Some("CTF-Face3")
-        );
     }
 
     // Its folders are those of a Mac or of Linux.
@@ -905,6 +820,22 @@ mod tests {
         let folder = disk.path().join("UT2003");
         put(&folder.join("System/UT2003.exe"), "program");
         assert_eq!(look("ut2003").unwrap().place.install_dir, folder);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_copy_deck16_set_up_comes_first() {
+        let home = tempfile::tempdir().unwrap();
+        let env = env_with(home.path());
+        let own = own_place("ut3", &env).unwrap();
+        let drives = own.ancestors().nth(4).unwrap().to_owned();
+        for other in ["a-copy", "ut3-old", "zz"] {
+            let folder = drives.join(other).join("drive_c/Games/UT3");
+            put(&folder.join(program_path("UT3")), "program");
+        }
+        put(&own.join(program_path("UT3")), "program");
+        let found = find_on(&catalog(), "ut3", Os::Macos, Arch::Arm64, &env).unwrap();
+        assert_eq!(found.place.install_dir, own);
     }
 
     #[test]

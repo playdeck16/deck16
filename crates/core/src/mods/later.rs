@@ -13,6 +13,7 @@
 use std::fs;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use super::archive::Kind;
 use super::sort::{self, readme, walk, Sorted};
@@ -359,6 +360,34 @@ pub fn maps_in_pak(file: &Path) -> io::Result<Vec<String>> {
     maps.sort();
     maps.dedup();
     Ok(maps)
+}
+
+/// Maps the makers of the game of 2014 only tried things on.
+pub const UNFINISHED: [&str; 4] = ["DM-ASDF", "DM-DeckTest", "DM-NickTest1", "CTF-Blank"];
+
+/// The maps the game of 2014 came with, as it calls them. Reading them out
+/// of its package takes a moment, so they are read once.
+pub fn own_maps(place: &Place) -> Vec<String> {
+    static READ: Mutex<Option<(PathBuf, Vec<String>)>> = Mutex::new(None);
+    let folder = place.install_dir.join("UnrealTournament/Content/Paks");
+    let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, maps)) = read.as_ref().filter(|(of, _)| *of == folder) {
+        return maps.clone();
+    }
+    let package = fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("UnrealTournament-") && ending(&name) == "pak"
+        });
+    let maps = package
+        .and_then(|package| maps_in_pak(&package).ok())
+        .unwrap_or_default();
+    *read = Some((folder, maps.clone()));
+    maps
 }
 
 fn number(from: &mut &[u8]) -> io::Result<u32> {

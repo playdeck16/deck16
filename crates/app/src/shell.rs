@@ -26,6 +26,7 @@ use deck16_core::needs;
 use deck16_core::online;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
+use deck16_core::quick::{Beginning, QuickStart};
 use deck16_core::ratings::{ratings, Rated};
 use deck16_core::remove;
 use deck16_core::screen::{self, Screen, Screens};
@@ -164,7 +165,7 @@ pub struct How {
     pub extra: Option<Extra>,
     /// A map to begin with.
     #[serde(default)]
-    pub map: Option<String>,
+    pub map: Option<Beginning>,
     /// A mod from the library that is started as a game of its own.
     #[serde(default)]
     pub own: Option<String>,
@@ -1194,7 +1195,7 @@ impl Shell {
         })?;
         let own = own.flatten();
         first.extend(own.iter().flat_map(|own| own.arguments.clone()));
-        first.extend(self.mods.begin_on(&installed, map.as_deref()));
+        first.extend(self.mods.begin_on(&installed, map.as_ref()));
         let visitor = server
             .map(|address| self.server_result(self.servers.check(game, address)))
             .transpose()?
@@ -1410,6 +1411,12 @@ impl Shell {
         }
         self.follow(game, child, PATIENCE);
         Ok(())
+    }
+
+    /// What a match with bots can be started with, `None` for a game without.
+    pub fn quick_start(&self, game: &str) -> Result<Option<QuickStart>, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game);
+        Ok(installed.and_then(|installed| self.mods.quick_start(&installed)))
     }
 
     /// The recorded matches of a game, `None` for a game without.

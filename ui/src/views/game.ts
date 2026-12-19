@@ -7,7 +7,7 @@ import { archiveHint } from "../components/archive-hint.ts";
 import { createBox, isCase } from "../components/box.ts";
 import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
-import { askMission, hasMissions } from "../components/missions.ts";
+import { askWhere, choiceOf } from "../components/missions.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
 import {
@@ -243,33 +243,36 @@ export function gameView(app: App): View {
           }),
           button({ label: app.text("leave.leave"), onClick: () => askToLeave(app) }),
         );
-      } else actions.push(
-        button({
-          label: app.text("game.play"),
-          icon: "play",
-          kind: "primary",
-          disabled: !app.canPlay(game.id),
-          onClick: () => void app.play(game.id),
-        }),
-        ...serverButton(),
-        ...(hasMissions(game.id)
-          ? [
-              button({
-                label: app.text("missions.title"),
-                disabled: !app.canPlay(game.id),
-                onClick: () => askMission(app, game.id),
-              }),
-            ]
-          : []),
-        ...(installed.extras ?? []).map((extra) =>
+      } else {
+        const where = choiceOf(game.id);
+        actions.push(
           button({
-            label: EXTRAS[extra],
+            label: app.text("game.play"),
             icon: "play",
+            kind: "primary",
             disabled: !app.canPlay(game.id),
-            onClick: () => void app.play(game.id, null, false, extra),
+            onClick: () => void app.play(game.id),
           }),
-        ),
-      );
+          ...serverButton(),
+          ...(where && !title
+            ? [
+                button({
+                  label: app.text(where),
+                  disabled: !app.canPlay(game.id),
+                  onClick: () => askWhere(app, game.id),
+                }),
+              ]
+            : []),
+          ...(installed.extras ?? []).map((extra) =>
+            button({
+              label: EXTRAS[extra],
+              icon: "play",
+              disabled: !app.canPlay(game.id),
+              onClick: () => void app.play(game.id, null, false, extra),
+            }),
+          ),
+        );
+      }
       notes.push(
         title && !running
           ? app.text(title.port ? "console.portPlayText" : "console.playText", program)

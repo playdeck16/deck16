@@ -6,6 +6,7 @@
 ; and the checksum of the file it has looked at into runtime.nsh.
 
 !include "${__FILEDIR__}/../../../target/windows/runtime.nsh"
+!include "${__FILEDIR__}/look.nsh"
 
 ; Leaves the SHA-256 of a file in $0, in small letters, or something else if
 ; the file cannot be read. Uses $1 to $6.

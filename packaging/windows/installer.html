@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+
+The pictures of the Windows installer. packaging/windows/render.swift makes
+the files in crates/app/windows from it: the tall one beside the first and
+the last page, and with ?header the small one at the top of the others. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../ui/node_modules/@fontsource/inter/latin-400.css">
+<link rel="stylesheet" href="../../ui/node_modules/@fontsource/inter/latin-600.css">
+<style>
+html, body { margin: 0; overflow: hidden; background: #0a0d12; font-family: Inter, sans-serif; color: #eef3f6; }
+.side { position: absolute; width: 164px; height: 314px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 34%, rgba(70, 211, 234, .26), transparent 62%), #0a0d12; }
+.side::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 1px;
+  background: linear-gradient(transparent, rgba(70, 211, 234, .55) 34%, transparent); }
+.lines { position: absolute; inset: 0; }
+.side img { position: absolute; left: 42px; top: 66px; width: 80px; height: 80px; }
+.name { position: absolute; top: 164px; width: 100%; text-align: center; font-size: 19px; font-weight: 600; letter-spacing: 2.5px; text-indent: 2.5px; }
+.what { position: absolute; top: 189px; width: 100%; text-align: center; font-size: 9.5px; line-height: 1.5; color: #a9b4bf; }
+.foot { position: absolute; bottom: 12px; width: 100%; text-align: center; font-size: 8px; color: #7f8b97; }
+.head { display: none; position: absolute; width: 150px; height: 57px; background: #0a0d12; }
+.head img { position: absolute; right: 12px; top: 10px; width: 37px; height: 37px; }
+.header .head { display: block; }
+.header .side { display: none; }
+</style>
+</head>
+<body>
+<div class="side">
+  <svg class="lines" viewBox="0 0 164 314" fill="none" stroke="#46d3ea">
+    <path stroke-opacity=".20" d="M18 62 36 44h110v170l-18 18H18z"/>
+    <path stroke-opacity=".10" d="M6 58 32 32h126v186l-26 26H6z"/>
+    <path stroke-opacity=".9" stroke-width="1.5" d="M18 78V62l18-18h16M146 198v16l-18 18h-16"/>
+    <path stroke-opacity=".09" d="M-10 314 60 244M14 314l70-70M38 314l70-70M62 314l70-70M86 314l70-70M110 314l70-70"/>
+  </svg>
+  <img src="../../crates/app/icons/128x128@2x.png" alt="">
+  <div class="name">DECK16</div>
+  <div class="what">The classic Unreal games.<br>One launcher.</div>
+  <div class="foot">Free · GPL-3.0 · No telemetry</div>
+</div>
+<div class="head"><img src="../../crates/app/icons/128x128@2x.png" alt=""></div>
+<script>if (location.search === "?header") document.body.classList.add("header");</script>
+</body>
+</html>

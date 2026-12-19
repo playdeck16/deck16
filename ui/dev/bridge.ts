@@ -98,7 +98,7 @@ const fineCan = (view: [number, number] | null, change = {}) => ({
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
-  ut2003: fineCan([80, 100], { pace: false }), ut3: fineCan(null), ut4: fineCan(null, { line: false }),
+  ut2003: fineCan([80, 100], { pace: false }), ut3: fineCan([80, 100]), ut4: fineCan([80, 120], { line: false }),
 };
 
 const archive = recordedMods as (ModEntry & { game: string })[];

@@ -90,7 +90,12 @@ export function fineRows(app: App, game: string): HTMLElement {
       can.turn
         ? row(
             app.text("fine.turn"),
-            app.text(app.start.build.os === "macos" ? "fine.turnTextMac" : "fine.turnText"),
+            [
+              app.text(app.start.build.os === "macos" ? "fine.turnTextMac" : "fine.turnText"),
+              game === "ut3" ? app.text("fine.named") : "",
+            ]
+              .join(" ")
+              .trim(),
             h(
               "div",
               { class: "actions" },

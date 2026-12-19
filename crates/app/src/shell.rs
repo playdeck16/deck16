@@ -1286,6 +1286,7 @@ impl Shell {
                 remastered,
                 size,
                 hertz: display.and_then(|display| display.hertz),
+                sharp: display.is_some_and(|display| display.sharp),
             };
             let fine = Fine::load(&self.data_dir);
             match fine::prepare(&self.data_dir, &installed.place, &fine, &wish) {

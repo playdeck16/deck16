@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::platform::Os;
 use crate::play::Place;
+use crate::profile;
 use crate::screen::{self, value_of};
 use crate::style::{marked, with_added};
 
@@ -134,13 +135,20 @@ pub fn can(game: &str) -> Can {
             turn: turn_of(game, 90.0).is_some(),
             ..Can::default()
         },
+        // It holds its view to this itself, whatever it is told.
         "ut3" => Can {
+            view: Some((80, 100)),
             pace: true,
             line: true,
+            straight: true,
+            turn: true,
             ..Can::default()
         },
         "ut4" => Can {
+            view: Some((80, 120)),
             pace: true,
+            straight: true,
+            turn: true,
             ..Can::default()
         },
         _ => Can::default(),
@@ -206,6 +214,8 @@ pub struct Wish<'a> {
     pub size: Option<(u32, u32)>,
     /// The pictures a second the screen shows.
     pub hertz: Option<u32>,
+    /// Whether the screen has two pixels for every point.
+    pub sharp: bool,
 }
 
 /// One value in one file.
@@ -288,7 +298,10 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
     let mut changed = false;
     for (file, (before, after, encoding)) in texts {
         if before != after || !file.exists() {
-            screen::write(&file, &after, encoding)?;
+            match profile::is_profile(&file) {
+                true => profile::write(&file, &after)?,
+                false => screen::write(&file, &after, encoding)?,
+            }
             changed = true;
         }
     }
@@ -319,16 +332,27 @@ struct Files {
     user: Option<PathBuf>,
     /// The folder with the settings of the third and fourth engine.
     folders: Vec<PathBuf>,
+    /// The files in which these two keep the mouse and the view.
+    profiles: Vec<PathBuf>,
     fresh: Vec<(PathBuf, PathBuf)>,
+    /// What the game gets for one count of the mouse: on a sharp screen of
+    /// a Mac, Wine makes two of it, as many as there are pixels.
+    count: f64,
 }
 
 impl Files {
     fn of(place: &Place, wish: &Wish) -> Files {
+        let folders = crate::online::settings_folders(wish.game, place);
         let mut files = Files {
             game: None,
             user: None,
-            folders: crate::online::settings_folders(wish.game, place),
+            profiles: profile::beside(wish.game, &folders),
+            folders,
             fresh: Vec::new(),
+            count: match wish.sharp && crate::wine::needed(&place.executable) {
+                true => 2.0,
+                false => 1.0,
+            },
         };
         let Some(own) = &place.settings else {
             return files;
@@ -348,6 +372,10 @@ impl Files {
     }
 
     fn read(&self, file: &Path) -> Option<(String, screen::Encoding)> {
+        if profile::is_profile(file) {
+            let text = profile::read(file).ok()?;
+            return Some((text, screen::Encoding::Bytes));
+        }
         if !file.is_file() && file.file_name().is_some_and(|name| name == RECORDER) {
             // The game adds the rest to it.
             return Some((String::new(), screen::Encoding::Bytes));
@@ -386,13 +414,64 @@ fn narrow(degrees: f64, size: Option<(u32, u32)>) -> f64 {
 /// the drivers of Windows.
 fn turn_of(game: &str, view: f64) -> Option<f64> {
     let count = match game {
-        // 2370.4 counts at a sensitivity of 3 and a speed of 6.
-        "ut99" => 0.048,
+        // 2370.4 counts at a sensitivity of 3 and a speed of 6, in both.
+        "ut99" | "unreal" => 0.048,
         // 1706.7 counts at a sensitivity of 3 and a speed of 2.
         "ut2004" => 0.2,
+        // 2621.4 counts at a sensitivity of 25.
+        "ut3" => 1.0 / 32.0,
+        // It counts in degrees, two of them for each count: 1620 counts at a
+        // sensitivity of 0.1 and 100 degrees, 1350 at 0.15 and 80 degrees.
+        "ut4" => return Some(2.0 * view * 0.01111),
         _ => return None,
     };
     Some(32.0 * count * view * 0.01111 * 360.0 / 65536.0)
+}
+
+/// The mouse and the view of the two games that keep them in profiles. What
+/// is not in a profile yet is left alone: the game writes one at its end.
+fn in_profiles(
+    fine: &Fine,
+    choice: Choice,
+    wish: &Wish,
+    files: &Files,
+    add: &mut impl FnMut(&Option<PathBuf>, &str, &str, String),
+) {
+    let third = wish.game == "ut3";
+    let (view, sensitivity) = match third {
+        true => ("384", "423"),
+        false => ("PlayerFOV", "MouseSensitivity"),
+    };
+    for file in &files.profiles {
+        let Some((text, _)) = files.read(file) else {
+            continue;
+        };
+        let has = |key: &str| value_of(&text, profile::SECTION, key);
+        let mut set = |key: &str, value: String| {
+            if has(key).is_some() {
+                add(&Some(file.clone()), profile::SECTION, key, value);
+            }
+        };
+        let angle = choice.view.map(f64::from);
+        if let Some(angle) = angle {
+            set(view, angle.to_string());
+        }
+        if fine.mouse.straight || fine.mouse.turn.is_some() {
+            set(if third { "420" } else { "MouseAcceleration" }, "0".into());
+        }
+        let angle = angle.or_else(|| has(view)?.parse().ok()).unwrap_or(90.0);
+        if let (Some(counts), Some(one)) = (fine.counts(), turn_of(wish.game, angle)) {
+            let wanted = 360.0 / (counts * one * files.count);
+            set(
+                sensitivity,
+                match third {
+                    // In hundredths.
+                    true => (wanted * 100.0).round().max(1.0).to_string(),
+                    false => (wanted as f32).to_string(),
+                },
+            );
+        }
+    }
 }
 
 const CLIENTS: [&str; 2] = ["SDLDrv.SDLClient", "WinDrv.WindowsClient"];
@@ -434,7 +513,10 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     // ---------------------------------------------------------- the view
     let degrees = |angle: f64| format!("{angle:.6}");
     let mut counted = number(now(user, controller, "DesiredFOV")).unwrap_or(90.0);
-    if let Some(view) = choice.view.filter(|_| can.view.is_some()) {
+    let later = matches!(wish.game, "ut3" | "ut4");
+    if later {
+        in_profiles(fine, choice, wish, files, &mut add);
+    } else if let Some(view) = choice.view.filter(|_| can.view.is_some()) {
         let view = f64::from(view);
         let old = narrow(view, wish.size);
         counted = match wish.game {
@@ -457,9 +539,9 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     }
 
     // --------------------------------------------------------- the mouse
-    let turns = fine.mouse.turn.is_some() && can.turn;
+    let turns = fine.mouse.turn.is_some() && can.turn && !later;
     // A way that is always the same needs a mouse without acceleration.
-    if (fine.mouse.straight || turns) && can.straight {
+    if (fine.mouse.straight || turns) && can.straight && !later {
         if newer {
             add(user, "Engine.PlayerInput", "MouseSmoothingMode", "0".into());
             add(
@@ -473,7 +555,8 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
             add(user, controller, "bMaxMouseSmoothing", "False".into());
         }
     }
-    if let (Some(counts), Some(one)) = (fine.counts(), turn_of(wish.game, counted)) {
+    let one = turn_of(wish.game, counted).filter(|_| !later);
+    if let (Some(counts), Some(one)) = (fine.counts(), one) {
         // The games also have a factor in the line that names the axis.
         let speed = now(user, "Engine.Input", "MouseX")
             .and_then(|line| {
@@ -625,6 +708,7 @@ mod tests {
         remastered: false,
         size: Some((1920, 1080)),
         hertz: Some(144),
+        sharp: false,
     };
 
     #[test]
@@ -670,17 +754,100 @@ mod tests {
         assert_eq!(read("User.ini"), USER);
     }
 
+    /// The place of such a game is found by its Wine here.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mouse_and_view_go_into_the_profiles_of_the_later_games() {
+        use crate::profile::tests::sample;
+        for (game, program, kept, names) in [
+            (
+                "ut3",
+                "Games/UT3/Binaries/UT3.exe",
+                "My Games/Unreal Tournament 3/UTGame/SaveData/Somebody.ue3profile",
+                ["384", "423", "420"],
+            ),
+            (
+                "ut4",
+                "Games/UT4/Engine/Binaries/Win64/UE4-Win64-Shipping.exe",
+                "UnrealTournament/Saved/user_profile_2.local",
+                ["PlayerFOV", "MouseSensitivity", "MouseAcceleration"],
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let drive = dir.path().join("windows/game/drive_c");
+            let executable = drive.join(program);
+            let file = drive.join("users/somebody/Documents").join(kept);
+            let folder = match game {
+                "ut3" => file.parent().unwrap().with_file_name("Config"),
+                _ => file.with_file_name("Config").join("WindowsNoEditor"),
+            };
+            fs::create_dir_all(&folder).unwrap();
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let [view, turn, smooth] = names;
+            let before = sample(game == "ut3", &[(view, 100.0), (smooth, 1.0), (turn, 25.0)]);
+            fs::write(&file, &before).unwrap();
+            // Of the third game, the one that it does not read itself.
+            let nobodys = file.with_file_name("Player.ue3profile");
+            fs::write(&nobodys, &before).unwrap();
+            let place = Place {
+                install_dir: executable.parent().unwrap().into(),
+                data_dir: dir.path().into(),
+                executable,
+                settings: None,
+            };
+            let mut fine = Fine::default();
+            fine.mouse.turn = Some(30.0);
+            let choice = Choice {
+                view: Some(95),
+                ..Choice::default()
+            };
+            fine.games.insert(game.into(), choice);
+            for sharp in [true, false, true] {
+                let wish = Wish {
+                    game,
+                    sharp,
+                    ..WISH
+                };
+                prepare(dir.path(), &place, &fine, &wish).unwrap();
+                assert_eq!(fs::read(&nobodys).unwrap(), before);
+                let text = profile::read(&file).unwrap();
+                let value = |key| -> f64 {
+                    let value = value_of(&text, profile::SECTION, key).unwrap();
+                    value.parse().unwrap()
+                };
+                assert_eq!((value(view), value(smooth)), (95.0, 0.0), "{text}");
+                // Thirty centimetres, and two counts of one on a sharp screen.
+                let counts = 30.0 / 2.54 * 800.0 * if sharp { 2.0 } else { 1.0 };
+                let one = match game {
+                    // In hundredths, of which 65536 steps make a turn.
+                    "ut3" => value(turn) / 100.0 * 360.0 / 65536.0,
+                    _ => value(turn) * 2.0,
+                };
+                let around = counts * one * 95.0 * 0.01111;
+                assert!((around - 360.0).abs() < 0.5, "{around}: {text}");
+            }
+            // Taken back, not one byte of the game's own is different.
+            let wish = Wish { game, ..WISH };
+            prepare(dir.path(), &place, &Fine::default(), &wish).unwrap();
+            assert_eq!(fs::read(&file).unwrap(), before, "{game}");
+        }
+    }
+
     #[test]
     fn what_somebody_else_sends_is_held_to_what_makes_sense() {
         let text = r#"{"mouse":{"turn":9999,"dpi":1,"straight":true},
-            "games":{"ut2003":{"view":170,"pace":"free"},"ut3":{"view":90},"x":{"line":true}}}"#;
+            "games":{"ut2003":{"view":170,"pace":"free"},"ut4":{"view":300},"x":{"line":true}}}"#;
         let fine = serde_json::from_str::<Fine>(text).unwrap().checked();
         assert_eq!((fine.mouse.turn, fine.mouse.dpi), (Some(200.0), 100));
-        let only = Choice {
-            view: Some(100),
+        let only = |view| Choice {
+            view: Some(view),
             ..Choice::default()
         };
-        assert_eq!(fine.games, [("ut2003".to_owned(), only)].into());
+        let kept = [
+            ("ut2003".to_owned(), only(100)),
+            ("ut4".to_owned(), only(120)),
+        ];
+        assert_eq!(fine.games, kept.into());
     }
 
     #[test]

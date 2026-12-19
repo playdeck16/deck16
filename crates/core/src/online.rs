@@ -126,8 +126,8 @@ const WRAP_OAL_HARDWARE: [usize; 4] = [0x1B2D1, 0x303C5, 0x3054E, 0x340E4];
 /// UT3's sound goes through Creative's OpenAL for DirectSound. Its "Generic
 /// Software" device mixes every sound itself, with the floating point
 /// instructions of the 1980s, which Rosetta translates very slowly; and it
-/// holds the game while it does. A whole match falls to a few frames a
-/// second. Its "Generic Hardware" device leaves the mixing to DirectSound,
+/// holds the game while it does, which costs about a tenth of the frames
+/// in a full match. Its "Generic Hardware" device leaves the mixing to DirectSound,
 /// here Wine's, but asks for buffers on the sound card, which Wine never
 /// gives, and then falls back. So that one byte at four places goes, and
 /// the game is told to use that device. Reverb is lost; where sounds come

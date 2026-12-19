@@ -993,30 +993,107 @@ const WOW64CPU_SHA256: (&str, &str) = (
     "4c52ab1f84e5fcf0b0c9bf6bc0cbd563ac2c4910627bdb66213daa542074a899",
 );
 
-/// Makes 32-bit programs steady in the Wine whose program is `wine`, where
-/// that is needed and known. Changes nothing anywhere else.
+/// The part of Wine that hands OpenGL to 32-bit programs. Those cannot
+/// reach what OpenGL lays above their four gigabytes, so each buffer a
+/// program opens is copied in, and copied out again when it is closed: the
+/// whole of it, even where the program said that it only writes, and which
+/// few bytes. Unreal Tournament 3 opens about 1200 buffers for one picture,
+/// half a megabyte each. In the file of the one Wine build this is known
+/// for, only what was announced is copied now. At the same place of a match
+/// that doubles the pictures a second, or better.
+const OPENGL32: &str = "lib/wine/x86_64-unix/opengl32.so";
+const OPENGL32_SHA256: (&str, &str) = (
+    "398802b46fa792cc416dfd0da491f5405188948ca320f750db741eb14c9cae97",
+    "d6d84c30e178f3876dbac06a87dbfb64c77e0f0be9e0e633f2580e993420bb33",
+);
+
+/// Makes 32-bit programs steady and quicker in the Wine whose program is
+/// `wine`, where that is needed and known. Changes nothing anywhere else.
 fn steady(wine: &Path) {
     if crate::platform::Arch::current() != crate::platform::Arch::Arm64 {
         return;
     }
-    // From bin/wine to lib/wine/x86_64-windows.
-    let Some(file) = wine
-        .parent()
-        .and_then(Path::parent)
-        .map(|root| root.join(WOW64CPU))
-    else {
+    // From bin/wine to the folder with lib.
+    let Some(root) = wine.parent().and_then(Path::parent) else {
         return;
     };
-    let Ok(bytes) = fs::read(&file) else {
-        return;
-    };
-    if let Some(changed) = far_calls(bytes) {
+    let changes: [(&str, Change); 2] = [(WOW64CPU, far_calls), (OPENGL32, fewer_copies)];
+    for (name, change) in changes {
+        let file = root.join(name);
+        let Some(changed) = fs::read(&file).ok().and_then(change) else {
+            continue;
+        };
         // Beside it first, so that a half written file is never the one used.
-        let new = file.with_extension("dll.deck16");
+        let new = file.with_extension("deck16");
         if fs::write(&new, changed).is_ok() {
             let _ = fs::rename(&new, &file);
         }
     }
+}
+
+/// Gives the changed file, if the bytes are those it is known for.
+type Change = fn(Vec<u8>) -> Option<Vec<u8>>;
+
+/// See [`OPENGL32`].
+fn fewer_copies(mut bytes: Vec<u8>) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let (before, after) = OPENGL32_SHA256;
+    if crate::extract::hex(&Sha256::digest(&bytes)) != before {
+        return None;
+    }
+    const PAGE: usize = 0x95000;
+    let page = |bytes: &[u8]| Sha256::digest(&bytes[PAGE..PAGE + 0x1000]);
+    let signed = page(&bytes);
+    // What does not need the room of the old code is filled with "nothing".
+    let mut lay = |at: usize, end: usize, code: &[u8]| {
+        bytes[at..end].fill(0x90);
+        bytes[at..at + code.len()].copy_from_slice(code);
+    };
+    // 1. Opening. On closing, all of it is written back only if the program
+    //    writes and does not announce what (access & 0x12 == 2). It is not
+    //    filled first if the program throws away what was in it (& 0xC), or
+    //    only writes, and waits for nobody (& 0x31 == 0x30).
+    lay(
+        0x95018,
+        0x95081,
+        &[
+            0x48, 0x8b, 0x45, 0xd0, // mov rax, [size]
+            0x31, 0xc9, // xor ecx, ecx
+            0x44, 0x89, 0xea, 0x83, 0xe2, 0x12, 0x83, 0xfa, 0x02, // access & 0x12 == 2
+            0x48, 0x0f, 0x44, 0xc8, // cmove rcx, rax
+            0x48, 0x89, 0x4b, 0x40, // what is written back
+            0x41, 0xf6, 0xc5, 0x0c, // access & 0xC
+            0x0f, 0x85, 0x8d, 0x00, 0x00, 0x00, // jne: do not fill
+            0x44, 0x89, 0xea, 0x83, 0xe2, 0x31, 0x83, 0xfa, 0x30, // access & 0x31 == 0x30
+            0x0f, 0x84, 0x7e, 0x00, 0x00, 0x00, // je: do not fill
+            0xe9, 0x66, 0x00, 0x00, 0x00, // jmp: fill
+        ],
+    );
+    // 2. Announcing: exactly that piece is copied out, in the room of code
+    //    for Vulkan, which is never reached on a Mac.
+    lay(
+        0x95822,
+        0x958be,
+        &[
+            0x4d, 0x89, 0xf5, // mov r13, r14: where it begins
+            0x48, 0x8b, 0x5d, 0xc8, // mov rbx, [length]
+            0x4c, 0x8b, 0x75, 0xd0, // mov r14, [rbp-0x30]
+            0x49, 0x8b, 0x7c, 0x24, 0x30, // mov rdi, OpenGL's own
+            0x49, 0x8b, 0x74, 0x24, 0x38, // mov rsi, the program's
+            0x48, 0x39, 0xf7, // cmp rdi, rsi
+            0x0f, 0x84, 0xb7, 0xff, 0xff, 0xff, // je: the same, nothing to do
+            0x4c, 0x01, 0xef, 0x4c, 0x01, 0xee, // both from where it begins
+            0x48, 0x89, 0xda, // mov rdx, rbx
+            0xe8, 0x29, 0x14, 0x00, 0x00, // call memcpy
+            0xe9, 0xa4, 0xff, 0xff, 0xff, // jmp: on as before
+        ],
+    );
+    // 3. The sum of that page in the signature of the file, without which
+    //    macOS does not load it.
+    let sum = page(&bytes);
+    let at = bytes.windows(32).position(|part| part == &signed[..])?;
+    bytes[at..at + 32].copy_from_slice(&sum);
+    (crate::extract::hex(&Sha256::digest(&bytes)) == after).then_some(bytes)
 }
 
 /// The changed file, if `bytes` is the one it is known for.
@@ -1205,6 +1282,18 @@ mod tests {
         if let Some(file) = std::env::var_os("DECK16_WOW64CPU") {
             let changed = far_calls(fs::read(file).unwrap()).unwrap();
             assert_eq!(changed.len() % 512, 0);
+        }
+    }
+
+    #[test]
+    fn only_the_known_opengl32_is_changed() {
+        assert_eq!(fewer_copies(Vec::new()), None);
+        assert_eq!(fewer_copies(vec![0x90; 0x10_0000]), None);
+        if let Some(file) = std::env::var_os("DECK16_OPENGL32") {
+            let before = fs::read(file).unwrap();
+            let changed = fewer_copies(before.clone()).unwrap();
+            assert_eq!(changed.len(), before.len());
+            assert_eq!(fewer_copies(changed), None);
         }
     }
     use std::ffi::OsString;

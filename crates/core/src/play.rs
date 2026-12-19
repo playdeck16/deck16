@@ -570,6 +570,9 @@ pub fn start(
         command.arg(address(game, visitor));
     }
     command.args(more).args(last_arguments(game));
+    if game == "ut3" && cfg!(target_os = "macos") {
+        command.args(without_questions(&place.executable));
+    }
     if game == "ut4" && !to_server {
         // Straight to the menu instead of the window that asks for a
         // password. That window came also for somebody who had asked it to
@@ -584,6 +587,18 @@ pub fn start(
         command.arg("-multihome=0.0.0.0");
     }
     launch(command)
+}
+
+/// UT3 asks the graphics card for hundreds of things in each picture whether
+/// they can be seen at all, and leaves out what cannot. Through Wine on a
+/// Mac the asking costs more than drawing them would. There is no setting
+/// for it, only a command, which a file beside the program gives at the
+/// start. Only in a Windows folder of Deck16's own.
+fn without_questions(program: &Path) -> Option<String> {
+    const FILE: &str = "deck16-start.txt";
+    wine::prefix(program)?;
+    fs::write(program.with_file_name(FILE), "toggleocclusion\r\n").ok()?;
+    Some(format!("-exec={FILE}"))
 }
 
 /// Whether this can be the name of a map. The games read options out of what

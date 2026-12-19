@@ -54,15 +54,12 @@ const U4 = "unreal-tournament-2004/gametypes";
  */
 export const PICKS: Record<ModGame, readonly Pick[]> = {
   unreal: [
-    pick(`${U}/W/wild-west-mod`, "Wild West Mod", "ProblemSolva", "2014-07-11", null, "pick.wildWest",
-      { cover: "title.png", ways: OPEN }),
     pick(`${U}/U/unreal4ever`, "Unreal4Ever", "Unreal4Ever Team", "1999-09-01", "title.png", "pick.u4e"),
     pick(`${U}/R/realctf`, "RealCTF", "RealCTF Team", "1999-09", "title.png", "pick.realCtf"),
     pick(`${U}/S/snipers-paradise-monster-hunt`, "Sniper's Paradise Monster Hunt", "Sniper's Paradise",
       "2008-09", "banner.jpg", "pick.spHunt"),
     pick(`${U}/C/crystal-castles`, "Crystal Castles", "Crystal Castles Team", "2005-03-24", "title.png", "pick.crystal"),
-    pick(`${U}/I/infiltration`, "Infiltration", "Infiltration Team", "2007-01-04", "title.png", "pick.infiltration",
-      { ways: OPEN }),
+    pick(`${U}/I/infiltration`, "Infiltration", "Infiltration Team", "2007-01-04", "title.png", "pick.infiltration"),
   ],
   ut99: [
     pick(`${UT}/O/operation-na-pali`, "Operation Na Pali", "Team Vortex", "2002-06-30", "title.png", "pick.naPali",

@@ -87,7 +87,11 @@ pub fn prepare_mod(
     screen: Screen,
     size: Option<(u32, u32)>,
 ) -> io::Result<()> {
-    if file.exists() {
+    // Without that no game of the third engine starts, so anything that
+    // lacks it names only what is different in the mod.
+    let whole = |text: &str| value_of(text, "Engine.Engine", "ViewportManager").is_some();
+    if file.exists() && whole(&read(file)?.0) {
+        with_client_of_game(place, file)?;
         return set(&fs::canonicalize(file)?, None, screen, size);
     }
     let defaults = fs::read_dir(file.parent().unwrap_or(file))?
@@ -98,11 +102,10 @@ pub fn prepare_mod(
         return Ok(());
     };
     let (its, encoding) = read(&defaults)?;
-    if SECTIONS.iter().any(|section| has_section(&its, section)) {
-        return set(&defaults, Some(file), screen, size);
+    if whole(&its) {
+        set(&defaults, Some(file), screen, size)?;
+        return with_client_of_game(place, file);
     }
-    // Only what is different in the mod, and the game does not start with
-    // that alone.
     let of_game = place
         .settings
         .as_ref()
@@ -112,6 +115,42 @@ pub fn prepare_mod(
     };
     write(file, &with_changes(&read(&of_game)?.0, &its), encoding)?;
     set(file, None, screen, size)
+}
+
+/// The settings a mod brings were often made on Windows and say nothing of
+/// the window, the picture and the mouse elsewhere. Those of the game then
+/// stand in, so that the first start is like every other.
+fn with_client_of_game(place: &Place, file: &Path) -> io::Result<()> {
+    let section = SECTIONS[0];
+    let (text, encoding) = read(file)?;
+    if cfg!(windows) || has_section(&text, section) {
+        return Ok(());
+    }
+    let Some(mine) = &place.settings else {
+        return Ok(());
+    };
+    let of_game = match mine.is_file() {
+        true => Some(mine.clone()),
+        false => defaults(place, mine),
+    };
+    let Some(of_game) = of_game else {
+        return Ok(());
+    };
+    let header = format!("[{section}]");
+    let (game, _) = read(&of_game)?;
+    let lines: Vec<&str> = game
+        .lines()
+        .skip_while(|line| !line.trim().eq_ignore_ascii_case(&header))
+        .enumerate()
+        .take_while(|(at, line)| *at == 0 || !line.trim_start().starts_with('['))
+        .map(|(_, line)| line.trim_end())
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let after = format!("{}\r\n\r\n{}\r\n", text.trim_end(), lines.join("\r\n"));
+    write(file, &after, encoding)
 }
 
 /// Settings with the changes of a mod laid over them, the way the third
@@ -669,6 +708,38 @@ mod tests {
         assert!(!place.settings.as_ref().unwrap().exists());
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn a_mod_made_on_windows_gets_the_window_and_the_mouse_of_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place {
+            install_dir: dir.path().to_owned(),
+            data_dir: dir.path().to_owned(),
+            executable: dir.path().join("UT2004"),
+            settings: Some(dir.path().join("UT2004.ini")),
+        };
+        fs::write(
+            dir.path().join("UT2004.ini"),
+            "[URL]\r\nPort=7777\r\n\r\n[SDLDrv.SDLClient]\r\nCaptureMouse=True\r\n\r\n[Other]\r\nA=1\r\n",
+        )
+        .unwrap();
+        let file = dir.path().join("Mod.ini");
+        fs::write(
+            &file,
+            "[Engine.Engine]\r\nViewportManager=WinDrv.WindowsClient\r\n[WinDrv.WindowsClient]\r\nStartupFullscreen=False\r\n",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            prepare_mod(&place, &file, Screen::Fullscreen, None).unwrap();
+            let text = fs::read_to_string(&file).unwrap();
+            let value = |key| value_of(&text, "SDLDrv.SDLClient", key);
+            assert_eq!(value("CaptureMouse"), Some("True"));
+            assert_eq!(value("StartupFullscreen"), Some("True"));
+            assert_eq!(text.matches("SDLDrv").count(), 1);
+            assert!(!text.contains("[Other]"));
+        }
+    }
+
     #[test]
     fn a_mod_that_names_only_its_changes_gets_whole_settings() {
         let game =
@@ -742,7 +813,7 @@ mod tests {
         };
         prepare_mod(&place, &file, Screen::Fullscreen, None).unwrap();
         assert!(!file.exists());
-        let own = "[SDLDrv.SDLClient]\nFullscreenViewportX=800\nFullscreenViewportY=600\n";
+        let own = "[Engine.Engine]\nViewportManager=SDLDrv.SDLClient\n[SDLDrv.SDLClient]\nFullscreenViewportX=800\nFullscreenViewportY=600\n";
         fs::write(dir.path().join("default.ini"), own).unwrap();
         prepare_mod(&place, &file, Screen::Fullscreen, Some((3456, 2234))).unwrap();
         let text = fs::read_to_string(&file).unwrap();

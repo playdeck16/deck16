@@ -105,7 +105,7 @@ const fineCan = (view: [number, number] | null, change = {}) => ({
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
-  ut2003: fineCan([80, 100], { turn: false, show_fps: true, steady: 60 }),
+  ut2003: fineCan([80, 100], { show_fps: true, steady: 60 }),
   ut3: fineCan([80, 100], { sensitivity: [1, 60], invert: false, music: false, effects: false, voice: false, show_fps: true, name: false }),
   ut4: fineCan([80, 120], { sensitivity: [0.01, 0.5], invert: false, show_fps: true, name: false }),
 };

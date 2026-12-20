@@ -661,7 +661,10 @@ fn turn_of(game: &str, view: f64) -> Option<f64> {
         // 2370.4 counts at a sensitivity of 3 and a speed of 6, in both.
         "ut99" | "unreal" => 0.048,
         // 1706.7 counts at a sensitivity of 3 and a speed of 2.
-        "ut2004" => 0.2,
+        // UT2003: 903 at 85 degrees.
+        "ut2004" | "ut2003" => 0.2,
+        // 592.6 counts at a sensitivity of 12 and a speed of 6.
+        "unreal2" => 0.048,
         // 2621.4 counts at a sensitivity of 25.
         "ut3" => 1.0 / 32.0,
         // It counts in degrees, two of them for each count: 1620 counts at a
@@ -980,7 +983,14 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     let turns = fine.mouse.turn.is_some() && can.turn && !later;
     // A way that is always the same needs a mouse without acceleration.
     if (fine.mouse.straight || turns) && can.straight && !later {
-        if newer {
+        if wish.game == "unreal2" {
+            add(
+                user,
+                "Engine.PlayerInput",
+                "bMaxMouseSmoothing",
+                "False".into(),
+            );
+        } else if newer {
             add(user, "Engine.PlayerInput", "MouseSmoothingMode", "0".into());
             add(
                 user,
@@ -1005,7 +1015,7 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
             })
             .filter(|speed| *speed > 0.0)
             .unwrap_or(2.0);
-        let sensitivity = 360.0 / (counts * one * speed);
+        let sensitivity = 360.0 / (counts * one * speed * files.count);
         let section = mouse_section(wish.game);
         add(user, section, "MouseSensitivity", degrees(sensitivity));
     } else if let Some(quick) = choice.sensitivity.filter(|_| !later) {
@@ -1454,6 +1464,22 @@ mod tests {
         let text = fs::read_to_string(&user).unwrap();
         let set = value_of(&text, "Engine.PlayerPawn", "MouseSensitivity").unwrap();
         assert!((set.parse::<f64>().unwrap() - 3.0).abs() < 0.001, "{set}");
+
+        // And 592.6 at one of 12 in Unreal II, which smooths the way of the
+        // mouse in its own words.
+        fs::write(&user, axis).unwrap();
+        fine.mouse.turn = Some(592.6 / 800.0 * 2.54);
+        let wish = Wish {
+            game: "unreal2",
+            ..WISH
+        };
+        prepare(dir.path(), &place, &fine, &wish).unwrap();
+        let text = fs::read_to_string(&user).unwrap();
+        let of = |key| value_of(&text, "Engine.PlayerInput", key);
+        let set = of("MouseSensitivity").unwrap();
+        assert!((set.parse::<f64>().unwrap() - 12.0).abs() < 0.01, "{set}");
+        assert_eq!(of("bMaxMouseSmoothing"), Some("False"));
+        assert_eq!(of("MouseSmoothingMode"), None);
     }
 
     #[test]

@@ -34,7 +34,8 @@ pub struct Place {
 
 /// The stored place if it can be used with these screens. One that was
 /// unplugged since then must not hide the window, so its place is dropped;
-/// a window larger than its screen becomes smaller.
+/// a window larger than its screen becomes smaller and covers it from its edge
+/// on, instead of hanging over the other one.
 pub fn fit(place: Place, screens: &[Area]) -> Option<Place> {
     let Area {
         x,
@@ -54,6 +55,8 @@ pub fn fit(place: Place, screens: &[Area]) -> Option<Place> {
             && x + width >= screen.x + GRIP.0
             && x <= screen.x + screen.width - GRIP.0
     })?;
+    let x = if width > screen.width { screen.x } else { x };
+    let y = if height > screen.height { screen.y } else { y };
     let width = width.min(screen.width).max(SMALLEST.0);
     let height = height.min(screen.height).max(SMALLEST.1);
     Some(Place {
@@ -232,6 +235,9 @@ mod tests {
             &[area(0.0, 0.0, 5100.0, 1000.0)],
         );
         assert_eq!(large, Some(place(0.0, 0.0, 5000.0, 1000.0)));
+        // As large as the desk's screen, but opened on the book.
+        let over = fit(place(60.0, 30.0, 1920.0, 900.0), &[BOOK, DESK]);
+        assert_eq!(over, Some(place(0.0, 30.0, 1728.0, 900.0)));
         let small = fit(place(100.0, 100.0, 300.0, 200.0), &[BOOK]).unwrap();
         assert_eq!((small.area.width, small.area.height), SMALLEST);
     }

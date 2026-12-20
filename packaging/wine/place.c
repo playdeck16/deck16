@@ -24,9 +24,10 @@
 
 /* A slow Mac takes its time until the first window of a large game. */
 #define WAIT_FOR_IT 180000
-/* The game sizes its window once more when it has read its settings. Later
+/* The game sizes its window once more when it has read its settings, UT4
+ * only after it has logged in, which takes a busy Mac half a minute. Later
  * than this it is the player who does it, and that is left alone. */
-#define KEEP_IT 20000
+#define KEEP_IT 60000
 /* How long a game that starts itself anew may be gone. */
 #define GONE 4000
 

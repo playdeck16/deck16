@@ -210,6 +210,8 @@ Port {
         ("RECOMP_KEYBOARD", "1"),
         ("RECOMP_D3D_PRESENT", "1"),
         ("RECOMP_MKB", "1"),
+        // The title's own dead zone: with less, a slow hand turns nothing.
+        ("RECOMP_MKB_DZ", "0.42"),
     ],
     // Wine on a Mac counts two pixels for every point: three times the
     // Xbox's picture is a window of 960 by 720 points, as large as the
@@ -253,6 +255,10 @@ Port {
         (
             "src/gpu_d3d11.c",
             include_str!("patches/uc2-render-1080-lines.patch"),
+        ),
+        (
+            "third_party/xboxrecomp/src/input/mkb_input.c",
+            include_str!("patches/uc2-mouse-and-keys.patch"),
         ),
     ],
 }];

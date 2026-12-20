@@ -1094,7 +1094,10 @@ impl Shell {
             let catalog = self.catalog().ok()?;
             Some(play::find(catalog, game)?.running)
         };
-        if !wine::has_to_move(game) || open() != Some(false) {
+        // A port is none of the installed programs, and nobody else starts it.
+        let port = emulator::port::Port::for_title(game).is_some();
+        let is_open = open().unwrap_or(!port || self.session.process().is_some());
+        if !wine::has_to_move(game) || is_open {
             return Ok(());
         }
         let cancel = Cancel::default();

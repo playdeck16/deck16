@@ -91,7 +91,8 @@ const METAL: Build = Build {
 /// translator: Mach9, a Wine made for Apple's chips, with Direct3D on Metal.
 /// Unreal Tournament 2003 draws ten times as many pictures with it, and the
 /// third one five times as many. That of 2014 gains less, but it is what
-/// keeps it above 60 in the open.
+/// keeps it above 60 in the open. The port of the second Championship draws
+/// 60 in a fight with it, where it fell below 30 without.
 /// This is the last one for macOS 26; later ones need macOS 27.
 const QUICK: Build = Build {
     id: "wine-quick",
@@ -106,7 +107,7 @@ const QUICK: Build = Build {
     program: "wine/bin/wine",
     libraries: None,
 };
-const QUICK_GAMES: [&str; 4] = ["unreal2", "ut2003", "ut3", "ut4"];
+const QUICK_GAMES: [&str; 5] = ["uc2", "unreal2", "ut2003", "ut3", "ut4"];
 /// The macOS that Mach9 and what it draws with need at least.
 const QUICK_FROM: (u32, u32) = (26, 4);
 
@@ -718,15 +719,18 @@ fn beside(game: &std::ffi::OsStr, command: &mut Command) {
 /// The process of the newest program of this name in Wine.
 #[cfg(target_os = "macos")]
 pub(crate) fn newest_of(name: &str) -> Option<u32> {
-    let found = Command::new("/usr/bin/pgrep")
-        .args(["-n", "-f", &format!("/{} Z:", name.replace('.', "\\."))])
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&found.stdout).trim().parse().ok()
+    let found = programs(name);
+    let newest = found.lines().rfind(|line| is_it(line, name))?;
+    newest.split_once(' ')?.0.parse().ok()
 }
 
 /// Whether Wine has the program of this name running, not only on its way.
 fn running(game: &str) -> bool {
+    programs(game).lines().any(|line| is_it(line, game))
+}
+
+/// What runs with this name somewhere in it, a line each: number and words.
+fn programs(game: &str) -> String {
     let pattern: String = game
         .chars()
         .map(|c| {
@@ -740,11 +744,8 @@ fn running(game: &str) -> bool {
     Command::new("/usr/bin/pgrep")
         .args(["-f", "-l", "-i", &pattern])
         .output()
-        .is_ok_and(|found| {
-            String::from_utf8_lossy(&found.stdout)
-                .lines()
-                .any(|line| is_it(line, game))
-        })
+        .map(|found| String::from_utf8_lossy(&found.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// Whether this line of pgrep, its number first, is the program itself:
@@ -833,8 +834,11 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
         return None;
     }
     fit(&prefix);
+    let (folder, name) = place(prefix.parent().unwrap_or(&prefix), build_of(&prefix));
+    steady(&folder.join(name));
     set_pads(&prefix);
     set_sharp(&prefix, !COARSE.load(Ordering::Relaxed));
+    let _ = clear_every_screen(&folder);
     let mut command = wine(&prefix);
     command
         .env("WINEDLLOVERRIDES", format!("{QUIET};d3dcompiler_47=n,b"))

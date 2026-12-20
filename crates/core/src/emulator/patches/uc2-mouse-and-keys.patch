@@ -1,0 +1,144 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port's toolkit before it builds it. The mouse and
+the keyboard as a pad hardly did anything in a match: the title's pad is asked
+many times between two pictures, and each time the way of the mouse and its
+buttons were forgotten; and a key for walking moved the stick by a hundredth.
+Now the stick stands for the speed of the mouse, a button stays down for as
+long as it is held, and a key is the full way of the stick.
+
+--- a/third_party/xboxrecomp/src/input/mkb_input.c
++++ b/third_party/xboxrecomp/src/input/mkb_input.c
+@@ -139,6 +139,7 @@
+ static volatile unsigned char s_vk_down[256];
+ 
+ static volatile LONG s_active = 1;   /* F9 toggles this               */
++static volatile LONG s_mouse_latch;  /* buttons that went down        */
+ static volatile LONG s_thread_up;
+ 
+ /* F9 is read on the input thread, so the toggle works even while the
+@@ -162,6 +163,13 @@
+             if (m->lLastX) InterlockedAdd(&s_dx, m->lLastX);
+             if (m->lLastY) InterlockedAdd(&s_dy, m->lLastY);
+         }
++        /* Downs also go to a latch, so that a short click is seen. */
++        InterlockedOr(&s_mouse_latch,
++            ((m->usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)   ? 0x01 : 0) |
++            ((m->usButtonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN)  ? 0x02 : 0) |
++            ((m->usButtonFlags & RI_MOUSE_MIDDLE_BUTTON_DOWN) ? 0x04 : 0) |
++            ((m->usButtonFlags & RI_MOUSE_BUTTON_4_DOWN)      ? 0x08 : 0) |
++            ((m->usButtonFlags & RI_MOUSE_BUTTON_5_DOWN)      ? 0x10 : 0));
+         if (m->usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
+             InterlockedOr(&s_mouse_btn, 1);
+         if (m->usButtonFlags & RI_MOUSE_LEFT_BUTTON_UP)
+@@ -355,15 +363,58 @@
+ }
+ 
+ #define MK_VK(k)  ((unsigned)(k) < 256 && s_vk_down[(k)])
++
++/* The pad is asked more often than the title looks at it, and not evenly. So
++ * the stick stands for a speed of the mouse, whatever the pace of the polls:
++ * what the mouse moved is handed out within AIM_OUT milliseconds, at most the
++ * full throw at a time, and a fast flick runs on for AIM_KEPT at most. */
++#define AIM_OUT   16.0
++#define AIM_KEPT  60.0
++/* A click and a step of the wheel last this long, in milliseconds. */
++#define CLICK     50.0
++
++static double mkb_passed(void)
++{
++    static LARGE_INTEGER rate, last;
++    LARGE_INTEGER now;
++    double ms;
++
++    if (!rate.QuadPart)
++        QueryPerformanceFrequency(&rate);
++    QueryPerformanceCounter(&now);
++    ms = last.QuadPart ? (now.QuadPart - last.QuadPart) * 1000.0 / rate.QuadPart : 0.0;
++    last = now;
++    return ms > 100.0 ? 100.0 : ms;
++}
++
++/* What of the way that is left is due now, as a share of the full throw. */
++static double mkb_due(double *left, double passed)
++{
++    /* RECOMP_MKB_FULL counts in a sixtieth of a second are the full throw. */
++    double most = s_cfg.full / (1000.0 / 60.0);
++    double speed, kept = most * AIM_KEPT;
++
++    if (*left > kept)  *left = kept;
++    if (*left < -kept) *left = -kept;
++    speed = *left / AIM_OUT;
++    if (speed > most)  speed = most;
++    if (speed < -most) speed = -most;
++    if (passed >= AIM_OUT && speed * AIM_OUT == *left) *left = 0.0;
++    else *left -= speed * passed;
++    if (*left > -0.25 && *left < 0.25) *left = 0.0;
++    return speed / most;
++}
+ 
+ int mkb_merge(DWORD dwPort, XBOX_INPUT_STATE *pState)
+ {
+     SHORT aim_x = 0, aim_y = 0, mov_x = 0, mov_y = 0;
+     WORD b = 0;
+     BYTE analog[8];
+-    LONG dx, dy, wheel, btn;
++    LONG wheel, btn;
+     int any = 0, i;
+     static DWORD packet;
++    static double left_x, left_y, held[5], turned;
++    double passed, ax, ay;
+ 
+     if (!pState || dwPort != 0 || !mkb_enabled())
+         return 0;
+@@ -381,14 +432,26 @@
+         mkb_manage_cursor(0);
+         InterlockedExchange(&s_dx, 0);
+         InterlockedExchange(&s_dy, 0);
++        InterlockedExchange(&s_mouse_btn, 0);
++        InterlockedExchange(&s_mouse_latch, 0);
++        left_x = left_y = 0.0;
+         return 0;
+     }
+     mkb_manage_cursor(1);
+ 
+-    dx    = InterlockedExchange(&s_dx, 0);
+-    dy    = InterlockedExchange(&s_dy, 0);
++    passed = mkb_passed();
++    left_x += InterlockedExchange(&s_dx, 0);
++    left_y += InterlockedExchange(&s_dy, 0);
+     wheel = InterlockedExchange(&s_wheel, 0);
+-    btn   = InterlockedExchange(&s_mouse_btn, 0);
++    if (wheel) turned = CLICK;
++    wheel = turned > 0.0;
++    turned -= passed;
++    btn = InterlockedExchange(&s_mouse_latch, 0);
++    for (i = 0; i < 5; i++) {
++        if (btn & (1 << i)) held[i] = CLICK;
++        if (held[i] > 0.0) { btn |= 1 << i; held[i] -= passed; }
++    }
++    btn |= InterlockedCompareExchange(&s_mouse_btn, 0, 0);
+ 
+     memset(analog, 0, sizeof analog);
+ 
+@@ -404,14 +467,15 @@
+         if (MK_VK('S')) my -= 1;
+         if (MK_VK('A')) mx -= 1;
+         if (MK_VK('D')) mx += 1;
+-        if (mx && my) { mx = (int)(mx * 70.71); my = (int)(my * 70.71); }
+-        if (mx || my) mkb_aim_vector(mx / 100.0, my / 100.0, &mov_x, &mov_y);
++        /* A key is the full throw, also slantwise. */
++        mov_x = (SHORT)(mx * (my ? 23170 : 32767));
++        mov_y = (SHORT)(my * (mx ? 23170 : 32767));
+     }
+ 
+     /* ---- mouse: aim ---- */
+-    if (dx || dy) {
+-        double ax =  (double)dx / (double)s_cfg.full;
+-        double ay = -(double)dy / (double)s_cfg.full;
++    ax =  mkb_due(&left_x, passed);
++    ay = -mkb_due(&left_y, passed);
++    if (ax != 0.0 || ay != 0.0) {
+         if (s_cfg.invert_y) ay = -ay;
+         mkb_aim_vector(ax, ay, &aim_x, &aim_y);
+     }

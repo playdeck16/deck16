@@ -105,7 +105,9 @@ mod tests {
             let again = RATINGS[..at]
                 .iter()
                 .filter(|other| other.mach9.is_none() || other.mach9 == rated.mach9)
-                .any(|other| (&other.title, other.os) == (&rated.title, rated.os));
+                .any(|other| {
+                    (&other.title, other.os, other.port) == (&rated.title, rated.os, rated.port)
+                });
             assert!(!again, "{rated:?}");
             assert!(
                 !rated.recommended || rated.rating <= Rating::Great,

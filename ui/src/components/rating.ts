@@ -12,10 +12,11 @@ import { icon } from "../design/icons.ts";
 
 /** The rating of the way a version is played here, if it was tried. */
 export function ratingOf(app: App, game: Game): Rated | undefined {
-  const rated = app.start.ratings.find(({ title }) => title === game.id);
+  const rated = app.start.ratings.filter(({ title }) => title === game.id);
   const title = app.state.consoles[game.id];
-  // Said about the port; somebody who chose the emulator sees another.
-  return rated?.port && title && !title.port ? undefined : rated;
+  // A console game can be here as its port or in the emulator.
+  const emulated = rated.find(({ port }) => !port);
+  return title && !title.port ? emulated : (rated.find(({ port }) => port) ?? emulated);
 }
 
 function pictures(app: App, { fps }: Rated): string {

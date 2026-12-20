@@ -3,12 +3,14 @@
   { "title": "ut99", "os": "macos", "rating": "perfect", "fps": [600, 600], "in_match": true, "recommended": true },
   { "title": "ps2", "os": "macos", "rating": "great", "fps": [50, 50], "in_match": true, "note": "console-speed" },
   { "title": "dc", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true },
+  { "title": "uc", "os": "macos", "rating": "playable", "fps": [45, 59], "in_match": true, "note": "falls-over" },
   { "title": "uc", "os": "macos", "rating": "perfect", "fps": [160, 160], "in_match": true, "port": true, "recommended": true },
   { "title": "ut2003", "os": "macos", "rating": "not-recommended", "fps": [11, 15], "in_match": true, "note": "translated", "mach9": false },
-  { "title": "ut2003", "os": "macos", "rating": "perfect", "fps": [165, 217], "in_match": true, "recommended": true, "mach9": true },
-  { "title": "unreal2", "os": "macos", "rating": "perfect", "fps": [115, 145], "in_match": true, "recommended": true, "mach9": true },
-  { "title": "ut2004", "os": "macos", "rating": "perfect", "fps": [115, 115], "in_match": true, "recommended": true },
+  { "title": "ut2003", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true, "recommended": true, "mach9": true },
+  { "title": "unreal2", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true, "recommended": true, "mach9": true },
+  { "title": "ut2004", "os": "macos", "rating": "perfect", "fps": [260, 260], "in_match": true, "recommended": true },
   { "title": "u2x", "os": "macos", "rating": "playable", "fps": [20, 25], "in_match": true },
+  { "title": "uc2", "os": "macos", "rating": "playable", "fps": [34, 49], "in_match": true },
   { "title": "uc2", "os": "macos", "rating": "playable", "fps": [28, 70], "in_match": true, "port": true, "mach9": false },
   { "title": "uc2", "os": "macos", "rating": "perfect", "fps": [67, 100], "in_match": true, "port": true, "recommended": true, "mach9": true },
   { "title": "ut3", "os": "macos", "rating": "not-recommended", "fps": [15, 20], "in_match": true, "note": "translated", "mach9": false },
@@ -16,5 +18,5 @@
   { "title": "ut3x360", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true, "recommended": true },
   { "title": "ut3ps3", "os": "macos", "rating": "great", "fps": [57, 60], "in_match": true },
   { "title": "ut4", "os": "macos", "rating": "great", "fps": [50, 96], "in_match": true, "recommended": true, "mach9": false },
-  { "title": "ut4", "os": "macos", "rating": "perfect", "fps": [64, 115], "in_match": true, "recommended": true, "mach9": true }
+  { "title": "ut4", "os": "macos", "rating": "great", "fps": [42, 120], "in_match": true, "recommended": true, "mach9": true }
 ]

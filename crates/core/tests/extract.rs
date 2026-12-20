@@ -127,6 +127,79 @@ fn zip_archive_is_unpacked() {
     assert_unpacked_correctly(&report, &dest);
 }
 
+/// The large texture pack for Unreal Gold is such a one: over 4 GB, and the
+/// pointer to its 64-bit table counts no volume at all. The file is nearly
+/// all hole, which only some file systems keep small.
+#[cfg(unix)]
+#[test]
+fn zip_archive_over_four_gigabytes_that_counts_no_volume_is_unpacked() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let name = b"far.txt";
+    let text = b"behind four gigabytes";
+    // CRC-32 of the text.
+    let crc = text.iter().fold(!0u32, |sum, byte| {
+        (0..8).fold(sum ^ u32::from(*byte), |sum, _| {
+            (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg())
+        })
+    }) ^ !0;
+    let far = (1u64 << 32) + 4096;
+    let mut end = Vec::new();
+    // What both headers of the file have in common.
+    let mut about = Vec::new();
+    about.extend([45, 0, 0, 0, 0, 0, 0, 0, 0x21, 0x50]);
+    about.extend(crc.to_le_bytes());
+    about.extend((text.len() as u32).to_le_bytes());
+    about.extend((text.len() as u32).to_le_bytes());
+    about.extend((name.len() as u16).to_le_bytes());
+    end.extend(b"PK\x03\x04");
+    end.extend(&about);
+    end.extend([0, 0]);
+    end.extend(name);
+    end.extend(text);
+    let table = far + end.len() as u64;
+    end.extend(b"PK\x01\x02\x2d\x00");
+    end.extend(&about);
+    end.extend([12, 0]);
+    end.extend([0; 10]);
+    end.extend([0xff; 4]);
+    end.extend(name);
+    end.extend([1, 0, 8, 0]);
+    end.extend(far.to_le_bytes());
+    let after = far + end.len() as u64;
+    let length = after - table;
+    end.extend(b"PK\x06\x06");
+    end.extend(44u64.to_le_bytes());
+    end.extend([45, 0, 45, 0]);
+    end.extend([0; 8]);
+    end.extend(1u64.to_le_bytes());
+    end.extend(1u64.to_le_bytes());
+    end.extend(length.to_le_bytes());
+    end.extend(table.to_le_bytes());
+    end.extend(b"PK\x06\x07");
+    end.extend([0; 4]);
+    end.extend(after.to_le_bytes());
+    end.extend([0; 4]);
+    end.extend(b"PK\x05\x06");
+    end.extend([0, 0, 0, 0, 1, 0, 1, 0]);
+    end.extend((length as u32).to_le_bytes());
+    end.extend([0xff; 4]);
+    end.extend([0, 0]);
+
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("large.zip");
+    let mut file = fs::File::create(&archive).unwrap();
+    // It has to begin like a zip.
+    file.write_all(b"PK\x03\x04").unwrap();
+    file.seek(SeekFrom::Start(far)).unwrap();
+    file.write_all(&end).unwrap();
+    drop(file);
+    let dest = temp.path().join("out");
+    let report = extract_archive(&archive, &dest, &ExtractLimits::default()).unwrap();
+    assert_eq!(report.files.len(), 1);
+    assert_eq!(fs::read(dest.join("far.txt")).unwrap(), text);
+}
+
 #[test]
 fn seven_zip_archive_is_unpacked() {
     let (_temp, dest, result) = unpack("archives/deck16-test.7z");

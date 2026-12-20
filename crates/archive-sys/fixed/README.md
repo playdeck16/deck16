@@ -12,3 +12,8 @@ the pinned original with our fixes; `*.patch` beside them shows the change.
   a new PPMd model is no longer taken for the size of the window (which wiped
   what LZ had decoded). All 439 files of that patch then come out with the
   right checksum. Worth offering upstream.
+
+- `libarchive/archive_read_support_format_zip.c`, `zip64-fix.patch`: zip
+  archives over 4 GB whose pointer to the 64-bit table counts 0 volumes
+  instead of 1, such as the large HD texture pack for Unreal Gold. They were
+  taken for damaged. Worth offering upstream.

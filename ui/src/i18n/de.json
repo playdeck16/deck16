@@ -846,6 +846,8 @@
   "mods.live": "Läuft gerade auf Servern",
   "mods.liveOne": "Auf einem Server mit Spielern",
   "mods.liveMany": "Auf {count} Servern mit Spielern",
+  "mods.likedMaps": "Beliebteste Maps",
+  "mods.likedModels": "Beliebteste Figuren",
   "mods.fresh": "Neu im Archiv",
   "mods.found": "{count} gefunden",
   "mods.nothing": "Dazu hat das Archiv nichts. Ein kürzeres Wort hilft oft.",

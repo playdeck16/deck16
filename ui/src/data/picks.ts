@@ -30,7 +30,7 @@ const OPEN: Ways = { macos: "untested", windows: "community", linux: "untested" 
 
 const pick = (
   page: string, name: string, author: string, date: string, picture: string | null, text: TextKey,
-  { begins, cover, ways = MAC }: { begins?: string; cover?: string; ways?: Ways } = {},
+  { begins, cover, from, ways = MAC }: { begins?: string; cover?: string; from?: string; ways?: Ways } = {},
 ): Pick => ({
   entry: {
     page: `${page}/index.html`, name, kind: "gametype", author, date, description: "",
@@ -40,6 +40,8 @@ const pick = (
   ways,
   ...(begins && { begins }),
   ...(cover && { cover: `s/${page}/${cover}` }),
+  // One that comes with Deck16, where the archive has none.
+  ...(from && { cover: from }),
 });
 
 const U = "unreal/gametypes";
@@ -81,7 +83,8 @@ export const PICKS: Record<ModGame, readonly Pick[]> = {
     pick(`${UT}/A/airfightut`, "AirFightUT", "AirFightUT Team", "2002-03", "title.jpeg", "pick.airFight",
       { cover: "gallery/00AirFight_beta3pimp.jpeg" }),
     pick(`${UT}/J/jailbreak-iii`, "Jailbreak III", "Team Jailbreak", "2002-09-01", "title.png", "pick.jailbreak"),
-    pick(`${UT}/U/unreal-fortress`, "Unreal Fortress", "Unreal Fortress Team", "2002-07", null, "pick.fortress"),
+    pick(`${UT}/U/unreal-fortress`, "Unreal Fortress", "Unreal Fortress Team", "2002-07", null, "pick.fortress",
+      { from: "m/unreal-fortress.jpg" }),
     pick(`${UT}/T/tetris`, "Tetris!", "JbP", "2000-03-05", "title.png", "pick.tetris"),
   ],
   ut2003: [

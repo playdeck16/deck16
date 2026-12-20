@@ -47,6 +47,12 @@ let indexed: Promise<boolean> | null = null;
 const played = new Map<string, Promise<{ entry: ModEntry; servers: number }[]>>();
 const fresh = new Map<string, Promise<ModEntry[]>>();
 
+/** The games whose players gave marks; for the others nobody knows. */
+const RATED: readonly ModGame[] = ["ut99", "ut2003", "ut2004", "ut3"];
+/** How many of the best liked are shown, and of what. */
+const LIKED = 10;
+const LIKED_KINDS: readonly [ModKind, TextKey][] = [["map", "mods.likedMaps"], ["model", "mods.likedModels"]];
+
 /** Asks once and keeps the answer, but not a failure. */
 function once<T>(answers: Map<string, Promise<T>>, game: string, ask: () => Promise<T>): Promise<T> {
   const before = answers.get(game);
@@ -101,6 +107,15 @@ export function modsView(app: App): View {
   };
   const block = (title: TextKey, ...content: HTMLElement[]) =>
     h("section", { class: "block" }, h("h3", {}, app.text(title)), ...content);
+
+  /** What the players liked best, of one kind and each with its picture. */
+  const liked = async (game: ModGame, kind: ModKind): Promise<ModEntry[]> => {
+    if (!RATED.includes(game) || !(await indexed)) return [];
+    const { entries } = await commands.modsSearch({
+      game, kind, words: "", offset: 0, limit: AT_ONCE, hideAdult: app.state.hideAdult,
+    });
+    return entries.filter(({ picture }) => picture).slice(0, LIKED);
+  };
 
   // ---------------------------------------------------------------- picks
 
@@ -262,8 +277,22 @@ export function modsView(app: App): View {
     const front = (now: number) => {
       const live = h("div", {});
       const news = h("div", {});
+      const best = LIKED_KINDS.map(([kind, title]) => {
+        const place = h("div", {});
+        void liked(game, kind).then(
+          (entries) => {
+            if (now !== turn || entries.length < LIKED / 2) return;
+            warmModPictures(entries.map(({ picture }) => picture!));
+            place.replaceChildren(
+              block(title, h("div", { class: "mod-cards" }, ...entries.map((entry) => card(entry)))),
+            );
+          },
+          () => {},
+        );
+        return place;
+      });
       const own = PICKS[game];
-      room.replaceChildren(...(own.length > 0 ? [block("mods.picks", picks(own))] : []), live, news);
+      room.replaceChildren(...(own.length > 0 ? [block("mods.picks", picks(own))] : []), live, ...best, news);
       if (app.start.server_games.includes(game)) {
         once(played, game, () => playedNow(game)).then(
           (maps) => {

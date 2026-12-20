@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use crate::play::Place;
 
 mod ue3;
-mod ue4;
+pub(crate) mod ue4;
 mod xbox;
 
 /// The tracks of each game, their names and makers, and a word about them.

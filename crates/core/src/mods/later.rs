@@ -381,7 +381,9 @@ pub fn own_maps(place: &Place) -> Vec<String> {
         .map(|entry| entry.path())
         .find(|path| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with("UnrealTournament-") && ending(&name) == "pak"
+            name.starts_with("UnrealTournament-")
+                && ending(&name) == "pak"
+                && !crate::ut4_menu::is_ours(&name)
         });
     let maps = package
         .and_then(|package| maps_in_pak(&package).ok())

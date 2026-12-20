@@ -18,6 +18,8 @@ base64.workspace = true
 ed25519-dalek.workspace = true
 # One site of mods names its files by this sum, as the game does.
 md-5 = "0.10"
+# The pictures of UT4's menu. Comes with Tauri anyway.
+png = "0.18"
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

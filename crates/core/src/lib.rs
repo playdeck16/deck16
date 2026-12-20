@@ -84,6 +84,7 @@ pub mod servers;
 pub mod settings;
 pub mod style;
 pub mod tidy;
+pub mod ut4_menu;
 pub mod vault;
 pub mod versions;
 pub mod web;

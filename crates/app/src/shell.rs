@@ -1318,6 +1318,11 @@ impl Shell {
             self.go_online(&installed, &Cancel::default());
             self.bring_libraries(&installed, &Cancel::default());
         }
+        if ready && game == "ut4" && remove::is_ours(&installed, &self.data_dir) {
+            if let Err(error) = deck16_core::ut4_menu::lay(&installed.place.install_dir) {
+                self.write(Level::Warning, "menu-not-laid", &error.to_string());
+            }
+        }
         if ready
             && game == "ut3"
             && Os::current() == Os::Macos

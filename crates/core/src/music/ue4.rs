@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
-const MAGIC: u32 = 0x5A6F_12E1;
+pub(crate) const MAGIC: u32 = 0x5A6F_12E1;
 /// The footer: magic, version, where the index is and how long, its hash.
 const FOOTER: u64 = 4 + 4 + 8 + 8 + 20;
 /// The index of UT4's archive is about 2 MB; more is refused.
@@ -81,6 +81,26 @@ impl Reader<'_> {
 
 /// The pieces of music in an archive, in the order of its index.
 pub fn music(path: &Path) -> io::Result<Vec<Asset>> {
+    let wanted = |name: &str| {
+        name.rsplit('/')
+            .nth(1)
+            .is_some_and(|folder| folder.eq_ignore_ascii_case("Music"))
+            && name.to_ascii_lowercase().ends_with(".uasset")
+    };
+    let mut found = plain_files(path, &wanted)?;
+    found.retain(|asset| asset.size >= LEAST_MUSIC);
+    for asset in &mut found {
+        let file_name = asset.name.rsplit('/').next().unwrap_or_default();
+        let stem = file_name
+            .rsplit_once('.')
+            .map_or(file_name, |(stem, _)| stem);
+        asset.name = stem.to_owned();
+    }
+    Ok(found)
+}
+
+/// Files in an archive that lie in it as they are, with their whole paths.
+pub(crate) fn plain_files(path: &Path, wanted: &dyn Fn(&str) -> bool) -> io::Result<Vec<Asset>> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
     if length < FOOTER {
@@ -132,19 +152,10 @@ pub fn music(path: &Path) -> io::Result<Vec<Asset>> {
                 continue;
             }
         }
-        let in_music = name
-            .rsplit('/')
-            .nth(1)
-            .is_some_and(|folder| folder.eq_ignore_ascii_case("Music"));
-        let asset = name.to_ascii_lowercase().ends_with(".uasset");
         let whole = offset.saturating_add(ENTRY).saturating_add(size) <= length;
-        if in_music && asset && compression == 0 && size >= LEAST_MUSIC && whole {
-            let file_name = name.rsplit('/').next().unwrap_or_default();
-            let stem = file_name
-                .rsplit_once('.')
-                .map_or(file_name, |(stem, _)| stem);
+        if compression == 0 && whole && wanted(&name) {
             found.push(Asset {
-                name: stem.to_owned(),
+                name,
                 offset: offset + ENTRY,
                 size,
             });

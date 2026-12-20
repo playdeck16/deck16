@@ -850,6 +850,7 @@ dependencies = [
  "ed25519-dalek",
  "jsonschema",
  "md-5",
+ "png",
  "rusqlite",
  "rustls",
  "semver",

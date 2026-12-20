@@ -528,6 +528,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     set_pads(prefix);
     set_films(prefix);
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
+    let _ = clear_every_screen(&folder);
     let mut command = wine(prefix);
     command.arg(program);
     if COUNTED.load(Ordering::Relaxed) {
@@ -1032,6 +1033,55 @@ fn mtld3d_config(prefix: &Path) -> String {
         most => config.push_str(&format!(";present.maxFps={most}")),
     }
     config
+}
+
+/// What Mach9 0.4.0 asks before it hides the menu bar, in its driver for the
+/// Mac: whether a window covers the first screen. With several screens every
+/// one of them shows a menu bar, and a game on another one had it across its
+/// picture. With these two instructions it asks for any of the screens.
+/// Each with its place in the file, as it is and as it has to be.
+const FIRST_SCREEN: [(usize, [u8; 4], [u8; 4]); 2] = [
+    // Takes the first of the screens; now it leaves all of them.
+    (0x15e4c, [0x65, 0x99, 0, 0x94], [0x1f, 0x20, 0x03, 0xd5]),
+    // Puts that one into a list; now the list is the one of all screens.
+    (0x15ec8, [0xa6, 0x95, 0, 0x94], [0xe0, 0x03, 0x14, 0xaa]),
+];
+
+/// Lets a game on any screen hide the menu bar. `None`: nothing to do, or
+/// it did not work, and then the driver stays as it was.
+fn clear_every_screen(wine: &Path) -> Option<()> {
+    let driver = libraries_of(wine, QUICK.program)?.join("aarch64-unix/winemac.so");
+    let changed = for_every_screen(fs::read(&driver).ok()?)?;
+    let new = driver.with_extension("new");
+    let done = fs::write(&new, changed).is_ok()
+        // A Mac runs nothing whose signature does not fit.
+        && Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&new)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+        // A new file in its place: a game that runs keeps the old one.
+        && fs::rename(&new, &driver).is_ok();
+    if !done {
+        let _ = fs::remove_file(&new);
+    }
+    done.then_some(())
+}
+
+/// The driver with those instructions. `None` if it is not the one they
+/// were made for, or has them.
+fn for_every_screen(mut driver: Vec<u8>) -> Option<Vec<u8>> {
+    for (at, was, will) in FIRST_SCREEN {
+        let there = driver.get_mut(at..at + 4)?;
+        if *there != was {
+            return None;
+        }
+        there.copy_from_slice(&will);
+    }
+    Some(driver)
 }
 
 /// Every pixel of the screen is right for the games. The windows of a setup
@@ -1818,6 +1868,21 @@ mod tests {
         fs::write(&target, "somebody else's").unwrap();
         assert!(!laid(&new, folder.path()));
         assert_eq!(fs::read(&target).unwrap(), b"somebody else's");
+    }
+
+    #[test]
+    fn only_the_driver_that_is_known_is_changed_and_only_once() {
+        let mut driver = vec![0; 0x16000];
+        assert_eq!(for_every_screen(driver.clone()), None);
+        for (at, was, _) in FIRST_SCREEN {
+            driver[at..at + 4].copy_from_slice(&was);
+        }
+        let changed = for_every_screen(driver).unwrap();
+        for (at, _, will) in FIRST_SCREEN {
+            assert_eq!(changed[at..at + 4], will);
+        }
+        assert_eq!(for_every_screen(changed), None);
+        assert_eq!(for_every_screen(Vec::new()), None);
     }
 
     #[test]

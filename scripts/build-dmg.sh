@@ -58,7 +58,7 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     # And the library that keeps the walls of UT4 from turning into grain.
     x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp -shared \
         -o "$work/image/Deck16.app/Contents/Resources/near.dll" \
-        packaging/wine/near.c packaging/wine/near.def
+        packaging/wine/near.c packaging/wine/near.def -lole32
 else
     echo "no x86_64-w64-mingw32-gcc: building without what is in packaging/wine" >&2
 fi

@@ -33,6 +33,13 @@
  * each time is a way into the system and back. Here the counter of the
  * processor is read instead, and turned into the same time.
  *
+ * And the way to a server: given an address when it is started, the game
+ * looks at it no more, it only did before it was published. Here it is told
+ * to go there once its menu is open and the player is signed in, just as if
+ * the address had been typed into its console.
+ *
+ * And the colours of its films, see film.h.
+ *
  * Nothing of the game and nothing of DXMT is changed on the disk.
  *
  * Built by scripts/build-dmg.sh, laid by crates/core/src/wine.rs. */
@@ -44,6 +51,7 @@
 #include <psapi.h>
 #include <string.h>
 #include <x86intrin.h>
+#include "film.h"
 
 /* The module of the game that draws with Direct3D 11, and that loads this. */
 #define RENDERER L"UE4-D3D11RHI-Win64-Shipping.dll"
@@ -408,6 +416,133 @@ static void answers_may_be_older(void)
             &pictures_back);
 }
 
+/* The address of a server, if the game was started with one: the first word
+ * with a port, before the first switch. */
+static WCHAR server[256];
+
+static BOOL server_is_known(void)
+{
+    const WCHAR *at = GetCommandLineW();
+    BOOL quoted = FALSE, port = FALSE;
+    int i;
+    /* The program. */
+    for (; *at && (quoted || *at != ' '); at++)
+        if (*at == '"')
+            quoted = !quoted;
+    while (!port) {
+        while (*at == ' ' || *at == '"')
+            at++;
+        if (!*at || *at == '-')
+            return FALSE;
+        for (i = 0; *at && *at != ' ' && *at != '"'; i++, at++) {
+            if (i == sizeof server / sizeof *server - 1)
+                return FALSE;
+            server[i] = *at;
+            port |= *at == ':';
+        }
+        server[i] = 0;
+    }
+    return TRUE;
+}
+
+/* The functions of the game this takes, by the names its parts give them.
+ * All of them are asked on the thread the game itself runs on. */
+static struct {
+    void **engine;
+    void **world;
+    void *(*player)(void *engine, void *world);
+    char (*signed_in)(void *player);
+    char (*in_menu)(void *player);
+    void (*travel)(void *engine, void *world, const WCHAR *to, int kind);
+} of_game;
+
+/* How often the game is asked, and for how long it has to be ready: it has
+ * more to do right after the player is signed in. */
+#define ASK_EVERY 500
+#define READY_FOR 6
+
+static void CALLBACK go(HWND window, UINT message, UINT_PTR id, DWORD now)
+{
+    static int ready, was_in_menu;
+    void *engine = *of_game.engine, *world = *of_game.world, *player;
+    (void)message;
+    (void)now;
+    player = engine && world ? of_game.player(engine, world) : NULL;
+    if (!player)
+        return;
+    if (!of_game.in_menu(player)) {
+        /* The player has gone somewhere else meanwhile. */
+        if (was_in_menu)
+            KillTimer(window, id);
+        return;
+    }
+    was_in_menu = TRUE;
+    if (!of_game.signed_in(player)) {
+        ready = 0;
+        return;
+    }
+    if (++ready < READY_FOR)
+        return;
+    KillTimer(window, id);
+    of_game.travel(engine, world, server, 0);
+}
+
+static BOOL CALLBACK largest_of_game(HWND found, LPARAM largest)
+{
+    DWORD owner;
+    RECT at;
+    GetWindowThreadProcessId(found, &owner);
+    GetWindowRect(found, &at);
+    if (owner == GetCurrentProcessId() && IsWindowVisible(found) && at.right - at.left > 600)
+        *(HWND *)largest = found;
+    return TRUE;
+}
+
+/* Waits for the window of the game, whose thread is the one to ask on. */
+static DWORD WINAPI to_server(void *unused)
+{
+    HMODULE engine = GetModuleHandleW(L"UE4-Engine-Win64-Shipping.dll"), own = NULL;
+    HWND window = NULL;
+    int i;
+    (void)unused;
+    if (!engine || !server_is_known())
+        return 0;
+    for (i = 0; i < 600 && !(window && own); i++) {
+        Sleep(500);
+        own = GetModuleHandleW(L"UE4-UnrealTournament-Win64-Shipping.dll");
+        EnumWindows(largest_of_game, (LPARAM)&window);
+    }
+    if (!window || !own)
+        return 0;
+    of_game.engine = (void *)GetProcAddress(engine, "?GEngine@@3PEAVUEngine@@EA");
+    of_game.world = (void *)GetProcAddress(engine, "?GWorld@@3VUWorldProxy@@A");
+    of_game.player = (void *)GetProcAddress(engine,
+        "?GetFirstGamePlayer@UEngine@@QEAAPEAVULocalPlayer@@PEAVUWorld@@@Z");
+    of_game.travel = (void *)GetProcAddress(engine,
+        "?SetClientTravel@UEngine@@QEAAXPEAVUWorld@@PEB_WW4ETravelType@@@Z");
+    of_game.signed_in = (void *)GetProcAddress(own, "?IsLoggedIn@UUTLocalPlayer@@UEBA_NXZ");
+    of_game.in_menu = (void *)GetProcAddress(own, "?IsMenuGame@UUTLocalPlayer@@UEAA_NXZ");
+    if (of_game.engine && of_game.world && of_game.player && of_game.travel &&
+        of_game.signed_in && of_game.in_menu)
+        SetTimer(window, (UINT_PTR)&of_game, ASK_EVERY, go);
+    return 0;
+}
+
+static DWORD WINAPI films(void *unused)
+{
+    (void)unused;
+    if (GetModuleHandleW(L"UE4-Engine-Win64-Shipping.dll"))
+        mend_films();
+    return 0;
+}
+
+static void besides(LPTHREAD_START_ROUTINE what)
+{
+    HANDLE thread = CreateThread(NULL, 0, what, NULL, 0, NULL);
+    if (thread)
+        CloseHandle(thread);
+}
+
 /* All contexts of DXMT find their functions in one table. A device of our
  * own, made and let go at once, shows where that table is. */
 static DWORD WINAPI start(void *unused)
@@ -427,6 +562,8 @@ static DWORD WINAPI start(void *unused)
         return 0;
     /* Before the first picture: the renderer is there as soon as this is. */
     answers_may_be_older();
+    besides(films);
+    besides(to_server);
     direct3d = LoadLibraryW(L"d3d11.dll");
     create = direct3d ? GetProcAddress(direct3d, "D3D11CreateDevice") : NULL;
     if (!create)
@@ -469,15 +606,12 @@ int WINAPI D3DPERF_EndEvent(void)
 
 BOOL WINAPI DllMain(HINSTANCE library, DWORD reason, LPVOID unused)
 {
-    HANDLE thread;
     (void)unused;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(library);
         InitializeCriticalSection(&one_at_a_time);
         /* Not here: nothing else may be loaded while this is. */
-        thread = CreateThread(NULL, 0, start, NULL, 0, NULL);
-        if (thread)
-            CloseHandle(thread);
+        besides(start);
     }
     return TRUE;
 }

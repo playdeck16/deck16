@@ -143,6 +143,9 @@ interface Stage {
 let stage: Stage | null | undefined;
 const textures = new Map<string, WebGLTexture>();
 let stop = () => {};
+/** How long the last step takes to give way to the picture, in ms. */
+const SETTLE = 260;
+let fading = 0;
 /** Counts the turns asked for, so that a late one does not start. */
 let asks = 0;
 
@@ -352,6 +355,8 @@ export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement
       canvas.height = height;
     }
     gl.viewport(0, 0, width, height);
+    clearTimeout(fading);
+    canvas.classList.remove("settling");
     picture!.after(canvas);
     element.classList.add("turning");
   }
@@ -369,13 +374,29 @@ export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement
     }
     const moving = body.getAnimations().some(({ playState }) => playState === "running");
     if (moving && element.isConnected) frame = requestAnimationFrame(draw);
-    else if (Math.abs(turned) < 0.01 || !element.isConnected) stop();
+    else if (Math.abs(turned) < 0.01 || !element.isConnected) settle();
   };
   stop = () => {
     stop = () => {};
     cancelAnimationFrame(frame);
     element.classList.remove("turning");
+    clearTimeout(fading);
+    if (drawn) stage?.canvas.classList.remove("settling");
     if (drawn) stage?.canvas.remove();
+  };
+  // At rest the picture comes back under the last step, which fades away, so
+  // the hand-over from the steps to the sharper picture is not seen.
+  const settle = () => {
+    const canvas = drawn && element.isConnected ? stage?.canvas : undefined;
+    if (!canvas) return stop();
+    stop = () => {};
+    cancelAnimationFrame(frame);
+    element.classList.remove("turning");
+    canvas.classList.add("settling");
+    fading = window.setTimeout(() => {
+      canvas.classList.remove("settling");
+      canvas.remove();
+    }, SETTLE);
   };
   draw();
 }

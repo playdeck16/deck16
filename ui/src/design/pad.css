@@ -30,6 +30,12 @@
   visibility: hidden;
 }
 
+/* The last step gives way to the picture underneath. */
+.pad-turning.settling {
+  opacity: 0;
+  transition: opacity 0.26s ease-out;
+}
+
 .pad .lamps {
   transition: opacity 0.4s;
 }

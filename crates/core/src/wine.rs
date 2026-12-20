@@ -529,6 +529,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     set_films(prefix);
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let _ = clear_every_screen(&folder);
+    let _ = draw_in_windows(&folder);
     let mut command = wine(prefix);
     command.arg(program);
     if COUNTED.load(Ordering::Relaxed) {
@@ -1082,6 +1083,48 @@ fn for_every_screen(mut driver: Vec<u8>) -> Option<Vec<u8>> {
         there.copy_from_slice(&will);
     }
     Some(driver)
+}
+
+/// The end of the answer mtld3d 0.19.1 gives to a game that asks by
+/// Direct3D 8 what the graphics card can do, as it is and as it has to be,
+/// with its place in the file. It leaves out that the card can draw into a
+/// window, which every card says on Windows. Unreal II then takes the whole
+/// of the main screen for itself, and the others go black.
+const IN_A_WINDOW: (usize, [u8; 34], [u8; 34]) = (
+    0x98bb,
+    [
+        0xf3, 0x0f, 0x11, 0x8e, 0xd0, 0, 0, 0, 0xeb, 0x05, 0xb8, 0x6c, 0x08, 0x76, 0x88, 0x81,
+        0xc4, 0x34, 0x01, 0, 0, 0x5e, 0x5f, 0x5b, 0x5d, 0xc2, 0x10, 0, 0xcc, 0xcc, 0xcc, 0xcc,
+        0xcc, 0xcc,
+    ],
+    // By way of the gap behind it, where the missing bit is added.
+    [
+        0xf3, 0x0f, 0x11, 0x8e, 0xd0, 0, 0, 0, 0xeb, 0x12, 0xb8, 0x6c, 0x08, 0x76, 0x88, 0x81,
+        0xc4, 0x34, 0x01, 0, 0, 0x5e, 0x5f, 0x5b, 0x5d, 0xc2, 0x10, 0, 0x80, 0x4e, 0x0e, 0x08,
+        0xeb, 0xed,
+    ],
+);
+
+/// Lets the games of Direct3D 8 open in a window. `None` as above.
+fn draw_in_windows(wine: &Path) -> Option<()> {
+    let library = libraries_of(wine, QUICK.program)?.join("i386-windows/d3d8.dll");
+    let changed = with_windows(fs::read(&library).ok()?)?;
+    let new = library.with_extension("new");
+    let done = fs::write(&new, changed).is_ok() && fs::rename(&new, &library).is_ok();
+    if !done {
+        let _ = fs::remove_file(&new);
+    }
+    done.then_some(())
+}
+
+fn with_windows(mut library: Vec<u8>) -> Option<Vec<u8>> {
+    let (at, was, will) = IN_A_WINDOW;
+    let there = library.get_mut(at..at + was.len())?;
+    if *there != was {
+        return None;
+    }
+    there.copy_from_slice(&will);
+    Some(library)
 }
 
 /// Every pixel of the screen is right for the games. The windows of a setup
@@ -1883,6 +1926,14 @@ mod tests {
         }
         assert_eq!(for_every_screen(changed), None);
         assert_eq!(for_every_screen(Vec::new()), None);
+
+        let (at, was, will) = IN_A_WINDOW;
+        let mut library = vec![0; 0xa000];
+        assert_eq!(with_windows(library.clone()), None);
+        library[at..at + was.len()].copy_from_slice(&was);
+        let changed = with_windows(library).unwrap();
+        assert_eq!(changed[at..at + will.len()], will);
+        assert_eq!(with_windows(changed), None);
     }
 
     #[test]

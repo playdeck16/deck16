@@ -26,7 +26,7 @@ import { systemOf } from "../data/titles.ts";
 import type { TextKey } from "../i18n/index.ts";
 import { icon, systemMark } from "../design/icons.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
-import { holdTurn, preparePads, turnPad } from "../motion/pad-turn.ts";
+import { holdTurn, holdTurns, preparePads, turnPad } from "../motion/pad-turn.ts";
 import { getBored } from "../motion/idle.ts";
 import { clamp } from "../motion/physics.ts";
 import { reducedMotion } from "../motion/reduced.ts";
@@ -681,7 +681,8 @@ export function gameView(app: App): View {
       putBox();
       if (!reducedMotion()) {
         preparePads(app.games.map(({ look }) => look.pad.picture));
-        void holdTurn(app, app.game.look.pad);
+        const shown = app.game.look.pad;
+        void holdTurns(app, [shown, ...app.games.map(({ look }) => look.pad).filter((pad) => pad !== shown)]);
       }
     },
     update: (_, changed) => {

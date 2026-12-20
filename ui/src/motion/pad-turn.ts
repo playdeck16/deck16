@@ -221,18 +221,23 @@ function texture(gl: WebGLRenderingContext, name: string): boolean {
 }
 
 /**
- * The rendered steps of the platforms in use: the one shown and the one that
- * comes. Each is a few megabytes on the graphics card, so the rest are let go.
+ * The rendered steps of every platform. They are unpacked away from the page
+ * and put onto the graphics card one by one while nothing moves, so that a
+ * turn never waits for them.
  */
 const steps = new Map<string, WebGLTexture>();
 const coming = new Map<string, Promise<void>>();
-const wanted: string[] = [];
+
+/** Lets the page breathe between two platforms. */
+const pause = () =>
+  new Promise<void>((done) =>
+    "requestIdleCallback" in window ? requestIdleCallback(() => done(), { timeout: 400 }) : setTimeout(done, 60),
+  );
 
 /** Fetches the steps of a platform in the background, ready for its turn. */
 export function holdTurn(app: App, pad: Pad): Promise<void> {
   const name = pad.turn?.atlas;
-  if (!name) return Promise.resolve();
-  wanted.splice(0, wanted.length, ...wanted.filter((other) => other !== name).slice(-1), name);
+  if (!name || steps.has(name)) return Promise.resolve();
   const known = coming.get(name);
   if (known) return known;
   const loading = fetchSteps(app, name).finally(() => coming.delete(name));
@@ -240,29 +245,39 @@ export function holdTurn(app: App, pad: Pad): Promise<void> {
   return loading;
 }
 
+/** Gets the steps of all platforms ready, the one shown first. */
+export async function holdTurns(app: App, pads: readonly Pad[]): Promise<void> {
+  for (const pad of pads) {
+    await holdTurn(app, pad);
+    await pause();
+  }
+}
+
 async function fetchSteps(app: App, name: string): Promise<void> {
-  if (!steps.has(name)) {
-    const address = app.picture(name);
-    if (!address) return;
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.src = address;
-    try {
-      // Unpacked away from the page, so nothing waits for it.
-      await image.decode();
-    } catch {
-      return;
-    }
-    stage ??= setStage();
-    if (!stage || stage.gl.isContextLost() || !wanted.includes(name) || steps.has(name)) return;
-    const made = upload(stage.gl, image);
+  const address = app.picture(name);
+  if (!address) return;
+  let picture: ImageBitmap;
+  try {
+    const answer = await fetch(address);
+    // Unpacked off the page, with the alpha the card expects.
+    picture = await createImageBitmap(await answer.blob(), {
+      premultiplyAlpha: "premultiply",
+      colorSpaceConversion: "none",
+    });
+  } catch {
+    return;
+  }
+  await pause();
+  stage ??= setStage();
+  if (stage && !stage.gl.isContextLost() && !steps.has(name)) {
+    const { gl } = stage;
+    // The picture has its alpha applied already.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    const made = upload(gl, picture);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
     if (made) steps.set(name, made);
   }
-  for (const [other, made] of steps) {
-    if (wanted.includes(other)) continue;
-    stage?.gl.deleteTexture(made);
-    steps.delete(other);
-  }
+  picture.close();
 }
 
 /** Gets the graphics card ready, so that the first turn does not stutter. */
@@ -329,9 +344,14 @@ export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement
     const { canvas, gl } = stage;
     const room = 1 + 2 * MARGIN;
     const sharp = Math.min(devicePixelRatio, 2);
-    canvas.width = Math.round(picture!.offsetWidth * room * sharp);
-    canvas.height = Math.round(picture!.offsetHeight * room * sharp);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    const width = Math.round(picture!.offsetWidth * room * sharp);
+    const height = Math.round(picture!.offsetHeight * room * sharp);
+    // A new size makes the card set the canvas up anew; the same size does not.
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    gl.viewport(0, 0, width, height);
     picture!.after(canvas);
     element.classList.add("turning");
   }

@@ -210,7 +210,7 @@ export const modsNews = (game: string) => call<ModEntry[]>("mods_news", { game }
 /** The mods that bring these packages; what none is known for is left out. */
 export const modsBringing = (game: string, packages: string[]) =>
   call<ModBringer[]>("mods_bringing", { game, packages });
-export const modDetails = (page: string) => call<ModDetails>("mod_details", { page });
+export const modDetails = (game: string, page: string) => call<ModDetails>("mod_details", { game, page });
 
 export const modsLibrary = () => call<ModLibrary>("mods_library");
 

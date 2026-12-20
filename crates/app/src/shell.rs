@@ -1639,8 +1639,14 @@ impl Shell {
         mods::news(game).map_err(|error| self.mod_error(&error))
     }
 
-    pub fn mod_details(&self, page: &str) -> Result<mods::Details, ErrorInfo> {
-        mods::details(page).map_err(|error| self.mod_error(&error))
+    /// What the page of a mod says; what the game here has already is no
+    /// longer among what the mod needs.
+    pub fn mod_details(&self, game: &str, page: &str) -> Result<mods::Details, ErrorInfo> {
+        let mut details = mods::details(page).map_err(|error| self.mod_error(&error))?;
+        if let Some(installed) = self.catalog().ok().and_then(|all| play::find(all, game)) {
+            self.mods.leave_out_what_is_there(&installed, &mut details);
+        }
+        Ok(details)
     }
 
     pub fn mods_library(&self) -> Result<mods::View, ErrorInfo> {

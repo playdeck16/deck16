@@ -499,8 +499,12 @@ fn mods_bringing(game: String, packages: Vec<String>) -> Vec<mods::index::Bringe
 }
 
 #[tauri::command(async)]
-fn mod_details(shell: State<'_, Shell>, page: String) -> Result<mods::Details, ErrorInfo> {
-    shell.mod_details(&page)
+fn mod_details(
+    shell: State<'_, Shell>,
+    game: String,
+    page: String,
+) -> Result<mods::Details, ErrorInfo> {
+    shell.mod_details(&game, &page)
 }
 
 #[tauri::command(async)]

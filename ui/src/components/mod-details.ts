@@ -22,10 +22,10 @@ const SHOW_LEAST = 200;
 /** Pages are not asked for twice while Deck16 is open. */
 const known = new Map<string, Promise<ModDetails>>();
 
-function ask(page: string): Promise<ModDetails> {
+function ask(game: string, page: string): Promise<ModDetails> {
   const before = known.get(page);
   if (before) return before;
-  const asked = commands.modDetails(page);
+  const asked = commands.modDetails(game, page);
   known.set(page, asked);
   asked.catch(() => known.delete(page));
   return asked;
@@ -242,7 +242,7 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
   void drawPictures();
   drawFacts();
   drawWork();
-  ask(page).then(
+  ask(game, page).then(
     (answer) => {
       details = answer;
       chosen = answer.downloads[0] ?? null;

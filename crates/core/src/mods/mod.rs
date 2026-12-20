@@ -485,6 +485,17 @@ impl Mods {
             .map_err(&failed)
     }
 
+    /// Takes what the game has out of what a mod needs.
+    pub fn leave_out_what_is_there(&self, installed: &Installed, details: &mut Details) {
+        if details.downloads.iter().all(|one| one.needs.is_empty()) {
+            return;
+        }
+        let there = Contents::of(&installed.game, &installed.place, &self.load().mods);
+        for download in &mut details.downloads {
+            download.needs.retain(|package| !there.has(package));
+        }
+    }
+
     /// Everything in the library. `games` are the ones on this machine.
     pub fn view(&self, games: &[Installed]) -> View {
         let Library { mods, sets } = self.load();

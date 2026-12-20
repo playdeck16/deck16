@@ -88,10 +88,10 @@ export const PICKS: Record<ModGame, readonly Pick[]> = {
     pick(`${UT}/T/tetris`, "Tetris!", "JbP", "2000-03-05", "title.png", "pick.tetris"),
   ],
   ut2003: [
-    pick(`${UT3}/M/marble-mania-2003`, "Marble Mania 2003", "Lost Marbles Team", "2003-10", "title.png",
-      "pick.marbles", { cover: "gallery/mm3.jpg", ways: OPEN }),
     pick(`${UT3}/T/team-freeze-2003`, "Team Freeze 2003", "Gerard Ryan", "2003-01-07", "title.png", "pick.freeze",
       { cover: "gallery/tf1.jpg", ways: OPEN }),
+    pick(`${UT3}/M/marble-mania-2003`, "Marble Mania 2003", "Lost Marbles Team", "2003-10", "title.png",
+      "pick.marbles", { cover: "gallery/mm3.jpg", ways: OPEN }),
     pick(`${UT3}/C/chaosut2`, "ChaosUT2", "Chaotic Dreams", "2003-11-29", "title.png", "pick.chaos2003", { ways: OPEN }),
   ],
   ut2004: [

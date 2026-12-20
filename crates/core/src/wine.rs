@@ -522,10 +522,15 @@ pub fn count_pictures(command: &mut Command) {
 /// The most pictures a second of the next game, 0 for as many as there are.
 static AT_MOST: AtomicU32 = AtomicU32::new(0);
 
+/// Whether that is every beat of the screen.
+static EACH_BEAT: AtomicBool = AtomicBool::new(false);
+
 /// Tells how many pictures a second the next game may show. For those that
-/// are drawn by what knows such a limit, whatever the game says.
-pub fn show_at_most(pictures: Option<u32>) {
+/// are drawn by what knows such a limit, whatever the game says. With
+/// `each_beat`, one for every beat of the screen.
+pub fn show_at_most(pictures: Option<u32>, each_beat: bool) {
     AT_MOST.store(pictures.unwrap_or(0), Ordering::Relaxed);
+    EACH_BEAT.store(each_beat, Ordering::Relaxed);
 }
 
 /// How a program in one of our Windows folders is started.
@@ -1069,6 +1074,14 @@ fn mtld3d_config(prefix: &Path) -> String {
     }
     match AT_MOST.load(Ordering::Relaxed) {
         0 => {}
+        // Unreal Tournament 3 in a fight, on a screen with 120 beats: 118 to
+        // 120 pictures this way, and no more than one on its way to the
+        // screen. With a limit, with the beat alone or with both, 97 to 100,
+        // though it can draw 150 to 250.
+        beats if EACH_BEAT.load(Ordering::Relaxed) => {
+            config.push_str(&format!(";present.clock={beats}"));
+            config.push_str(";present.maxFrameLatency=1");
+        }
         most => config.push_str(&format!(";present.maxFps={most}")),
     }
     config

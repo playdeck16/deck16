@@ -241,6 +241,17 @@ fn hold(game: &str, choice: Option<Pace>, hertz: Option<u32>, held: bool) -> Hol
     }
 }
 
+/// The number to hold a game to so that it shows `most` pictures. Where it
+/// waits for the beat of the screen anyway, that alone keeps it even; a limit
+/// of the same size would take one picture now and then. It only stands
+/// above, for when the beat is not kept.
+fn limit_for(most: u32, hertz: Option<u32>, sync: Option<bool>) -> u32 {
+    match hertz == Some(most) && sync != Some(false) {
+        true => most + most / 10,
+        false => most,
+    }
+}
+
 /// Whether what draws the game holds its pictures back, and not the game:
 /// for those that know no limit, or only a bad one.
 fn from_outside(game: &str) -> bool {
@@ -255,6 +266,13 @@ pub fn at_most(fine: &Fine, game: &str, hertz: Option<u32>, held: bool) -> Optio
         Hold::At(most) if from_outside(game) => Some(most),
         _ => None,
     }
+}
+
+/// Whether a game is to be shown a picture for every beat of the screen by
+/// what draws it, when it may show `most`.
+pub fn each_beat(fine: &Fine, game: &str, hertz: Option<u32>, most: Option<u32>) -> bool {
+    let sync = fine.games.get(game).and_then(|choice| choice.sync);
+    game == "ut3" && sync != Some(false) && most.is_some() && most == hertz
 }
 
 /// No more than about `steady`, and so that every picture stays equally long
@@ -1104,7 +1122,7 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
 
     // ------------------------------------------------ pictures per second
     let limit = match hold {
-        Hold::At(most) => Some(most),
+        Hold::At(most) => Some(limit_for(most, wish.hertz, choice.sync)),
         _ => None,
     };
     if hold != Hold::Own && !from_outside(wish.game) {
@@ -1141,8 +1159,13 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
             "ut4" => {
                 for folder in &files.folders {
                     let file = Some(folder.join("GameUserSettings.ini"));
-                    let limit = format!("{}.000000", limit.unwrap_or(0));
-                    add(&file, UT4_OWN, "FrameRateLimit", limit);
+                    let number = |limit: u32| format!("{limit}.000000");
+                    add(&file, UT4_OWN, "FrameRateLimit", number(limit.unwrap_or(0)));
+                    // The limit it really keeps to is one of its engine; 120
+                    // without a word about it.
+                    let file = Some(folder.join("Engine.ini"));
+                    let engine = "/Script/UnrealTournament.UTGameEngine";
+                    add(&file, engine, "FrameRateCap", number(limit.unwrap_or(1000)));
                 }
             }
             _ => {}
@@ -1296,7 +1319,7 @@ mod tests {
             let (game, user) = (read("UnrealTournament.ini"), read("User.ini"));
             assert_eq!(
                 value_of(&game, CLIENTS[0], "FrameRateLimit"),
-                Some("144"),
+                Some("158"),
                 "{game}"
             );
             assert_eq!(value_of(&game, NET, "MaxClientRate"), Some("25000"));
@@ -1592,7 +1615,7 @@ mod tests {
         let file = dir.path().join("System/UnrealTournament.ini");
         prepare(dir.path(), &place, &Fine::default(), &held).unwrap();
         let text = fs::read_to_string(&file).unwrap();
-        assert_eq!(value_of(&text, CLIENTS[0], "FrameRateLimit"), Some("144"));
+        assert_eq!(value_of(&text, CLIENTS[0], "FrameRateLimit"), Some("158"));
         let device = "OpenGLDrv.OpenGLRenderDevice";
         assert_eq!(value_of(&text, device, "UseVSync"), Some("True"));
         // Not held any more, the game has its own again.

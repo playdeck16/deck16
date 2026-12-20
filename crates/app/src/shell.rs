@@ -1434,11 +1434,14 @@ impl Shell {
                 .get(game)
                 .is_some_and(|choice| choice.show_fps),
         );
-        wine::show_at_most(
-            display
-                .filter(|_| !measured)
-                .and_then(|display| fine::at_most(&counted, game, display.hertz, held)),
-        );
+        let hertz = display
+            .filter(|_| !measured)
+            .and_then(|display| display.hertz);
+        let most = match measured {
+            true => None,
+            false => fine::at_most(&counted, game, hertz, held),
+        };
+        wine::show_at_most(most, fine::each_beat(&counted, game, hertz, most));
         let mut started = installed.clone();
         if measured && !installed.running {
             let ready = measure::prepare(game, &self.data_dir, remastered).and_then(|scene| {

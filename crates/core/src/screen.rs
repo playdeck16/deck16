@@ -729,7 +729,8 @@ fn has_section(text: &str, section: &str) -> bool {
         .any(|line| line.trim().eq_ignore_ascii_case(&header))
 }
 
-/// The first value of a key in one section.
+/// The value of a key in one section. Where the key stands twice, the games
+/// take the last; the settings UT2004 comes with have one like that.
 pub(crate) fn value_of<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
     let header = format!("[{section}]");
     text.lines()
@@ -737,7 +738,8 @@ pub(crate) fn value_of<'a>(text: &'a str, section: &str, key: &str) -> Option<&'
         .skip(1)
         .take_while(|line| !line.trim_start().starts_with('['))
         .filter_map(|line| line.split_once('='))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        .last()
         .map(|(_, value)| value.trim())
 }
 
@@ -761,7 +763,7 @@ pub(crate) fn with_value(text: &str, section: &str, key: &str, value: &str) -> S
         .iter()
         .position(|line| line.trim_start().starts_with('['))
         .map_or(lines.len(), |length| start + 1 + length);
-    let found = lines[start + 1..end].iter().position(|line| {
+    let found = lines[start + 1..end].iter().rposition(|line| {
         line.split_once('=')
             .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
     });
@@ -788,6 +790,14 @@ pub(crate) fn with_value(text: &str, section: &str, key: &str, value: &str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_two_lines_with_one_key_the_last_counts() {
+        let text = "[A]\nSync=False\nUse=1\nSync=False\n[B]\nSync=No\n";
+        let set = with_value(text, "A", "Sync", "True");
+        assert_eq!(set, "[A]\nSync=False\nUse=1\nSync=True\n[B]\nSync=No\n");
+        assert_eq!(value_of(&set, "a", "sync"), Some("True"));
+    }
 
     #[test]
     #[cfg(target_os = "macos")]

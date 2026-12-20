@@ -124,6 +124,32 @@
   background: rgb(26 36 44 / 0.94);
 }
 
+/* Sharper or not: a light that is on, beside two letters. */
+.btn.hd {
+  padding: 0 16px;
+  gap: 9px;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+}
+
+.btn.hd > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid currentcolor;
+  transition: background 0.2s, box-shadow 0.2s;
+}
+
+.btn.hd.on {
+  background: var(--accent);
+  color: var(--accent);
+}
+
+.btn.hd.on > i {
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+}
+
 .btn[aria-disabled] {
   background: rgb(255 255 255 / 0.16);
   color: #e3e9ec;
@@ -392,6 +418,10 @@
   width: 18px;
   height: 18px;
   accent-color: var(--accent);
+}
+
+.dialog .note + .actions {
+  margin-top: 14px;
 }
 
 .dialog .note {

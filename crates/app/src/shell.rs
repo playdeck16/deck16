@@ -346,6 +346,7 @@ impl Shell {
                     choices,
                     tuning: styles.tuning(game),
                     hd_ready: place.is_some_and(|game| style::has_hd_textures(&game.place)),
+                    hd_fetched: own::fetched_textures(game),
                     hd_removable: place.is_some_and(|found| {
                         style::can_remove_hd_textures(&self.data_dir, game, &found.place)
                     }),
@@ -910,8 +911,17 @@ impl Shell {
 
     /// Plays a title that has a port with the port, or with its emulator.
     pub fn choose_console_way(&self, title: &str, port: bool) -> Result<(), ErrorInfo> {
+        self.change_consoles(|consoles| consoles.choose_port(title, port))
+    }
+
+    /// Draws a title sharper than the console did, or just like it.
+    pub fn choose_console_sharp(&self, title: &str, sharp: bool) -> Result<(), ErrorInfo> {
+        self.change_consoles(|consoles| consoles.choose_sharp(title, sharp))
+    }
+
+    fn change_consoles(&self, change: impl FnOnce(&mut Consoles)) -> Result<(), ErrorInfo> {
         let mut consoles = Consoles::load(&self.data_dir);
-        consoles.choose_port(title, port);
+        change(&mut consoles);
         consoles.save(&self.data_dir).map_err(|error| ErrorInfo {
             code: "io-error",
             message: format!("the choice cannot be kept: {error}"),
@@ -968,18 +978,23 @@ impl Shell {
                 let folder = patched.as_ref().map(|game| style::hd_folder(&game.place));
                 own::bring_textures(&folder.unwrap_or_default(), &files, &cancel, tell).map(
                     |laid| {
-                        if let Err(error) = style::note_hd_textures(&self.data_dir, game, laid) {
-                            self.write(Level::Warning, "textures-not-noted", &error.to_string());
-                        }
-                        let mut styles = Styles::load(&self.data_dir);
-                        let mut tuning = styles.tuning(game);
-                        tuning.hd_textures = true;
-                        styles.games.insert(game.to_owned(), tuning);
-                        styles.last.insert(game.to_owned(), Style::Remastered);
-                        self.keep_styles(&styles);
+                        self.laid_textures(game, laid);
                         patched
                     },
                 )
+            }
+            None if disc.is_none()
+                && own::fetched_textures(game).is_some()
+                && patched
+                    .as_ref()
+                    .is_some_and(|game| !style::has_hd_textures(&game.place)) =>
+            {
+                let folder = patched.as_ref().map(|game| style::hd_folder(&game.place));
+                let folder = folder.unwrap_or_default();
+                own::fetch_textures(game, &folder, &self.data_dir, &cancel, tell).map(|laid| {
+                    self.laid_textures(game, laid);
+                    patched
+                })
             }
             Some(files) => own::bring(game, &files, &cancel, tell)
                 .and_then(|brought| self.brought(game, brought, started, &cancel)),
@@ -1018,6 +1033,19 @@ impl Shell {
             }
             Err(error) => Err(self.logged("install-failed", ErrorInfo::from(&error))),
         }
+    }
+
+    /// Notes the better textures that came, and switches them on.
+    fn laid_textures(&self, game: &str, laid: Vec<String>) {
+        if let Err(error) = style::note_hd_textures(&self.data_dir, game, laid) {
+            self.write(Level::Warning, "textures-not-noted", &error.to_string());
+        }
+        let mut styles = Styles::load(&self.data_dir);
+        let mut tuning = styles.tuning(game);
+        tuning.hd_textures = true;
+        styles.games.insert(game.to_owned(), tuning);
+        styles.last.insert(game.to_owned(), Style::Remastered);
+        self.keep_styles(&styles);
     }
 
     /// What is left to do when a game of the user's own is in its place:

@@ -323,6 +323,8 @@ pub struct Offer {
     pub tuning: Tuning,
     /// Better textures are there and can be switched on.
     pub hd_ready: bool,
+    /// How large the better textures are that Deck16 can fetch by itself.
+    pub hd_fetched: Option<u64>,
     /// Deck16 has laid them and can take them away again.
     pub hd_removable: bool,
 }

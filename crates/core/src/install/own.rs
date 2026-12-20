@@ -89,6 +89,89 @@ const PRE_ALPHA: (u64, &str, &str) = (
     "https://downloads.ut4ever.box.ca/game%20files/UT4.zip",
 );
 
+/// The second disc of the Game of the Year edition. Epic put its sharper
+/// textures on it, and allowed the disc to be given away like the first.
+/// They fit every server. The packs players made lie where a program may not
+/// fetch them; those the user brings.
+const SHARP_DISC: (u64, &str, &str) = (
+    584_417_280,
+    "d95d8ee1cf95562ee023fd54035ec8813d4275f63d1847423220986edc8d00d8",
+    "https://archive.org/download/ut-goty/UT_GOTY_CD2.iso",
+);
+/// What the textures on it take.
+const SHARP_SIZE: u64 = 514_226_465;
+
+/// How large the download of better textures is that Deck16 can fetch.
+pub fn fetched_textures(game: &str) -> Option<u64> {
+    (game == "ut99").then_some(SHARP_DISC.0)
+}
+
+/// Fetches better textures into `folder`, and answers with their names.
+pub fn fetch_textures(
+    game: &str,
+    folder: &Path,
+    data_directory: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<Vec<String>, InstallError> {
+    let size = fetched_textures(game).ok_or_else(|| InstallError::NotPossible(game.to_owned()))?;
+    let downloads = data_directory.join(DOWNLOADS_DIR_NAME);
+    fs::create_dir_all(&downloads).map_err(write_error(&downloads))?;
+    let needed = size + SHARP_SIZE;
+    if let Some(free) = free_space(&downloads).filter(|free| *free < needed) {
+        return Err(InstallError::NoSpace { needed, free });
+    }
+    let disc = fetch(SHARP_DISC, &downloads, Step::LoadData, cancel, tell)?;
+    let workshop = workshop(folder);
+    clear(&workshop)?;
+    let mut work = || {
+        let mut watch = |done: u64| {
+            tell(Progress {
+                step: Step::Unpack,
+                done,
+                total: size,
+                overall: 900 + (done.min(size) * 100 / size) as u32,
+            });
+            cancel.check().is_ok()
+        };
+        let mut wanted = |name: &str| {
+            let name = name.trim_start_matches(['.', '/']).to_ascii_lowercase();
+            name.starts_with("textures/") && name.ends_with(".utx")
+        };
+        let limits = ExtractLimits::default();
+        let unpacked = extract_some(&disc, &workshop, &limits, &mut wanted, &mut watch);
+        cancel.check()?;
+        unpacked?;
+        lay_textures(&workshop, folder)
+    };
+    let done = work();
+    let _ = fs::remove_dir_all(&workshop);
+    let laid = done?;
+    if laid.is_empty() {
+        return Err(InstallError::NoTextures(disc));
+    }
+    let _ = fs::remove_file(&disc);
+    Ok(laid)
+}
+
+/// Moves all textures found in a folder into that for the better ones.
+fn lay_textures(from: &Path, folder: &Path) -> Result<Vec<String>, InstallError> {
+    let mut textures = Vec::new();
+    all_with(from, &["utx"], DEPTH, &mut textures);
+    if textures.is_empty() {
+        return Ok(Vec::new());
+    }
+    fs::create_dir_all(folder).map_err(write_error(folder))?;
+    let mut laid = Vec::new();
+    for texture in textures {
+        let name = texture.file_name().unwrap_or_default();
+        let target = folder.join(name);
+        fs::rename(&texture, &target).map_err(write_error(&target))?;
+        laid.push(name.to_string_lossy().into_owned());
+    }
+    Ok(laid)
+}
+
 /// How large the download of a game is that Deck16 fetches as a whole.
 pub fn fetched(game: &str) -> Option<u64> {
     (game == "ut4").then_some(PRE_ALPHA.0)
@@ -607,17 +690,8 @@ pub fn bring_textures(
     let mut work = || {
         for round in 0..2 {
             extract_round(round, &todo, &workshop, cancel, tell)?;
-            let mut textures = Vec::new();
-            all_with(&workshop, &["utx"], DEPTH, &mut textures);
-            if !textures.is_empty() {
-                fs::create_dir_all(folder).map_err(write_error(folder))?;
-                let mut laid = Vec::new();
-                for texture in textures {
-                    let name = texture.file_name().unwrap_or_default();
-                    let target = folder.join(name);
-                    fs::rename(&texture, &target).map_err(write_error(&target))?;
-                    laid.push(name.to_string_lossy().into_owned());
-                }
+            let laid = lay_textures(&workshop, folder)?;
+            if !laid.is_empty() {
                 return Ok(laid);
             }
             let mut inner = Vec::new();

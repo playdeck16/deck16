@@ -54,7 +54,24 @@ pub struct Consoles {
     /// Titles with a port that the user plays with the emulator instead.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     emulator_rather: BTreeSet<String>,
+    /// Titles the user wants in the picture of the console, not a sharper one.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    plain: BTreeSet<String>,
 }
+
+/// What the user wants of an emulator.
+struct Wishes<'a> {
+    profile: &'a Profile,
+    player: &'a str,
+    /// A controller is there.
+    pad: bool,
+    /// Drawn sharper than on the console, see [`SHARPER`].
+    sharp: bool,
+}
+
+/// The emulators that can draw more than the console did, at the pace the
+/// games have anyway.
+const SHARPER: [&str; 3] = ["xemu", "pcsx2", "flycast"];
 
 /// What came of the files a user brought.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +107,10 @@ pub struct TitleState {
     /// The other way to play it, which the user may try instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub also: Option<&'static str>,
+    /// Whether it is drawn sharper than on the console, where that can be
+    /// chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharp: Option<bool>,
 }
 
 impl TitleState {
@@ -210,6 +231,20 @@ impl Consoles {
         }
     }
 
+    /// Whether a title is drawn sharper than on the console.
+    fn sharp(&self, title: &str) -> bool {
+        !self.plain.contains(title)
+    }
+
+    /// Draws a title sharper than the console did, or just like it.
+    pub fn choose_sharp(&mut self, title: &str, sharp: bool) {
+        if sharp {
+            self.plain.remove(title);
+        } else {
+            self.plain.insert(title.to_owned());
+        }
+    }
+
     /// The user's game for a title, as they know it: the file, or the
     /// folder if the game is one. To show it to them where it lies.
     pub fn place_of(&self, title: &str) -> Option<PathBuf> {
@@ -253,6 +288,9 @@ impl Consoles {
                         menu_key: emulator.menu_key.as_deref(),
                         port: false,
                         also: port.map(|port| port.name),
+                        sharp: SHARPER
+                            .contains(&emulator.id.as_str())
+                            .then(|| self.sharp(title)),
                     };
                     match used {
                         Some(port) => TitleState {
@@ -264,6 +302,7 @@ impl Consoles {
                             menu_key: Some("F1"),
                             port: true,
                             also: Some(&emulator.name),
+                            sharp: None,
                             ..state
                         },
                         None => state,
@@ -330,12 +369,22 @@ impl Consoles {
         let controls = crate::controls::Controls::load(data_dir);
         let player = Self::player_name(data_dir);
         let profile = controls.for_game(title);
-        self.write_settings(emulator, &data, &program, profile, &player, pad)
-            .and_then(|()| place_window(emulator, &data, &program, on))
-            .map_err(|source| PlayError::CannotStart {
-                path: data.clone(),
-                source,
-            })?;
+        self.write_settings(
+            emulator,
+            &data,
+            &program,
+            Wishes {
+                profile,
+                player: &player,
+                pad,
+                sharp: self.sharp(title),
+            },
+        )
+        .and_then(|()| place_window(emulator, &data, &program, on))
+        .map_err(|source| PlayError::CannotStart {
+            path: data.clone(),
+            source,
+        })?;
         let mut command = Command::new(&program);
         let mut arguments = arguments(emulator, &data, game, screen);
         let later = cfg!(target_os = "macos") && build.game_later;
@@ -434,11 +483,15 @@ impl Consoles {
         emulator: &Emulator,
         data: &Path,
         program: &Path,
-        profile: &Profile,
-        player: &str,
-        pad: bool,
+        Wishes {
+            profile,
+            player,
+            pad,
+            sharp,
+        }: Wishes,
     ) -> io::Result<()> {
         fs::create_dir_all(data)?;
+        let times = if sharp { "3" } else { "1" };
         match emulator.id.as_str() {
             "xemu" => {
                 let path = |file: PathBuf| quoted(&file);
@@ -447,7 +500,7 @@ impl Consoles {
                     ("general", "show_welcome", "false".to_owned()),
                     // Three times the console's picture. The games are held
                     // up by its processor, so this costs them nothing.
-                    ("display.quality", "surface_scale", "3".to_owned()),
+                    ("display.quality", "surface_scale", times.to_owned()),
                     // No bar of menus over the game whenever the mouse
                     // moves. F1 still opens xemu's menu with everything.
                     ("display.ui", "show_menubar", "false".to_owned()),
@@ -500,7 +553,7 @@ impl Consoles {
                     ("AutoUpdater", "CheckAtStartup", "false".to_owned()),
                     ("EmuCore", "WarnAboutUnsafeSettings", "false".to_owned()),
                     // Three times the console's picture: about 1080 lines.
-                    ("EmuCore/GS", "upscale_multiplier", "3".to_owned()),
+                    ("EmuCore/GS", "upscale_multiplier", times.to_owned()),
                     ("Folders", "Bios", folder.to_string_lossy().into_owned()),
                     ("Filenames", "BIOS", name.to_string_lossy().into_owned()),
                 ];
@@ -646,7 +699,11 @@ impl Consoles {
                     // they did back then.
                     ("config", "Sh4Clock", "300".to_owned()),
                     // Three times the console's 480 lines.
-                    ("config", "rend.Resolution", "1440".to_owned()),
+                    (
+                        "config",
+                        "rend.Resolution",
+                        if sharp { "1440" } else { "480" }.to_owned(),
+                    ),
                 ];
                 if cfg!(windows) {
                     // Its settings lie beside it there and come anew with
@@ -1759,7 +1816,17 @@ fn fetch_emulator(
             });
             // The questions it would ask are answered before it starts.
             Consoles::default()
-                .write_settings(emulator, &saves, &program, &Profile::default(), "", true)
+                .write_settings(
+                    emulator,
+                    &saves,
+                    &program,
+                    Wishes {
+                        profile: &Profile::default(),
+                        player: "",
+                        pad: true,
+                        sharp: true,
+                    },
+                )
                 .map_err(write_error(&saves))?;
             install_firmware(&program, &saves, &file, cancel)?;
             let _ = fs::remove_file(file);
@@ -1884,9 +1951,12 @@ mod tests {
                 emulator,
                 dir.path(),
                 &program,
-                &Profile::default(),
-                "Player",
-                false,
+                Wishes {
+                    profile: &Profile::default(),
+                    player: "Player",
+                    pad: false,
+                    sharp: true,
+                },
             )
             .unwrap();
         let home = xenia_home(Os::Windows, dir.path());
@@ -2171,6 +2241,31 @@ mod tests {
     }
 
     #[test]
+    fn a_title_is_sharper_until_the_user_wants_it_plain() {
+        let dir = tempfile::tempdir().unwrap();
+        let emulator = Emulator::for_title("dc").unwrap();
+        let mut consoles = Consoles::default();
+        let mut resolution = |sharp: bool| {
+            consoles.choose_sharp("dc", sharp);
+            let wishes = Wishes {
+                profile: &Profile::default(),
+                player: "",
+                pad: false,
+                sharp: consoles.sharp("dc"),
+            };
+            let program = dir.path().join("flycast");
+            consoles
+                .write_settings(emulator, dir.path(), &program, wishes)
+                .unwrap();
+            let home = flycast_home(Os::current(), dir.path(), &program);
+            fs::read_to_string(home.join("emu.cfg")).unwrap()
+        };
+        assert!(resolution(true).contains("rend.Resolution=1440"));
+        assert!(resolution(false).contains("rend.Resolution=480"));
+        assert!(resolution(true).contains("rend.Resolution=1440"));
+    }
+
+    #[test]
     fn the_bios_is_linked_and_not_copied() {
         let dir = tempfile::tempdir().unwrap();
         let bios = dir.path().join("SCPH.bin");
@@ -2187,9 +2282,12 @@ mod tests {
                     emulator,
                     &data,
                     Path::new(""),
-                    &Profile::default(),
-                    "",
-                    true,
+                    Wishes {
+                        profile: &Profile::default(),
+                        player: "",
+                        pad: true,
+                        sharp: true,
+                    },
                 )
                 .unwrap();
         }

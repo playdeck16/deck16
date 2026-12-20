@@ -46,11 +46,14 @@ let running: Promise<GameEnd> | null = null;
 
 /** ?brought=uc,ps2 for titles whose files are all there. */
 const brought = new Set(wishes.get("brought")?.split(",") ?? []);
+/** Console titles drawn as on the console. */
+const plain = new Set<string>();
 const consoles = (): ConsoleTitle[] => {
   const title = (title: string, emulator: string, files: ConsoleTitle["files"][number][0][]): ConsoleTitle => ({
     title, emulator, ...(MENU_KEYS[emulator] && { menu_key: MENU_KEYS[emulator] }), ready: added.includes(title) || wishes.has("ready"),
     ...(brought.has(title) && { game: `${title}.iso` }),
     files: files.map((file, i) => [file, brought.has(title) || i > 0]),
+    ...(["xemu", "PCSX2", "Flycast"].includes(emulator) && { sharp: !plain.has(title) }),
   });
   const xbox = ["xbox-boot-rom", "xbox-bios"] as const;
   return [
@@ -76,7 +79,7 @@ const components: ComponentState[] = [
 
 const offer = (change: Partial<Offer>): Offer => ({
   renderers: ["direct3d11", "direct3d9", "opengl"],
-  hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false, hd_removable: false,
+  hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false, hd_removable: false, hd_fetched: null,
   tuning: {
     widescreen: true, hd_textures: false, renderer: null, frame_limit: 240, vsync: false,
     raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true, effects: "standard",
@@ -88,7 +91,7 @@ const styles: Styles = {
   last: { ut99: "remastered" },
   games: {
     ut2004: offer({}),
-    ut99: offer({ hd_textures: true, hd_ready: wishes.has("hd"), hd_removable: wishes.has("hd") }),
+    ut99: offer({ hd_textures: true, hd_fetched: 584_417_280, hd_ready: wishes.has("hd"), hd_removable: wishes.has("hd") }),
     unreal: offer({ hd_textures: true }),
   },
 };
@@ -236,7 +239,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         ...(args?.["game"] === "ps2" && { stays: ["/Users/you/Games/Unreal Tournament (USA).iso"] }),
       } as T;
     case "remove_hd_textures":
-      styles.games["ut99"] = offer({ hd_textures: true });
+      styles.games["ut99"] = offer({ hd_textures: true, hd_fetched: 584_417_280 });
       return 1_900_000_000 as T;
     case "remove_game":
       await wait(1200);
@@ -253,6 +256,10 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     }
     case "choose_own":
       return true as T;
+    case "choose_console_sharp":
+      if (args["sharp"]) plain.delete(args["title"] as string);
+      else plain.add(args["title"] as string);
+      return undefined as T;
     case "consoles":
       return consoles() as T;
     case "choose_console":

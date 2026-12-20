@@ -383,6 +383,15 @@ fn choose_console_way(shell: State<'_, Shell>, title: String, port: bool) -> Res
     shell.choose_console_way(&title, port)
 }
 
+#[tauri::command(async)]
+fn choose_console_sharp(
+    shell: State<'_, Shell>,
+    title: String,
+    sharp: bool,
+) -> Result<(), ErrorInfo> {
+    shell.choose_console_sharp(&title, sharp)
+}
+
 /// Lets the user choose a game or system files for a console. They count as
 /// dropped then; false if nothing was chosen.
 #[tauri::command(async)]
@@ -1312,6 +1321,7 @@ pub fn run() {
             consoles,
             choose_console,
             choose_console_way,
+            choose_console_sharp,
             show_game,
             free_space,
             storage,

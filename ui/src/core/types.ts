@@ -88,6 +88,8 @@ export interface Offer {
   large_hud: boolean;
   tuning: Tuning;
   hd_ready: boolean;
+  /** How large the better textures are that Deck16 can fetch by itself. */
+  hd_fetched: number | null;
   hd_removable: boolean;
 }
 
@@ -333,6 +335,8 @@ export interface ConsoleTitle {
   port?: boolean;
   /** The other way to play it, which the user may try instead. */
   also?: string;
+  /** Drawn sharper than on the console, where that can be chosen. */
+  sharp?: boolean;
 }
 
 export type Extra = "napali" | "xmp";

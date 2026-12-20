@@ -104,6 +104,8 @@ export const consoles = () => call<ConsoleTitle[]>("consoles");
 /** Plays a title that has a port with the port, or with its emulator. */
 export const chooseConsoleWay = (title: string, port: boolean) =>
   call<void>("choose_console_way", { title, port });
+export const chooseConsoleSharp = (title: string, sharp: boolean) =>
+  call<void>("choose_console_sharp", { title, sharp });
 
 /** Lets the user choose files for a console. They count as dropped then. */
 export const chooseConsole = (prompt: string) => call<boolean>("choose_console", { prompt });

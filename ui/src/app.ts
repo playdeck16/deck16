@@ -473,6 +473,12 @@ export class App {
     await this.refreshInstalled();
   }
 
+  /** Draws a title sharper than the console did, or just like it. */
+  async chooseConsoleSharp(title: string, sharp: boolean): Promise<void> {
+    await commands.chooseConsoleSharp(title, sharp);
+    await this.refreshInstalled();
+  }
+
   /** There is something new for a console. If that was all, it goes on. */
   #brought(title: string, show: boolean): void {
     const state = this.state.consoles[title];

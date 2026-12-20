@@ -13,6 +13,7 @@ import type { TextKey } from "../i18n/index.ts";
 import { askToRemove, textures } from "./brought.ts";
 import { button, type Choice, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
+import { fetchTextures } from "./hd.ts";
 
 const RENDERERS: Record<Renderer, string> = {
   metal: "Metal",
@@ -73,7 +74,7 @@ export function levelOf({ tuning, hd_ready }: Offer): Preset | null {
  * can be chosen for this game on this system.
  */
 export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
-  const { hd_ready, hd_removable: _, renderers, ...can } = offer;
+  const { hd_ready, hd_removable: _, hd_fetched: __, renderers, ...can } = offer;
   const onOff = (on: boolean) => app.text(on ? "style.on" : "style.off");
   const line = (title: TextKey, value: string) => `${app.text(title)}: ${value}`;
   const drawn = renderers.length > 0;
@@ -122,7 +123,7 @@ export function openRemastered(app: App, game: Game): void {
     );
 
   const draw = () => {
-    const { tuning, hd_ready, hd_removable, ...choices } = offer();
+    const { tuning, hd_ready, hd_removable, hd_fetched, ...choices } = offer();
     rows.replaceChildren(
       choose<Preset | "">(
         "style.preset", "style.presetText",
@@ -154,7 +155,9 @@ export function openRemastered(app: App, game: Game): void {
                 ),
               ),
             )
-          : row(
+          : hd_fetched && app.state.installed[game.id]
+            ? row("style.hd", "hd.text", fetchTextures(app, game.id, hd_fetched))
+            : row(
               "style.hd", "style.hdGet",
               button({
                 label: app.text("style.hdLink"),

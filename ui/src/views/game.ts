@@ -5,6 +5,7 @@
 import { type App, isComplete } from "../app.ts";
 import { archiveHint } from "../components/archive-hint.ts";
 import { createBox, isCase } from "../components/box.ts";
+import { hdSwitch } from "../components/hd.ts";
 import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
 import { askWhere, choiceOf } from "../components/missions.ts";
@@ -254,6 +255,7 @@ export function gameView(app: App): View {
             disabled: !app.canPlay(game.id),
             onClick: () => void app.play(game.id),
           }),
+          ...hdSwitch(app, game.id),
           ...serverButton(),
           ...(where && !title
             ? [

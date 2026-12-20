@@ -27,6 +27,7 @@ const PROJECTS = [
   { link: "ut3sk", mark: "U3", name: "UT3.sk", gives: false },
   { link: "unreal-archive", mark: "UA", name: "Unreal Archive", gives: false },
   { link: "utcc", mark: "CC", name: "UT Custom Content", gives: false },
+  { link: "unreal-hd-textures", mark: "HD", name: "Unreal HD Textures", gives: false },
   { link: "launchbox", mark: "LB", name: "LaunchBox Games Database", gives: false },
   { link: "epic", mark: "EP", name: "Epic Games", gives: false },
 ] as const;

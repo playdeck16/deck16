@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "consoles",
     "choose_console",
     "choose_console_way",
+    "choose_console_sharp",
     "show_game",
     "free_space",
     "soundtrack",

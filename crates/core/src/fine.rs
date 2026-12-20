@@ -176,7 +176,6 @@ pub fn can(game: &str) -> Can {
     }
 }
 
-/// What those who know exactly can choose.
 /// How many pictures a second a game without a limit of its own keeps to on
 /// the Macs it was measured on, also in the middle of a fight. Many more now
 /// and then, and fewer a moment later, is what feels rough.
@@ -193,6 +192,13 @@ pub fn at_most(fine: &Fine, game: &str, hertz: Option<u32>) -> Option<u32> {
         Some(Pace::Screen) => hertz,
         None => Some(even(steady, hertz)),
     }
+}
+
+/// Whether a game waits for the beat of the screen without a word about it:
+/// where its pictures are held to a number. Held without the beat, one of
+/// them misses it now and then and the one before stays twice as long.
+fn beat(game: &str, choice: &Choice) -> Option<bool> {
+    (steady(game).is_some() && choice.pace != Some(Pace::Free)).then_some(true)
 }
 
 /// No more than `steady`, and so that every picture stays equally long on a
@@ -835,7 +841,8 @@ pub fn now(data_dir: &Path, place: &Place, wish: &Wish) -> Now {
         invert: yes(in_user(mouse_section(game), "bInvertMouse")).filter(|_| can.invert),
         sync: sync
             .iter()
-            .find_map(|(file, section, key)| yes(of(file.as_deref()?, section, key))),
+            .find_map(|(file, section, key)| yes(of(file.as_deref()?, section, key)))
+            .map(|sync| sync || steady(game).is_some()),
         name: in_user("DefaultPlayer", "Name").filter(|name| can.name && !name.is_empty()),
     }
 }
@@ -976,7 +983,11 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     }
 
     // ------------------------------------------------------- whole pictures
-    if let Some(sync) = choice.sync.filter(|_| can.sync) {
+    if let Some(sync) = choice
+        .sync
+        .or(beat(wish.game, &choice))
+        .filter(|_| can.sync)
+    {
         for (file, section, key) in whole_pictures(wish.game, files) {
             // One of the drivers says it in its own way.
             let value = match (section.starts_with("XOpenGLDrv."), sync) {
@@ -1396,6 +1407,15 @@ mod tests {
         assert_eq!(even(60, Some(50)), 50);
         assert_eq!(even(120, Some(120)), 120);
         assert_eq!(even(60, None), 60);
+        // Held to a number it also waits for the beat, unless it runs free.
+        let free = Choice {
+            pace: Some(Pace::Free),
+            ..Choice::default()
+        };
+        let held = steady("ut2003").map(|_| true);
+        assert_eq!(beat("ut2003", &Choice::default()), held);
+        assert_eq!(beat("ut2003", &free), None);
+        assert_eq!(beat("ut99", &Choice::default()), None);
         // A game with a limit of its own gets none from outside.
         assert_eq!(at_most(&Fine::default(), "ut99", Some(120)), None);
     }

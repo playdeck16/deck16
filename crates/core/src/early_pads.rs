@@ -109,6 +109,35 @@ pub fn program(
     Ok(Some(program))
 }
 
+/// The emulator to start in place of its own program, where it knows only the
+/// main screen and is to open on another: a copy with a plain seal, and what
+/// it needs in its surroundings.
+pub(crate) fn elsewhere(
+    emulator: &str,
+    program: &Path,
+    data_dir: &Path,
+    area: Area,
+) -> Option<(PathBuf, Vec<(&'static str, OsString)>)> {
+    let library = LIBRARY.get().filter(|file| file.is_file())?;
+    if !cfg!(target_os = "macos") || emulator != "xemu" {
+        return None;
+    }
+    let place = Place {
+        executable: program.to_owned(),
+        install_dir: program.parent()?.to_owned(),
+        data_dir: data_dir.to_owned(),
+        settings: None,
+    };
+    let copy = copy(&place, &data_dir.join(FOLDER).join(emulator)).ok()?;
+    let on = format!("{} {} {} {}", area.left, area.top, area.width, area.height);
+    let environment = vec![
+        ("DYLD_INSERT_LIBRARIES", library.into()),
+        ("DECK16_AREA", on.into()),
+        ("DECK16_NO_PAD", "1".into()),
+    ];
+    Some((copy, environment))
+}
+
 /// The copy of a game alone, for what else Deck16 loads into it, see
 /// [`crate::measure`].
 pub fn plain_copy(game: &str, place: &Place, data_dir: &Path) -> io::Result<PathBuf> {

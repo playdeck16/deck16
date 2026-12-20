@@ -231,8 +231,8 @@ static int16_t axis3(void *stick, int axis) {
 }
 
 // The screen to open on, in points from the upper left corner of the main
-// one. Only for the second SDL: the other has the same names for a window
-// made in another way, and its game finds the screen by itself.
+// one. The third SDL has the same names, but a window is made without a place
+// there and moved afterwards.
 static struct {
     int left, top, width, height;
 } area;
@@ -241,23 +241,31 @@ extern void *SDL_CreateWindow(const char *title, uint64_t a, uint64_t b, uint64_
     uint64_t e) __attribute__((weak_import));
 extern int SDL_SetWindowFullscreen(void *window, uint32_t how) __attribute__((weak_import));
 
+static void to_screen(void *window) {
+    void (*move)(void *, int, int) = (void (*)(void *, int, int))dlsym(RTLD_DEFAULT, "SDL_SetWindowPosition");
+    int width = 0, height = 0;
+    sdl.size(window, &width, &height);
+    if (move) {
+        move(window, area.left + (area.width - width) / 2, area.top + (area.height - height) / 2);
+    }
+}
+
 static void *create_window(const char *title, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
     uint64_t e) {
     if (area.width && find_sdl() && !sdl.third) {
         a = (uint32_t)(area.left + (area.width - (int)c) / 2);
         b = (uint32_t)(area.top + (area.height - (int)d) / 2);
     }
-    return SDL_CreateWindow(title, a, b, c, d, e);
+    void *window = SDL_CreateWindow(title, a, b, c, d, e);
+    if (window && area.width && find_sdl() && sdl.third) {
+        to_screen(window);
+    }
+    return window;
 }
 
 static int set_fullscreen(void *window, uint32_t how) {
     if (how && area.width && find_sdl() && !sdl.third) {
-        void (*move)(void *, int, int) = (void (*)(void *, int, int))dlsym(RTLD_DEFAULT, "SDL_SetWindowPosition");
-        int width = 0, height = 0;
-        sdl.size(window, &width, &height);
-        if (move) {
-            move(window, area.left + (area.width - width) / 2, area.top + (area.height - height) / 2);
-        }
+        to_screen(window);
     }
     return SDL_SetWindowFullscreen(window, how);
 }

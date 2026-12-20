@@ -316,7 +316,16 @@ impl Consoles {
         if emulator.needs.iter().any(|file| self.file(*file).is_none()) {
             return Err(PlayError::NoData(title.to_owned()));
         }
-        let program = program_in_use(emulator, build, data_dir);
+        let mut program = program_in_use(emulator, build, data_dir);
+        let mut surroundings = Vec::new();
+        // The main screen is where it goes by itself.
+        let other = on.filter(|on| (on.area.left, on.area.top) != (0, 0));
+        let elsewhere =
+            |on: OnScreen| crate::early_pads::elsewhere(&emulator.id, &program, data_dir, on.area);
+        if let Some((copy, with)) = other.and_then(elsewhere) {
+            program = copy;
+            surroundings = with;
+        }
         let data = saves_dir(emulator, data_dir);
         let controls = crate::controls::Controls::load(data_dir);
         let player = Self::player_name(data_dir);
@@ -341,6 +350,7 @@ impl Consoles {
             command.env(name, value);
         }
         command.envs(crate::early_pads::catching(&emulator.id));
+        command.envs(surroundings);
         let child = launch(command)?;
         if later {
             hand_over(child.id(), program, game.path.clone());

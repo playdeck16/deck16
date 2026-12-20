@@ -1391,10 +1391,13 @@ impl Shell {
                     },
                 )
             })?;
-        } else if let (false, Some(pad)) = (installed.running, crate::pad::buttons()) {
+        } else if !installed.running {
             let controls = self.controls();
-            let profile = controls.for_game(game);
-            match early_pads::program(game, &installed.place, &self.data_dir, profile, &pad) {
+            let pad = crate::pad::buttons();
+            let pad = pad.as_deref().map(|pad| (controls.for_game(game), pad));
+            let away = screens.filter(|screens| screens.here.origin != screens.main.origin);
+            let area = away.and_then(|screens| screens.here.area());
+            match early_pads::program(game, &installed.place, &self.data_dir, pad, area) {
                 Ok(Some(program)) => started.place.executable = program,
                 Ok(None) => {}
                 // Better without the controller than no game.

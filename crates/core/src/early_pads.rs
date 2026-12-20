@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Controllers for the games that look for them only once, at their start.
+//! Controllers for the games that look for them only once, at their start,
+//! and the right screen for those that know only the main one.
 //!
 //! On a Mac, Unreal Tournament and Unreal Tournament 2004 look before macOS
 //! has told them of any, see `packaging/mac/pads.m`. The library made from
@@ -22,6 +23,7 @@ use std::time::UNIX_EPOCH;
 use crate::controls::Profile;
 use crate::play::Place;
 use crate::remove::program_of;
+use crate::screen::Area;
 
 /// Where the copies are, in Deck16's folder.
 const FOLDER: &str = "with-controller";
@@ -33,6 +35,14 @@ static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
 static CATCH: OnceLock<PathBuf> = OnceLock::new();
 /// Two buttons that change places in the game started next.
 static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+/// The screen the game started next is to open on, and whether there is a
+/// controller to wait for.
+static AREA: Mutex<(Option<Area>, bool)> = Mutex::new((None, true));
+
+/// Whether a game that would open on the main screen can be sent to another.
+pub fn can_move(game: &str) -> bool {
+    cfg!(target_os = "macos") && game == "ut99" && LIBRARY.get().is_some()
+}
 
 /// The buttons as the games get to see them. Only with the library, which
 /// lets two of them change places, see [`crate::classic::within_reach`].
@@ -69,17 +79,20 @@ pub(crate) fn catching(emulator: &str) -> Option<(&'static str, OsString)> {
 }
 
 /// The program to start in place of the game's own, if it is one of those
-/// games. `pad` are the names of the buttons of the controller, see
-/// [`crate::classic::button_names`]. Not to be called while the game is
-/// running.
+/// games. `pad` is the wish for the controller and the names of its buttons,
+/// see [`crate::classic::button_names`], if there is one. `area` is the
+/// screen to open on if that is not the main one. Not to be called while the
+/// game is running.
 pub fn program(
     game: &str,
     place: &Place,
     data_dir: &Path,
-    profile: &Profile,
-    pad: &[String],
+    pad: Option<(&Profile, &[String])>,
+    area: Option<Area>,
 ) -> io::Result<Option<PathBuf>> {
-    if !cfg!(target_os = "macos") || !matches!(game, "ut99" | "ut2004") || LIBRARY.get().is_none() {
+    let pad = pad.filter(|_| matches!(game, "ut99" | "ut2004"));
+    let area = area.filter(|_| can_move(game));
+    if !cfg!(target_os = "macos") || LIBRARY.get().is_none() || (pad.is_none() && area.is_none()) {
         return Ok(None);
     }
     let program = copy(place, &data_dir.join(FOLDER).join(game))?;
@@ -87,8 +100,12 @@ pub fn program(
         executable: program.clone(),
         ..place.clone()
     };
-    *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) = crate::classic::within_reach(pad);
-    crate::classic::lay_defaults(&copy, place, game, profile, &seen(pad))?;
+    *AREA.lock().unwrap_or_else(PoisonError::into_inner) = (area, pad.is_some());
+    *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) =
+        pad.and_then(|(_, pad)| crate::classic::within_reach(pad));
+    if let Some((profile, pad)) = pad {
+        crate::classic::lay_defaults(&copy, place, game, profile, &seen(pad))?;
+    }
     Ok(Some(program))
 }
 
@@ -116,6 +133,14 @@ pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
     let mut environment = vec![("DYLD_INSERT_LIBRARIES", library.into())];
     if let Some((one, other)) = *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) {
         environment.push(("DECK16_BUTTONS", format!("{one} {other}").into()));
+    }
+    let (area, with_pad) = *AREA.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(at) = area {
+        let area = format!("{} {} {} {}", at.left, at.top, at.width, at.height);
+        environment.push(("DECK16_AREA", area.into()));
+    }
+    if !with_pad {
+        environment.push(("DECK16_NO_PAD", "1".into()));
     }
     environment
 }
@@ -249,8 +274,14 @@ mod tests {
             settings: None,
         };
         let folder = Path::new("/nowhere");
-        assert!(program("ut3", &place, folder, &Profile::default(), &[])
-            .unwrap()
-            .is_none());
+        assert!(program(
+            "ut3",
+            &place,
+            folder,
+            Some((&Profile::default(), &[])),
+            None
+        )
+        .unwrap()
+        .is_none());
     }
 }

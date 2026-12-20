@@ -68,7 +68,12 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     )?;
     game.replace_gone_masters();
     if wish.game == "unreal" {
-        return game.save().map(|()| Vec::new());
+        if wish.large {
+            lay_size(&mut game, &mut user, wish);
+        }
+        game.save()?;
+        user.save()?;
+        return Ok(Vec::new());
     }
     let mac = wish.os == Os::Macos;
     if mac {
@@ -271,6 +276,12 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
     game.set(root, "AutoGUIScale", "False", Some("True"));
     if game.is_ours(root, "AutoGUIScale") {
         game.set(root, "ConfiguredGUIScale", &scale, Some("1"));
+    }
+    if wish.game == "unreal" {
+        // Counted from the screens of its day upwards as well.
+        let hud = (f64::from(height) / 540.0).round().clamp(2.0, 8.0);
+        user.set("Engine.HUD", "HudScaler", &format!("{hud:.6}"), Some("2"));
+        return;
     }
     let fonts = "Botpack.FontInfo";
     user.set(fonts, "bEnableInGameScaling", "True", Some("False"));

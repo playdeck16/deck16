@@ -450,8 +450,11 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
         PLACED.contains(&game) && (screen != Some(Screen::Fullscreen) || wine::can_place());
     let display = if placed {
         screens.here
-    } else if SDL_PLACED.contains(&game) && screens.here_index.is_some() {
-        // Its own driver takes it there, see [`prepare_sdl`].
+    } else if (SDL_PLACED.contains(&game) && screens.here_index.is_some())
+        || crate::early_pads::can_move(game)
+    {
+        // Its own driver takes it there, see [`prepare_sdl`], or a library
+        // of ours does.
         Display {
             origin: None,
             ..screens.here
@@ -509,9 +512,9 @@ pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option
 }
 
 /// The games whose own driver can be told which screen to open on, and
-/// whether to read the mouse past the system. OldUnreal's UT2004 for the
-/// Mac does both (its SDL3 driver, patch 3374).
-const SDL_PLACED: [&str; 1] = ["ut2004"];
+/// whether to read the mouse past the system. OldUnreal's UT2004 and
+/// Unreal Gold for the Mac do (their SDL3 driver).
+const SDL_PLACED: [&str; 2] = ["ut2004", "unreal"];
 
 /// Tells such a game the screen Deck16 is on (`display`, counted as SDL
 /// counts) and how to read the mouse. Its "raw input" reads the mouse and
@@ -575,12 +578,15 @@ const SIZE_MARK: &str = "Deck16FullscreenSize";
 
 /// The full screen in the size of the screen the game opens on, until
 /// somebody chooses another one. One that came from Deck16, that the screen
-/// has no room for or that the game comes with is nobody's choice.
+/// has no room for or that the game comes with is nobody's choice. Neither is
+/// that of its window, which the games put there when they lose the screen.
 fn with_size_of_screen(text: &str, section: &str, (width, height): (u32, u32)) -> String {
     let number = |key: &str| value_of(text, section, key)?.parse::<u32>().ok();
     let there = number("FullscreenViewportX").zip(number("FullscreenViewportY"));
+    let window = number("WindowedViewportX").zip(number("WindowedViewportY"));
     let nobodys = there.is_none_or(|(x, y)| {
         x <= OLD_WIDTH
+            || there == window
             || x > width
             || y > height
             || value_of(text, section, SIZE_MARK) == Some(&*format!("{x}x{y}"))
@@ -853,6 +859,11 @@ mod tests {
         let chosen = with_value(&chosen, "A", "FullscreenViewportY", "1200");
         let kept = with_size_of_screen(&chosen, "A", (3456, 2234));
         assert_eq!(full(&kept), pair("1920", "1200"));
+        // Left there when the game lost the screen.
+        let lost = with_value(&kept, "A", "WindowedViewportX", "1920");
+        let lost = with_value(&lost, "A", "WindowedViewportY", "1200");
+        let again = with_size_of_screen(&lost, "A", (3456, 2234));
+        assert_eq!(full(&again), pair("3456", "2234"));
         // No room for it there.
         let small = with_size_of_screen(&kept, "A", (1920, 1080));
         assert_eq!(full(&small), pair("1920", "1080"));

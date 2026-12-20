@@ -19,6 +19,10 @@
 // there are, and on a Mac there are many hundred. So what a stick says is
 // made smaller here for every picture that takes less than a sixtieth of a
 // second. And it gets a place to rest and finer ways near the middle.
+//
+// And those built on the second SDL open on the main screen whatever they are
+// told. Deck16 says where the screen lies that it is on, and their window is
+// made there and is there when it becomes a full screen.
 
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
@@ -226,6 +230,38 @@ static int16_t axis3(void *stick, int axis) {
     return steadied(axis, made_up(axis, SDL_GetJoystickAxis(stick, axis)));
 }
 
+// The screen to open on, in points from the upper left corner of the main
+// one. Only for the second SDL: the other has the same names for a window
+// made in another way, and its game finds the screen by itself.
+static struct {
+    int left, top, width, height;
+} area;
+
+extern void *SDL_CreateWindow(const char *title, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
+    uint64_t e) __attribute__((weak_import));
+extern int SDL_SetWindowFullscreen(void *window, uint32_t how) __attribute__((weak_import));
+
+static void *create_window(const char *title, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
+    uint64_t e) {
+    if (area.width && find_sdl() && !sdl.third) {
+        a = (uint32_t)(area.left + (area.width - (int)c) / 2);
+        b = (uint32_t)(area.top + (area.height - (int)d) / 2);
+    }
+    return SDL_CreateWindow(title, a, b, c, d, e);
+}
+
+static int set_fullscreen(void *window, uint32_t how) {
+    if (how && area.width && find_sdl() && !sdl.third) {
+        void (*move)(void *, int, int) = (void (*)(void *, int, int))dlsym(RTLD_DEFAULT, "SDL_SetWindowPosition");
+        int width = 0, height = 0;
+        sdl.size(window, &width, &height);
+        if (move) {
+            move(window, area.left + (area.width - width) / 2, area.top + (area.height - height) / 2);
+        }
+    }
+    return SDL_SetWindowFullscreen(window, how);
+}
+
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *with, *instead_of;
 } exchanges[] = {
@@ -233,6 +269,8 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     { (const void *)axis3, (const void *)SDL_GetJoystickAxis },
     { (const void *)button2, (const void *)SDL_JoystickGetButton },
     { (const void *)button3, (const void *)SDL_GetJoystickButton },
+    { (const void *)create_window, (const void *)SDL_CreateWindow },
+    { (const void *)set_fullscreen, (const void *)SDL_SetWindowFullscreen },
 };
 
 // The place of the pointer, kept here in parts of a point.
@@ -393,6 +431,14 @@ static void in_menu(CFRunLoopTimerRef timer, void *info) {
 __attribute__((constructor)) static void begin(void) {
     // The game's own children have no use for it.
     unsetenv("DYLD_INSERT_LIBRARIES");
+    const char *where = getenv("DECK16_AREA");
+    if (where && sscanf(where, "%d %d %d %d", &area.left, &area.top, &area.width, &area.height) != 4) {
+        area.width = 0;
+    }
+    // Only here for the screen: no controller to wait for.
+    if (getenv("DECK16_NO_PAD")) {
+        return;
+    }
     const char *two = getenv("DECK16_BUTTONS");
     if (two && sscanf(two, "%d %d", &changed[0], &changed[1]) != 2) {
         changed[0] = changed[1] = -1;

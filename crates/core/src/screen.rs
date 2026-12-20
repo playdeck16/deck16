@@ -450,6 +450,12 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
         PLACED.contains(&game) && (screen != Some(Screen::Fullscreen) || wine::can_place());
     let display = if placed {
         screens.here
+    } else if SDL_PLACED.contains(&game) && screens.here_index.is_some() {
+        // Its own driver takes it there, see [`prepare_sdl`].
+        Display {
+            origin: None,
+            ..screens.here
+        }
     } else {
         Display {
             origin: None,
@@ -511,11 +517,13 @@ const SDL_PLACED: [&str; 1] = ["ut2004"];
 /// counts) and how to read the mouse. Its "raw input" reads the mouse and
 /// the keyboard straight from the devices; macOS asks the user once for
 /// "Input Monitoring" before it allows that, so it is only switched on when
-/// the user wants it. Other games are left alone.
+/// the user wants it. Other games are left alone. `size` is that of the
+/// screen in its own pixels.
 pub fn prepare_sdl(
     game: &str,
     place: &Place,
     display: Option<u32>,
+    size: Option<(u32, u32)>,
     raw_input: bool,
 ) -> io::Result<()> {
     if !cfg!(target_os = "macos") || !SDL_PLACED.contains(&game) {
@@ -541,11 +549,56 @@ pub fn prepare_sdl(
         "SDL3_INPUT_Standard"
     };
     let after = with_value(&text, section, "PreferredDisplayID", &index);
-    let after = with_value(&after, section, "MouseInputMode", mode);
+    let mut after = with_value(&after, section, "MouseInputMode", mode);
+    if let Some(size) = size {
+        after = with_size_of_screen(&after, section, size);
+    }
+    // As a desktop of its own it always goes to the main screen, whatever
+    // it is told. On another one it has to take the screen for itself.
+    let own_desktop = yes(display.is_none_or(|index| index == 0));
+    after = with_value(&after, section, "UseVirtualModeSwitching", own_desktop);
     if fresh.is_none() && after == text {
         return Ok(());
     }
     write(fresh.unwrap_or(&source), &after, encoding)
+}
+
+fn yes(it: bool) -> &'static str {
+    match it {
+        true => "True",
+        false => "False",
+    }
+}
+
+/// What Deck16 keeps in the settings of a game to know a size of its own.
+const SIZE_MARK: &str = "Deck16FullscreenSize";
+
+/// The full screen in the size of the screen the game opens on, until
+/// somebody chooses another one. One that came from Deck16, that the screen
+/// has no room for or that the game comes with is nobody's choice.
+fn with_size_of_screen(text: &str, section: &str, (width, height): (u32, u32)) -> String {
+    let number = |key: &str| value_of(text, section, key)?.parse::<u32>().ok();
+    let there = number("FullscreenViewportX").zip(number("FullscreenViewportY"));
+    let nobodys = there.is_none_or(|(x, y)| {
+        x <= OLD_WIDTH
+            || x > width
+            || y > height
+            || value_of(text, section, SIZE_MARK) == Some(&*format!("{x}x{y}"))
+    });
+    let mut after = text.to_owned();
+    let mut lay = |key: &str, value: String| after = with_value(&after, section, key, &value);
+    if nobodys {
+        lay("FullscreenViewportX", width.to_string());
+        lay("FullscreenViewportY", height.to_string());
+        lay(SIZE_MARK, format!("{width}x{height}"));
+    }
+    // A window larger than the screen slides over to the next one.
+    if number("WindowedViewportX").is_some_and(|x| x > width) {
+        let window = width / 4 * 3;
+        lay("WindowedViewportX", window.to_string());
+        lay("WindowedViewportY", (window / 16 * 9).to_string());
+    }
+    after
 }
 
 /// Below this a size can only be the game's own choice of long ago.
@@ -749,7 +802,7 @@ mod tests {
             data_dir: dir.path().join("data"),
             install_dir: dir.path().to_owned(),
         };
-        prepare_sdl("ut2004", &place, Some(1), false).unwrap();
+        prepare_sdl("ut2004", &place, Some(1), Some((1920, 1080)), false).unwrap();
         let text = fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
         assert_eq!(
             value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"),
@@ -763,7 +816,7 @@ mod tests {
             value_of(&text, "SDLDrv.SDLClient", "StartupFullscreen"),
             Some("True")
         );
-        prepare_sdl("ut2004", &place, None, true).unwrap();
+        prepare_sdl("ut2004", &place, None, None, true).unwrap();
         let text = fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
         assert_eq!(
             value_of(&text, "SDLDrv.SDLClient", "PreferredDisplayID"),
@@ -779,8 +832,30 @@ mod tests {
             ..place.clone()
         };
         fs::remove_file(place.settings.as_ref().unwrap()).unwrap();
-        prepare_sdl("ut99", &other, Some(1), false).unwrap();
+        prepare_sdl("ut99", &other, Some(1), None, false).unwrap();
         assert!(!place.settings.as_ref().unwrap().exists());
+    }
+
+    #[test]
+    fn the_full_screen_goes_along_with_the_screen_until_somebody_chooses() {
+        let full = |text: &str| {
+            let of = |key| value_of(text, "A", key).unwrap().to_owned();
+            (of("FullscreenViewportX"), of("FullscreenViewportY"))
+        };
+        let pair = |x: &str, y: &str| (x.to_owned(), y.to_owned());
+        let text = "[A]\nWindowedViewportX=2592\nWindowedViewportY=1458\nFullscreenViewportX=1280\nFullscreenViewportY=720\n";
+        let second = with_size_of_screen(text, "A", (1920, 1080));
+        assert_eq!(full(&second), pair("1920", "1080"));
+        assert_eq!(value_of(&second, "A", "WindowedViewportX"), Some("1440"));
+        let back = with_size_of_screen(&second, "A", (3456, 2234));
+        assert_eq!(full(&back), pair("3456", "2234"));
+        let chosen = with_value(&back, "A", "FullscreenViewportX", "1920");
+        let chosen = with_value(&chosen, "A", "FullscreenViewportY", "1200");
+        let kept = with_size_of_screen(&chosen, "A", (3456, 2234));
+        assert_eq!(full(&kept), pair("1920", "1200"));
+        // No room for it there.
+        let small = with_size_of_screen(&kept, "A", (1920, 1080));
+        assert_eq!(full(&small), pair("1920", "1080"));
     }
 
     #[test]
@@ -986,9 +1061,11 @@ mod tests {
         if cfg!(target_os = "macos") {
             // Sent to where the launcher is, and counted as that screen counts.
             assert_eq!(placed, SECOND);
-            // Opens on the main screen whatever it is told: so that one's size.
-            assert_eq!(stays.size, BUILT_IN.size);
-            assert!(stays.sharp);
+            // Finds its way by itself, and needs the size from there.
+            assert_eq!(stays.size, SECOND.size);
+            // These open on the main screen whatever they are told.
+            let old = display_for("ut99", window, &screens);
+            assert_eq!((old.size, old.origin), (BUILT_IN.size, None));
         } else {
             assert_eq!(placed.size, SECOND.size);
             assert_eq!(placed.origin, None);

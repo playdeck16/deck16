@@ -1266,7 +1266,7 @@ impl Shell {
         };
         if ready && extra != Some(Extra::Xmp) {
             let index = screens.and_then(|screens| screens.here_index);
-            if let Err(error) = screen::prepare_sdl(game, &place, index, raw_input) {
+            if let Err(error) = screen::prepare_sdl(game, &place, index, size, raw_input) {
                 self.write(
                     Level::Warning,
                     "screen-not-set",

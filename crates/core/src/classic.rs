@@ -350,6 +350,13 @@ const FONTS: [(&str, &str, u32, &str); 9] = [
         "Neuzeit8 Eurostile9 Eurostile12 Eurostile14",
     ),
 ];
+/// What the game says in the middle of the picture, such as how far it has
+/// got with the files of a server: the class and the one font it names.
+const SAYS: [(&str, &str); 2] = [
+    ("HudBase", "ProgressFontName"),
+    ("HudBDeathMatch", "LevelActionFontName"),
+];
+const SAYS_IN: &str = "\"UT2003Fonts.FontMedium\"";
 /// The widest screen the menus were made for, near enough.
 const MENUS_MADE_FOR: u32 = 1700;
 const ENGINE: &str = "Engine.Engine";
@@ -431,6 +438,16 @@ fn fonts(section: &str, line: &str, width: u32) -> Option<String> {
     const THERE: [u32; 8] = [11, 12, 14, 17, 21, 24, 29, 37];
     const FROM: &str = "UT2003Fonts.Font";
     let (key, value) = line.split_once('=')?;
+    if SAYS.contains(&(section, key)) {
+        let larger = [29, 37].map(|size| format!("\"{FROM}Eurostile{size}\""));
+        let known = value == SAYS_IN || larger.iter().any(|larger| larger == value);
+        let name = match width {
+            _ if width <= MENUS_MADE_FOR => SAYS_IN,
+            _ if width <= 2800 => &larger[0],
+            _ => &larger[1],
+        };
+        return known.then(|| format!("{key}={name}"));
+    }
     let one = key.strip_suffix("FontArrayNames")?;
     let (class, family, usual, all) = FONTS.iter().find(|(class, ..)| {
         (one.is_empty() && section == *class)
@@ -979,7 +996,7 @@ mod tests {
         let own = place.settings.clone().unwrap();
         fs::write(&own, "[Engine.Engine]\r\nGUIController=Deck16Menus.D16Controller\r\n[IpDrv.MasterServerLink]\r\nCurrentMasterServer=2\r\nMasterServerAddress[0]=ut2003master1.epicgames.com\r\n").unwrap();
         let texts = place.executable.with_file_name(TEXTS);
-        let usual = "[GUIFont]\r\nFontArrayNames=()\r\n[UT2SmallHeaderFont]\r\nFontArrayNames=(\"UT2003Fonts.FontNeuzeit8\",\"UT2003Fonts.FontEurostile9\",\"UT2003Fonts.FontEurostile12\",\"UT2003Fonts.FontEurostile14\")\r\n[GUIController]\r\nGUIHeaderFont.FontArrayNames=(\"UT2003Fonts.FontEurostile14\",\"UT2003Fonts.FontEurostile17\",\"UT2003Fonts.FontEurostile21\")\r\nGUIMenuFont.FontArrayNames=(\"Mine.Font\")\r\n";
+        let usual = "[GUIFont]\r\nFontArrayNames=()\r\n[UT2SmallHeaderFont]\r\nFontArrayNames=(\"UT2003Fonts.FontNeuzeit8\",\"UT2003Fonts.FontEurostile9\",\"UT2003Fonts.FontEurostile12\",\"UT2003Fonts.FontEurostile14\")\r\n[GUIController]\r\nGUIHeaderFont.FontArrayNames=(\"UT2003Fonts.FontEurostile14\",\"UT2003Fonts.FontEurostile17\",\"UT2003Fonts.FontEurostile21\")\r\nGUIMenuFont.FontArrayNames=(\"Mine.Font\")\r\n[HudBase]\r\nProgressFontName=\"UT2003Fonts.FontMedium\"\r\n";
         fs::write(&texts, usual).unwrap();
         let menus = place.executable.with_file_name(MENUS_FILE);
         fs::write(&menus, "old").unwrap();
@@ -997,6 +1014,7 @@ mod tests {
             "{now}"
         );
         assert!(now.contains("GUIMenuFont.FontArrayNames=(\"Mine.Font\")"));
+        assert!(now.contains("ProgressFontName=\"UT2003Fonts.FontEurostile37\""));
         assert_eq!(value(MASTERS, "MasterServerAddress[0]"), UT2003_MASTER);
         assert_eq!(value(MASTERS, "CurrentMasterServer"), "0");
         let favourites = || {

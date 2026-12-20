@@ -15,7 +15,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::Registry::{
     RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
-    REG_SZ, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
+    REG_SZ, RRF_RT_REG_QWORD, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -54,6 +54,35 @@ pub fn noted_folder(game: &str) -> Option<PathBuf> {
             (result == 0 && length > 0)
                 .then(|| PathBuf::from(String::from_utf16_lossy(&folder[..length])))
         })
+}
+
+/// The memory of the largest graphics card, in bytes.
+pub fn graphics_memory() -> Option<u64> {
+    let name = wide("HardwareInformation.qwMemorySize");
+    (0..8)
+        .filter_map(|number| {
+            let key = wide(format!(
+                "SYSTEM\\CurrentControlSet\\Control\\Class\\\
+                 {{4d36e968-e325-11ce-bfc1-08002be10318}}\\{number:04}"
+            ));
+            let mut bytes = 0u64;
+            let mut size = std::mem::size_of_val(&bytes) as u32;
+            // SAFETY: both names end with a zero, and `size` is the size of
+            // `bytes`.
+            let result = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    RRF_RT_REG_QWORD,
+                    std::ptr::null_mut(),
+                    (&raw mut bytes).cast(),
+                    &mut size,
+                )
+            };
+            (result == 0).then_some(bytes)
+        })
+        .max()
 }
 
 /// The library Windows finds a class in, under `root` and the key `classes`.

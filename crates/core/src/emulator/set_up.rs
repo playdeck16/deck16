@@ -13,6 +13,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 
 use super::port::Port;
 use super::recognise::{identify, playstation2_region, Found, SystemFile};
@@ -57,8 +58,8 @@ pub struct Consoles {
     /// Titles the user wants in the picture of the console, not a sharper one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     plain: BTreeSet<String>,
-    /// Titles the user wants sharper where that costs too much for everybody,
-    /// see [`COSTLY`].
+    /// Titles the user wants sharper where that is too much for every chip, see
+    /// [`COSTLY`].
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     sharper: BTreeSet<String>,
 }
@@ -77,12 +78,53 @@ struct Wishes<'a> {
 /// games have anyway.
 const SHARPER: [&str; 3] = ["xemu", "pcsx2", "flycast"];
 
-/// The emulators that can as well, but have little to spare: the picture of
-/// the console until the user wants more.
+/// The emulators that can as well, but need a strong graphics chip for it: on
+/// others the picture of the console until the user wants more.
 const COSTLY: [&str; 2] = ["rpcs3", "xenia"];
 
 fn costly(title: &str) -> bool {
     Emulator::for_title(title).is_some_and(|emulator| COSTLY.contains(&emulator.id.as_str()))
+}
+
+/// Whether the graphics chip here has enough to spare for them. Measured
+/// with an M1 Pro of 16 cores: Unreal Tournament 3 of both consoles, drawn
+/// twice as fine, keeps its 60 in a fight and takes 6 to 11 of the 16
+/// milliseconds it has for a picture. The plain chips have 7 to 10 cores.
+/// Elsewhere the memory of the card says it, as nobody sells a weak one with
+/// so much.
+fn strong_graphics() -> bool {
+    static IS: OnceLock<bool> = OnceLock::new();
+    *IS.get_or_init(|| {
+        #[cfg(not(target_os = "macos"))]
+        const ENOUGH: u64 = 7 * 1024 * 1024 * 1024;
+        #[cfg(target_os = "macos")]
+        return {
+            let mut ask = Command::new("/usr/sbin/ioreg");
+            let answer = ask.args(["-rc", "AGXAccelerator", "-d", "1"]).output();
+            answer
+                .is_ok_and(|answer| graphics_cores(&String::from_utf8_lossy(&answer.stdout)) >= 14)
+        };
+        #[cfg(windows)]
+        return crate::windows::graphics_memory().is_some_and(|bytes| bytes >= ENOUGH);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        return (0..4).any(|card| {
+            let file = format!("/sys/class/drm/card{card}/device/mem_info_vram_total");
+            fs::read_to_string(file)
+                .ok()
+                .and_then(|bytes| bytes.trim().parse::<u64>().ok())
+                .is_some_and(|bytes| bytes >= ENOUGH)
+        });
+    })
+}
+
+/// How many cores the graphics chip of a Mac has, out of what `ioreg` says.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn graphics_cores(answer: &str) -> u32 {
+    let line = answer
+        .lines()
+        .find(|line| line.contains("\"gpu-core-count\""));
+    line.and_then(|line| line.rsplit('=').next()?.trim().parse().ok())
+        .unwrap_or_default()
 }
 
 /// What came of the files a user brought.
@@ -245,24 +287,21 @@ impl Consoles {
 
     /// Whether a title is drawn sharper than on the console.
     fn sharp(&self, title: &str) -> bool {
-        if costly(title) {
-            self.sharper.contains(title)
-        } else {
-            !self.plain.contains(title)
-        }
+        self.sharper.contains(title)
+            || (!self.plain.contains(title) && (!costly(title) || strong_graphics()))
     }
 
     /// Draws a title sharper than the console did, or just like it.
     pub fn choose_sharp(&mut self, title: &str, sharp: bool) {
-        let (titles, listed) = if costly(title) {
-            (&mut self.sharper, sharp)
-        } else {
-            (&mut self.plain, !sharp)
-        };
-        if listed {
+        self.plain.remove(title);
+        self.sharper.remove(title);
+        if self.sharp(title) != sharp {
+            let titles = if sharp {
+                &mut self.sharper
+            } else {
+                &mut self.plain
+            };
             titles.insert(title.to_owned());
-        } else {
-            titles.remove(title);
         }
     }
 
@@ -2299,16 +2338,18 @@ mod tests {
     }
 
     #[test]
-    fn a_title_that_has_little_to_spare_is_plain_at_first() {
+    fn a_title_that_needs_much_goes_by_the_chip_until_the_user_chooses() {
         let mut consoles = Consoles::default();
         for title in ["ut3ps3", "ut3x360"] {
-            assert!(!consoles.sharp(title), "{title}");
+            assert_eq!(consoles.sharp(title), strong_graphics(), "{title}");
             consoles.choose_sharp(title, true);
             assert!(consoles.sharp(title), "{title}");
             consoles.choose_sharp(title, false);
             assert!(!consoles.sharp(title), "{title}");
         }
         assert!(consoles.sharp("ps2"));
+        assert_eq!(graphics_cores("  |   \"gpu-core-count\" = 16\n"), 16);
+        assert_eq!(graphics_cores("nothing"), 0);
     }
 
     #[test]

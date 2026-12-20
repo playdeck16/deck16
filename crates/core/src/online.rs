@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use crate::install::common::{fetch, write_error};
 use crate::install::{Cancel, InstallError, Step, DOWNLOADS_DIR_NAME};
 use crate::play::Place;
-use crate::screen;
+use crate::screen::{self, value_of};
 use crate::style::with_added;
 use crate::wine;
 
@@ -64,6 +64,7 @@ pub fn set_up(
         "ut3" => Ok(crate::patch::apply_ut3(place, data_directory, cancel)?
             | set_up_ut3(place, data_directory, cancel)?
             | unsmoothed(place)
+            | fully_drawn(place, is_strong())
             | mixed_by_wine(place)),
         // Its servers are still found. What it needs is Epic's last patch.
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
@@ -111,6 +112,78 @@ fn unsmoothed(place: &Place) -> bool {
         changed |= with_setting(&file, "Engine.GameEngine", "bSmoothFrameRate", "FALSE");
     }
     changed
+}
+
+/// Whether the graphics of this machine carry everything a game of 2007 can
+/// show. Measured on a Mac with an M1 Pro: 115 pictures a second and more.
+fn is_strong() -> bool {
+    #[cfg(windows)]
+    return crate::windows::graphics_memory().is_some_and(|bytes| bytes >= 1 << 30);
+    #[cfg(not(windows))]
+    return wine::is_quick_mac();
+}
+
+/// The best of the five levels the game sorts machines into.
+const UT3_BEST: &str = "5";
+/// What the levels say about the screen and the pace, which is said
+/// elsewhere.
+const UT3_NOT_PICTURE: [&str; 7] = [
+    "ResX",
+    "ResY",
+    "Fullscreen",
+    "UseVsync",
+    "OneFrameThreadLag",
+    "AllowD3D10",
+    "UpscaleScreenPercentage",
+];
+
+/// At its first start UT3 sorts the machine into one of its levels by a list
+/// of the graphics cards of 2007. What is not in it gets the lowest: coarse
+/// textures, no shadows, half the pixels. Lifts such a game to its own best
+/// level, once: what the user changes afterwards stays.
+fn fully_drawn(place: &Place, strong: bool) -> bool {
+    let files = ut3_settings(place);
+    let Some((defaults, settings)) = files.split_first().filter(|_| strong) else {
+        return false;
+    };
+    let levels = defaults.with_file_name("DefaultCompat.ini");
+    let Ok((levels, _)) = screen::read(&levels) else {
+        return false;
+    };
+    let mut changed = false;
+    for file in settings {
+        let Ok((text, encoding)) = screen::read(file) else {
+            continue;
+        };
+        if let Some(after) = lifted(text, &levels) {
+            changed |= screen::write(file, &after, encoding).is_ok();
+        }
+    }
+    changed
+}
+
+fn lifted(mut settings: String, levels: &str) -> Option<String> {
+    const SAID: [&str; 3] = ["CompatLevelComposite", "CompatLevelCPU", "CompatLevelGPU"];
+    if value_of(&settings, "AppCompat", SAID[0]) != Some("0") {
+        return None;
+    }
+    let header = format!("[AppCompatBucket{UT3_BEST}]");
+    let mut best = levels
+        .lines()
+        .skip_while(|line| line.trim() != header)
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .filter_map(|line| line.trim().split_once('='))
+        .filter(|(key, _)| !UT3_NOT_PICTURE.contains(key))
+        .peekable();
+    best.peek()?;
+    for (key, value) in best {
+        settings = with_added(&settings, "SystemSettings", key, value);
+    }
+    for level in SAID {
+        settings = with_added(&settings, "AppCompat", level, UT3_BEST);
+    }
+    Some(settings)
 }
 
 /// Creative's `wrap_oal.dll` of 2007, as the discs and the patches bring it.
@@ -557,6 +630,20 @@ mod tests {
         let text = String::from_utf8_lossy(&after);
         assert_eq!(text.matches("bSmoothFrameRate=FALSE").count(), 1);
         assert!(!unsmoothed(&place));
+    }
+
+    #[test]
+    fn ut3_is_lifted_from_the_lowest_level_once() {
+        let levels = "[AppCompatBucket4]\r\nBloom=False\r\n[AppCompatBucket5]\r\nBloom=True\r\n\
+                      ResX=1280\r\nDetailMode=2\r\n\r\n[Other]\r\nBloom=No\r\n";
+        let mine = "[SystemSettings]\r\nBloom=False\r\nResX=3456\r\nDetailMode=0\r\n\r\n\
+                    [AppCompat]\r\nCompatLevelComposite=0\r\nCompatLevelGPU=0\r\n";
+        let after = lifted(mine.to_owned(), levels).unwrap();
+        for (key, value) in [("Bloom", "True"), ("ResX", "3456"), ("DetailMode", "2")] {
+            assert_eq!(value_of(&after, "SystemSettings", key), Some(value));
+        }
+        assert_eq!(lifted(after, levels), None);
+        assert_eq!(lifted(mine.to_owned(), "[Other]\r\n"), None);
     }
 
     /// `DECK16_WRAP_OAL=<wrap_oal.dll of UT3>` checks the real file.

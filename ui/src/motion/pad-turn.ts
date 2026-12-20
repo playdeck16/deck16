@@ -288,8 +288,17 @@ export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement
 function turnSteps(element: HTMLElement, steps: HTMLElement, pad: Pad, body: HTMLElement): void {
   let frame = 0;
   element.classList.add("turning");
+  // A box that turns in swings past its place and back. The platform comes
+  // to rest the first time the box reaches its place and leaves the swing to
+  // the box alone.
+  const from = turnOf(body);
+  const settles = Math.abs(from) > 0.17;
   const draw = () => {
     const turned = turnOf(body);
+    if (settles && (Math.sign(turned) !== Math.sign(from) || Math.abs(turned) < 0.005)) {
+      showSteps(steps, pad, 0);
+      return stop();
+    }
     showSteps(steps, pad, turned);
     const moving = body.getAnimations().some(({ playState }) => playState === "running");
     if (moving && element.isConnected) frame = requestAnimationFrame(draw);

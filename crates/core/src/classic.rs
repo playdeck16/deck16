@@ -79,7 +79,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     if mac {
         lay_pad(&mut game, &mut user, wish);
     }
-    if wish.game == "ut99" && wish.large {
+    if matches!(wish.game, "ut99" | "ut2004") && wish.large {
         lay_size(&mut game, &mut user, wish);
     }
     let alone = (mac && wish.game == "ut99" && wish.screen == Some(Screen::Fullscreen))
@@ -271,6 +271,17 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
         Some(Screen::Window) => display.size.1 / 4 * 3,
         _ => display.size.1,
     };
+    if wish.game == "ut2004" {
+        // Its menus grow by themselves, what is said and who was killed does
+        // not. Counted from the largest of its fonts, 5 is 14 pixels high.
+        let font = match height {
+            ..1200 => "5",
+            1200..1700 => "3",
+            _ => "1",
+        };
+        user.set("Engine.HUD", "ConsoleFontSize", font, Some("5"));
+        return;
+    }
     let root = "UMenu.UMenuRootWindow";
     let scale = format!("{:.6}", menu_scale(height));
     game.set(root, "AutoGUIScale", "False", Some("True"));

@@ -189,6 +189,9 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
     ]);
     sound.fill([loud("music"), loud("effects"), loud("voice"), ...more.sound]);
     player.fill([can.name ? row(app.text("fine.name"), app.text("fine.nameText"), called(view)) : null]);
+    // Held to a number of pictures, the game also waits for the beat.
+    const held = can.pace && choice.pace !== "free" && (choice.pace === "screen" || view.held);
+    const beat = held || (view.now.sync ?? false);
     pictures.fill([
       can.size && view.screen
         ? row(
@@ -207,7 +210,7 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
             segment<"" | "screen" | "free">(
               app.text("style.limit"),
               [
-                { value: "", label: can.steady ? app.text("fine.paceAuto") : app.text("fine.asGame") },
+                { value: "", label: app.text("fine.paceAuto") },
                 ...(hertz
                   ? [{ value: "screen" as const, label: app.text("fine.paceScreen", { hertz: String(hertz) }) }]
                   : []),
@@ -222,8 +225,8 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
         ? row(
             app.text("fine.sync"),
             app.text("fine.syncText"),
-            onOff(app.text("fine.sync"), choice.sync ?? view.now.sync ?? false, (sync) =>
-              change({ sync: unlike(sync, view!.now.sync) }),
+            onOff(app.text("fine.sync"), choice.sync ?? beat, (sync) =>
+              change({ sync: unlike(sync, beat) }),
             ),
           )
         : null,

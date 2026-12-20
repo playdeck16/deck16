@@ -57,6 +57,10 @@ pub struct Consoles {
     /// Titles the user wants in the picture of the console, not a sharper one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     plain: BTreeSet<String>,
+    /// Titles the user wants sharper where that costs too much for everybody,
+    /// see [`COSTLY`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    sharper: BTreeSet<String>,
 }
 
 /// What the user wants of an emulator.
@@ -72,6 +76,14 @@ struct Wishes<'a> {
 /// The emulators that can draw more than the console did, at the pace the
 /// games have anyway.
 const SHARPER: [&str; 3] = ["xemu", "pcsx2", "flycast"];
+
+/// The emulators that can as well, but have little to spare: the picture of
+/// the console until the user wants more.
+const COSTLY: [&str; 2] = ["rpcs3", "xenia"];
+
+fn costly(title: &str) -> bool {
+    Emulator::for_title(title).is_some_and(|emulator| COSTLY.contains(&emulator.id.as_str()))
+}
 
 /// What came of the files a user brought.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,15 +245,24 @@ impl Consoles {
 
     /// Whether a title is drawn sharper than on the console.
     fn sharp(&self, title: &str) -> bool {
-        !self.plain.contains(title)
+        if costly(title) {
+            self.sharper.contains(title)
+        } else {
+            !self.plain.contains(title)
+        }
     }
 
     /// Draws a title sharper than the console did, or just like it.
     pub fn choose_sharp(&mut self, title: &str, sharp: bool) {
-        if sharp {
-            self.plain.remove(title);
+        let (titles, listed) = if costly(title) {
+            (&mut self.sharper, sharp)
         } else {
-            self.plain.insert(title.to_owned());
+            (&mut self.plain, !sharp)
+        };
+        if listed {
+            titles.insert(title.to_owned());
+        } else {
+            titles.remove(title);
         }
     }
 
@@ -289,7 +310,9 @@ impl Consoles {
                         port: false,
                         also: port.map(|port| port.name),
                         sharp: SHARPER
-                            .contains(&emulator.id.as_str())
+                            .iter()
+                            .chain(&COSTLY)
+                            .any(|id| *id == emulator.id)
                             .then(|| self.sharp(title)),
                     };
                     match used {
@@ -629,6 +652,12 @@ impl Consoles {
                         // screen: 60 of them then instead of 30. It goes by
                         // the clock, so it plays no faster.
                         ("Video", "Vblank Rate", "120"),
+                        // In percent of the 720 lines of the console.
+                        (
+                            "Video",
+                            "Resolution Scale",
+                            if sharp { "200" } else { "100" },
+                        ),
                     ],
                 )
             }
@@ -650,6 +679,10 @@ impl Consoles {
                         format!("\"{profile}\""),
                     ),
                 ];
+                let scale = if sharp { "2" } else { "1" };
+                for key in ["draw_resolution_scale_x", "draw_resolution_scale_y"] {
+                    values.push(("GPU", key, scale.to_owned()));
+                }
                 // The keyboard plays beside the controller, in the same
                 // slot. A mouse the emulator does not take: the right hand
                 // looks with the arrows and fires with the keys beside them.
@@ -2263,6 +2296,19 @@ mod tests {
         assert!(resolution(true).contains("rend.Resolution=1440"));
         assert!(resolution(false).contains("rend.Resolution=480"));
         assert!(resolution(true).contains("rend.Resolution=1440"));
+    }
+
+    #[test]
+    fn a_title_that_has_little_to_spare_is_plain_at_first() {
+        let mut consoles = Consoles::default();
+        for title in ["ut3ps3", "ut3x360"] {
+            assert!(!consoles.sharp(title), "{title}");
+            consoles.choose_sharp(title, true);
+            assert!(consoles.sharp(title), "{title}");
+            consoles.choose_sharp(title, false);
+            assert!(!consoles.sharp(title), "{title}");
+        }
+        assert!(consoles.sharp("ps2"));
     }
 
     #[test]

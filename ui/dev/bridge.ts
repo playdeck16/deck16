@@ -314,7 +314,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       ] as T;
     case "fine":
       return {
-        ...fine, hertz: 60, screen: [3456, 2234], can: FINE_CAN,
+        ...fine, hertz: 60, held: true, screen: [3456, 2234], can: FINE_CAN,
         now: { sensitivity: args["game"] === "ut4" ? 0.1 : args["game"] === "ut3" ? 25 : 3, music: 25, effects: 80, voice: 100, invert: false, sync: false, name: "Player" },
       } as T;
     case "set_fine":

@@ -133,6 +133,8 @@ pub struct FineView {
     pub fine: Fine,
     pub can: BTreeMap<&'static str, fine::Can>,
     pub hertz: Option<u32>,
+    /// Whether the game that was asked for keeps to the screen by itself.
+    pub held: bool,
     /// The size of the picture without a choice, for the game asked for.
     pub screen: Option<(u32, u32)>,
     /// What the game that was asked for is set to by itself.
@@ -1266,6 +1268,8 @@ impl Shell {
         };
         let remastered =
             style == Style::Remastered && ready && style::choices(game, Os::current()).is_some();
+        // A measurement is to show what there is.
+        let held = !measured && styles.holds(game, remastered);
         let mut more = Vec::new();
         if remastered {
             let wish = Wish {
@@ -1387,6 +1391,7 @@ impl Shell {
                 size,
                 chosen: smaller,
                 hertz: display.and_then(|display| display.hertz),
+                held,
                 sharp: display.is_some_and(|display| display.sharp),
             };
             let mut fine = Fine::load(&self.data_dir);
@@ -1429,11 +1434,10 @@ impl Shell {
                 .get(game)
                 .is_some_and(|choice| choice.show_fps),
         );
-        // A measurement is to show what there is.
         wine::show_at_most(
             display
                 .filter(|_| !measured)
-                .and_then(|display| fine::at_most(&counted, game, display.hertz)),
+                .and_then(|display| fine::at_most(&counted, game, display.hertz, held)),
         );
         let mut started = installed.clone();
         if measured && !installed.running {
@@ -1530,6 +1534,11 @@ impl Shell {
 
     pub fn fine(&self, game: Option<&str>, screens: Option<Screens>) -> FineView {
         let hertz = screens.and_then(|screens| screens.here.hertz);
+        let held = game.is_some_and(|game| {
+            let styles = Styles::load(&self.data_dir);
+            let remastered = styles.last.get(game) == Some(&Style::Remastered);
+            styles.holds(game, remastered) || fine::can(game).steady.is_some()
+        });
         let full = Some(Screen::Fullscreen);
         let display = game
             .zip(screens)
@@ -1545,6 +1554,7 @@ impl Shell {
                 size: None,
                 chosen: None,
                 hertz,
+                held: false,
                 sharp: false,
             };
             let place = &installed.place;
@@ -1560,6 +1570,7 @@ impl Shell {
             fine,
             can: can.collect(),
             hertz,
+            held: held && hertz.is_some(),
             screen: display.map(|display| display.size),
             now: now.unwrap_or_default(),
         }

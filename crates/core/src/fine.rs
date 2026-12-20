@@ -185,7 +185,7 @@ pub fn can(game: &str) -> Can {
 /// the Macs it was measured on, also in the middle of a fight. Many more now
 /// and then, and fewer a moment later, is what feels rough.
 fn steady(game: &str) -> Option<u32> {
-    (matches!(game, "ut2003" | "unreal2") && crate::wine::is_quick_mac()).then_some(60)
+    (matches!(game, "ut2003" | "unreal2" | "ut4") && crate::wine::is_quick_mac()).then_some(60)
 }
 
 /// Whether the size of the picture can be chosen. On a Mac, Unreal Tournament
@@ -215,29 +215,53 @@ fn part(size: (u32, u32), screen: (u32, u32)) -> f64 {
     part.round().clamp(25.0, 100.0)
 }
 
-/// The most pictures a second the part that draws a game is to show: for the
-/// games that know no limit themselves.
-pub fn at_most(fine: &Fine, game: &str, hertz: Option<u32>) -> Option<u32> {
-    let steady = steady(game)?;
-    match fine.games.get(game).and_then(|choice| choice.pace) {
-        Some(Pace::Free) => None,
-        Some(Pace::Screen) => hertz,
-        None => Some(even(steady, hertz)),
+/// Above this many pictures a second Unreal Tournament moves differently, and
+/// nobody sees more of them.
+const ENOUGH: u32 = 240;
+
+/// How many pictures a second a game may show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    /// Deck16 says nothing about it.
+    Own,
+    Free,
+    At(u32),
+}
+
+/// What holds for a game now: what the user chose, or by itself as many
+/// pictures as the screen shows, as far as the game can keep that up. More
+/// of them than that nobody sees, and they come at uneven times.
+fn hold(game: &str, choice: Option<Pace>, hertz: Option<u32>, held: bool) -> Hold {
+    match (choice, steady(game)) {
+        (Some(Pace::Free), _) => Hold::Free,
+        (Some(Pace::Screen), _) => hertz.map_or(Hold::Own, Hold::At),
+        (None, Some(steady)) => Hold::At(even(steady, hertz)),
+        (None, None) if held && hertz.is_some() => Hold::At(even(ENOUGH, hertz)),
+        (None, None) => Hold::Own,
     }
 }
 
-/// Whether a game waits for the beat of the screen without a word about it:
-/// where its pictures are held to a number. Held without the beat, one of
-/// them misses it now and then and the one before stays twice as long.
-fn beat(game: &str, choice: &Choice) -> Option<bool> {
-    (steady(game).is_some() && choice.pace != Some(Pace::Free)).then_some(true)
+/// Whether what draws the game holds its pictures back, and not the game:
+/// for those that know no limit, or only a bad one.
+fn from_outside(game: &str) -> bool {
+    matches!(game, "ut2003" | "unreal2" | "ut3") && crate::wine::is_quick_mac()
 }
 
-/// No more than `steady`, and so that every picture stays equally long on a
-/// screen with this many.
+/// The most pictures a second the part that draws a game is to show: for the
+/// games that know no limit themselves. `held` as in [`Wish`].
+pub fn at_most(fine: &Fine, game: &str, hertz: Option<u32>, held: bool) -> Option<u32> {
+    let choice = fine.games.get(game).and_then(|choice| choice.pace);
+    match hold(game, choice, hertz, held) {
+        Hold::At(most) if from_outside(game) => Some(most),
+        _ => None,
+    }
+}
+
+/// No more than about `steady`, and so that every picture stays equally long
+/// on a screen with this many. A quarter more is better than half as many.
 fn even(steady: u32, hertz: Option<u32>) -> u32 {
     match hertz {
-        Some(hertz) if hertz >= 24 => hertz / hertz.div_ceil(steady),
+        Some(hertz) if hertz >= 24 => hertz / hertz.div_ceil(steady * 5 / 4),
         _ => steady,
     }
 }
@@ -395,6 +419,8 @@ pub struct Wish<'a> {
     pub chosen: Option<(u32, u32)>,
     /// The pictures a second the screen shows.
     pub hertz: Option<u32>,
+    /// Whether the pictures are held to the screen without a choice for it.
+    pub held: bool,
     /// Whether the screen has two pixels for every point.
     pub sharp: bool,
 }
@@ -1056,11 +1082,14 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     }
 
     // ------------------------------------------------------- whole pictures
-    if let Some(sync) = choice
-        .sync
-        .or(beat(wish.game, &choice))
-        .filter(|_| can.sync)
-    {
+    let hold = match can.pace {
+        true => hold(wish.game, choice.pace, wish.hertz, wish.held),
+        false => Hold::Own,
+    };
+    // Held to a number without the beat of the screen, a picture misses it
+    // now and then, and the one before stays twice as long.
+    let beat = matches!(hold, Hold::At(_)).then_some(true);
+    if let Some(sync) = choice.sync.or(beat).filter(|_| can.sync) {
         for (file, section, key) in whole_pictures(wish.game, files) {
             // One of the drivers says it in its own way.
             let value = match (section.starts_with("XOpenGLDrv."), sync) {
@@ -1074,13 +1103,11 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     }
 
     // ------------------------------------------------ pictures per second
-    let pace = choice.pace.filter(|_| can.pace);
-    // Without the pace of the screen there is nothing to hold to.
-    let limit = match pace {
-        Some(Pace::Screen) => wish.hertz,
+    let limit = match hold {
+        Hold::At(most) => Some(most),
         _ => None,
     };
-    if pace.is_some() && (pace == Some(Pace::Free) || limit.is_some()) {
+    if hold != Hold::Own && !from_outside(wish.game) {
         match wish.game {
             "ut2004" => {
                 for client in CLIENTS {
@@ -1221,6 +1248,7 @@ mod tests {
     }
 
     const WISH: Wish = Wish {
+        held: false,
         game: "ut99",
         os: Os::Windows,
         remastered: false,
@@ -1537,20 +1565,40 @@ mod tests {
     fn pictures_stay_equally_long() {
         assert_eq!(even(60, Some(120)), 60);
         assert_eq!(even(60, Some(60)), 60);
-        assert_eq!(even(60, Some(144)), 48);
+        assert_eq!(even(60, Some(144)), 72);
+        assert_eq!(even(60, Some(75)), 75);
+        assert_eq!(even(60, Some(100)), 50);
         assert_eq!(even(60, Some(50)), 50);
         assert_eq!(even(120, Some(120)), 120);
         assert_eq!(even(60, None), 60);
-        // Held to a number it also waits for the beat, unless it runs free.
-        let free = Choice {
-            pace: Some(Pace::Free),
-            ..Choice::default()
-        };
-        let held = steady("ut2003").map(|_| true);
-        assert_eq!(beat("ut2003", &Choice::default()), held);
-        assert_eq!(beat("ut2003", &free), None);
-        assert_eq!(beat("ut99", &Choice::default()), None);
-        // A game with a limit of its own gets none from outside.
-        assert_eq!(at_most(&Fine::default(), "ut99", Some(120)), None);
+        // By itself as many as the screen shows, as far as anybody sees them.
+        assert_eq!(hold("ut99", None, Some(120), true), Hold::At(120));
+        assert_eq!(hold("ut99", None, Some(360), true), Hold::At(180));
+        assert_eq!(hold("ut99", None, None, true), Hold::Own);
+        assert_eq!(hold("ut99", None, Some(120), false), Hold::Own);
+        assert_eq!(hold("ut99", Some(Pace::Free), Some(120), true), Hold::Free);
+        if let Some(steady) = steady("ut2003") {
+            assert_eq!(hold("ut2003", None, Some(120), false), Hold::At(steady));
+        }
+        // A game with a good limit of its own gets none from outside.
+        assert_eq!(at_most(&Fine::default(), "ut99", Some(120), true), None);
+    }
+
+    #[test]
+    fn a_game_keeps_to_the_screen_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let held = Wish { held: true, ..WISH };
+        let file = dir.path().join("System/UnrealTournament.ini");
+        prepare(dir.path(), &place, &Fine::default(), &held).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(value_of(&text, CLIENTS[0], "FrameRateLimit"), Some("144"));
+        let device = "OpenGLDrv.OpenGLRenderDevice";
+        assert_eq!(value_of(&text, device, "UseVSync"), Some("True"));
+        // Not held any more, the game has its own again.
+        prepare(dir.path(), &place, &Fine::default(), &WISH).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(value_of(&text, CLIENTS[0], "FrameRateLimit"), Some("0"));
+        assert_eq!(value_of(&text, device, "UseVSync"), Some("False"));
     }
 }

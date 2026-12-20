@@ -86,16 +86,12 @@ export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
       ? line("style.hd", hd_ready ? onOff(true) : app.text("style.hdLater"))
       : "",
     drawn ? line("style.renderer", tuning.renderer ? RENDERERS[tuning.renderer] : app.text("style.auto")) : "",
-    can.frame_limit ? line("style.limit", String(tuning.frame_limit ?? app.text("style.noLimit"))) : "",
-    drawn ? line("style.vsync", onOff(tuning.vsync)) : "",
     can.raw_mouse ? line("style.mouse", onOff(tuning.raw_mouse)) : "",
     line("style.net", onOff(tuning.fast_net)),
     can.large_hud ? line("style.hud", onOff(tuning.large_hud)) : "",
     line("style.music", onOff(tuning.music)),
   ].filter(Boolean);
 }
-
-const LIMITS = [60, 120, 144, 240];
 
 export function openRemastered(app: App, game: Game): void {
   const rows = h("div", { class: "style-rows" });
@@ -192,20 +188,6 @@ export function openRemastered(app: App, game: Game): void {
             tuning.renderer ?? "",
             (value) => change({ renderer: (value || null) as Renderer | null }),
           )
-        : "",
-      choices.frame_limit
-        ? choose<string>(
-            "style.limit", "style.limitText",
-            [
-              ...LIMITS.map((limit) => ({ value: String(limit), label: String(limit) })),
-              { value: "", label: app.text("style.noLimit") },
-            ],
-            String(tuning.frame_limit ?? ""),
-            (value) => change({ frame_limit: value ? Number(value) : null }),
-          )
-        : "",
-      choices.renderers.length > 0
-        ? onOff("style.vsync", "style.vsyncText", tuning.vsync, (vsync) => change({ vsync }))
         : "",
       choices.raw_mouse
         ? onOff("style.mouse", "style.mouseText", tuning.raw_mouse, (raw_mouse) => change({ raw_mouse }))

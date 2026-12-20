@@ -124,6 +124,7 @@ pub static PORTS: &[Port] = &[Port {
         ("RECOMP_USB", "1"),
         ("RECOMP_KEYBOARD", "1"),
         ("RECOMP_D3D_PRESENT", "1"),
+        ("RECOMP_PRESENT_VSYNC", "1"),
         ("RECOMP_SKIP_INTRO", "1"),
         ("RECOMP_MKB", "1"),
         // The keys of its launcher's defaults: weapons 1 to 0, E, G, Tab,
@@ -146,6 +147,8 @@ pub static PORTS: &[Port] = &[Port {
     // window of the other console games.
     in_wine: &[
         ("RECOMP_WIN_PLACEHOLDER", "1"),
+        // No more pictures than it keeps up, so that they come evenly.
+        ("RECOMP_FPS_LIMIT", "120"),
         ("RECOMP_WINDOW_SCALE", "3"),
     ],
     // The port's hitch sampler stops the game's main thread now and then;
@@ -209,6 +212,7 @@ Port {
         ("RECOMP_USB", "1"),
         ("RECOMP_KEYBOARD", "1"),
         ("RECOMP_D3D_PRESENT", "1"),
+        ("RECOMP_PRESENT_VSYNC", "1"),
         ("RECOMP_MKB", "1"),
         // The title's own dead zone: with less, a slow hand turns nothing.
         ("RECOMP_MKB_DZ", "0.42"),
@@ -218,6 +222,8 @@ Port {
     // window of the other console games.
     in_wine: &[
         ("RECOMP_WIN_PLACEHOLDER", "1"),
+        // No more pictures than it keeps up, so that they come evenly.
+        ("RECOMP_FPS_LIMIT", "60"),
         ("RECOMP_WINDOW_SCALE", "3"),
     ],
     // The same hitch sampler as in the first one; here it was found. The

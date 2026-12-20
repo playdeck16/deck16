@@ -182,6 +182,12 @@ impl Styles {
         written
     }
 
+    /// Whether a game is held to the pictures the screen shows without a word
+    /// about it: always, but for those who want every picture there is.
+    pub fn holds(&self, game: &str, remastered: bool) -> bool {
+        !remastered || self.tuning(game).frame_limit.is_some()
+    }
+
     pub fn tuning(&self, game: &str) -> Tuning {
         self.games.get(game).cloned().unwrap_or_default()
     }

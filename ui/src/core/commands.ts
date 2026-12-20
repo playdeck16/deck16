@@ -351,6 +351,8 @@ export interface FineView extends Fine {
   };
   /** The pictures a second of the screen Deck16 is on. */
   hertz: number | null;
+  /** The game keeps to that by itself. */
+  held: boolean;
   /** The size of the picture without a choice. */
   screen: [number, number] | null;
 }

@@ -22,7 +22,8 @@ export function ratingOf(app: App, game: Game): Rated | undefined {
 function pictures(app: App, { fps }: Rated): string {
   if (!fps) return "";
   const [fewest, most] = fps;
-  if (fewest >= 100) return app.text("rating.over", { count: fewest });
+  // Held to the screen, nobody sees how many more there could be.
+  if (fewest > 60) return app.text("rating.over", { count: 60 });
   return fewest === most
     ? app.text("rating.fps", { count: fewest })
     : app.text("rating.between", { fewest, most });

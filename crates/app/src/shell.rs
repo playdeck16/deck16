@@ -1333,10 +1333,20 @@ impl Shell {
                 settings: Some(own.settings.clone()),
                 ..installed.place.clone()
             },
+            // "Remastered" has a file of its own, made by now.
+            None if remastered => play::Place {
+                settings: installed.place.settings.as_deref().map(style::marked),
+                ..installed.place.clone()
+            },
             None => installed.place.clone(),
         };
         if ready && extra != Some(Extra::Xmp) {
             let index = screens.and_then(|screens| screens.here_index);
+            let choice = style::choices(game, Os::current()).filter(|_| remastered);
+            let raw_input = match choice {
+                Some(choices) if choices.raw_mouse => styles.tuning(game).raw_mouse,
+                _ => raw_input,
+            };
             if let Err(error) = screen::prepare_sdl(game, &place, index, size, raw_input) {
                 self.write(
                     Level::Warning,

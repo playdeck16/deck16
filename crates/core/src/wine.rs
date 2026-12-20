@@ -662,6 +662,25 @@ pub fn look_after(game: &Path, frame: Option<(i32, i32, u32, u32)>) {
     );
 }
 
+/// The same for the game of a port, which goes to the main screen by itself
+/// and starts itself anew for every map.
+pub(crate) fn look_after_port(
+    title: &str,
+    program: &Path,
+    (left, top, width, height): (i32, i32, u32, u32),
+) {
+    let prefix = root(&play::environment).map(|root| root.join(title));
+    let (Some(prefix), Some(placer), Some(name)) = (prefix, PLACER.get(), program.file_name())
+    else {
+        return;
+    };
+    let mut command = wine(&prefix);
+    command.arg(placer).arg(name);
+    command.args([left.to_string(), top.to_string()]);
+    command.args([width.to_string(), height.to_string()]);
+    beside(name, command.arg("again"));
+}
+
 /// How long a helper lets a game that runs go ahead. The first program in a
 /// Windows folder opens the desktop all of them share. Where several begin
 /// at once, each tries to, and often none has one in the end: the game then
@@ -694,6 +713,16 @@ fn beside(game: &std::ffi::OsStr, command: &mut Command) {
             let _ = child.wait();
         }
     });
+}
+
+/// The process of the newest program of this name in Wine.
+#[cfg(target_os = "macos")]
+pub(crate) fn newest_of(name: &str) -> Option<u32> {
+    let found = Command::new("/usr/bin/pgrep")
+        .args(["-n", "-f", &format!("/{} Z:", name.replace('.', "\\."))])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&found.stdout).trim().parse().ok()
 }
 
 /// Whether Wine has the program of this name running, not only on its way.

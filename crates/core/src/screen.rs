@@ -397,7 +397,7 @@ pub struct Screens {
 
 /// The games on a Mac that can be told where to open. They run with Wine,
 /// which opens everything on the main screen otherwise.
-const PLACED: [&str; 4] = ["ut4", "ut3", "ut2003", "unreal2"];
+const PLACED: [&str; 6] = ["ut4", "ut3", "ut2003", "unreal2", "uc", "uc2"];
 
 /// Those of them that are too slow for every pixel of a sharp screen: on an
 /// M1 Pro UT3 shows 4 pictures a second with 3456 x 2234 and 18 with

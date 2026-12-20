@@ -573,12 +573,14 @@ impl Port {
     }
 
     /// The process the game runs in now. It starts itself again for every
-    /// map, and on Windows nothing waits until the last of them is over. On
-    /// a Mac what [`Port::play`] starts does.
+    /// map. On Windows nothing waits until the last of them is over; on a
+    /// Mac what [`Port::play`] starts does, but the next one is none of it.
     pub fn process(&self) -> Option<u32> {
         #[cfg(windows)]
         return crate::windows::process_of(Path::new(self.program).file_name()?);
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        return crate::wine::newest_of(Path::new(self.program).file_name()?.to_str()?);
+        #[cfg(not(any(windows, target_os = "macos")))]
         None
     }
 
@@ -616,6 +618,12 @@ impl Port {
             command.env_remove(name);
         }
         launch(command)
+    }
+
+    /// Lays its full screen over another screen than the main one, where it
+    /// always goes by itself: left, top, width and height.
+    pub fn lay_over(&self, data_dir: &Path, frame: (i32, i32, u32, u32)) {
+        crate::wine::look_after_port(self.title, &self.program(data_dir), frame);
     }
 }
 

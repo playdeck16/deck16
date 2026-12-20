@@ -41,6 +41,9 @@ struct Inner {
     /// An emulated console can be held while Deck16 asks something; a
     /// game on a server cannot.
     pausable: bool,
+    /// What was started lasts, and the game in it starts itself anew: how
+    /// the process it runs in now is found.
+    anew: Option<Finder>,
     /// It is held right now.
     paused: bool,
     /// It ends and starts itself again in between.
@@ -83,6 +86,7 @@ impl Session {
             inner.told_to_end = false;
             inner.patience = patience;
             inner.pausable = false;
+            inner.anew = None;
             inner.paused = false;
             inner.finder = None;
             inner.heir = None;
@@ -152,6 +156,26 @@ impl Session {
             }
             std::thread::sleep(LOOK_EVERY);
         }
+    }
+
+    /// Says that the running game ends and starts itself again in between,
+    /// but that what Deck16 started lasts until the last of them is over.
+    pub fn goes_on_anew(&self, finder: impl Fn() -> Option<u32> + Send + 'static) {
+        self.lock().anew = Some(Box::new(finder));
+    }
+
+    /// Whether the running game is such a one. Looks for it as well, so that
+    /// [`Session::process`] is the one it runs in now.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn starts_anew(&self) -> bool {
+        let mut inner = self.lock();
+        let Some(found) = inner.anew.as_ref().map(|find| find()) else {
+            return false;
+        };
+        if found.is_some() && inner.running {
+            inner.heir = found;
+        }
+        true
     }
 
     /// Says that the running game may be held while Deck16 asks something.

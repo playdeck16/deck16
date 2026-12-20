@@ -113,6 +113,12 @@ mod system {
         InFront,
     }
 
+    /// The process that has the window. `None`: there is none just now.
+    pub fn number_of(process: u32) -> Option<u32> {
+        let app = app(process).filter(|app| is_game(app))?;
+        app.processIdentifier().try_into().ok()
+    }
+
     pub fn place_of(process: u32) -> Place {
         match app(process).filter(|app| is_game(app) && app.isFinishedLaunching()) {
             None => Place::NotYet,
@@ -234,4 +240,4 @@ mod system {
 
 pub use system::{ask_to_close, bring_forward};
 #[cfg(target_os = "macos")]
-pub use system::{deck16_in_use, hide, place_of, Place};
+pub use system::{deck16_in_use, hide, number_of, place_of, Place};

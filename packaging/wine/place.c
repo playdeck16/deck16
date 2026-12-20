@@ -7,6 +7,9 @@
  *
  *   place.exe <program.exe> <left> <top> <width> <height>
  *
+ * With the word "again" after the numbers it goes on for as long as the game
+ * is there, and waits for it when it ends to start itself anew.
+ *
  * And puts right what UT3 gets wrong on a Mac, in its memory only; its file
  * stays as it is. Without the four numbers that is all it does:
  *
@@ -24,6 +27,8 @@
 /* The game sizes its window once more when it has read its settings. Later
  * than this it is the player who does it, and that is left alone. */
 #define KEEP_IT 20000
+/* How long a game that starts itself anew may be gone. */
+#define GONE 4000
 
 /* A few bytes of a game that are changed once it is loaded, found by what
  * stands around them, so that another edition is left alone. */
@@ -148,8 +153,9 @@ static void mend(const char *program, BOOL laid)
 int main(int count, char **words)
 {
     const LONG frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
-    DWORD began = GetTickCount(), first = 0;
+    DWORD began = GetTickCount(), first = 0, seen = 0, last = 0;
     int left, top, width, height;
+    BOOL again = count == 7 && !lstrcmpA(words[6], "again");
     if (count == 2) {
         for (; GetTickCount() - began < WAIT_FOR_IT; Sleep(100))
             if ((process = running(words[1]))) {
@@ -160,7 +166,7 @@ int main(int count, char **words)
             }
         return 1;
     }
-    if (count != 6)
+    if (count != 6 && !again)
         return 2;
     left = atoi(words[2]);
     top = atoi(words[3]);
@@ -170,13 +176,21 @@ int main(int count, char **words)
         DWORD now = GetTickCount();
         RECT at;
         LONG style;
-        if (first ? now - first > KEEP_IT : now - began > WAIT_FOR_IT)
+        if (!again && (first ? now - first > KEEP_IT : now - began > WAIT_FOR_IT))
             return first ? 0 : 1;
         process = running(words[1]);
         if (!process) {
-            if (first)
+            if (again ? now - (seen ? seen : began) > (seen ? GONE : WAIT_FOR_IT) : first != 0)
                 return 0;
             continue;
+        }
+        seen = now;
+        if (again) {
+            if (process != last)
+                first = 0;
+            last = process;
+            if (first && now - first > KEEP_IT)
+                continue;
         }
         mend(words[1], TRUE);
         window = NULL;

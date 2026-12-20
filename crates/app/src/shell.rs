@@ -1157,6 +1157,11 @@ impl Shell {
                     index: screens.here_index.unwrap_or(0),
                 })
             });
+            let port = consoles.port_of(game);
+            let display = screens.map(|screens| screen::display_for(game, Some(screen), &screens));
+            if let Some(display) = display.filter(|_| port.is_some() && cfg!(target_os = "macos")) {
+                wine::screen_is_sharp(display.sharp);
+            }
             let child = consoles
                 .play(
                     game,
@@ -1166,13 +1171,22 @@ impl Shell {
                     !crate::pad::connected().is_empty(),
                 )
                 .map_err(refused)?;
-            let message = match consoles.port_of(game) {
+            let away = screens.is_some_and(|screens| screens.here.origin != screens.main.origin);
+            let frame =
+                screen::frame(screen, display).filter(|_| away && cfg!(target_os = "macos"));
+            if let (Some(port), Some(frame)) = (port, frame) {
+                port.lay_over(&self.data_dir, frame);
+            }
+            let message = match port {
                 Some(port) => format!("{game} with {} {}", port.name, port.version),
                 None => format!("{game} with {} {}", emulator.name, emulator.version_here()),
             };
             self.write(Level::Info, "game-started", &message);
             self.follow(game, child, PATIENCE_EMULATOR);
             self.session.may_pause();
+            if let Some(port) = consoles.port_of(game).filter(|_| cfg!(target_os = "macos")) {
+                self.session.goes_on_anew(|| port.process());
+            }
             if let Some(port) = consoles.port_of(game).filter(|_| cfg!(windows)) {
                 self.session.comes_back(|| port.process());
             }

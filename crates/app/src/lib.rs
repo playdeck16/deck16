@@ -812,20 +812,38 @@ fn play(
 /// A game that runs with Wine opens behind Deck16: macOS lets no program
 /// push itself in front of the one in use. So Deck16 makes way for it as
 /// soon as it has a window, unless the user has gone elsewhere meanwhile.
+/// One that starts itself anew for every map gets that every time.
 #[cfg(target_os = "macos")]
 fn bring_when_open(session: &crate::session::Session, deck16: &WebviewWindow) {
-    let until = std::time::Instant::now() + Duration::from_secs(180);
-    while let Some(process) = session.process() {
-        if std::time::Instant::now() > until {
+    let mut until = std::time::Instant::now() + Duration::from_secs(180);
+    let mut settled = None;
+    loop {
+        let again = session.starts_anew();
+        let Some(process) = session.process() else {
             return;
+        };
+        if !again && std::time::Instant::now() > until {
+            return;
+        }
+        if settled.is_some() {
+            std::thread::sleep(Duration::from_secs(1));
+            if game_window::number_of(process) == settled {
+                continue;
+            }
+            settled = None;
+            until = std::time::Instant::now() + Duration::from_secs(60);
         }
         std::thread::sleep(Duration::from_millis(300));
         match game_window::place_of(process) {
             game_window::Place::NotYet => {}
+            game_window::Place::InFront if again => settled = game_window::number_of(process),
             game_window::Place::InFront => return,
             game_window::Place::Behind => {
                 // Gone to another program meanwhile: that is left alone.
                 if !(deck16.is_focused().unwrap_or(false) || game_window::deck16_in_use()) {
+                    if again && std::time::Instant::now() < until {
+                        continue;
+                    }
                     return;
                 }
                 let _ = deck16.run_on_main_thread(move || {

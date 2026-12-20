@@ -98,7 +98,7 @@ let fine: Fine = { mouse: { turn: null, dpi: 800, straight: false }, player: nul
 const fineCan = (view: [number, number] | null, change = {}) => ({
   view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false,
   sensitivity: [0.25, 12] as [number, number], invert: true, music: true, effects: true, voice: true, sync: true,
-  show_fps: false, name: true, steady: null, ...change,
+  show_fps: false, size: true, name: true, steady: null, ...change,
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
@@ -307,7 +307,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       ] as T;
     case "fine":
       return {
-        ...fine, hertz: 60, can: FINE_CAN,
+        ...fine, hertz: 60, screen: [3456, 2234], can: FINE_CAN,
         now: { sensitivity: args["game"] === "ut4" ? 0.1 : args["game"] === "ut3" ? 25 : 3, music: 25, effects: 80, voice: 100, invert: false, sync: false, name: "Player" },
       } as T;
     case "set_fine":

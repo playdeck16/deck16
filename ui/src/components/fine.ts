@@ -19,6 +19,7 @@ import { toast } from "./toast.ts";
 export const PLAIN: FineChoice = {
   view: null, pace: null, slowLine: false, record: false,
   sensitivity: null, invert: null, music: null, effects: null, voice: null, sync: null, showFps: false,
+  size: null,
 };
 
 /** Whether there is anything to choose for a game. */
@@ -35,6 +36,25 @@ export interface FineGroups {
   blocks: HTMLElement[];
   /** The rows for those who know exactly. */
   exact: HTMLElement;
+}
+
+/** Smaller pictures in the shape of a screen, the larger ones first. */
+export function sizesFor([width, height]: [number, number]): [number, number][] {
+  const even = (value: number) => Math.round(value / 2) * 2;
+  // Half of a sharp screen puts four of its pixels on each of the picture.
+  const half = height > 1500 ? [even(height / 2)] : [];
+  const near = (one: number, other: number) => Math.abs(one - other) < other * 0.06;
+  const all = [2160, 1440, 1200, 1080, 900, 720].filter(
+    (one) => one < height && one > height / 4 && ![height, ...half].some((other) => near(one, other)),
+  );
+  all.push(...half);
+  return all.sort((a, b) => b - a).map((one) => [even((width / height) * one), one]);
+}
+
+/** "1920 x 1080", however it is typed. */
+export function readSize(text: string): [number, number] | null {
+  const found = /^\s*(\d{3,5})\s*[x×*, ]\s*(\d{3,5})\s*$/i.exec(text);
+  return found ? [Number(found[1]), Number(found[2])] : null;
 }
 
 /** What was shown last, so that the page does not jump when it is drawn anew. */
@@ -170,6 +190,13 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
     sound.fill([loud("music"), loud("effects"), loud("voice"), ...more.sound]);
     player.fill([can.name ? row(app.text("fine.name"), app.text("fine.nameText"), called(view)) : null]);
     pictures.fill([
+      can.size && view.screen
+        ? row(
+            app.text("fine.size"),
+            app.text(game === "ut3" || game === "ut4" ? "fine.sizeTextWorld" : "fine.sizeText"),
+            sizes(view.screen, choice.size, (size) => change({ size })),
+          )
+        : null,
       can.pace
         ? row(
             app.text("style.limit"),
@@ -288,6 +315,55 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
       h("div", { class: "music-volume pad-speed" }, range, of.said ? output : null),
       typed,
     );
+  };
+
+  /** The sizes in the shape of the screen, and any other to type. */
+  const sizes = (
+    screen: [number, number],
+    now: [number, number] | null,
+    set: (size: [number, number] | null) => void,
+  ) => {
+    const said = ([width, height]: [number, number]) => `${width} × ${height}`;
+    const offered = sizesFor(screen);
+    const own = now !== null && !offered.some(([width, height]) => width === now[0] && height === now[1]);
+    const typed = h("input", {
+      type: "text",
+      class: "style-name fine-size",
+      maxlength: "13",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": app.text("fine.sizeOwn"),
+      placeholder: "1920 × 1080",
+      value: now && own ? said(now) : "",
+      hidden: !own,
+      on: {
+        change: () => {
+          const size = readSize(typed.value);
+          if (size) set(size);
+          else if (typed.value.trim()) toast(app.text("fine.sizeWrong"));
+          else set(null);
+        },
+      },
+    }) as HTMLInputElement;
+    const select = h(
+      "select",
+      {
+        class: "fine-select",
+        "aria-label": app.text("fine.size"),
+        on: {
+          change: () => {
+            typed.hidden = select.value !== "own";
+            if (select.value === "own") typed.focus();
+            else set(select.value ? readSize(select.value) : null);
+          },
+        },
+      },
+      h("option", { value: "" }, app.text("fine.sizeScreen", { size: said(screen) })),
+      ...offered.map((size) => h("option", { value: said(size) }, said(size))),
+      h("option", { value: "own" }, app.text("fine.sizeOwn")),
+    ) as HTMLSelectElement;
+    select.value = own ? "own" : now ? said(now) : "";
+    return h("div", { class: "actions" }, typed, select);
   };
 
   /** The name of the player, the same in every game. */

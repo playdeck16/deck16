@@ -609,8 +609,7 @@ fn show_demo(shell: State<'_, Shell>, game: String, name: String) -> Result<(), 
 /// The fine choices and, for each game, what can be chosen.
 #[tauri::command(async)]
 fn fine(shell: State<'_, Shell>, window: WebviewWindow, game: Option<String>) -> shell::FineView {
-    let hertz = window.current_monitor().ok().flatten();
-    shell.fine(game.as_deref(), hertz.as_ref().and_then(hertz_of))
+    shell.fine(game.as_deref(), screens_of(&window))
 }
 
 #[tauri::command(async)]
@@ -643,6 +642,20 @@ fn display_of(monitor: &tauri::Monitor) -> Display {
         sharp: monitor.scale_factor() >= 1.5,
         hertz: hertz_of(monitor),
     }
+}
+
+/// The screens as they are for the launcher's window now.
+fn screens_of(window: &WebviewWindow) -> Option<Screens> {
+    let here = window.current_monitor().ok().flatten()?;
+    // Told the size of the screen Deck16 is on, a game that opens on
+    // the main screen came up as a stamp there. So both are passed on.
+    let main = window.primary_monitor().ok().flatten();
+    let all = window.available_monitors().unwrap_or_default();
+    Some(Screens {
+        main: display_of(main.as_ref().unwrap_or(&here)),
+        here: display_of(&here),
+        here_index: sdl_index(&here, main.as_ref(), &all),
+    })
 }
 
 /// How many pictures a second a screen shows.
@@ -714,18 +727,9 @@ fn play(
     server: Option<String>,
     how: How,
 ) -> Result<(), ErrorInfo> {
-    let screens = app.get_webview_window(WINDOW).and_then(|window| {
-        let here = window.current_monitor().ok().flatten()?;
-        // Told the size of the screen Deck16 is on, a game that opens on
-        // the main screen came up as a stamp there. So both are passed on.
-        let main = window.primary_monitor().ok().flatten();
-        let all = window.available_monitors().unwrap_or_default();
-        Some(Screens {
-            main: display_of(main.as_ref().unwrap_or(&here)),
-            here: display_of(&here),
-            here_index: sdl_index(&here, main.as_ref(), &all),
-        })
-    });
+    let screens = app
+        .get_webview_window(WINDOW)
+        .and_then(|window| screens_of(&window));
     #[cfg(target_os = "macos")]
     let full = how.screen == Some(deck16_core::screen::Screen::Fullscreen);
     shell.play(&game, server.as_deref(), how, screens)?;

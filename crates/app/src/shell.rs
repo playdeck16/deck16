@@ -133,6 +133,8 @@ pub struct FineView {
     pub fine: Fine,
     pub can: BTreeMap<&'static str, fine::Can>,
     pub hertz: Option<u32>,
+    /// The size of the picture without a choice, for the game asked for.
+    pub screen: Option<(u32, u32)>,
     /// What the game that was asked for is set to by itself.
     pub now: fine::Now,
 }
@@ -1222,6 +1224,9 @@ impl Shell {
         let screen = screen.or_else(|| settings::load_at_start(&self.data_dir).settings.screen);
         let display = screens.map(|screens| screen::display_for(game, screen, &screens));
         let size = display.map(|display| display.size);
+        let smaller = (screen == Some(Screen::Fullscreen))
+            .then(|| fine::size_of(&Fine::load(&self.data_dir), game, size))
+            .flatten();
         let ready = installed.complete && !installed.running;
         let mut styles = Styles::load(&self.data_dir);
         // With settings that are not those of the main game.
@@ -1300,7 +1305,11 @@ impl Shell {
                 remastered,
                 large: !remastered || styles.tuning(game).large_hud,
                 screen,
-                display,
+                // The games that draw the texts in the smaller picture too.
+                display: display.map(|display| screen::Display {
+                    size: smaller.unwrap_or(display.size),
+                    ..display
+                }),
                 profile: controls.for_game(game),
                 pad: pad.as_deref(),
             };
@@ -1348,6 +1357,7 @@ impl Shell {
                 os: Os::current(),
                 remastered,
                 size,
+                chosen: smaller,
                 hertz: display.and_then(|display| display.hertz),
                 sharp: display.is_some_and(|display| display.sharp),
             };
@@ -1490,7 +1500,12 @@ impl Shell {
         deck16_core::emulator::mouse_script(game, &self.data_dir)
     }
 
-    pub fn fine(&self, game: Option<&str>, hertz: Option<u32>) -> FineView {
+    pub fn fine(&self, game: Option<&str>, screens: Option<Screens>) -> FineView {
+        let hertz = screens.and_then(|screens| screens.here.hertz);
+        let full = Some(Screen::Fullscreen);
+        let display = game
+            .zip(screens)
+            .map(|(game, screens)| screen::display_for(game, full, &screens));
         let installed = game.and_then(|game| play::find(self.catalog().ok()?, game));
         let mut fine = Fine::load(&self.data_dir);
         let now = installed.map(|installed| {
@@ -1500,6 +1515,7 @@ impl Shell {
                 os: Os::current(),
                 remastered: Styles::load(&self.data_dir).last.get(game) == Some(&Style::Remastered),
                 size: None,
+                chosen: None,
                 hertz,
                 sharp: false,
             };
@@ -1516,6 +1532,7 @@ impl Shell {
             fine,
             can: can.collect(),
             hertz,
+            screen: display.map(|display| display.size),
             now: now.unwrap_or_default(),
         }
     }

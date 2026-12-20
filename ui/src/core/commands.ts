@@ -321,6 +321,8 @@ export interface FineChoice {
   voice: number | null;
   sync: boolean | null;
   showFps: boolean;
+  /** The size of the picture on the full screen, null for that of the screen. */
+  size: [number, number] | null;
 }
 
 /** What the games call the same thing, for those that can be told. */
@@ -338,7 +340,7 @@ export interface FineView extends Fine {
   can: Record<string, {
     view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean; record: boolean;
     sensitivity: [number, number] | null; invert: boolean; music: boolean; effects: boolean; voice: boolean;
-    sync: boolean; show_fps: boolean; name: boolean; steady: number | null;
+    sync: boolean; show_fps: boolean; size: boolean; name: boolean; steady: number | null;
   }>;
   /** What the game is set to by itself, where it says so. */
   now: {
@@ -347,6 +349,8 @@ export interface FineView extends Fine {
   };
   /** The pictures a second of the screen Deck16 is on. */
   hertz: number | null;
+  /** The size of the picture without a choice. */
+  screen: [number, number] | null;
 }
 
 export const fine = (game: string | null = null) => call<FineView>("fine", { game });

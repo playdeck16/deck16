@@ -83,6 +83,9 @@ pub struct Choice {
     pub sync: Option<bool>,
     /// The pictures a second in a corner of the game.
     pub show_fps: bool,
+    /// The size of the picture on the full screen, in pixels. `None`: that of
+    /// the screen.
+    pub size: Option<(u32, u32)>,
 }
 
 /// The longest name all these games take.
@@ -116,6 +119,7 @@ pub struct Can {
     pub voice: bool,
     pub sync: bool,
     pub show_fps: bool,
+    pub size: bool,
     pub name: bool,
     /// The pictures a second Deck16 holds the game to by itself, on a screen
     /// that shows this many or a multiple.
@@ -171,6 +175,7 @@ pub fn can(game: &str) -> Can {
         show_fps: cfg!(target_os = "macos")
             && (game == "ut4"
                 || (matches!(game, "ut3" | "ut2003" | "unreal2") && crate::wine::is_quick_mac())),
+        size: sized(game),
         name: old,
         steady: steady(game),
     }
@@ -181,6 +186,33 @@ pub fn can(game: &str) -> Can {
 /// and then, and fewer a moment later, is what feels rough.
 fn steady(game: &str) -> Option<u32> {
     (matches!(game, "ut2003" | "unreal2") && crate::wine::is_quick_mac()).then_some(60)
+}
+
+/// Whether the size of the picture can be chosen. On a Mac, Unreal Tournament
+/// takes only that of the desktop without turning the other screens black,
+/// and the full screen of the games with Wine is a window that a smaller
+/// picture would not fill.
+fn sized(game: &str) -> bool {
+    !cfg!(target_os = "macos") || !matches!(game, "ut99" | "ut2003" | "unreal2")
+}
+
+/// The smallest picture the menus of these games still fit into.
+const LEAST: (u32, u32) = (640, 480);
+
+/// The size a game draws in: the chosen one, as far as the screen has room
+/// for it. `screen` is what it would be without a choice.
+pub fn size_of(fine: &Fine, game: &str, screen: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    let chosen = fine.games.get(game)?.size.filter(|_| can(game).size)?;
+    let screen = screen?;
+    let size = (chosen.0.min(screen.0), chosen.1.min(screen.1));
+    (size != screen).then_some(size)
+}
+
+/// How much of the height of the screen that is, in percent, for the games
+/// that draw the world smaller and the texts above it as sharp as ever.
+fn part(size: (u32, u32), screen: (u32, u32)) -> f64 {
+    let part = f64::from(size.1) / f64::from(screen.1) * 100.0;
+    part.round().clamp(25.0, 100.0)
 }
 
 /// The most pictures a second the part that draws a game is to show: for the
@@ -319,6 +351,9 @@ impl Fine {
             choice.invert = choice.invert.filter(|_| can.invert);
             choice.sync = choice.sync.filter(|_| can.sync);
             choice.show_fps &= can.show_fps;
+            choice.size = choice.size.filter(|_| can.size).map(|(width, height)| {
+                (width.clamp(LEAST.0, 16_384), height.clamp(LEAST.1, 16_384))
+            });
             for (loud, can) in [
                 (&mut choice.music, can.music),
                 (&mut choice.effects, can.effects),
@@ -356,6 +391,8 @@ pub struct Wish<'a> {
     pub remastered: bool,
     /// The picture it opens with, in pixels.
     pub size: Option<(u32, u32)>,
+    /// The smaller picture that was chosen, see [`size_of`].
+    pub chosen: Option<(u32, u32)>,
     /// The pictures a second the screen shows.
     pub hertz: Option<u32>,
     /// Whether the screen has two pixels for every point.
@@ -885,6 +922,32 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     };
     let number = |text: Option<String>| text.and_then(|text| text.parse::<f64>().ok());
 
+    // ------------------------------------------------- the size of the picture
+    if let (Some(size), Some(screen)) = (wish.chosen, wish.size) {
+        match wish.game {
+            "ut3" => {
+                for folder in &files.folders {
+                    let file = Some(folder.join("UTEngine.ini"));
+                    let percent = format!("{:.6}", part(size, screen));
+                    add(&file, "SystemSettings", "ScreenPercentage", percent);
+                }
+            }
+            "ut4" => {
+                for folder in &files.folders {
+                    let file = Some(folder.join("Engine.ini"));
+                    let percent = format!("{:.0}", part(size, screen));
+                    add(&file, "SystemSettings", "r.ScreenPercentage", percent);
+                }
+            }
+            _ => {
+                for client in CLIENTS {
+                    add(game, client, "FullscreenViewportX", size.0.to_string());
+                    add(game, client, "FullscreenViewportY", size.1.to_string());
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------- the view
     let degrees = |angle: f64| format!("{angle:.6}");
     let mut counted = number(now(user, controller, "DesiredFOV")).unwrap_or(90.0);
@@ -893,7 +956,7 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
         in_profiles(fine, choice, wish, files, &mut add);
     } else if let Some(view) = choice.view.filter(|_| can.view.is_some()) {
         let view = f64::from(view);
-        let old = narrow(view, wish.size);
+        let old = narrow(view, wish.chosen.or(wish.size));
         counted = match wish.game {
             // It does the sum for wide screens itself.
             "ut2004" => old,
@@ -1152,6 +1215,7 @@ mod tests {
         os: Os::Windows,
         remastered: false,
         size: Some((1920, 1080)),
+        chosen: None,
         hertz: Some(144),
         sharp: false,
     };
@@ -1390,6 +1454,50 @@ mod tests {
         let text = fs::read_to_string(&user).unwrap();
         let set = value_of(&text, "Engine.PlayerPawn", "MouseSensitivity").unwrap();
         assert!((set.parse::<f64>().unwrap() - 3.0).abs() < 0.001, "{set}");
+    }
+
+    #[test]
+    fn a_smaller_picture_goes_into_the_files_and_out_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let mut fine = Fine::default();
+        let choice = |size| Choice {
+            size: Some(size),
+            ..Choice::default()
+        };
+        fine.games.insert("ut2004".into(), choice((1600, 1200)));
+        let screen = Some((1920, 1080));
+        // No larger than the screen, and the screen itself is no choice.
+        assert_eq!(size_of(&fine, "ut2004", screen), Some((1600, 1080)));
+        fine.games.insert("ut2004".into(), choice((2560, 1440)));
+        assert_eq!(size_of(&fine, "ut2004", screen), None);
+        assert_eq!(size_of(&fine, "ut3", screen), None);
+        let before = fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
+        let wish = Wish {
+            game: "ut2004",
+            chosen: Some((1280, 720)),
+            ..WISH
+        };
+        prepare(dir.path(), &place, &Fine::default(), &wish).unwrap();
+        let read = || fs::read_to_string(place.settings.as_ref().unwrap()).unwrap();
+        for client in CLIENTS {
+            assert_eq!(
+                value_of(&read(), client, "FullscreenViewportX"),
+                Some("1280")
+            );
+            assert_eq!(
+                value_of(&read(), client, "FullscreenViewportY"),
+                Some("720")
+            );
+        }
+        let plain = Wish {
+            chosen: None,
+            ..wish
+        };
+        prepare(dir.path(), &place, &Fine::default(), &plain).unwrap();
+        assert!(!read().contains("FullscreenViewport"));
+        assert!(!before.contains("FullscreenViewport"));
+        assert_eq!(part((1440, 900), (2880, 1800)), 50.0);
     }
 
     #[test]

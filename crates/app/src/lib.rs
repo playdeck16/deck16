@@ -973,19 +973,23 @@ fn window_action(app: AppHandle, window: WebviewWindow, action: String) {
 /// again under the pointer, as other programs do it.
 #[tauri::command(async)]
 fn drag_window(window: WebviewWindow) {
-    let held = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        if window_mode::is_fullscreen(&held) {
-            window_mode::set_fullscreen(&held, false);
-            if let (Ok(pointer), Ok(size)) = (held.cursor_position(), held.outer_size()) {
-                let _ = held.set_position(tauri::PhysicalPosition::new(
-                    pointer.x - f64::from(size.width) / 2.0,
-                    pointer.y - 14.0 * held.scale_factor().unwrap_or(1.0),
-                ));
-            }
+    if window_mode::is_fullscreen(&window) {
+        window_mode::set_fullscreen(&window, false);
+        // The system needs a moment for that, and only then is it known how
+        // large the window is.
+        std::thread::sleep(Duration::from_millis(120));
+        if let (Ok(pointer), Ok(size), Ok(scale)) = (
+            window.cursor_position(),
+            window.outer_size(),
+            window.scale_factor(),
+        ) {
+            let _ = window.set_position(tauri::PhysicalPosition::new(
+                pointer.x - f64::from(size.width) / 2.0,
+                pointer.y - 14.0 * scale,
+            ));
         }
-        let _ = held.start_dragging();
-    });
+    }
+    let _ = window.start_dragging();
 }
 
 /// The settings files of a game, for changing them by hand.

@@ -436,7 +436,32 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
         game.force(MASTERS, "CurrentMasterServer", "0");
     }
     game.lay_favourites();
+    if let Some(package) = team_mod(place) {
+        // Off in the mod itself. A choice made in its own menu is there as a
+        // line of its own, and stays.
+        let section = format!("{package}.TTM_MutMain");
+        if game.value(&section, BRIGHT_SKINS).is_none() {
+            game.force(&section, BRIGHT_SKINS, "True");
+        }
+    }
     game.save()
+}
+
+/// The switch of Tournament Team Mod for its glowing red and blue players.
+const BRIGHT_SKINS: &str = "bServersideEnableBrightSkins";
+
+/// The package of Tournament Team Mod, if it is laid into the game. Its name
+/// holds its version.
+fn team_mod(place: &Place) -> Option<String> {
+    fs::read_dir(place.executable.parent()?)
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter_map(|name| {
+            let lower = name.to_ascii_lowercase();
+            (lower.starts_with("ttm2003") && lower.ends_with(".u"))
+                .then(|| name[..name.len() - 2].to_owned())
+        })
+        .max()
 }
 
 /// Names the fonts for a screen this wide, or the game's own for one it
@@ -1065,6 +1090,32 @@ mod tests {
         assert_eq!(fs::read_to_string(&texts).unwrap(), usual);
         assert_eq!(value(MASTERS, "MasterServerAddress[0]"), "master.example");
         assert_eq!(favourites(), crate::servers::UT2003_SERVERS.len());
+    }
+
+    #[test]
+    fn the_players_of_ttm_glow_unless_that_was_switched_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UT2003");
+        let own = place.settings.clone().unwrap();
+        fs::write(&own, "[Engine.Engine]\r\nA=1\r\n").unwrap();
+        let profile = Profile::default();
+        let wish = wish("ut2003", &profile, None);
+        prepare(&place, &wish).unwrap();
+        assert!(!fs::read_to_string(&own).unwrap().contains("TTM_MutMain"));
+
+        fs::write(place.executable.with_file_name("ttm2003v3.u"), "").unwrap();
+        prepare(&place, &wish).unwrap();
+        let said = || at(&place, "UT2003.ini", "ttm2003v3.TTM_MutMain", BRIGHT_SKINS);
+        assert_eq!(said(), "True");
+
+        let text = fs::read_to_string(&own).unwrap();
+        let off = text.replace(
+            &format!("{BRIGHT_SKINS}=True"),
+            &format!("{BRIGHT_SKINS}=False"),
+        );
+        fs::write(&own, off).unwrap();
+        prepare(&place, &wish).unwrap();
+        assert_eq!(said(), "False");
     }
 
     #[test]

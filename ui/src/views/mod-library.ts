@@ -15,6 +15,7 @@ import {
   bringersOf, fetchMissing, openAtArchive, playMod, readMod, switchMod, workWithSet,
 } from "../components/mod-work.ts";
 import type { Mod, ModBringer } from "../core/types.ts";
+import { missedBy, pictureOf, ranWell } from "../data/essentials.ts";
 import { contentsOf, MOD_GAMES, siteOf } from "../data/mods.ts";
 import { mapsOf } from "../data/picks.ts";
 import { h } from "../design/dom.ts";
@@ -38,18 +39,18 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     const list = (names: string[]) => [...names.slice(0, 6), ...(names.length > 6 ? ["…"] : [])].join(", ");
     return [
       ...(mod.broken ? [app.text("mods.broken")] : []),
-      ...(mod.on && mod.needs.length > 0
+      ...(mod.on && missedBy(mod).length > 0
         ? [
             bringers.length > 0
               ? app.text("mods.missingIn", {
-                  names: list(mod.needs),
+                  names: list(missedBy(mod)),
                   mods: list(bringers.map(({ entry }) => entry.name)),
                   size: app.state.i18n.size(bringers.reduce((all, { size }) => all + size, 0)),
                 })
-              : app.text("mods.missing", { names: list(mod.needs) }),
+              : app.text("mods.missing", { names: list(missedBy(mod)) }),
           ]
         : []),
-      ...(mod.programs.length > 0 ? [app.text("mods.programs", { names: list(mod.programs) })] : []),
+      ...(mod.programs.length > 0 && !ranWell(mod) ? [app.text("mods.programs", { names: list(mod.programs) })] : []),
     ].map((text) => h("p", { class: "note problem" }, text));
   };
 
@@ -117,7 +118,7 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     const start = mod?.on && (mod.own_start ? null : mapsOf(mod).length === 1 && mapsOf(mod)[0]);
     const starts = mod && (start || (mod.on && mod.own_start));
     const picture = mod
-      ? modImage(mod.picture, 96, () => picture.replaceWith(modPlate(app, mod)))
+      ? modImage(pictureOf(mod), 96, () => picture.replaceWith(modPlate(app, mod)))
       : h("div", { class: "mod-plate" }, icon("eye", 22));
     const line = h(
       "li",

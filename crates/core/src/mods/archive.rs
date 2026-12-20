@@ -430,6 +430,10 @@ fn details_with(
 /// The smaller the better.
 fn suitability(download: &Download) -> u32 {
     let said = format!("{} {}", download.title, download.file).to_lowercase();
+    // Said of the plain files beside an installer.
+    let said = ["non-umod", "nonumod", "non_umod", "noumod", "non umod"]
+        .iter()
+        .fold(said, |said, no| said.replace(no, ""));
     let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
     let part = has(&["patch", "update", "upgrade", "bonus", "source", "fix"]);
     // The archive lists no files for a setup, not even for one in a zip.
@@ -440,6 +444,9 @@ fn suitability(download: &Download) -> u32 {
         + u32::from(setup) * 4
         + u32::from(part) * 2
         + u32::from(has(&["umod", "ut2mod", "ut4mod"]) || rar)
+        // What was made for servers that had more than that on them, and for
+        // the Unreal of before OldUnreal.
+        + u32::from(!download.needs.is_empty() || has(&["unreal 226"]))
 }
 
 fn download(html: &str) -> Option<Download> {
@@ -850,6 +857,39 @@ mod tests {
             ]
         );
         assert!(details_with("../x.html", &|_| panic!("not asked")).is_err());
+    }
+
+    #[test]
+    fn the_whole_mod_comes_before_its_pieces() {
+        let one = |title: &str, file: &str, needs: &[&str]| Download {
+            title: title.into(),
+            file: file.into(),
+            size: 1,
+            sha1: String::new(),
+            files: vec![Packed {
+                name: "Mod.u".into(),
+                size: String::new(),
+            }],
+            needs: needs.iter().map(|name| (*name).into()).collect(),
+            addresses: Vec::new(),
+            md5: None,
+            sha256: None,
+        };
+        let best = |mut all: Vec<Download>| {
+            all.sort_by_key(suitability);
+            all.remove(0).file
+        };
+        let real = best(vec![
+            one("Full Release - Non-UMOD", "RealCTF_NOUMOD_full.zip", &[]),
+            one("UMOD - Code", "RealCTF-Code.zip", &["RealMedia"]),
+            one("ZIP Package", "AssaultCTF.zip", &["SPStuff"]),
+        ]);
+        assert_eq!(real, "RealCTF_NOUMOD_full.zip");
+        let infiltration = best(vec![
+            one("Release for Unreal 226", "infiltration280.7z", &[]),
+            one("Release for Unreal 227i", "infiltration282.7z", &[]),
+        ]);
+        assert_eq!(infiltration, "infiltration282.7z");
     }
 
     #[test]

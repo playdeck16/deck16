@@ -25,8 +25,6 @@ export interface Pick {
 /** Started out of Deck16's library on a Mac; on Windows, where these mods
  *  come from, the community plays them. Linux is not tried yet. */
 const MAC: Ways = { macos: "tested", windows: "community", linux: "untested" };
-/** Good and played, but not tried with Deck16 on any system yet. */
-const OPEN: Ways = { macos: "untested", windows: "community", linux: "untested" };
 
 const pick = (
   page: string, name: string, author: string, date: string, picture: string | null, text: TextKey,
@@ -59,12 +57,16 @@ const U4 = "unreal-tournament-2004/gametypes";
  */
 export const PICKS: Record<ModGame, readonly Pick[]> = {
   unreal: [
-    pick(`${U}/U/unreal4ever`, "Unreal4Ever", "Unreal4Ever Team", "1999-09-01", "title.png", "pick.u4e"),
-    pick(`${U}/R/realctf`, "RealCTF", "RealCTF Team", "1999-09", "title.png", "pick.realCtf"),
+    pick(`${U}/U/unreal4ever`, "Unreal4Ever", "Unreal4Ever Team", "1999-09-01", "title.png", "pick.u4e",
+      { from: "m/unreal4ever-shot.jpg" }),
+    pick(`${U}/R/realctf`, "RealCTF", "RealCTF Team", "1999-09", "title.png", "pick.realCtf",
+      { from: "m/realctf-shot.jpg" }),
     pick(`${U}/S/snipers-paradise-monster-hunt`, "Sniper's Paradise Monster Hunt", "Sniper's Paradise",
-      "2008-09", "banner.jpg", "pick.spHunt"),
-    pick(`${U}/C/crystal-castles`, "Crystal Castles", "Crystal Castles Team", "2005-03-24", "title.png", "pick.crystal"),
-    pick(`${U}/I/infiltration`, "Infiltration", "Infiltration Team", "2007-01-04", "title.png", "pick.infiltration"),
+      "2008-09", "banner.jpg", "pick.spHunt", { from: "m/monster-hunt-sp-shot.jpg" }),
+    pick(`${U}/C/crystal-castles`, "Crystal Castles", "Crystal Castles Team", "2005-03-24", "title.png", "pick.crystal",
+      { from: "m/crystal-castles-shot.jpg" }),
+    pick(`${U}/I/infiltration`, "Infiltration", "Infiltration Team", "2007-01-04", "title.png", "pick.infiltration",
+      { from: "m/infiltration-unreal-shot.jpg" }),
   ],
   ut99: [
     pick(`${UT}/O/operation-na-pali`, "Operation Na Pali", "Team Vortex", "2002-06-30", "title.png", "pick.naPali",
@@ -92,15 +94,17 @@ export const PICKS: Record<ModGame, readonly Pick[]> = {
   ],
   ut2003: [
     pick(`${UT3}/T/team-freeze-2003`, "Team Freeze 2003", "Gerard Ryan", "2003-01-07", "title.png", "pick.freeze",
-      { cover: "gallery/tf1.jpg", ways: OPEN }),
+      { cover: "gallery/tf1.jpg" }),
     pick(`${UT3}/M/marble-mania-2003`, "Marble Mania 2003", "Lost Marbles Team", "2003-10", "title.png",
-      "pick.marbles", { begins: "MMS-Level01", cover: "gallery/mm3.jpg", ways: OPEN }),
-    pick(`${UT3}/C/chaosut2`, "ChaosUT2", "Chaotic Dreams", "2003-11-29", "title.png", "pick.chaos2003"),
-    pick(`${BONUS}/epic-bonus-pack`, "Epic Bonus Pack", "Epic Games", "2003-03-11", null, "pick.bonusEpic"),
+      "pick.marbles", { begins: "MMS-Level01", cover: "gallery/mm3.jpg" }),
+    pick(`${UT3}/C/chaosut2`, "ChaosUT2", "Chaotic Dreams", "2003-11-29", "title.png", "pick.chaos2003",
+      { from: "m/ut2003-chaos-shot.jpg" }),
+    pick(`${BONUS}/epic-bonus-pack`, "Epic Bonus Pack", "Epic Games", "2003-03-11", null, "pick.bonusEpic",
+      { from: "m/ut2003-epic-pack-shot.jpg" }),
     pick(`${BONUS}/digital-extremes-bonus-pack`, "Digital Extremes Bonus Pack", "Digital Extremes", "2003-01-31", null,
-      "pick.bonusDe", { begins: "DM-DE-Ironic", kind: "pack" }),
+      "pick.bonusDe", { begins: "DM-DE-Ironic", kind: "pack", from: "m/ut2003-de-pack-shot.jpg" }),
     pick("unreal-tournament-2003/mutators/T/ttm-2003-v30_5c4d3f2b.html", "TTM 2003 v3.0", "SchmaKK", "2003-05", null, "pick.ttm",
-      { kind: "mutator", ways: OPEN }),
+      { kind: "mutator", from: "m/ut2003-ttm-shot.jpg" }),
   ],
   ut2004: [
     pick(`${U4}/K/killing-floor`, "Killing Floor", "ShatterLine Productions", "2010-05", "title.png",

@@ -284,10 +284,10 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       },
       name, map, mode, players, ping,
     );
-    const { hosted } = entry.server;
-    const element = h("div", { class: hosted ? "server-row hosted" : "server-row" }, star, main);
+    const element = h("div", { class: "server-row" }, star, main);
     const update = (now: Entry) => {
       const favourite = favourites.has(address);
+      element.classList.toggle("hosted", now.server.hosted !== undefined);
       star.replaceChildren(icon(favourite ? "starred" : "star", 15));
       star.setAttribute("aria-pressed", String(favourite));
       star.setAttribute("aria-label", app.text(favourite ? "servers.unstar" : "servers.star"));

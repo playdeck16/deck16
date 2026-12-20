@@ -17,6 +17,7 @@ use deck16_core::early_pads;
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::fine::{self, Fine};
 use deck16_core::install::own::{self, Brought};
+use deck16_core::install::packs;
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress, Step};
 use deck16_core::known;
 use deck16_core::log::{Level, Log};
@@ -349,6 +350,7 @@ impl Shell {
                     tuning: styles.tuning(game),
                     hd_ready: place.is_some_and(|game| style::has_hd_textures(&game.place)),
                     hd_fetched: own::fetched_textures(game),
+                    hd_packs: packs::packs(game),
                     hd_removable: place.is_some_and(|found| {
                         style::can_remove_hd_textures(&self.data_dir, game, &found.place)
                     }),
@@ -933,6 +935,21 @@ impl Shell {
 
     pub(crate) fn note_dropped(&self, files: Vec<PathBuf>) {
         *self.dropped.lock().unwrap_or_else(|e| e.into_inner()) = files;
+    }
+
+    /// Looks for a pack of better textures the user loads with the browser.
+    /// Once it is there it counts as brought, ready to be installed.
+    pub fn find_pack(&self, game: &str, link: &str, downloads: &Path) -> &'static str {
+        match packs::search(link, downloads) {
+            packs::Search::Nothing => "nothing",
+            packs::Search::Coming => "coming",
+            packs::Search::Damaged => "damaged",
+            packs::Search::Found(file) => {
+                let mut own = self.own.lock().unwrap_or_else(|e| e.into_inner());
+                own.insert(game.to_owned(), vec![file]);
+                "found"
+            }
+        }
     }
 
     /// Installs a game and reports on the way. Others may be running, but

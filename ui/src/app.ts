@@ -10,7 +10,7 @@ import { type Preferences, readPreferences, SETTING } from "./core/preferences.t
 import { type Finished, type Install, type Installs, nextInLine, toFront, without } from "./core/queue.ts";
 import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
-import type { BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning } from "./core/types.ts";
+import type { BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { listTitles, type Title } from "./data/titles.ts";
@@ -49,6 +49,8 @@ export interface State extends Preferences {
   mods: ModLibrary | null;
   /** The mods that are on their way, by their page. */
   fetching: Readonly<Record<string, ModProgress>>;
+  /** The packs of better textures that are awaited from the browser, by game. */
+  awaited: Readonly<Record<string, { link: string; now: PackSearch }>>;
   /** Deck16 itself covers the whole screen. */
   fullscreen: boolean;
 }
@@ -122,6 +124,7 @@ export class App {
       wanted: null,
       mods: null,
       fetching: {},
+      awaited: {},
       fullscreen: false,
     });
   }
@@ -487,6 +490,35 @@ export class App {
     if (show) this.choose(title, "play");
     if (!isComplete(state)) return toast(this.text("console.taken", { game: this.nameOf(title) }));
     if (!state.ready) this.install(title);
+  }
+
+  /** Brings a pack of better textures. Its page opens in the browser, and as
+   *  soon as the file is in the folder for downloads it is installed. */
+  async bringPack(game: string, link: string): Promise<void> {
+    const look = async (): Promise<PackSearch> => {
+      const now = await commands.findPack(game, link).catch(() => "nothing" as const);
+      if (now === "found") {
+        this.store.set({ awaited: without(this.state.awaited, game) });
+        this.install(game);
+      }
+      return now;
+    };
+    const waits = () => this.state.awaited[game]?.link === link;
+    const opened = waits() && this.state.awaited[game]!.now !== "damaged";
+    this.store.set({ awaited: { ...this.state.awaited, [game]: { link, now: "nothing" } } });
+    if ((await look()) === "found") return;
+    await this.openLink(link);
+    if (opened) return;
+    while (waits()) {
+      await new Promise((done) => setTimeout(done, 3000));
+      if (!waits()) return;
+      const now = await look();
+      if (now === "found" || !waits()) return;
+      if (now === this.state.awaited[game]!.now) continue;
+      this.store.set({ awaited: { ...this.state.awaited, [game]: { link, now } } });
+      // Nothing more to wait for: it has to be loaded once more.
+      if (now === "damaged") return;
+    }
   }
 
   /** Puts a game in line for installing. It begins as soon as there is room. */

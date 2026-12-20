@@ -79,20 +79,24 @@ const components: ComponentState[] = [
 
 const offer = (change: Partial<Offer>): Offer => ({
   renderers: ["direct3d11", "direct3d9", "opengl"],
-  hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false, hd_removable: false, hd_fetched: null,
+  hd_textures: false, frame_limit: true, headphones: true, raw_mouse: true, large_hud: true, hd_ready: false, hd_removable: false, hd_fetched: null, hd_packs: [],
   tuning: {
     widescreen: true, hd_textures: false, renderer: null, frame_limit: 240, vsync: false,
     raw_mouse: true, fast_net: true, headphones: null, music: true, large_hud: true, effects: "standard",
   },
   ...change,
 });
+let packLooks = 0;
+const hdPacks = (game: string, full: number, light: number) => [
+  { link: `hd-${game}`, size: full, light: false }, { link: `hd-${game}-light`, size: light, light: true },
+];
 const styles: Styles = {
   profile: { name: null, team: null },
   last: { ut99: "remastered" },
   games: {
     ut2004: offer({}),
-    ut99: offer({ hd_textures: true, hd_fetched: 584_417_280, hd_ready: wishes.has("hd"), hd_removable: wishes.has("hd") }),
-    unreal: offer({ hd_textures: true }),
+    ut99: offer({ hd_textures: true, hd_packs: hdPacks("ut99", 7_587_379_561, 3_221_743_042), hd_fetched: 584_417_280, hd_ready: wishes.has("hd"), hd_removable: wishes.has("hd") }),
+    unreal: offer({ hd_textures: true, hd_packs: hdPacks("unreal", 4_865_801_000, 2_054_195_540) }),
   },
 };
 
@@ -238,8 +242,11 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         places: ["/Applications/UT2004.app", "/Users/you/Library/Application Support/UT2004"],
         ...(args?.["game"] === "ps2" && { stays: ["/Users/you/Games/Unreal Tournament (USA).iso"] }),
       } as T;
+    case "find_pack":
+      packLooks += 1;
+      return (packLooks < 4 ? "nothing" : packLooks < 8 ? "coming" : "found") as T;
     case "remove_hd_textures":
-      styles.games["ut99"] = offer({ hd_textures: true, hd_fetched: 584_417_280 });
+      styles.games["ut99"] = offer({ hd_textures: true, hd_packs: hdPacks("ut99", 7_587_379_561, 3_221_743_042), hd_fetched: 584_417_280 });
       return 1_900_000_000 as T;
     case "remove_game":
       await wait(1200);

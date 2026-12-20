@@ -331,6 +331,8 @@ pub struct Offer {
     pub hd_ready: bool,
     /// How large the better textures are that Deck16 can fetch by itself.
     pub hd_fetched: Option<u64>,
+    /// The larger packs the user has to load with the browser.
+    pub hd_packs: Vec<crate::install::packs::Pack>,
     /// Deck16 has laid them and can take them away again.
     pub hd_removable: bool,
 }

@@ -22,6 +22,7 @@ mod folder;
 pub(crate) mod macos;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod own;
+pub mod packs;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod take;
 pub mod uz;

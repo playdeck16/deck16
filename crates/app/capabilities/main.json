@@ -23,6 +23,7 @@
     "allow-removal-plan",
     "allow-remove-game",
     "allow-remove-hd-textures",
+    "allow-find-pack",
     "allow-components",
     "allow-choose-version",
     "allow-look-dropped",

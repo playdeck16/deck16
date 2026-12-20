@@ -90,6 +90,6 @@ export function roomFor(
   return own + [...once.values()].reduce((sum, bytes) => sum + bytes, 0);
 }
 
-export function without(installs: Installs, game: string): Installs {
+export function without<T>(installs: Readonly<Record<string, T>>, game: string): Readonly<Record<string, T>> {
   return Object.fromEntries(Object.entries(installs).filter(([id]) => id !== game));
 }

@@ -7,7 +7,7 @@
 import type { App } from "../app.ts";
 import { h } from "../design/dom.ts";
 import { button } from "./controls.ts";
-import { openDialog } from "./dialog.ts";
+import { openWorkDialog } from "./dialog.ts";
 
 const pill = (app: App, on: boolean, tip: string, onClick: () => void): HTMLElement =>
   h(
@@ -21,33 +21,53 @@ const pill = (app: App, on: boolean, tip: string, onClick: () => void): HTMLElem
   );
 
 /** Puts the textures Deck16 can fetch by itself in line. */
-export const fetchTextures = (app: App, game: string, size: number, then = () => {}): HTMLElement =>
+export const fetchTextures = (app: App, game: string, size: number): HTMLElement =>
   button({
     label: app.text("hd.fetch", { size: app.state.i18n.size(size) }),
     icon: "download",
     kind: "primary",
     small: true,
     disabled: Boolean(app.state.installing[game]),
-    onClick: () => {
-      then();
-      app.install(game);
-    },
+    onClick: () => app.install(game),
   });
 
-/** Where better textures come from that are not there yet. */
-function askForTextures(app: App, game: string): void {
-  const size = app.state.styles.games[game]!.hd_fetched;
-  const makers = button({
-    label: app.text("style.hdLink"), small: true, onClick: () => void app.openLink("unreal-hd-textures"),
+const WAITING = { nothing: "hd.waiting", coming: "hd.coming", damaged: "hd.damaged", found: "hd.coming" } as const;
+
+/** Where better textures come from: the maker's own, which Deck16 fetches,
+ *  and the packs of players, for which a page opens in the browser. */
+export function askForTextures(app: App, game: string): void {
+  const { hd_fetched, hd_packs, hd_ready } = app.state.styles.games[game]!;
+  const size = hd_ready ? null : hd_fetched;
+  const line = h("p", { class: "note", role: "status" });
+  const draw = () => {
+    const now = app.state.awaited[game]?.now;
+    line.textContent = app.text(now ? WAITING[now] : "hd.packHow");
+    line.classList.toggle("problem", now === "damaged");
+  };
+  draw();
+  const forget = app.store.subscribe((state, changed) => {
+    if (changed.has("installing") && state.installing[game]) dialog.close();
+    else if (changed.has("awaited")) draw();
   });
-  const close: () => void = openDialog(
+  const packs = hd_packs.map(({ link, size, light }) =>
+    button({
+      label: app.text(light ? "hd.packLight" : "hd.packFull", { size: app.state.i18n.size(size) }),
+      icon: "download",
+      small: true,
+      disabled: Boolean(app.state.installing[game]),
+      onClick: () => void app.bringPack(game, link),
+    }),
+  );
+  const dialog = openWorkDialog(
     app,
     app.text("hd.title", { game: app.nameOf(game) }),
+    { closed: forget },
     size ? h("p", { class: "lead" }, app.text("hd.text")) : null,
-    size ? h("div", { class: "actions" }, fetchTextures(app, game, size, () => close())) : null,
+    size ? h("div", { class: "actions" }, fetchTextures(app, game, size)) : null,
     size ? h("h3", {}, app.text("hd.more")) : null,
-    h("p", { class: size ? "note" : "lead" }, app.text("style.hdGet")),
-    h("div", { class: "actions" }, makers),
+    h("p", { class: size ? "note" : "lead" }, app.text("hd.packs")),
+    h("div", { class: "actions" }, ...packs),
+    line,
   );
 }
 

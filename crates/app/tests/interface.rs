@@ -174,6 +174,11 @@ fn links_are_names_from_the_fixed_list() {
     for album in music["official_releases"].as_array().unwrap() {
         used.insert(album["link"].as_str().unwrap().to_owned());
     }
+    // And so do the packs of better textures.
+    for game in ["unreal", "ut99"] {
+        let packs = deck16_core::install::packs::packs(game);
+        used.extend(packs.iter().map(|pack| pack.link.to_owned()));
+    }
     assert_eq!(used, links.keys().cloned().collect());
 }
 

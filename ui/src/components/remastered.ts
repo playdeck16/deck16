@@ -13,7 +13,7 @@ import type { TextKey } from "../i18n/index.ts";
 import { askToRemove, textures } from "./brought.ts";
 import { button, type Choice, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
-import { fetchTextures } from "./hd.ts";
+import { askForTextures } from "./hd.ts";
 
 const RENDERERS: Record<Renderer, string> = {
   metal: "Metal",
@@ -74,7 +74,7 @@ export function levelOf({ tuning, hd_ready }: Offer): Preset | null {
  * can be chosen for this game on this system.
  */
 export function tuningLines(app: App, offer: Offer, tuning: Tuning): string[] {
-  const { hd_ready, hd_removable: _, hd_fetched: __, renderers, ...can } = offer;
+  const { hd_ready, hd_removable: _, hd_fetched: __, hd_packs: ___, renderers, ...can } = offer;
   const onOff = (on: boolean) => app.text(on ? "style.on" : "style.off");
   const line = (title: TextKey, value: string) => `${app.text(title)}: ${value}`;
   const drawn = renderers.length > 0;
@@ -119,7 +119,7 @@ export function openRemastered(app: App, game: Game): void {
     );
 
   const draw = () => {
-    const { tuning, hd_ready, hd_removable, hd_fetched, ...choices } = offer();
+    const { tuning, hd_ready, hd_removable, hd_fetched, hd_packs, ...choices } = offer();
     rows.replaceChildren(
       choose<Preset | "">(
         "style.preset", "style.presetText",
@@ -141,6 +141,8 @@ export function openRemastered(app: App, game: Game): void {
               h(
                 "div",
                 { class: "style-controls" },
+                hd_packs.length > 0 &&
+                  button({ label: app.text("hd.other"), small: true, onClick: () => askForTextures(app, game.id) }),
                 hd_removable &&
                   button({ label: app.text("mods.remove"), icon: "trash", small: true, onClick: () => askToRemove(app, [textures(app, game.id)!], () => draw()) }),
                 segment(
@@ -151,16 +153,15 @@ export function openRemastered(app: App, game: Game): void {
                 ),
               ),
             )
-          : hd_fetched && app.state.installed[game.id]
-            ? row("style.hd", "hd.text", fetchTextures(app, game.id, hd_fetched))
-            : row(
-              "style.hd", "style.hdGet",
-              button({
-                label: app.text("style.hdLink"),
-                small: true,
-                onClick: () => void app.openLink("unreal-hd-textures"),
-              }),
-            )
+          : row(
+            "style.hd", "style.hdText",
+            button({
+              label: app.text("hd.choose"),
+              small: true,
+              disabled: !app.state.installed[game.id],
+              onClick: () => askForTextures(app, game.id),
+            }),
+          )
         : "",
       choices.headphones
         ? choose(

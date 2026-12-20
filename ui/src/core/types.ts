@@ -91,7 +91,19 @@ export interface Offer {
   /** How large the better textures are that Deck16 can fetch by itself. */
   hd_fetched: number | null;
   hd_removable: boolean;
+  /** Finer ones made by players, which have to be loaded with the browser. */
+  hd_packs: readonly HdPack[];
 }
+
+export interface HdPack {
+  /** The name of its page. */
+  link: string;
+  size: number;
+  light: boolean;
+}
+
+/** What the folder for downloads says about a pack. */
+export type PackSearch = "nothing" | "coming" | "damaged" | "found";
 
 export interface Profile {
   name: string | null;

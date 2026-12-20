@@ -320,6 +320,18 @@ fn remove_hd_textures(shell: State<'_, Shell>, game: String) -> Result<u64, Erro
     shell.remove_hd_textures(&game)
 }
 
+/// Whether a pack of better textures is in the folder for downloads yet.
+#[tauri::command(async)]
+fn find_pack(
+    app: tauri::AppHandle,
+    shell: State<'_, Shell>,
+    game: String,
+    link: String,
+) -> &'static str {
+    let downloads = app.path().download_dir();
+    downloads.map_or("nothing", |folder| shell.find_pack(&game, &link, &folder))
+}
+
 /// The emulators and Wines on this machine: which version runs, and whether
 /// the one before it is still there to go back to.
 #[tauri::command(async)]
@@ -1313,6 +1325,7 @@ pub fn run() {
             removal_plan,
             remove_game,
             remove_hd_textures,
+            find_pack,
             components,
             choose_version,
             look_dropped,

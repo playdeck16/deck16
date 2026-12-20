@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
-  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, Profile, SavedServers, Screen, ServerList, Storage,
+  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerList, Storage,
   Extra, Find, Looking, ModBringer, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
   Settings, Soundtrack, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
@@ -75,6 +75,8 @@ export const removalPlan = (game: string) => call<RemovalPlan>("removal_plan", {
 
 /** Takes a game off the machine; answers with the bytes that became free. */
 export const removeHdTextures = (game: string) => call<number>("remove_hd_textures", { game });
+/** Looks for a pack in the folder for downloads; a found one can be installed. */
+export const findPack = (game: string, link: string) => call<PackSearch>("find_pack", { game, link });
 export const removeGame = (game: string, keepSettings: boolean) =>
   call<number>("remove_game", { game, keepSettings });
 

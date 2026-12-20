@@ -580,11 +580,16 @@ pub fn start(
     command.args(first_arguments(game));
     let to_server = visitor.is_some();
     if let Some(visitor) = visitor {
-        command.arg(address(game, visitor));
+        let mut address = address(game, visitor);
+        let folders = crate::online::settings_folders(game, place);
+        if let Some(name) = crate::profile::last_player(&folders).filter(|_| game == "ut3") {
+            address += &format!("?Name={name}");
+        }
+        command.arg(address);
     }
     command.args(more).args(last_arguments(game));
-    if game == "ut3" && !to_server && more.iter().any(|one| !one.starts_with('-')) {
-        // Straight onto the map, past the films of those who made the game.
+    if game == "ut3" && (to_server || more.iter().any(|one| !one.starts_with('-'))) {
+        // Straight onto the map or the server, past the films of those who made the game.
         command.arg("-nomoviestartup");
     }
     if game == "ut3" && cfg!(target_os = "macos") {

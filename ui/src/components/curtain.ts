@@ -60,7 +60,7 @@ export function lowerCurtain(app: App, name: string, logo?: string | null): {
       work = h(
         "div",
         { class: "curtain-work" },
-        h("p", {}, app.text("game.newWine")),
+        h("p", {}, app.text("game.newWine", { game: name })),
         stop ? button({ label: app.text("game.newWineLater"), kind: "secondary", small: true, onClick: stop }) : null,
       );
       inner.append(work);

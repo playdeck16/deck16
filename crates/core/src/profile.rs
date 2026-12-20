@@ -57,6 +57,17 @@ pub(crate) fn beside(game: &str, folders: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
+/// Who played Unreal Tournament 3 last, by the name of the profile. A game
+/// that goes straight to a server is there before it has signed the player
+/// in, and would call them "Player" for the whole match.
+pub(crate) fn last_player(folders: &[PathBuf]) -> Option<String> {
+    let changed = |file: &PathBuf| fs::metadata(file).and_then(|file| file.modified()).ok();
+    let file = beside("ut3", folders).into_iter().max_by_key(changed)?;
+    let name = file.file_stem()?.to_str()?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-.[]".contains(c);
+    name.chars().all(plain).then(|| name.to_owned())
+}
+
 fn is_nobodys(file: &Path) -> bool {
     let name = file.file_name().and_then(|name| name.to_str());
     name.is_some_and(|name| NOBODY.contains(&name.to_ascii_lowercase().as_str()))
@@ -422,5 +433,21 @@ pub(crate) mod tests {
         );
         write(&file, &text.replace("0.05", "0.0371")).unwrap();
         assert_eq!(fs::read(&file).unwrap(), all(0.0371));
+    }
+
+    #[test]
+    fn the_last_player_is_known_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, saved) = (dir.path().join("Config"), dir.path().join("SaveData"));
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&saved).unwrap();
+        let folders = [config];
+        for name in ["Player", "", "What ever"] {
+            fs::write(saved.join(format!("{name}.ue3profile")), "").unwrap();
+        }
+        assert_eq!(last_player(&folders), None);
+        fs::remove_file(saved.join("What ever.ue3profile")).unwrap();
+        fs::write(saved.join("Malcolm.ue3profile"), "").unwrap();
+        assert_eq!(last_player(&folders).as_deref(), Some("Malcolm"));
     }
 }

@@ -511,6 +511,14 @@ pub fn show_pictures(shown: bool) {
     COUNTED.store(shown, Ordering::Relaxed);
 }
 
+/// Passes that on to a game, whether Wine runs it or the Mac itself.
+pub fn count_pictures(command: &mut Command) {
+    if cfg!(target_os = "macos") && COUNTED.load(Ordering::Relaxed) {
+        command.env("MTL_HUD_ENABLED", "1");
+        command.env("MTL_HUD_ELEMENTS", "fps");
+    }
+}
+
 /// The most pictures a second of the next game, 0 for as many as there are.
 static AT_MOST: AtomicU32 = AtomicU32::new(0);
 
@@ -533,10 +541,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     let _ = draw_in_windows(&folder);
     let mut command = wine(prefix);
     command.arg(program);
-    if COUNTED.load(Ordering::Relaxed) {
-        command.env("MTL_HUD_ENABLED", "1");
-        command.env("MTL_HUD_ELEMENTS", "fps");
-    }
+    count_pictures(&mut command);
     if let Some(folder) = program.parent() {
         command.current_dir(folder);
         // Wine prefers its own file of that name to one beside the program.

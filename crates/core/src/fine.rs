@@ -173,7 +173,7 @@ pub fn can(game: &str) -> Can {
         sync: old || matches!(game, "ut3" | "ut4"),
         // The Mac shows them by itself over everything drawn with Metal.
         show_fps: cfg!(target_os = "macos")
-            && (game == "ut4"
+            && (matches!(game, "ut4" | "ut99" | "unreal")
                 || (matches!(game, "ut3" | "ut2003" | "unreal2") && crate::wine::is_quick_mac())),
         size: sized(game),
         name: old,

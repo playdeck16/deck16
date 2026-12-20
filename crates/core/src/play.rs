@@ -567,7 +567,11 @@ pub fn start(
     let mut command = wine::needed(&place.executable)
         .then(|| wine::command(&place.executable))
         .flatten()
-        .unwrap_or_else(|| Command::new(&place.executable));
+        .unwrap_or_else(|| {
+            let mut command = Command::new(&place.executable);
+            wine::count_pictures(&mut command);
+            command
+        });
     if let Some(directory) = place.executable.parent() {
         command.current_dir(directory);
     }

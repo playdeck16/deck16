@@ -279,10 +279,68 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
     }
 }
 
-/// The menus of Unreal Tournament 2003 with texts that grow with the screen,
-/// made from `packaging/ut2003/Deck16Menus`. The game's own stop at 1600 x 1200.
-const MENUS: &[u8] = include_bytes!("../../../packaging/ut2003/Deck16Menus.u");
+/// What a menu package of Deck16's own was called, and the class in it.
+/// Servers turn away whoever has a package they do not know.
 const MENUS_FILE: &str = "Deck16Menus.u";
+const MENUS_CLASS: &str = "Deck16Menus.D16Controller";
+/// The texts of the menus of Unreal Tournament 2003. The fonts are among
+/// them, as other languages need others; no server asks about these files.
+const TEXTS: &str = "XInterface.int";
+/// The fonts of the menus: the class, the family and size for the widest
+/// screen the game knows, and the list it comes with, one for each screen.
+const FONTS: [(&str, &str, u32, &str); 9] = [
+    ("UT2DefaultFont", "Neuzeit", 9, "Neuzeit9"),
+    (
+        "UT2HeaderFont",
+        "Eurostile",
+        21,
+        "Eurostile14 Eurostile17 Eurostile21",
+    ),
+    (
+        "UT2IRCFont",
+        "Neuzeit",
+        11,
+        "Neuzeit9 Neuzeit9 Neuzeit9 Neuzeit11",
+    ),
+    (
+        "UT2LargeFont",
+        "Eurostile",
+        37,
+        "Eurostile24 Eurostile29 Eurostile37",
+    ),
+    (
+        "UT2MenuFont",
+        "Neuzeit",
+        14,
+        "Neuzeit9 Neuzeit11 Neuzeit11 Neuzeit14",
+    ),
+    (
+        "UT2MidGameFont",
+        "Eurostile",
+        17,
+        "Eurostile17 Eurostile14 Eurostile11 Eurostile11 Eurostile9 Neuzeit9 SmallText",
+    ),
+    (
+        "UT2ServerListFont",
+        "Neuzeit",
+        13,
+        "Neuzeit9 Neuzeit9 Neuzeit9 Neuzeit11",
+    ),
+    (
+        "UT2SmallFont",
+        "Neuzeit",
+        14,
+        "Neuzeit9 Neuzeit11 Neuzeit11 Neuzeit14",
+    ),
+    (
+        "UT2SmallHeaderFont",
+        "Eurostile",
+        14,
+        "Neuzeit8 Eurostile9 Eurostile12 Eurostile14",
+    ),
+];
+/// The widest screen the menus were made for, near enough.
+const MENUS_MADE_FOR: u32 = 1700;
 const ENGINE: &str = "Engine.Engine";
 const MASTERS: &str = "IpDrv.MasterServerLink";
 const FAVOURITES: &str = "XInterface.Browser_ServerListPageFavorites";
@@ -299,20 +357,20 @@ const MASTERS_GONE: [&str; 3] = [
 fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
     let defaults = screen::defaults(place, own);
     let mut game = File::open(own, defaults.as_deref(), wish.remastered)?;
-    let menus = place.executable.with_file_name(MENUS_FILE);
-    if wish.large && fs::read(&menus).ok().as_deref() != Some(MENUS) {
-        fs::write(&menus, MENUS)?;
+    if game
+        .value(ENGINE, "GUIController")
+        .is_some_and(|now| now.trim().eq_ignore_ascii_case(MENUS_CLASS))
+    {
+        game.force(ENGINE, "GUIController", "XInterface.GUIController");
     }
-    let controller = match wish.large {
-        true => "Deck16Menus.D16Controller",
-        false => "XInterface.GUIController",
+    let _ = fs::remove_file(place.executable.with_file_name(MENUS_FILE));
+    let width = match (wish.large, wish.display, wish.screen) {
+        (true, Some(display), Some(Screen::Window)) => display.size.0 / 4 * 3,
+        (true, Some(display), _) => display.size.0,
+        _ => 0,
     };
-    game.set(
-        ENGINE,
-        "GUIController",
-        controller,
-        Some("XInterface.GUIController"),
-    );
+    // Better with small texts than not at all.
+    let _ = lay_fonts(&place.executable.with_file_name(TEXTS), width);
     let first = "MasterServerAddress[0]";
     if game.value(MASTERS, first).is_none_or(|now| {
         let now = now.trim();
@@ -328,6 +386,76 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
     }
     game.lay_favourites();
     game.save()
+}
+
+/// Names the fonts for a screen this wide, or the game's own for one it
+/// knows. A list that is not of these fonts stays.
+fn lay_fonts(file: &Path, width: u32) -> io::Result<()> {
+    let (text, encoding) = screen::read(file)?;
+    let mut section = "";
+    let mut new = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let said = line.trim_end();
+        if let Some(name) = said.strip_prefix('[') {
+            section = name.trim_end_matches(']');
+        }
+        match fonts(section, said, width) {
+            Some(list) => {
+                new.push_str(&list);
+                new.push_str(&line[said.len()..]);
+            }
+            None => new.push_str(line),
+        }
+    }
+    if new != text {
+        screen::write_as_is(file, &new, encoding)?;
+    }
+    Ok(())
+}
+
+/// The line that names the fonts for a screen this wide, in place of one
+/// that names some already: of a class, or of what the menus made of it.
+fn fonts(section: &str, line: &str, width: u32) -> Option<String> {
+    /// Both families come in these sizes.
+    const THERE: [u32; 8] = [11, 12, 14, 17, 21, 24, 29, 37];
+    const FROM: &str = "UT2003Fonts.Font";
+    let (key, value) = line.split_once('=')?;
+    let one = key.strip_suffix("FontArrayNames")?;
+    let (class, family, usual, all) = FONTS.iter().find(|(class, ..)| {
+        (one.is_empty() && section == *class)
+            || (section == "GUIController"
+                && one
+                    .strip_prefix("GUI")
+                    .and_then(|one| one.strip_suffix('.'))
+                    == class.strip_prefix("UT2"))
+    })?;
+    let ours = |name: &str| {
+        name.trim_matches(['(', ')', '"'])
+            .strip_prefix(FROM)
+            .is_some_and(|name| {
+                let family = name.trim_end_matches(|c: char| c.is_ascii_digit());
+                matches!(family, "Neuzeit" | "Eurostile" | "SmallText")
+            })
+    };
+    if !value.split(',').all(ours) {
+        return None;
+    }
+    // The place for a heading has a fixed height; more would be cut off.
+    let width = match *class {
+        "UT2HeaderFont" => width.min(2400),
+        _ => width,
+    };
+    let wanted = usual * width / MENUS_MADE_FOR;
+    let larger = THERE
+        .into_iter()
+        .min_by_key(|there| there.abs_diff(wanted))
+        .filter(|there| width > MENUS_MADE_FOR && there > usual)
+        .map(|size| format!("{family}{size}"));
+    let names: Vec<String> = all
+        .split(' ')
+        .map(|name| format!("\"{FROM}{}\"", larger.as_deref().unwrap_or(name)))
+        .collect();
+    Some(format!("{key}=({})", names.join(",")))
 }
 
 /// How much larger: there are fonts for every quarter from 1 to 3.
@@ -838,15 +966,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let place = place(dir.path(), "UT2003");
         let own = place.settings.clone().unwrap();
-        fs::write(&own, "[Engine.Engine]\r\nGUIController=XInterface.GUIController\r\n[IpDrv.MasterServerLink]\r\nCurrentMasterServer=2\r\nMasterServerAddress[0]=ut2003master1.epicgames.com\r\n").unwrap();
+        fs::write(&own, "[Engine.Engine]\r\nGUIController=Deck16Menus.D16Controller\r\n[IpDrv.MasterServerLink]\r\nCurrentMasterServer=2\r\nMasterServerAddress[0]=ut2003master1.epicgames.com\r\n").unwrap();
+        let texts = place.executable.with_file_name(TEXTS);
+        let usual = "[GUIFont]\r\nFontArrayNames=()\r\n[UT2SmallHeaderFont]\r\nFontArrayNames=(\"UT2003Fonts.FontNeuzeit8\",\"UT2003Fonts.FontEurostile9\",\"UT2003Fonts.FontEurostile12\",\"UT2003Fonts.FontEurostile14\")\r\n[GUIController]\r\nGUIHeaderFont.FontArrayNames=(\"UT2003Fonts.FontEurostile14\",\"UT2003Fonts.FontEurostile17\",\"UT2003Fonts.FontEurostile21\")\r\nGUIMenuFont.FontArrayNames=(\"Mine.Font\")\r\n";
+        fs::write(&texts, usual).unwrap();
+        let menus = place.executable.with_file_name(MENUS_FILE);
+        fs::write(&menus, "old").unwrap();
         let profile = Profile::default();
         let mut wish = wish("ut2003", &profile, None);
         prepare(&place, &wish).unwrap();
         let value = |section, key| at(&place, "UT2003.ini", section, key);
-        assert_eq!(value(ENGINE, "GUIController"), "Deck16Menus.D16Controller");
+        // No package of ours: servers refuse it.
+        assert_eq!(value(ENGINE, "GUIController"), "XInterface.GUIController");
+        assert!(!menus.exists());
+        let now = fs::read_to_string(&texts).unwrap();
+        assert!(now.contains("[UT2SmallHeaderFont]\r\nFontArrayNames=(\"UT2003Fonts.FontEurostile29\",\"UT2003Fonts.FontEurostile29\","), "{now}");
+        assert!(
+            now.contains("GUIHeaderFont.FontArrayNames=(\"UT2003Fonts.FontEurostile29\","),
+            "{now}"
+        );
+        assert!(now.contains("GUIMenuFont.FontArrayNames=(\"Mine.Font\")"));
         assert_eq!(value(MASTERS, "MasterServerAddress[0]"), UT2003_MASTER);
         assert_eq!(value(MASTERS, "CurrentMasterServer"), "0");
-        assert!(place.executable.with_file_name(MENUS_FILE).is_file());
         let favourites = || {
             let text = fs::read_to_string(&own).unwrap();
             text.matches("Favorites=(ServerID=0,IP=").count()
@@ -859,7 +1000,7 @@ mod tests {
         let text = fs::read_to_string(&own).unwrap();
         fs::write(&own, text.replace(UT2003_MASTER, "master.example")).unwrap();
         prepare(&place, &wish).unwrap();
-        assert_eq!(value(ENGINE, "GUIController"), "XInterface.GUIController");
+        assert_eq!(fs::read_to_string(&texts).unwrap(), usual);
         assert_eq!(value(MASTERS, "MasterServerAddress[0]"), "master.example");
         assert_eq!(favourites(), crate::servers::UT2003_SERVERS.len());
     }

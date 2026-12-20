@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -508,6 +508,15 @@ static COUNTED: AtomicBool = AtomicBool::new(false);
 /// macOS does it by itself for everything drawn with Metal.
 pub fn show_pictures(shown: bool) {
     COUNTED.store(shown, Ordering::Relaxed);
+}
+
+/// The most pictures a second of the next game, 0 for as many as there are.
+static AT_MOST: AtomicU32 = AtomicU32::new(0);
+
+/// Tells how many pictures a second the next game may show. For those that
+/// are drawn by what knows such a limit, whatever the game says.
+pub fn show_at_most(pictures: Option<u32>) {
+    AT_MOST.store(pictures.unwrap_or(0), Ordering::Relaxed);
 }
 
 /// How a program in one of our Windows folders is started.
@@ -1018,6 +1027,10 @@ fn mtld3d_config(prefix: &Path) -> String {
     if prefix.file_name().is_some_and(|game| game != "ut3") {
         config.push_str(";shader.asyncCompile=false");
     }
+    match AT_MOST.load(Ordering::Relaxed) {
+        0 => {}
+        most => config.push_str(&format!(";present.maxFps={most}")),
+    }
     config
 }
 
@@ -1075,20 +1088,25 @@ fn set_pads(prefix: &Path) {
     }
 }
 
-/// Keeps the films of the game of 2014 away under Mach9, as they always have
-/// been under the other Wine: while it loads, the screen is black. The part
-/// of Mach9 that turns their colours into those of a screen gets every other
-/// four of them wrong, yellow and violet stripes over the whole picture. It
-/// is taken out of the way by naming a library that does not do this work.
+/// The films of the game of 2014 under Mach9. The part that turns their
+/// colours into those of a screen gets stripes of them wrong, yellow and
+/// violet over the whole picture. The library beside the game puts that
+/// right; without it the films are kept away by naming one that does not do
+/// this work, and the screen is black while the game loads.
 fn set_films(prefix: &Path) {
     let mark = prefix.join(FILMS);
-    if mark.exists()
+    let away = NEARER.get().is_none();
+    if mark.exists() == away
         || !prefix.ends_with("ut4")
         || !prefix.join(READY).is_file()
         || build_of(prefix).id != QUICK.id
     {
         return;
     }
+    let library = match away {
+        true => r"C:\windows\system32\winegstreamer.dll",
+        false => r"C:\windows\system32\colorcnv.dll",
+    };
     let mut change = wine(prefix);
     change.args([
         "reg",
@@ -1096,11 +1114,14 @@ fn set_films(prefix: &Path) {
         r"HKLM\Software\Classes\CLSID\{98230571-0087-4204-B020-3282538E57D3}\InprocServer32",
         "/ve",
         "/d",
-        r"C:\windows\system32\winegstreamer.dll",
+        library,
         "/f",
     ]);
     if run(change, &Cancel::default()).unwrap_or(false) {
-        let _ = fs::write(mark, "");
+        let _ = match away {
+            true => fs::write(mark, ""),
+            false => fs::remove_file(mark),
+        };
     }
 }
 

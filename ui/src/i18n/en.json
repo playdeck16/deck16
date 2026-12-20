@@ -1022,6 +1022,7 @@
   "fine.view": "Field of view",
   "fine.viewText": "How much you see from left to right, in degrees on your screen. Servers may have a limit of their own.",
   "fine.paceText": "The game draws this many pictures at most. Like the screen keeps it calm and cool, without a limit it reacts fastest.",
+  "fine.paceAuto": "Automatic",
   "fine.paceScreen": "Like the screen ({hertz})",
   "fine.share": "Pass on",
   "fine.shareText": "These settings as a short code, without names, paths or keys. Paste a code to take it over.",

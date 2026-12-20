@@ -180,7 +180,7 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
             segment<"" | "screen" | "free">(
               app.text("style.limit"),
               [
-                { value: "", label: app.text("fine.asGame") },
+                { value: "", label: can.steady ? app.text("fine.paceAuto") : app.text("fine.asGame") },
                 ...(hertz
                   ? [{ value: "screen" as const, label: app.text("fine.paceScreen", { hertz: String(hertz) }) }]
                   : []),

@@ -98,11 +98,11 @@ let fine: Fine = { mouse: { turn: null, dpi: 800, straight: false }, player: nul
 const fineCan = (view: [number, number] | null, change = {}) => ({
   view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false,
   sensitivity: [0.25, 12] as [number, number], invert: true, music: true, effects: true, voice: true, sync: true,
-  show_fps: false, name: true, ...change,
+  show_fps: false, name: true, steady: null, ...change,
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
-  ut2003: fineCan([80, 100], { pace: false, turn: false, show_fps: true }),
+  ut2003: fineCan([80, 100], { turn: false, show_fps: true, steady: 60 }),
   ut3: fineCan([80, 100], { sensitivity: [1, 60], invert: false, music: false, effects: false, voice: false, show_fps: true, name: false }),
   ut4: fineCan([80, 120], { sensitivity: [0.01, 0.5], invert: false, show_fps: true, name: false }),
 };

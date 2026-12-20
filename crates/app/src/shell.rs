@@ -1369,6 +1369,12 @@ impl Shell {
                 .get(game)
                 .is_some_and(|choice| choice.show_fps),
         );
+        // A measurement is to show what there is.
+        wine::show_at_most(
+            display
+                .filter(|_| !measured)
+                .and_then(|display| fine::at_most(&counted, game, display.hertz)),
+        );
         let mut started = installed.clone();
         if measured && !installed.running {
             let ready = measure::prepare(game, &self.data_dir, remastered).and_then(|scene| {

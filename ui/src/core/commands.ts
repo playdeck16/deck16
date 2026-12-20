@@ -338,7 +338,7 @@ export interface FineView extends Fine {
   can: Record<string, {
     view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean; record: boolean;
     sensitivity: [number, number] | null; invert: boolean; music: boolean; effects: boolean; voice: boolean;
-    sync: boolean; show_fps: boolean; name: boolean;
+    sync: boolean; show_fps: boolean; name: boolean; steady: number | null;
   }>;
   /** What the game is set to by itself, where it says so. */
   now: {

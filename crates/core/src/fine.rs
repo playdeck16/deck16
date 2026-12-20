@@ -117,6 +117,9 @@ pub struct Can {
     pub sync: bool,
     pub show_fps: bool,
     pub name: bool,
+    /// The pictures a second Deck16 holds the game to by itself, on a screen
+    /// that shows this many or a multiple.
+    pub steady: Option<u32>,
 }
 
 /// What a game is set to at the moment, where it says so.
@@ -169,10 +172,38 @@ pub fn can(game: &str) -> Can {
             && (game == "ut4"
                 || (matches!(game, "ut3" | "ut2003" | "unreal2") && crate::wine::is_quick_mac())),
         name: old,
+        steady: steady(game),
     }
 }
 
 /// What those who know exactly can choose.
+/// How many pictures a second a game without a limit of its own keeps to on
+/// the Macs it was measured on, also in the middle of a fight. Many more now
+/// and then, and fewer a moment later, is what feels rough.
+fn steady(game: &str) -> Option<u32> {
+    (matches!(game, "ut2003" | "unreal2") && crate::wine::is_quick_mac()).then_some(60)
+}
+
+/// The most pictures a second the part that draws a game is to show: for the
+/// games that know no limit themselves.
+pub fn at_most(fine: &Fine, game: &str, hertz: Option<u32>) -> Option<u32> {
+    let steady = steady(game)?;
+    match fine.games.get(game).and_then(|choice| choice.pace) {
+        Some(Pace::Free) => None,
+        Some(Pace::Screen) => hertz,
+        None => Some(even(steady, hertz)),
+    }
+}
+
+/// No more than `steady`, and so that every picture stays equally long on a
+/// screen with this many.
+fn even(steady: u32, hertz: Option<u32>) -> u32 {
+    match hertz {
+        Some(hertz) if hertz >= 24 => hertz / hertz.div_ceil(steady),
+        _ => steady,
+    }
+}
+
 fn exact(game: &str) -> Can {
     match game {
         "ut99" => Can {
@@ -204,6 +235,7 @@ fn exact(game: &str) -> Can {
         },
         "ut2003" => Can {
             view: Some((80, 100)),
+            pace: steady(game).is_some(),
             line: true,
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
@@ -211,6 +243,7 @@ fn exact(game: &str) -> Can {
         },
         "unreal2" => Can {
             view: Some((80, 130)),
+            pace: steady(game).is_some(),
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
             ..Can::default()
@@ -1318,7 +1351,7 @@ mod tests {
     #[test]
     fn what_somebody_else_sends_is_held_to_what_makes_sense() {
         let text = r#"{"mouse":{"turn":9999,"dpi":1,"straight":true},
-            "games":{"ut2003":{"view":170,"pace":"free"},"ut4":{"view":300},"x":{"line":true}}}"#;
+            "games":{"ut2003":{"view":170,"record":true},"ut4":{"view":300},"x":{"line":true}}}"#;
         let fine = serde_json::from_str::<Fine>(text).unwrap().checked();
         assert_eq!((fine.mouse.turn, fine.mouse.dpi), (Some(200.0), 100));
         let only = |view| Choice {
@@ -1353,5 +1386,17 @@ mod tests {
         let wide = Some((1920, 1080));
         assert!((narrow(106.2602, wide) - 90.0).abs() < 0.001);
         assert!((narrow(90.0, Some((1024, 768))) - 90.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn pictures_stay_equally_long() {
+        assert_eq!(even(60, Some(120)), 60);
+        assert_eq!(even(60, Some(60)), 60);
+        assert_eq!(even(60, Some(144)), 48);
+        assert_eq!(even(60, Some(50)), 50);
+        assert_eq!(even(120, Some(120)), 120);
+        assert_eq!(even(60, None), 60);
+        // A game with a limit of its own gets none from outside.
+        assert_eq!(at_most(&Fine::default(), "ut99", Some(120)), None);
     }
 }

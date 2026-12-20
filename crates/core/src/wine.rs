@@ -92,7 +92,8 @@ const METAL: Build = Build {
 /// Unreal Tournament 2003 draws ten times as many pictures with it, and the
 /// third one five times as many. That of 2014 gains less, but it is what
 /// keeps it above 60 in the open. The port of the second Championship draws
-/// 60 in a fight with it, where it fell below 30 without.
+/// 60 in a fight with it, where it fell below 30 without, and that of the
+/// first one 60 to 90 instead of 45 to 55.
 /// This is the last one for macOS 26; later ones need macOS 27.
 const QUICK: Build = Build {
     id: "wine-quick",
@@ -107,7 +108,7 @@ const QUICK: Build = Build {
     program: "wine/bin/wine",
     libraries: None,
 };
-const QUICK_GAMES: [&str; 5] = ["uc2", "unreal2", "ut2003", "ut3", "ut4"];
+const QUICK_GAMES: [&str; 6] = ["uc", "uc2", "unreal2", "ut2003", "ut3", "ut4"];
 /// The macOS that Mach9 and what it draws with need at least.
 const QUICK_FROM: (u32, u32) = (26, 4);
 
@@ -854,6 +855,15 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
         .env("WINEDLLOVERRIDES", format!("{QUIET};d3dcompiler_47=n,b"))
         .arg(program);
     Some(command)
+}
+
+/// Where the port of a game keeps what its player chose.
+pub(crate) fn port_settings(game: &str) -> Option<PathBuf> {
+    let users = root(&play::environment)?
+        .join(game)
+        .join(DRIVE)
+        .join("users");
+    Some(user_in(&users)?.join("AppData/Local"))
 }
 
 /// The game of a port. It ends and starts itself again for every map, so

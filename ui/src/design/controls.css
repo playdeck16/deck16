@@ -890,7 +890,23 @@
   pointer-events: none;
 }
 
+/* The picture behind the game's own page, darker, and darkest behind the
+   logo. */
+.curtain > s {
+  position: absolute;
+  inset: 0;
+  background: center 35% / cover;
+}
+
+.curtain > s::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(46% 42% at 50% 48%, rgb(5 8 10 / 0.8), rgb(5 8 10 / 0.68) 45%, rgb(5 8 10 / 0.46));
+}
+
 .curtain > div {
+  position: relative;
   display: grid;
   justify-items: center;
   gap: 10px;
@@ -910,7 +926,8 @@
 }
 
 .curtain span {
-  color: var(--mute);
+  color: rgb(255 255 255 / 0.82);
+  text-shadow: 0 1px 8px rgb(0 0 0 / 0.8);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-size: 13px;

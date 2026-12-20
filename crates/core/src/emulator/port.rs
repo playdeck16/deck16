@@ -148,7 +148,7 @@ pub static PORTS: &[Port] = &[Port {
     in_wine: &[
         ("RECOMP_WIN_PLACEHOLDER", "1"),
         // No more pictures than it keeps up, so that they come evenly.
-        ("RECOMP_FPS_LIMIT", "120"),
+        ("RECOMP_FPS_LIMIT", "60"),
         ("RECOMP_WINDOW_SCALE", "3"),
     ],
     // The port's hitch sampler stops the game's main thread now and then;
@@ -618,6 +618,11 @@ impl Port {
         } else {
             command.env("RECOMP_DISPATCH_GATE", "1");
         }
+        // The second one has this in its code. Here it is asked for with every
+        // start, until the player chooses another in the port's panel.
+        if self.title == "uc" && !has_chosen_lines(&settings_folder(self.title)) {
+            command.env("RECOMP_RES_HEIGHT", "1080");
+        }
         let fullscreen = if screen == Screen::Window { "0" } else { "1" };
         command
             .env("RECOMP_FULLSCREEN", fullscreen)
@@ -769,6 +774,22 @@ fn game_command(title: &str, program: &Path) -> Option<Command> {
     }
 }
 
+/// Where a port keeps the choices of its panel.
+fn settings_folder(title: &str) -> PathBuf {
+    let local = if cfg!(target_os = "macos") {
+        crate::wine::port_settings(title)
+    } else {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    };
+    local.unwrap_or_default().join("xboxrecomp")
+}
+
+/// Whether the player chose how many lines the first Championship draws.
+fn has_chosen_lines(settings: &Path) -> bool {
+    fs::read_to_string(settings.join("uc_video.ini"))
+        .is_ok_and(|text| text.lines().any(|line| line.trim().starts_with("height=")))
+}
+
 /// How a Windows program in Wine sees a path of the Mac: on its drive Z:.
 fn windows_path(path: &Path) -> String {
     if cfg!(windows) {
@@ -897,6 +918,18 @@ fn patch(file: &Path, diff: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_players_own_lines_are_left_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(!has_chosen_lines(folder.path()));
+        fs::write(
+            folder.path().join("uc_video.ini"),
+            "[video]\r\nheight=720\r\n",
+        )
+        .unwrap();
+        assert!(has_chosen_lines(folder.path()));
+    }
 
     #[test]
     fn a_patch_is_applied_once() {

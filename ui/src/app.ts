@@ -319,8 +319,9 @@ export class App {
     // The game brings its own music.
     this.music.pause();
     // What is not the game itself has no logo here; the game's would be wrong.
-    const look = extra || called ? undefined : this.games.find((known) => known.id === game)?.look;
-    const { lift, tell } = lowerCurtain(this, name, look && this.picture(look.logo));
+    const look = this.games.find((known) => known.id === game)?.look;
+    const logo = extra || called ? null : this.picture(look?.logo);
+    const { lift, tell } = lowerCurtain(this, name, logo, look && this.picture(`bgb/${look.backdrop}.jpg`));
     try {
       await commands.makeReady(game, (progress) => tell(progress, () => void commands.cancelInstall(game)));
     } catch (thrown) {

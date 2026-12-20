@@ -9,6 +9,8 @@
 import type { App } from "../app.ts";
 import { button } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
+import { askKey } from "./key.ts";
+import { showSetup } from "../core/commands.ts";
 import { canMoveUp, lineOf } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
@@ -50,29 +52,36 @@ function row(app: App, game: string): Row {
     onClick: () => app.installNextUp(game),
   });
   const again = button({ label: app.text("activity.again"), small: true, onClick: () => app.installAgain(game) });
+  const setup = button({ label: app.text("setup.show"), small: true, onClick: () => void showSetup(game) });
+  const key = button({ label: app.text("key.enter"), small: true, onClick: () => void askKey(app, game) });
   const mark = h("i", { class: "activity-mark", "aria-hidden": "true" });
   const element = h(
     "li",
     { class: "activity-row" },
     mark,
     h("div", { class: "activity-text" }, h("b", {}, app.fullNameOf(game)), state, bar),
-    h("div", { class: "activity-ways" }, next, again, stop),
+    h("div", { class: "activity-ways" }, setup, key, next, again, stop),
   );
   const update = () => {
     const { installing, finished, interrupted } = app.state;
     const now = installing[game];
     const cut = interrupted.includes(game);
     const end = finished.find((one) => one.game === game);
-    element.classList.toggle("done", end?.ok === true);
+    const keyless = end?.ok === true && app.state.installed[game]?.needs_key === true;
+    element.classList.toggle("done", end?.ok === true && !end.setup);
+    setup.hidden = !end?.setup;
+    key.hidden = !keyless;
     element.classList.toggle("failed", end?.ok === false);
     element.classList.toggle("waiting", now?.waiting === true);
-    mark.replaceChildren(...(end ? [icon(end.ok ? "ok" : "close", 14)] : []));
+    mark.replaceChildren(...(end ? [icon(end.setup ? "right" : end.ok ? "ok" : "close", 14)] : []));
     bar.hidden = !now || now.waiting === true;
     next.hidden = !canMoveUp(installing, game);
     again.hidden = now !== undefined || !(cut || end?.ok === false);
     stop.hidden = !now || now.stopping === true || now.step === "finish";
     if (end) {
-      state.textContent = end.ok ? app.text("activity.done") : end.text;
+      state.textContent = !end.ok
+        ? end.text
+        : app.text(end.setup ? "setup.waits" : keyless ? "key.missing" : "activity.done");
     } else if (!now) {
       state.textContent = cut ? app.text("activity.cut") : "";
     } else if (now.waiting) {
@@ -119,9 +128,15 @@ export function showActivity(app: App): void {
     const busy = Object.keys(installing).length > 0;
     const failed = finished.filter((one) => !one.ok).length;
     const cut = interrupted.length;
-    chip.hidden = !busy && failed === 0 && cut === 0;
+    const setup = finished.find((one) => one.setup);
+    chip.hidden = !busy && failed === 0 && cut === 0 && !setup;
     chip.classList.toggle("problem", !busy && failed > 0);
     spin.hidden = !busy;
+    // It goes on only once the user has been there.
+    if (setup) {
+      sign.textContent = app.text("setup.waitsFor", { game: app.fullNameOf(setup.game) });
+      return;
+    }
     if (!busy && failed === 0) {
       sign.textContent = cut === 1
         ? app.text("activity.cutOne", { game: app.fullNameOf(interrupted[0]!) })
@@ -192,7 +207,7 @@ export function showActivity(app: App): void {
 
   app.store.subscribe((_, changed) => {
     if (!changed.has("installing") && !changed.has("finished") && !changed.has("interrupted") &&
-      !changed.has("i18n")) return;
+      !changed.has("installed") && !changed.has("i18n")) return;
     drawChip();
     shown?.redraw();
   });

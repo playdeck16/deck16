@@ -18,6 +18,8 @@ base64.workspace = true
 # The makers of NetcodePlus sign this sum of their list.
 blake2 = "0.10"
 ed25519-dalek.workspace = true
+# The files in setups of GOG and on the discs of Epic. Comes with png anyway.
+flate2 = "1"
 # One site of mods names its files by this sum, as the game does.
 md-5 = "0.10"
 # The pictures of UT4's menu. Comes with Tauri anyway.

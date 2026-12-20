@@ -18,19 +18,19 @@ export function carousel(app: App): View {
   const marks = h("div", { class: "carousel-systems" });
   const putMeta = () => {
     const { title } = app;
-    const [first] = title.versions;
+    const first = app.best(title);
     meta.textContent = [first.look.year, statusText(app, first)].filter(Boolean).join(" · ");
-    marks.replaceChildren(systems(app, title, ({ id }) => app.choose(id, "play")));
+    marks.replaceChildren(systems(app, title, first, ({ id }) => app.choose(id, "play")));
   };
   // The box and the button open the best version, the marks any other.
-  const enter = () => app.choose(app.title.versions[0].id, "play");
+  const enter = () => app.choose(app.best(app.title).id, "play");
   // The box of a game is that of its best version, whichever was looked at.
   const sound = soundControl(app);
-  const fronts = app.titles.map(({ versions }) => versions[0]);
+  const fronts = app.titles.map((title) => app.best(title));
   const row = shelf(app, {
     label: app.text("common.allGames"),
     games: fronts,
-    first: app.title.versions[0],
+    first: app.best(app.title),
     info: h(
       "div",
       { class: "carousel-info" },

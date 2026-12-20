@@ -8,8 +8,10 @@
 //! asks for the key and the folder itself, and [`crate::play`] finds the
 //! game afterwards.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::wine;
 
@@ -71,11 +73,12 @@ pub fn start_setup(game: &str, chosen: &[PathBuf]) -> Result<(), DiscError> {
                 .ok_or_else(|| DiscError::WithoutSetup(images[0].clone()))?
         }
     };
-    if run(game, &setup) {
-        Ok(())
-    } else {
-        Err(DiscError::NotStarted(setup))
-    }
+    let Some(process) = run(game, &setup) else {
+        return Err(DiscError::NotStarted(setup));
+    };
+    let mut all = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    all.insert(game.to_owned(), (setup, process));
+    Ok(())
 }
 
 fn has_ending(path: &Path, endings: &[&str]) -> bool {
@@ -121,16 +124,41 @@ pub(crate) fn entry(directory: &Path, name: &str) -> Option<PathBuf> {
 use crate::windows::insert_disc as insert;
 
 #[cfg(windows)]
-fn run(_: &str, setup: &Path) -> bool {
-    crate::windows::open_program(setup)
+fn run(_: &str, setup: &Path) -> Option<Option<u32>> {
+    crate::windows::open_program(setup).then_some(None)
 }
 
-/// Whether a setup is at work, perhaps waiting for another disc.
-pub fn setup_is_open() -> bool {
+/// The setups that were started, by game, with the process of each. That
+/// process may only hand over to another one.
+static STARTED: Mutex<BTreeMap<String, (PathBuf, Option<u32>)>> = Mutex::new(BTreeMap::new());
+
+fn started(game: &str) -> Option<(PathBuf, Option<u32>)> {
+    let all = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    all.get(game).cloned()
+}
+
+/// Whether the setup of a game is at work, perhaps waiting for the user.
+pub fn setup_is_open(game: &str) -> bool {
     #[cfg(windows)]
-    return crate::windows::is_running("setup.exe".as_ref());
+    {
+        let own = started(game).and_then(|(setup, _)| Some(setup.file_name()?.to_owned()));
+        crate::windows::is_running("setup.exe".as_ref())
+            || own.is_some_and(|name| crate::windows::is_running(&name))
+    }
     #[cfg(not(windows))]
-    return crate::play::is_running("setup.exe".as_ref());
+    {
+        wine::runs(game) && wine::is_busy(game, &crate::play::environment)
+    }
+}
+
+/// Whether any of them is.
+pub fn any_setup_is_open() -> bool {
+    GAMES.iter().any(|game| setup_is_open(game))
+}
+
+/// The process a setup was started as, to bring its window to the front.
+pub fn setup_process(game: &str) -> Option<u32> {
+    started(game)?.1
 }
 
 #[cfg(not(windows))]
@@ -139,9 +167,13 @@ fn insert(_: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn run(game: &str, setup: &Path) -> bool {
-    wine::setup_command(game, setup, &crate::play::environment)
-        .is_some_and(|command| crate::play::launch(command).is_ok())
+fn run(game: &str, setup: &Path) -> Option<Option<u32>> {
+    let command = wine::setup_command(game, setup, &crate::play::environment)?;
+    let mut child = crate::play::launch(command).ok()?;
+    let process = child.id();
+    // Without this it stays in the list of processes when it has ended.
+    std::thread::spawn(move || child.wait());
+    Some(Some(process))
 }
 
 #[cfg(test)]

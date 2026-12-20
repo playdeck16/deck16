@@ -65,6 +65,8 @@ const COMMANDS: &[&str] = &[
     "cancel_install",
     "make_ready",
     "setup_open",
+    "show_setup",
+    "set_key",
     "play",
     "wait_for_game",
     "return_to_game",

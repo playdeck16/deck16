@@ -138,7 +138,11 @@ export const COMING: Record<string, Coming> = {
   },
   uc2: {
     platform: "Xbox", text: "coming.uc2", ownDisc: true,
-    ways: emulated("xemu", "partly", "open", "open"),
+    ways: {
+      ...emulated("xemu", "partly", "open", "open"),
+      macos: { level: "good", how: "coming.port" },
+      windows: { level: "good", how: "coming.port" },
+    },
     look: {
       name: "Unreal Championship 2", year: "2005", logo: "logo/uc2.webp", backdrop: "uc2",
       editions: [{

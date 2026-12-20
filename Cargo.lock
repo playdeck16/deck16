@@ -858,6 +858,7 @@ dependencies = [
  "blake2",
  "deck16-archive-sys",
  "ed25519-dalek",
+ "flate2",
  "jsonschema",
  "md-5",
  "png",

@@ -471,7 +471,7 @@ async fn install(
 ) -> Result<Option<Installed>, ErrorInfo> {
     let work = tauri::async_runtime::spawn_blocking(move || {
         let mut last = None::<(Instant, Progress)>;
-        app.state::<Shell>().install(&game, &mut |now| {
+        let done = app.state::<Shell>().install(&game, &mut |now| {
             // A download reports far more often than anyone can look.
             let soon = last.as_ref().is_some_and(|(told, before)| {
                 before.step == now.step
@@ -482,7 +482,12 @@ async fn install(
                 let _ = progress.send(now.clone());
                 last = Some((Instant::now(), now));
             }
-        })
+        });
+        #[cfg(target_os = "macos")]
+        if matches!(done, Ok(None)) {
+            show_setup_when_open(app, game);
+        }
+        done
     });
     work.await.unwrap_or_else(|error| {
         Err(ErrorInfo {
@@ -670,8 +675,44 @@ fn cancel_install(shell: State<'_, Shell>, game: String) {
 
 /// Whether the setup of a game is still at work.
 #[tauri::command(async)]
-fn setup_open() -> bool {
-    deck16_core::disc::setup_is_open()
+fn setup_open(game: String) -> bool {
+    deck16_core::disc::setup_is_open(&game)
+}
+
+/// Brings the window of a setup that waits for the user to the front.
+#[tauri::command]
+fn show_setup(game: String) -> bool {
+    deck16_core::disc::setup_process(&game).is_some_and(game_window::bring_forward)
+}
+
+/// Does the same by itself as soon as there is a window, for a setup that
+/// was just started. macOS lets none come forward on its own.
+#[cfg(target_os = "macos")]
+fn show_setup_when_open(app: AppHandle, game: String) {
+    std::thread::spawn(move || {
+        for _ in 0..120 {
+            std::thread::sleep(Duration::from_millis(500));
+            let Some(process) = deck16_core::disc::setup_process(&game) else {
+                return;
+            };
+            match game_window::place_of(process) {
+                game_window::Place::NotYet => {}
+                game_window::Place::InFront => return,
+                game_window::Place::Behind => {
+                    let _ = app.run_on_main_thread(move || {
+                        game_window::bring_forward(process);
+                    });
+                    return;
+                }
+            }
+        }
+    });
+}
+
+/// Writes down the key of a game. False: it cannot be one.
+#[tauri::command(async)]
+fn set_key(shell: State<'_, Shell>, game: String, key: String) -> Result<bool, ErrorInfo> {
+    shell.set_key(&game, &key)
 }
 
 /// A screen in its own pixels, which is how the games count that Deck16
@@ -1382,6 +1423,8 @@ pub fn run() {
             cancel_install,
             make_ready,
             setup_open,
+            show_setup,
+            set_key,
             mods_search,
             mods_news,
             mod_details,

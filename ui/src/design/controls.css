@@ -1114,3 +1114,26 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-content: start;
 }
+
+/* The key of a game, typed once. */
+.key-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.key-field {
+  width: 100%;
+  padding: 12px 14px;
+  font: 600 18px/1.2 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.05);
+  border: 1px solid var(--line);
+}
+
+.key-field:focus {
+  border-color: var(--accent);
+  outline: none;
+}

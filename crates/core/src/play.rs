@@ -24,6 +24,8 @@ pub enum PlayError {
     NotInstalled(String),
     #[error("the data of {0} is missing")]
     NoData(String),
+    #[error("the key of {0} is missing")]
+    NoKey(String),
     #[error("{0} is already running")]
     AlreadyRunning(String),
     #[error("{path} cannot be started: {source}")]
@@ -38,6 +40,7 @@ stable_codes! {
     PlayError {
         PlayError::NotInstalled(_) => "game-not-installed",
         PlayError::NoData(_) => "game-data-missing",
+        PlayError::NoKey(_) => "key-missing",
         PlayError::AlreadyRunning(_) => "game-already-running",
         PlayError::CannotStart { .. } => "game-not-started",
     }
@@ -404,6 +407,12 @@ pub struct Installed {
     pub complete: bool,
     /// The game is open right now, whoever started it.
     pub running: bool,
+    /// The game asks for a key at its start and has none yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_key: bool,
+    /// Its key can be typed in Deck16, also another one than before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub takes_key: bool,
     /// What else can be started here that belongs to the game.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extras: Vec<Extra>,
@@ -413,7 +422,10 @@ pub struct Installed {
 
 /// Looks for a game on this machine. Changes nothing.
 pub fn find(catalog: &Catalog, game: &str) -> Option<Installed> {
-    find_on(catalog, game, Os::current(), Arch::current(), &environment)
+    let mut installed = find_on(catalog, game, Os::current(), Arch::current(), &environment)?;
+    installed.needs_key = crate::cdkey::missing(game);
+    installed.takes_key = crate::cdkey::takes(game);
+    Some(installed)
 }
 
 /// Every known game found on this machine.
@@ -460,6 +472,8 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
             _ => has_maps(&place),
         },
         running,
+        needs_key: false,
+        takes_key: false,
         extras,
         place,
     })
@@ -528,6 +542,10 @@ pub(crate) fn is_running(executable: &Path) -> bool {
     let Some(name) = executable.file_name() else {
         return false;
     };
+    // Some builds of Wine call every program `wine`.
+    if wine::needed(executable) {
+        return wine::running(&name.to_string_lossy());
+    }
     Command::new("/usr/bin/pgrep")
         // Windows does not care how a name is written, and so does Wine.
         .args(["-i", "-x"])
@@ -560,6 +578,9 @@ pub fn start(
     }
     if is_running(&place.executable) {
         return Err(PlayError::AlreadyRunning(game.clone()));
+    }
+    if installed.needs_key {
+        return Err(PlayError::NoKey(game.clone()));
     }
     if cfg!(windows) || wine::needed(&place.executable) {
         forget_a_bad_end(place);
@@ -894,6 +915,8 @@ mod tests {
             version: None,
             complete: false,
             running: false,
+            needs_key: false,
+            takes_key: false,
             extras: Vec::new(),
             place: Place {
                 install_dir: dir.path().into(),

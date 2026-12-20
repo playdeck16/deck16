@@ -15,9 +15,13 @@
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) mod common;
 pub mod download;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) mod epic;
 // Compiled on every system, so that its tests run everywhere.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod folder;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) mod gog;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg_attr(not(windows), allow(dead_code))]

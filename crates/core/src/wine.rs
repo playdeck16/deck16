@@ -736,7 +736,7 @@ pub(crate) fn newest_of(name: &str) -> Option<u32> {
 }
 
 /// Whether Wine has the program of this name running, not only on its way.
-fn running(game: &str) -> bool {
+pub(crate) fn running(game: &str) -> bool {
     programs(game).lines().any(|line| is_it(line, game))
 }
 
@@ -780,6 +780,137 @@ fn is_it(line: &str, game: &str) -> bool {
         })
 }
 
+/// Whether any program runs in the Windows folder of a game: a setup with
+/// all it starts, or the game. Names are no help there, some builds of Wine
+/// call every program `wine`; its server is there as long as one of them is.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn is_busy(game: &str, env: Env) -> bool {
+    let Some(prefix) = drive(game, env).and_then(|d| d.parent().map(Path::to_path_buf)) else {
+        return false;
+    };
+    let Some(mut command) = server(build_of(&prefix), &prefix) else {
+        return false;
+    };
+    // Waits until the server is gone, or not at all if there is none.
+    let Ok(mut child) = command.arg("-w").spawn() else {
+        return false;
+    };
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(50));
+        if !matches!(child.try_wait(), Ok(None)) {
+            return false;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    true
+}
+
+/// The server behind all programs of a Windows folder, if it is made.
+fn server(build: &Build, prefix: &Path) -> Option<Command> {
+    let wine = wine_by(build, prefix);
+    let server = Path::new(wine.get_program()).parent()?.join("wineserver");
+    if !server.is_file() || !prefix.is_dir() {
+        return None;
+    }
+    let mut command = Command::new(server);
+    command
+        .envs(
+            wine.get_envs()
+                .filter_map(|(key, value)| Some((key, value?))),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Some(command)
+}
+
+/// The file with what Windows knows about the whole machine.
+const REGISTRY: &str = "system.reg";
+
+/// The name of a key of a 32-bit program there, as that file writes it.
+fn machine_key(key: &str) -> String {
+    format!("[Software\\\\Wow6432Node\\\\{}]", key.replace('\\', "\\\\"))
+}
+
+/// Writes values into the registry of a game, below
+/// `HKEY_LOCAL_MACHINE\Software` of 32-bit programs. Nothing may run there:
+/// Wine's server has the registry in memory and would write over it.
+pub(crate) fn note(
+    game: &str,
+    key: &str,
+    values: &[(&str, std::ffi::OsString)],
+) -> Result<(), InstallError> {
+    let prefix = drive(game, &play::environment)
+        .and_then(|drive| drive.parent().map(Path::to_path_buf))
+        .ok_or(InstallError::NoPlace)?;
+    end_in(&prefix);
+    let file = prefix.join(REGISTRY);
+    let mut text = fs::read_to_string(&file).map_err(write_error(&file))?;
+    for (name, value) in values {
+        text = with_value(&text, &machine_key(key), name, &value.to_string_lossy());
+    }
+    // Whole or not at all: without it nothing starts any more.
+    let new = file.with_extension("reg-new");
+    fs::write(&new, text).map_err(write_error(&new))?;
+    fs::rename(&new, &file).map_err(write_error(&file))
+}
+
+/// A value from there. Only what is written down already is found; a server
+/// that runs writes a little later.
+pub(crate) fn noted(game: &str, key: &str, name: &str, env: Env) -> Option<String> {
+    let file = drive(game, env)?.with_file_name(REGISTRY);
+    let text = fs::read_to_string(file).ok()?;
+    value_in(&text, &machine_key(key), name)
+}
+
+fn is_head(line: &str, head: &str) -> bool {
+    line.get(..head.len())
+        .is_some_and(|front| front.eq_ignore_ascii_case(head))
+}
+
+fn is_value(line: &str, name: &str) -> bool {
+    line.strip_prefix('"')
+        .and_then(|rest| rest.split_once("\"="))
+        .is_some_and(|(found, _)| found.eq_ignore_ascii_case(name))
+}
+
+fn value_in(text: &str, head: &str, name: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .skip_while(|line| !is_head(line, head))
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find(|line| is_value(line, name))?;
+    let value = line.split_once("\"=")?.1.trim();
+    let value = value.strip_prefix('"')?.strip_suffix('"')?;
+    Some(value.replace("\\\\", "\\").replace("\\\"", "\""))
+}
+
+fn with_value(text: &str, head: &str, name: &str, value: &str) -> String {
+    let value = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let new = format!("\"{name}\"=\"{value}\"");
+    let mut lines: Vec<&str> = text.lines().collect();
+    let Some(start) = lines.iter().position(|line| is_head(line, head)) else {
+        return format!("{}\n\n{head} 1\n{new}\n", text.trim_end());
+    };
+    let end = lines[start + 1..]
+        .iter()
+        .position(|line| line.starts_with('['))
+        .map_or(lines.len(), |length| start + 1 + length);
+    match (start + 1..end).find(|at| is_value(lines[*at], name)) {
+        Some(at) => lines[at] = &new,
+        // Behind the line with the time, if there is one.
+        None => {
+            let timed = lines
+                .get(start + 1)
+                .is_some_and(|line| line.starts_with('#'));
+            lines.insert(start + 1 + usize::from(timed), &new);
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
 /// Ends whatever still runs in the Windows folder of a game once the game
 /// itself is over: a program that outlived the one Deck16 followed, the
 /// helpers Wine started beside it. Without this they stay, each with its
@@ -804,26 +935,10 @@ fn end_in(prefix: &Path) {
 }
 
 fn end_with(build: &Build, prefix: &Path) {
-    let wine = wine_by(build, prefix);
-    let Some(server) = Path::new(wine.get_program())
-        .parent()
-        .map(|bin| bin.join("wineserver"))
-    else {
+    let Some(mut command) = server(build, prefix) else {
         return;
     };
-    if !server.is_file() {
-        return;
-    }
-    let mut command = Command::new(server);
-    command.envs(
-        wine.get_envs()
-            .filter_map(|(key, value)| Some((key, value?))),
-    );
-    command
-        .arg("-k")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    command.arg("-k");
     if let Ok(mut child) = command.spawn() {
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while std::time::Instant::now() < until {
@@ -1019,7 +1134,7 @@ pub(crate) fn unpack_package(
 /// How Wine calls a file of the Mac. One in the Windows folder of a game
 /// goes by its drive C: the Windows Installer refuses to unpack from and to
 /// Wine's drive Z:, the whole Mac.
-fn windows_path(path: &Path) -> std::ffi::OsString {
+pub(crate) fn windows_path(path: &Path) -> std::ffi::OsString {
     let inside = path
         .ancestors()
         .find(|folder| folder.file_name().is_some_and(|name| name == DRIVE))
@@ -2053,6 +2168,25 @@ mod tests {
         for not in ["windows", "Maps", "disc"] {
             assert!(!found.iter().any(|path| path.ends_with(not)), "{not}");
         }
+    }
+
+    #[test]
+    fn values_go_into_the_registry_and_come_out_again() {
+        let text = "WINE REGISTRY Version 2\n\n[Software\\\\Wow6432Node\\\\A] 17 5\n#time=1\n\"B\"=\"c\"\n\n[Software\\\\Z] 1\n\"B\"=\"z\"\n";
+        let (a, new) = (machine_key("A"), machine_key("Some\\Key"));
+        assert_eq!(value_in(text, &a, "b").as_deref(), Some("c"));
+        assert_eq!(value_in(text, &a, "X"), None);
+        let text = with_value(text, &a, "B", "d");
+        let text = with_value(&text, &a, "Folder", r#"C:\Games\"x""#);
+        let text = with_value(&text, &new, "B", "1-2");
+        assert_eq!(value_in(&text, &a, "B").as_deref(), Some("d"));
+        assert_eq!(
+            value_in(&text, &a, "Folder").as_deref(),
+            Some(r#"C:\Games\"x""#)
+        );
+        assert_eq!(value_in(&text, &new, "B").as_deref(), Some("1-2"));
+        assert!(text.contains("[Software\\\\Z] 1\n\"B\"=\"z\"\n"), "{text}");
+        assert!(text.contains("#time=1\n\"Folder\""), "{text}");
     }
 
     #[test]

@@ -42,6 +42,7 @@ const settings: Settings = {
 const wait = (time: number) => new Promise((done) => setTimeout(done, time));
 const stopped = new Set<string>();
 const added: string[] = [];
+let keyed = false;
 let running: Promise<GameEnd> | null = null;
 
 /** ?brought=uc,ps2 for titles whose files are all there. */
@@ -212,8 +213,19 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     case "installed_games":
       return [...(wishes.get("installed")?.split(",") ?? []), ...added].map((id) => ({
         game: id, version: "469e", complete: true, running: false,
+        // ?key: the game has been set up by Deck16 itself and has no key yet.
+        takes_key: id === "ut2003",
+        needs_key: id === "ut2003" && wishes.has("key") && !keyed,
         extras: id === "unreal" ? ["napali"] : id === "unreal2" && wishes.has("xmp") ? ["xmp"] : [],
       })) as T;
+    // ?setup: the game's own setup opens and waits.
+    case "setup_open":
+      return wishes.has("setup") as T;
+    case "show_setup":
+      return true as T;
+    case "set_key":
+      keyed = /^(\w{5}-){3}\w{5}$/.test((args["key"] as string).trim());
+      return keyed as T;
     case "install_plan":
       if (game === "ut2004") {
         const disc = { name: "Unreal Tournament 2004 ECE, DVD", part: "data", from: "files.oldunreal.net", size: 2_995_322_880 };
@@ -498,10 +510,11 @@ export async function callAndFollow<T, P>(
       onProgress({ step: "unpack", total: 0, done: 0, overall: part * 50 } as P);
     }
     brought.add("ps2");
-    return { games: [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [], remembered: 3 } as T;
+    return { mods: [], games: wishes.has("setup") ? ["unreal2"] : [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [], remembered: 3 } as T;
   }
   const game = args["game"] as string;
   stopped.delete(game);
+  if (wishes.has("setup")) return undefined as T;
   const steps = [
     ["load-patch", 98_947_266, 100], ["check", 98_947_266, 110],
     ["load-data", 649_633_792, 780], ["check", 649_633_792, 800],

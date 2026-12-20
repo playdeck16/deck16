@@ -349,7 +349,9 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
           problem.textContent = app.errorText(thrown);
         }
       };
-      const installs = usable.some(({ what }) => what.kind === "download" && what.installs);
+      // Where Deck16 does the work of a setup, nothing else shows the terms.
+      const installs = usable.some(({ what }) => (what.kind === "download" && what.installs) ||
+        (what.kind === "game" && app.start.build.os === "macos" && ["unreal2", "ut2003"].includes(what.game)));
       const terms = h(
         "p",
         { class: "note" },

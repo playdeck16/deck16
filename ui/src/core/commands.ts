@@ -146,7 +146,13 @@ export const makeReady = (game: string, onProgress: (progress: InstallProgress) 
 export const cancelInstall = (game: string) => call<void>("cancel_install", { game });
 
 /** Whether the setup of a game is still at work. */
-export const setupOpen = () => call<boolean>("setup_open");
+export const setupOpen = (game: string) => call<boolean>("setup_open", { game });
+
+/** Brings the window of that setup to the front. */
+export const showSetup = (game: string) => call<boolean>("show_setup", { game });
+
+/** Writes down the key of a game. False: it cannot be one. */
+export const setKey = (game: string, key: string) => call<boolean>("set_key", { game, key });
 
 export const styles = () => call<Styles>("styles");
 

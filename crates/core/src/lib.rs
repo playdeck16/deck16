@@ -53,6 +53,7 @@ pub mod api;
 pub mod art;
 pub mod card;
 pub mod catalog;
+pub mod cdkey;
 pub mod classic;
 pub mod controls;
 pub mod demos;

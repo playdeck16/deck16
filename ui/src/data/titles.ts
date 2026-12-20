@@ -33,6 +33,10 @@ export interface Title {
 /** The system a version is for. These names are the same everywhere. */
 export const systemOf = (game: Game): string => COMING[game.id]?.platform ?? "PC";
 
+/** A port made from the user's own disc. Setting one up takes long. */
+export const isPort = (game: string): boolean =>
+  Object.values(COMING[game]?.ways ?? {}).some(({ how }) => how === "coming.port");
+
 /** The known games with their versions, then whatever else the catalog has. */
 export function listTitles(catalog: readonly Game[]): Title[] {
   const all = new Map([...catalog, ...COMING_GAMES].map((game) => [game.id, game]));

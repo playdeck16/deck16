@@ -7,19 +7,20 @@
 import { artAddress } from "./core/bridge.ts";
 import * as commands from "./core/commands.ts";
 import { type Preferences, readPreferences, SETTING } from "./core/preferences.ts";
-import { type Finished, type Install, type Installs, nextInLine, toFront, without } from "./core/queue.ts";
+import { type Finished, type Install, type Installs, inLine, nextInLine, toFront, without } from "./core/queue.ts";
 import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
 import type { BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
-import { listTitles, type Title } from "./data/titles.ts";
+import { isPort, listTitles, type Title } from "./data/titles.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
 import { showFinds } from "./components/finds.ts";
 import { refreshMods } from "./components/mod-work.ts";
 import { RENDERERS } from "./components/remastered.ts";
+import { askKey } from "./components/key.ts";
 import { askScreen } from "./components/screen.ts";
 import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
@@ -161,14 +162,11 @@ export class App {
     return Boolean(this.state.installed[game]) || isComplete(this.state.consoles[game]);
   }
 
-  /** The version a game opens with: the one that is here, of several the one
-   *  looked at last, and without any the one that runs best. */
-  entrance(title: Title): Game {
-    const { game } = this;
-    if (title.versions.includes(game) && this.has(game.id)) return game;
-    const here = title.versions.filter(({ id }) => this.has(id));
-    const best = new Set(this.start.ratings.filter(({ recommended }) => recommended).map((rated) => rated.title));
-    return here.find(({ id }) => best.has(id)) ?? here[0] ?? title.versions[0];
+  /** The version of a game that runs best on this computer. Every game
+   *  opens with it; the others are one click away, below the box. */
+  best(title: Title): Game {
+    const recommended = ({ id }: Game) => this.start.ratings.some((rated) => rated.title === id && rated.recommended);
+    return title.versions.find(recommended) ?? title.versions[0];
   }
 
   nameOf(id: string): string {
@@ -311,6 +309,7 @@ export class App {
     first: commands.First = {}, called?: string,
   ): Promise<void> {
     if (!this.canPlay(game)) return;
+    if (this.state.installed[game]?.needs_key && !(await askKey(this, game))) return;
     const name = called ?? (extra ? EXTRAS[extra] : this.nameOf(game));
     // From a full screen straight to a full screen.
     const screen = this.state.fullscreen
@@ -436,11 +435,12 @@ export class App {
     // Everything that came is set up at once, each with what it needs to
     // run, such as its emulator; the first is shown.
     if (brought.titles.length > 0) await this.refreshInstalled();
-    brought.titles.forEach((title, i) => this.#brought(title, i === 0));
+    // The games go before the consoles; the ports wait at the end of the line.
     brought.games.forEach((game, i) => {
-      if (i === 0 && brought.titles.length === 0) this.choose(game, "play");
+      if (i === 0) this.choose(game, "play");
       this.install(game);
     });
+    brought.titles.forEach((title, i) => this.#brought(title, i === 0 && brought.games.length === 0));
   }
 
   /** Says which mods of the user's own are in now, with a way back. */
@@ -531,8 +531,8 @@ export class App {
     // A new line begins: what the last one came to has been seen or not.
     const fresh = Object.keys(this.state.installing).length === 0;
     this.store.set({
-      installing: { ...this.state.installing, [game]: { waiting: true } },
-      finished: fresh ? [] : this.state.finished.filter((one) => one.game !== game),
+      installing: inLine(this.state.installing, game, isPort),
+      finished: this.state.finished.filter((one) => one.game !== game && (!fresh || one.setup)),
       interrupted: this.state.interrupted.filter((one) => one !== game),
     });
     this.#installNext();
@@ -580,8 +580,8 @@ export class App {
     try {
       const done = await commands.install(game, (progress) => this.#installing(game, progress));
       const ready = done || this.state.consoles[game];
-      const text = textures ? "style.hdDone" : ready ? "install.done" : "disc.started";
-      end = { game, ok: true, text: this.text(text, { game: this.nameOf(game) }) };
+      const text = textures ? "style.hdDone" : !ready ? "disc.started" : done?.needs_key ? "key.atStart" : "install.done";
+      end = { game, ok: true, text: this.text(text, { game: this.nameOf(game) }), setup: text === "disc.started" };
       toast(end.text);
       if (text === "disc.started") this.#watchSetup(game);
       if (textures) await this.refreshStyles();
@@ -607,7 +607,7 @@ export class App {
     let looks = 0;
     const look = async (): Promise<void> => {
       looks += 1;
-      const open = await commands.setupOpen().catch(() => true);
+      const open = await commands.setupOpen(game).catch(() => true);
       if (open) seen = true;
       // Under Wine the setup takes a moment to show up.
       if (open || (!seen && looks < 6)) {
@@ -643,7 +643,9 @@ export class App {
 
   /** What the last line of installations came to has been looked at. */
   forgetFinished(): void {
-    if (this.state.finished.length > 0) this.store.set({ finished: [] });
+    // A setup that is still open is nothing of the past.
+    const open = this.state.finished.filter(({ setup }) => setup);
+    if (this.state.finished.length > open.length) this.store.set({ finished: open });
     if (this.state.interrupted.length === 0) return;
     this.store.set({ interrupted: [] });
     this.#keepLine();

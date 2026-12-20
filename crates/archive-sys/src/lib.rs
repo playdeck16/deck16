@@ -160,6 +160,55 @@ extern "C" {
     pub fn unshield_file_size(unshield: *mut Unshield, index: c_int) -> usize;
 }
 
+// ---------------------------------------------------------------------------
+// liblzma
+// ---------------------------------------------------------------------------
+
+/// Unpacks LZMA data that comes with its five bytes of properties and no
+/// size, as Inno Setup writes it. `None` if it is damaged or would be larger
+/// than `most`.
+pub fn unpack_lzma(properties: [u8; 5], data: &[u8], most: usize) -> Option<Vec<u8>> {
+    use liblzma_sys as lzma;
+    // The oldest format of liblzma is the same with the size behind the
+    // properties; all ones stand for an unknown one.
+    let mut input = Vec::with_capacity(13 + data.len());
+    input.extend_from_slice(&properties);
+    input.extend_from_slice(&[0xff; 8]);
+    input.extend_from_slice(data);
+    let mut out = Vec::new();
+    let mut part = vec![0u8; 64 * 1024];
+    // SAFETY: an empty stream is all zeros. The pointers are those of
+    // `input` and `part`, with their lengths, and both outlive the stream,
+    // which is ended on every way out of the loop.
+    unsafe {
+        let mut stream: lzma::lzma_stream = std::mem::zeroed();
+        if lzma::lzma_alone_decoder(&mut stream, 512 * 1024 * 1024) != lzma::LZMA_OK {
+            return None;
+        }
+        stream.next_in = input.as_ptr();
+        stream.avail_in = input.len();
+        let whole = loop {
+            stream.next_out = part.as_mut_ptr();
+            stream.avail_out = part.len();
+            let state = lzma::lzma_code(&mut stream, lzma::LZMA_RUN);
+            let written = part.len() - stream.avail_out;
+            out.extend_from_slice(&part[..written]);
+            if out.len() > most {
+                break false;
+            }
+            match state {
+                lzma::LZMA_STREAM_END => break true,
+                lzma::LZMA_OK if stream.avail_in > 0 || stream.avail_out == 0 => {}
+                // Everything is read, and there is no mark for the end.
+                lzma::LZMA_OK | lzma::LZMA_BUF_ERROR => break stream.avail_in == 0,
+                _ => break false,
+            }
+        };
+        lzma::lzma_end(&mut stream);
+        whole.then_some(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

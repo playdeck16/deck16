@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { readPreferences } from "../src/core/preferences.ts";
-import { atWork, canMoveUp, type Installs, lineOf, nextInLine, roomFor, toFront, without } from "../src/core/queue.ts";
+import { atWork, canMoveUp, inLine, type Installs, lineOf, nextInLine, roomFor, toFront, without } from "../src/core/queue.ts";
 import { Store } from "../src/core/store.ts";
 import type { GameOverview, Mod, Server, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
@@ -13,7 +13,7 @@ import { picturesOf } from "../src/components/exhibit.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
 import { contentsOf, percentOf, playedMaps, yearOf } from "../src/data/mods.ts";
 import { mapsOf, PICKS } from "../src/data/picks.ts";
-import { listTitles } from "../src/data/titles.ts";
+import { isPort, listTitles } from "../src/data/titles.ts";
 import { ROOMS } from "../src/data/vault.ts";
 import { loadLanguage, pickLanguage } from "../src/i18n/index.ts";
 import { anglesOf,
@@ -206,6 +206,17 @@ test("two games load at once, the others wait for their turn", () => {
   installs = without(installs, "ut99");
   assert.equal(nextInLine(installs), "ut2004");
   assert.equal(nextInLine(without(installs, "ut2004")), undefined);
+});
+
+test("ports wait behind every game, whenever they were asked for", () => {
+  const port = (game: string) => game === "uc" || game === "uc2";
+  let installs: Installs = { ut99: {}, ut4: {} };
+  for (const game of ["uc", "unreal", "uc2", "ut2003"]) installs = inLine(installs, game, port);
+  assert.deepEqual(Object.keys(installs), ["ut99", "ut4", "unreal", "ut2003", "uc", "uc2"]);
+  // One the user has moved up keeps its place.
+  const moved = inLine(toFront(installs, "uc2"), "unreal2", port);
+  assert.deepEqual(Object.keys(moved), ["ut99", "ut4", "uc2", "unreal", "ut2003", "unreal2", "uc"]);
+  assert.ok(isPort("uc") && isPort("uc2") && !isPort("ut3ps3") && !isPort("ut2003"));
 });
 
 test("a waiting game can go before the others that wait", () => {

@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::disc;
+use crate::emulator::port::Port;
 use crate::emulator::recognise::{self, Console, Found, SystemFile};
 use crate::emulator::set_up::with_folders;
 use crate::emulator::set_up::GAMES_DIR_NAME;
@@ -1285,8 +1286,12 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
             .position(|rank| Some(rank) == copies.iter().min());
         all[index].copy = best != Some(earlier);
     }
-    // What can be used comes first.
-    all.sort_by_key(|find| !find.usable);
+    // What can be used comes first, and of that the ports last: they take
+    // longest to set up, and the games are to be there soon.
+    all.sort_by_key(|find| {
+        let port = matches!(&find.what, What::ConsoleGame { title, .. } if Port::for_title(title).is_some());
+        (!find.usable, port)
+    });
     for (id, find) in all.iter_mut().enumerate() {
         find.id = id as u32;
     }
@@ -1806,6 +1811,8 @@ mod tests {
                     version: None,
                     complete: true,
                     running: false,
+                    needs_key: false,
+                    takes_key: false,
                     extras: Vec::new(),
                     place: play::Place {
                         install_dir: dir.join(game),

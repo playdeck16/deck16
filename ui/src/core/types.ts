@@ -250,6 +250,10 @@ export interface Installed {
   /** False if the maps are missing. */
   complete: boolean;
   running: boolean;
+  /** The game asks for a key and has none yet. */
+  needs_key?: boolean;
+  /** Its key can be typed in Deck16, also another one than before. */
+  takes_key?: boolean;
   /** What else can be started that belongs to the game. */
   extras?: Extra[];
 }

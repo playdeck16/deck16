@@ -20,6 +20,15 @@ export type Installs = Readonly<Record<string, Install>>;
 export const atWork = (installs: Installs): string[] =>
   Object.keys(installs).filter((game) => !installs[game]!.waiting);
 
+/** The line with one more game at its end. Whatever is set up `last`, a port
+ *  that takes its time, lets all others go first. */
+export function inLine(installs: Installs, game: string, last: (game: string) => boolean): Installs {
+  const all = Object.entries(installs);
+  let place = all.length;
+  while (!last(game) && place > 0 && all[place - 1]![1].waiting && last(all[place - 1]![0])) place -= 1;
+  return Object.fromEntries([...all.slice(0, place), [game, { waiting: true }], ...all.slice(place)]);
+}
+
 /** The game whose turn it is, if there is room for one more. */
 export function nextInLine(installs: Installs): string | undefined {
   if (atWork(installs).length >= AT_ONCE) return undefined;
@@ -49,6 +58,8 @@ export interface Finished {
   ok: boolean;
   /** What to say about it: that it is there, or what went wrong. */
   text: string;
+  /** The game's own setup is open and waits for the user. */
+  setup?: boolean;
 }
 
 /** Where the whole line is, for one sign that says it all. */

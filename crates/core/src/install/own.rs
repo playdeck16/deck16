@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::common::{fetch, in_the_way, move_into, write_error};
-use super::{free_space, Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
+use super::{epic, free_space, gog, Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::disc::{self, DiscError};
 use crate::extract::{extract_some, is_later_volume, volumes, ExtractLimits};
 use crate::play;
@@ -249,6 +249,9 @@ pub fn bring(
     };
     if let [setup] = files {
         if has_ending(setup, &["exe"]) {
+            if wine::runs(game) && from_gog(game, setup, cancel, tell)? {
+                return Ok(Brought::Game);
+            }
             disc::start_setup(game, files)?;
             return Ok(Brought::Setup);
         }
@@ -256,8 +259,12 @@ pub fn bring(
     let there = disc::find_setup(&discs_in(&target)).is_some();
     let brought = unpack(program, files, &target, cancel, tell)?;
     if let Unpacked::Discs { setup, unread, .. } = brought {
-        let waiting = there && disc::setup_is_open();
-        if !cfg!(windows) && !waiting && from_package(game, program, &target, cancel)? {
+        let waiting = there && disc::setup_is_open(game);
+        if !cfg!(windows)
+            && !waiting
+            && (from_discs(game, &target, cancel, tell)?
+                || from_package(game, program, &target, cancel)?)
+        {
             return Ok(Brought::Game);
         }
         // A setup that asked for this disc goes on by itself.
@@ -268,6 +275,106 @@ pub fn bring(
         return Ok(Brought::Setup);
     }
     Ok(Brought::Game)
+}
+
+/// Installs a game from a setup of GOG, if it is one Deck16 can read, and
+/// there where that setup would put it. Answers whether the game is in place.
+fn from_gog(
+    game: &str,
+    setup: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<bool, InstallError> {
+    let Some(found) = gog::open(setup) else {
+        return Ok(false);
+    };
+    // Only what is surely this game: the setup's folder follows its name.
+    let Some(folder) = (game == "unreal2" && found.name.starts_with("Unreal 2"))
+        .then_some("Unreal 2 - The Awakening")
+    else {
+        return Ok(false);
+    };
+    let drive = wine::drive(game, &play::environment).ok_or(InstallError::NoPlace)?;
+    let target = drive.join("GOG Games").join(folder);
+    put_together(&target, found.size(), tell, &mut |into, tell| {
+        found.unpack(into, cancel, tell)
+    })?;
+    // The multiplayer of the game looks for itself there.
+    let part = target.join("multiplayer");
+    if part.is_dir() {
+        let values = [
+            ("Folder", wine::windows_path(&part)),
+            ("Version", "5228".into()),
+        ];
+        wine::note(game, &app_key("U2XMP"), &values)?;
+    }
+    Ok(true)
+}
+
+/// Installs Unreal Tournament 2003 from its discs, if all of them are there.
+fn from_discs(
+    game: &str,
+    target: &Path,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(Progress),
+) -> Result<bool, InstallError> {
+    let discs = (game == "ut2003").then(|| epic::open(&discs_in(target)));
+    let Some(found) = discs.flatten() else {
+        return Ok(false);
+    };
+    put_together(target, found.size(), tell, &mut |into, tell| {
+        found.lay(into, cancel, tell)
+    })?;
+    let values = [
+        ("Folder", wine::windows_path(target)),
+        ("Version", found.version().unwrap_or("2107").into()),
+    ];
+    wine::note(game, &app_key("UT2003"), &values)?;
+    let _ = fs::remove_dir_all(workshop(target));
+    Ok(true)
+}
+
+/// Where the setups of those games note what they installed.
+pub(crate) fn app_key(name: &str) -> String {
+    format!("Unreal Technology\\Installed Apps\\{name}")
+}
+
+type Work<'a> = &'a mut dyn FnMut(&Path, &mut dyn FnMut(u64)) -> Result<(), InstallError>;
+
+/// Lets `work` fill a folder beside `target`, and moves it there once it is
+/// whole. What is half done never looks like the game.
+fn put_together(
+    target: &Path,
+    size: u64,
+    tell: &mut dyn FnMut(Progress),
+    work: Work,
+) -> Result<(), InstallError> {
+    let folder = workshop(target).join("game");
+    clear(&folder)?;
+    let mut fill = || {
+        if let Some(free) = free_space(&folder).filter(|free| *free < size) {
+            return Err(InstallError::NoSpace { needed: size, free });
+        }
+        work(&folder, &mut |done| {
+            tell(Progress {
+                step: Step::Unpack,
+                done,
+                total: size,
+                overall: (done.min(size) * 1000 / size.max(1)) as u32,
+            });
+        })?;
+        // Goes only if it is empty.
+        let _ = fs::remove_dir(target);
+        if in_the_way(target, target) {
+            return Err(InstallError::InTheWay(target.to_owned()));
+        }
+        move_into(&folder, target).map_err(write_error(target))
+    };
+    let done = fill();
+    let _ = fs::remove_dir_all(&folder);
+    // Goes only if no discs are in it.
+    let _ = fs::remove_dir(workshop(target));
+    done
 }
 
 /// Puts the game into `target` from the Windows Installer package its setup
@@ -359,7 +466,7 @@ fn discs_in(target: &Path) -> PathBuf {
 
 /// Removes what was unpacked for a setup that has done its work.
 pub fn tidy(game: &str) {
-    if !(cfg!(windows) || wine::runs(game)) || disc::setup_is_open() {
+    if !(cfg!(windows) || wine::runs(game)) || disc::setup_is_open(game) {
         return;
     }
     if let Some(target) = play::own_place(game, &play::environment) {
@@ -1149,5 +1256,44 @@ mod tests {
         let again = unpack("UT2003", &files, &target, &stopped, &mut |_| ());
         assert_eq!(again.unwrap_err().code(), "install-cancelled");
         assert!(!target.exists());
+    }
+
+    /// The whole way with files of one's own, in a home of its own:
+    /// `HOME=<empty folder> DECK16_GOG_SETUP=<setup> DECK16_DISCS=<unpacked>`.
+    #[test]
+    #[ignore = "needs a setup of GOG, the discs, and fetches Wine"]
+    fn both_games_are_installed_without_a_window() {
+        let cancel = Cancel::default();
+        let mut steps = 0;
+        let mut tell = |_: Progress| steps += 1;
+        if let Some(setup) = std::env::var_os("DECK16_GOG_SETUP") {
+            wine::set_up("unreal2", &cancel, &mut |_| {}).unwrap();
+            assert!(from_gog("unreal2", Path::new(&setup), &cancel, &mut tell).unwrap());
+        }
+        if let Some(discs) = std::env::var_os("DECK16_DISCS") {
+            wine::set_up("ut2003", &cancel, &mut |_| {}).unwrap();
+            let target = play::own_place("ut2003", &play::environment).unwrap();
+            merge(Path::new(&discs), &discs_in(&target), false).unwrap();
+            assert!(from_discs("ut2003", &target, &cancel, &mut tell).unwrap());
+            assert!(!workshop(&target).exists());
+            assert!(crate::cdkey::missing("ut2003"));
+            // Not a key, only written like one.
+            assert!(crate::cdkey::set("ut2003", "AAAAA-BBBBB-CCCCC-DDDDD").unwrap());
+            assert!(!crate::cdkey::missing("ut2003"));
+            let env = play::environment;
+            let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+            let place = play::own_place("ut2003", &env).unwrap();
+            let executable = place.join("System/UT2003.exe");
+            assert!(executable.exists());
+            let place = play::Place {
+                install_dir: place.clone(),
+                data_dir: place,
+                executable,
+                settings: None,
+            };
+            let data = home.join("Library/Application Support/Deck16");
+            assert!(crate::online::set_up("ut2003", &place, &data, &cancel).unwrap());
+        }
+        assert!(steps > 100);
     }
 }

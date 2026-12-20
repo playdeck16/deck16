@@ -9,9 +9,11 @@
 use deck16_core::api::{build_info, BuildInfo, ErrorInfo};
 use deck16_core::art::{Art, ArtLibrary};
 use deck16_core::catalog::{overview_for_this_machine, Catalog, CatalogStore, MachineOverview};
+use deck16_core::cdkey;
 use deck16_core::classic;
 use deck16_core::demos;
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
+use deck16_core::disc;
 use deck16_core::dropped::{self, Find};
 use deck16_core::early_pads;
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
@@ -56,7 +58,8 @@ use crate::session::{GameEnd, Session};
 const LINKS: &str = include_str!("../links.json");
 
 /// Codes of the errors that come from this shell and not from the core.
-pub const ERROR_CODES: [&str; 5] = [
+pub const ERROR_CODES: [&str; 6] = [
+    "own-files-missing",
     "install-running",
     "link-not-opened",
     "storage-in-use",
@@ -221,6 +224,9 @@ pub struct Shell {
     looking: Mutex<Option<Cancel>>,
     /// What the user has of a game nobody may offer, until it is installed.
     own: Mutex<BTreeMap<String, Vec<PathBuf>>>,
+    /// The same for a second try, until the game is there. Also on the disk:
+    /// Deck16 may be closed in between.
+    again: Mutex<BTreeMap<String, Vec<PathBuf>>>,
     /// One change to the styles at a time: each reads the file, changes one
     /// thing and writes it again, and the interface sends two at once.
     styles: Mutex<()>,
@@ -232,6 +238,9 @@ pub struct Shell {
     /// true once it was tried.
     theme_tried: Mutex<bool>,
 }
+
+/// Which files a game is still to be installed from.
+const AGAIN: &str = "to-install.json";
 
 /// The file every Deck16 with the same folder tries to hold for itself.
 const IN_USE: &str = "in-use.lock";
@@ -296,6 +305,12 @@ impl Shell {
             found: Mutex::default(),
             looking: Mutex::default(),
             own: Mutex::default(),
+            again: Mutex::new(
+                std::fs::read(data_dir.join(AGAIN))
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                    .unwrap_or_default(),
+            ),
             catalog: OnceLock::new(),
             data_dir,
             built_in_catalog,
@@ -760,7 +775,31 @@ impl Shell {
         Ok(Some(name))
     }
 
+    /// The files for a second try. `None` forgets them.
+    fn keep_again(&self, game: &str, files: Option<Vec<PathBuf>>) {
+        let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
+        let before = match files {
+            Some(files) => again.insert(game.to_owned(), files.clone()) == Some(files),
+            None => again.remove(game).is_none(),
+        };
+        if before {
+            return;
+        }
+        let file = self.data_dir.join(AGAIN);
+        // Without it only a second try after a new start is not possible.
+        let _ = if again.is_empty() {
+            std::fs::remove_file(file)
+        } else {
+            serde_json::to_vec_pretty(&*again)
+                .map_err(std::io::Error::from)
+                .and_then(|bytes| std::fs::write(file, bytes))
+        };
+    }
+
     fn keep_own(&self, game: &str, files: Vec<PathBuf>) {
+        if !self.is_there(game) {
+            self.keep_again(game, Some(files.clone()));
+        }
         self.own
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -976,6 +1015,17 @@ impl Shell {
             running.insert(game.to_owned(), cancel.clone());
         }
         self.write(Level::Info, "install-started", game);
+        // A setup that waits for the user goes on; a second one would only
+        // be in its way.
+        if !self.is_there(game) && disc::setup_process(game).is_some() && disc::setup_is_open(game)
+        {
+            self.installing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(game);
+            self.write(Level::Info, "setup-still-open", game);
+            return Ok(None);
+        }
         let disc = self
             .discs
             .lock()
@@ -986,7 +1036,10 @@ impl Shell {
             .own
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(game);
+            .remove(game)
+            .or_else(|| self.files_again(game));
+        let given = own_files.clone();
+        let without = given.is_none() && disc.is_none();
         let patched = play::find(catalog, game).filter(|_| {
             style::choices(game, Os::current()).is_some_and(|choices| choices.hd_textures)
         });
@@ -1046,15 +1099,70 @@ impl Shell {
                 } else {
                     "setup-started"
                 };
+                if installed.is_some() {
+                    self.keep_again(game, None);
+                }
                 self.write(Level::Info, what, game);
                 Ok(installed)
             }
             Err(error @ InstallError::Cancelled) => {
+                self.keep_again(game, None);
                 self.write(Level::Info, "install-cancelled", game);
                 Err(ErrorInfo::from(&error))
             }
-            Err(error) => Err(self.logged("install-failed", ErrorInfo::from(&error))),
+            Err(error) => {
+                // For another try.
+                if let Some(files) = given {
+                    let mut own = self.own.lock().unwrap_or_else(|e| e.into_inner());
+                    own.entry(game.to_owned()).or_insert(files);
+                }
+                // It can only come from files of the user, and they are gone.
+                let gone = matches!(error, InstallError::NotPossible(_))
+                    && without
+                    && catalog.game(game).is_none();
+                let mut info = ErrorInfo::from(&error);
+                if gone {
+                    info.code = "own-files-missing";
+                }
+                Err(self.logged("install-failed", info))
+            }
         }
+    }
+
+    /// Whether a game is installed here.
+    fn is_there(&self, game: &str) -> bool {
+        self.catalog()
+            .is_ok_and(|catalog| play::find(catalog, game).is_some())
+    }
+
+    /// The files of an earlier try, if all are still where they were and the
+    /// game is still not there.
+    fn files_again(&self, game: &str) -> Option<Vec<PathBuf>> {
+        let files = self
+            .again
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(game)
+            .cloned()?;
+        (files.iter().all(|file| file.exists()) && !self.is_there(game)).then_some(files)
+    }
+
+    /// Writes the key of a game down where the game looks for it. The key
+    /// itself goes into no log. False: it cannot be one.
+    pub fn set_key(&self, game: &str, key: &str) -> Result<bool, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game)
+            .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))?;
+        if installed.running {
+            return Err(ErrorInfo::from(&PlayError::AlreadyRunning(game.to_owned())));
+        }
+        let set = cdkey::set(game, key)
+            .map_err(|error| self.logged("key-not-set", ErrorInfo::from(&error)))?;
+        self.write(
+            Level::Info,
+            if set { "key-set" } else { "key-refused" },
+            game,
+        );
+        Ok(set)
     }
 
     /// Notes the better textures that came, and switches them on.

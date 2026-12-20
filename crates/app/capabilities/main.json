@@ -62,6 +62,8 @@
     "allow-cancel-install",
     "allow-make-ready",
     "allow-setup-open",
+    "allow-show-setup",
+    "allow-set-key",
     "allow-play",
     "allow-wait-for-game",
     "allow-return-to-game",

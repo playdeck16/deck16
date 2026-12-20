@@ -134,7 +134,7 @@ pub fn sweep(data_dir: &Path, catalog: &Catalog, env: Env) -> Swept {
 /// takes a while with gigabytes, without the two ever meeting.
 pub fn set_aside(data_dir: &Path, catalog: &Catalog, env: Env) -> Vec<PathBuf> {
     // A setup that is still open reads from what was unpacked for it.
-    if crate::disc::setup_is_open() {
+    if crate::disc::any_setup_is_open() {
         return Vec::new();
     }
     let mut left = Vec::new();

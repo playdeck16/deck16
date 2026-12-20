@@ -47,7 +47,7 @@
 .covers {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .cover-frame {
@@ -57,17 +57,34 @@
   padding: 1.5px;
 }
 
-.cover-frame::before {
+/* A line below the box of the chosen game. Under the pointer a short one
+   grows below the others. */
+.cover-frame::after {
   content: "";
   position: absolute;
-  inset: 0;
-  background: var(--accent);
-  clip-path: var(--cut-shape);
+  left: 1.5px;
+  right: 1.5px;
+  bottom: -5px;
+  height: 3px;
+  background: var(--ink);
   opacity: 0;
+  transform: scaleX(0);
+  transition:
+    transform 0.35s cubic-bezier(0.3, 1.2, 0.5, 1),
+    opacity 0.2s;
 }
 
-.cover-frame.on::before {
+.cover-frame:hover::after,
+.cover-frame:has(:focus-visible)::after {
+  opacity: 0.55;
+  transform: scaleX(0.45);
+}
+
+.cover-frame.on::after {
+  background: var(--accent);
+  box-shadow: 0 0 10px rgb(70 211 234 / 0.55);
   opacity: 1;
+  transform: none;
 }
 
 .cover {

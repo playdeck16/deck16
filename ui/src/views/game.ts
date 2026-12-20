@@ -4,8 +4,9 @@
 
 import { type App, isComplete } from "../app.ts";
 import { archiveHint } from "../components/archive-hint.ts";
-import { createBox, isCase } from "../components/box.ts";
+import { createBox } from "../components/box.ts";
 import { hdSwitch } from "../components/hd.ts";
+import { askKey } from "../components/key.ts";
 import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
 import { askWhere, choiceOf } from "../components/missions.ts";
@@ -17,6 +18,7 @@ import {
 import { createPad, light } from "../components/pad.ts";
 import { ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
 import { statusText } from "../components/status.ts";
+import { systems } from "../components/systems.ts";
 import { storedServers } from "../core/commands.ts";
 import type { ConsoleTitle, SystemFile } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
@@ -85,12 +87,12 @@ function ways(app: App, coming: Coming): HTMLElement {
 
 export function gameView(app: App): View {
   const scene = h("div", { class: "scene" });
-  const sides = h("div", { class: "box-sides" });
+  const marks = h("div", { class: "box-systems" });
   const info = h("div", { class: "info" });
   const element = h(
     "section",
     { class: "game", "aria-label": app.text("nav.play") },
-    h("div", { class: "stage" }, scene, sides),
+    h("div", { class: "stage" }, scene, marks),
     info,
   );
   const online = h("p", { class: "online", hidden: true });
@@ -100,7 +102,14 @@ export function gameView(app: App): View {
   let turn = 0;
   let shownPad = app.game.look.pad;
 
-  const boxHeight = () => Math.round(clamp(innerHeight * 0.46, 240, 400));
+  /** As large as the window allows. In a full screen it takes its room, and
+   *  the pad grows with it. */
+  const boxHeight = () => {
+    const most = clamp(innerWidth * 0.3, 240, 620);
+    return Math.round(clamp(innerHeight * (innerHeight > 900 ? 0.53 : 0.46), 240, most));
+  };
+  const putMarks = () =>
+    marks.replaceChildren(systems(app, app.title, app.game, ({ id }) => app.choose(id, "play")));
 
   let lightTimer = 0;
   let stopLight = () => {};
@@ -127,21 +136,6 @@ export function gameView(app: App): View {
     motion = new BoxMotion(
       { box, grip, body, pad: pad.querySelector(".pad-picture"), scene },
       { x: -6, y: 16 },
-    );
-    sides.replaceChildren(
-      segment(
-        app.text("game.edition"),
-        [
-          { value: "front", label: app.text("box.front"), tip: app.text("box.frontTip") },
-          { value: "spine", label: app.text("box.spine"), tip: app.text("box.spineTip") },
-          { value: "back", label: app.text("box.back"), tip: app.text("box.backTip") },
-        ],
-        "front",
-        (side) => {
-          const angles = { front: 0, spine: isCase(edition) ? 84 : 74, back: 164 };
-          motion?.show(angles[side]);
-        },
-      ),
     );
   };
 
@@ -315,6 +309,15 @@ export function gameView(app: App): View {
         );
       }
       if (look.online && !running) notes.push(onlineNote(look.online));
+      if (!running && installed.takes_key) {
+        notes.push(
+          h(
+            "button",
+            { type: "button", class: "link", on: { click: () => void askKey(app, game.id) } },
+            app.text(installed.needs_key ? "key.enter" : "key.change"),
+          ),
+        );
+      }
       if (!running) {
         notes.push(
           h(
@@ -673,6 +676,7 @@ export function gameView(app: App): View {
     () => body,
     () => motion?.resting === true && !document.querySelector("dialog[open]"),
   );
+  putMarks();
   putInfo();
   void putOnline();
 
@@ -687,6 +691,7 @@ export function gameView(app: App): View {
       }
     },
     update: (_, changed) => {
+      if (["game", "installed", "consoles", "i18n"].some((part) => changed.has(part as "game"))) putMarks();
       if (changed.has("game") || changed.has("boxes")) {
         swapBox();
         putInfo();

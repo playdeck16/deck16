@@ -245,7 +245,7 @@ fn lines(manifest: &str) -> Vec<Line> {
 
 /// A file below `folder`, however the folders and the file are written.
 /// Where nothing is called like that yet, the name as given.
-fn within(folder: &Path, relative: &str) -> PathBuf {
+pub(crate) fn within(folder: &Path, relative: &str) -> PathBuf {
     let mut path = folder.to_owned();
     for part in relative.split('/').filter(|part| !part.is_empty()) {
         let there = fs::read_dir(&path).ok().and_then(|entries| {
@@ -277,7 +277,7 @@ fn files_below(folder: &Path, prefix: &str, all: &mut Vec<String>) {
 
 /// Settings of those years have one byte for a character, and which
 /// character that is depends on the language. They go in and out unchanged.
-fn read_text(path: &Path) -> Option<String> {
+pub(crate) fn read_text(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     // Two bytes for a character: not ours to change.
     (!bytes.starts_with(&[0xff, 0xfe]))
@@ -329,6 +329,32 @@ fn with_line(text: &str, section: &str, key: &str, value: &str) -> String {
     lines.concat()
 }
 
+/// Puts the lines of a list into the settings of a game. `fill` puts in
+/// what stands between percent signs.
+pub(crate) fn lay_lines(
+    manifest: &str,
+    game: &Path,
+    fill: &dyn Fn(&str) -> String,
+) -> Result<(), InstallError> {
+    for line in lines(manifest) {
+        let file = within(game, &line.file);
+        // Only what is there: the game makes the others from these.
+        let Some(text) = read_text(&file) else {
+            continue;
+        };
+        let value = fill(&line.value);
+        let changed = if line.added {
+            with_line(&text, &line.section, &line.key, &value)
+        } else {
+            crate::style::with_added(&text, &line.section, &line.key, &value)
+        };
+        if changed != text {
+            fs::write(&file, text_bytes(&changed)).map_err(write_error(&file))?;
+        }
+    }
+    Ok(())
+}
+
 /// Puts the patch into the game: its files, then the lines in the settings,
 /// and the program last, so that a patch that was interrupted is laid again.
 fn lay(patch: &Path, place: &Place) -> Result<(), InstallError> {
@@ -363,21 +389,7 @@ fn lay(patch: &Path, place: &Place) -> Result<(), InstallError> {
         }
         fs::copy(&from, &to).map_err(write_error(&to))?;
     }
-    for line in lines(&manifest) {
-        let file = within(game, &line.file);
-        // Only what is there: the game makes the others from these.
-        let Some(text) = read_text(&file) else {
-            continue;
-        };
-        let changed = if line.added {
-            with_line(&text, &line.section, &line.key, &line.value)
-        } else {
-            crate::style::with_added(&text, &line.section, &line.key, &line.value)
-        };
-        if changed != text {
-            fs::write(&file, text_bytes(&changed)).map_err(write_error(&file))?;
-        }
-    }
+    lay_lines(&manifest, game, &str::to_owned)?;
     let Some(new) = last else {
         return Err(InstallError::WrongFile(crate::web::host(UT2003_FILE.2)));
     };

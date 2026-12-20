@@ -167,6 +167,17 @@ export interface Server {
   country: string;
   players: number;
   max_players: number;
+  hosted?: Hosted;
+}
+
+/** A match somebody opened in a hub of the pre-alpha. */
+export interface Hosted {
+  /** The address of the hub. */
+  hub: string;
+  state: "waiting" | "running" | "over";
+  /** The points of the teams, such as `3:2`, or empty. */
+  score: string;
+  netcode_plus: boolean;
 }
 
 export interface ServerList {
@@ -373,6 +384,8 @@ export interface GameEnd {
   clean: boolean;
   /** It fell over with a program that was just brought up to date. */
   back?: VersionOffer;
+  /** It fell over right at its start, and this draws it next time. */
+  drawn_by?: Renderer;
 }
 
 /** How much room Deck16's own folder takes, in bytes. */

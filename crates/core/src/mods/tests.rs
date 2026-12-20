@@ -130,6 +130,7 @@ fn download(bytes: &[u8], name: &str) -> Download {
             "https://two.example/x".into(),
         ],
         md5: None,
+        sha256: None,
     }
 }
 
@@ -609,4 +610,55 @@ fn a_file_named_by_its_md5_is_held_to_that() {
         load_it("900150983cd24fb0d6963f7d28e17f73"),
         Err(ModError::WrongFile)
     ));
+}
+
+#[test]
+fn a_plugin_goes_beside_the_game_and_leaves_no_trace() {
+    let game = Game::with("ut4");
+    let files: [(&str, &[u8]); 3] = [
+        ("NetcodePlus.uplugin", b"{}"),
+        (
+            "Binaries/Win64/UE4-NetcodePlus-Win64-Shipping.dll",
+            b"program",
+        ),
+        ("Binaries/Win64/UE4Server-x-Win64-Shipping.dll", b"server"),
+    ];
+    let bytes = umod::tests::package(&files);
+    let file = game.dir.path().join("download");
+    fs::write(&file, &bytes).unwrap();
+    let mut entry: Entry = serde_json::from_str(ENTRY).unwrap();
+    entry.page = plugin::NETCODE_PLUS.into();
+    let take = |page: &str, name: &str| {
+        let download = download(&bytes, name);
+        let entry = Entry {
+            page: page.into(),
+            ..entry.clone()
+        };
+        let cancel = Cancel::default();
+        game.mods
+            .take_in("ut4", &entry, &download, &file, &cancel, &mut |_| ())
+            .map(|()| download.sha1)
+    };
+    // Any other mod with a program in it brings nothing.
+    assert!(matches!(take("cc/1", "a"), Err(ModError::Nothing(_))));
+    let id = take(plugin::NETCODE_PLUS, "b").unwrap();
+
+    let plugins = game.dir.path().join("UnrealTournament/Plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    let program = plugins.join("NetcodePlus").join(files[1].0);
+    game.on(&id);
+    assert_eq!(fs::read(&program).unwrap(), b"program");
+    assert!(!program
+        .with_file_name("UE4Server-x-Win64-Shipping.dll")
+        .exists());
+    game.off(&id);
+    assert!(plugins.is_dir() && !plugins.join("NetcodePlus").exists());
+
+    // One the user put there stays whole, and nothing is mixed into it.
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "their own").unwrap();
+    game.on(&id);
+    assert!(!plugins.join("NetcodePlus/NetcodePlus.uplugin").exists());
+    game.off(&id);
+    assert_eq!(fs::read(&program).unwrap(), b"their own");
 }

@@ -342,6 +342,9 @@ pub struct Download {
     /// the file.
     #[serde(skip)]
     pub(super) md5: Option<String>,
+    /// Where the makers give this better one, the first is its beginning.
+    #[serde(skip)]
+    pub(super) sha256: Option<String>,
 }
 
 /// What the page of something says.
@@ -500,6 +503,7 @@ fn download(html: &str) -> Option<Download> {
         needs,
         addresses,
         md5: None,
+        sha256: None,
     })
 }
 
@@ -543,6 +547,9 @@ fn page(address: &str) -> Option<String> {
 
 /// The address of a page, for opening it in a browser.
 pub fn address(page_name: &str) -> Option<String> {
+    if page_name.starts_with("gh/") {
+        return super::plugin::address(page_name);
+    }
     if page_name.starts_with("cc/") {
         return super::utcc::address(page_name);
     }

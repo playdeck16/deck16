@@ -9,6 +9,7 @@ import "./mods.css";
 import type { App } from "../app.ts";
 import { broughtIn } from "../components/brought.ts";
 import { button, segment } from "../components/controls.ts";
+import { essentialsShelf } from "../components/essentials.ts";
 import { about, by, type Card, modCard, modImage, modPicture, warmModPictures } from "../components/mod-card.ts";
 import { openMod } from "../components/mod-details.ts";
 import { refreshMods } from "../components/mod-work.ts";
@@ -16,6 +17,7 @@ import { toast } from "../components/toast.ts";
 import * as commands from "../core/commands.ts";
 import type { ModEntry, ModKind } from "../core/types.ts";
 import { KINDS, MOD_GAMES, type ModGame, modGameOf, playedMaps } from "../data/mods.ts";
+import { ESSENTIALS } from "../data/essentials.ts";
 import { type Pick, PICKS, type Ways } from "../data/picks.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
@@ -52,6 +54,16 @@ const RATED: readonly ModGame[] = ["ut99", "ut2003", "ut2004", "ut3"];
 /** How many of the best liked are shown, and of what. */
 const LIKED = 10;
 const LIKED_KINDS: readonly [ModKind, TextKey][] = [["map", "mods.likedMaps"], ["model", "mods.likedModels"]];
+
+/** What fans made of this very game, in a sentence of its own. */
+const LEADS: Record<ModGame, TextKey> = {
+  unreal: "mods.lead.unreal",
+  ut99: "mods.lead.ut99",
+  ut2003: "mods.lead.ut2003",
+  ut2004: "mods.lead.ut2004",
+  ut3: "mods.lead.ut3",
+  ut4: "mods.lead.ut4",
+};
 
 /** Asks once and keeps the answer, but not a failure. */
 function once<T>(answers: Map<string, Promise<T>>, game: string, ask: () => Promise<T>): Promise<T> {
@@ -103,7 +115,8 @@ export function modsView(app: App): View {
   };
   const picked = ({ page }: ModEntry) => {
     const pick = PICKS[game!]?.find(({ entry }) => entry.page === page);
-    return pick ? { text: app.text(pick.text) } : {};
+    const text = pick?.text ?? ESSENTIALS[game!]?.find(({ entry }) => entry.page === page)?.text;
+    return text ? { text: app.text(text) } : {};
   };
   const block = (title: TextKey, ...content: HTMLElement[]) =>
     h("section", { class: "block" }, h("h3", {}, app.text(title)), ...content);
@@ -292,7 +305,13 @@ export function modsView(app: App): View {
         return place;
       });
       const own = PICKS[game];
-      room.replaceChildren(...(own.length > 0 ? [block("mods.picks", picks(own))] : []), live, ...best, news);
+      const basics = ESSENTIALS[game];
+      const shelf = basics.length > 0 &&
+        essentialsShelf(app, game, basics, ({ entry, size }) => card(entry, app.state.i18n.size(size)));
+      if (shelf) cards.push(shelf);
+      room.replaceChildren(
+        ...(shelf ? [block("mods.essentials", shelf.element)] : []),
+        ...(own.length > 0 ? [block("mods.picks", picks(own))] : []), live, ...best, news);
       if (app.start.server_games.includes(game)) {
         once(played, game, () => playedNow(game)).then(
           (maps) => {
@@ -430,7 +449,7 @@ export function modsView(app: App): View {
       });
       body = library.element;
     } else body = discover(game);
-    element.replaceChildren(...head, h("p", { class: "lead" }, app.text("mods.lead")), sides, body);
+    element.replaceChildren(...head, h("p", { class: "lead" }, app.text(LEADS[game])), sides, body);
   };
 
   return {

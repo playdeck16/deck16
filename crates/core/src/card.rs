@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The graphics cards of a computer with Windows and how old their drivers
+//! are. With an old one, or only the one that comes with Windows, the games
+//! of Deck16 are slow or do not start at all, and nothing says why.
+
+use serde::Serialize;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Card {
+    pub name: String,
+    pub driver: String,
+    /// `2024-05-31`, if the driver says so.
+    pub date: Option<String>,
+    pub advice: Option<Advice>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Advice {
+    /// Windows makes do without the driver of the maker.
+    Missing,
+    Old,
+}
+
+/// From then on there is very likely a newer one, in years.
+const OLD: i64 = 3;
+
+pub fn cards() -> Vec<Card> {
+    #[cfg(windows)]
+    let found = crate::windows::graphics_drivers();
+    #[cfg(not(windows))]
+    let found = Vec::<[String; 3]>::new();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let today = now.map_or(0, |since| since.as_secs() / 86_400) as i64;
+    found
+        .into_iter()
+        .map(|[name, driver, date]| card(name, driver, &date, today))
+        .collect()
+}
+
+/// `date` as Windows notes it: `5-31-2024`. `today` in days since 1970.
+fn card(name: String, driver: String, date: &str, today: i64) -> Card {
+    let parts: Vec<i64> = date.split('-').filter_map(|one| one.parse().ok()).collect();
+    let date = match parts[..] {
+        [month @ 1..=12, day @ 1..=31, year @ 1990..=2100] => Some((year, month, day)),
+        _ => None,
+    };
+    let basic = name.starts_with("Microsoft Basic") || name.contains("VGA");
+    let age = |(year, month, _): (i64, i64, i64)| {
+        // Close enough to count years by.
+        today - ((year - 1970) * 1461 / 4 + (month - 1) * 61 / 2)
+    };
+    let advice = if basic {
+        Some(Advice::Missing)
+    } else {
+        date.filter(|date| age(*date) > OLD * 365)
+            .map(|_| Advice::Old)
+    };
+    Card {
+        name,
+        driver,
+        date: date.map(|(year, month, day)| format!("{year}-{month:02}-{day:02}")),
+        advice,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_driver_is_told_from_a_new_one() {
+        // 2026-12-20
+        let today = 20_807;
+        let of = |name: &str, date| card(name.into(), "1.2".into(), date, today);
+        let new = of("NVIDIA GeForce RTX 3060", "5-31-2025");
+        assert_eq!(new.date.as_deref(), Some("2025-05-31"));
+        assert_eq!(new.advice, None);
+        assert_eq!(of("Radeon HD 7700", "2-9-2022").advice, Some(Advice::Old));
+        // The one of Windows itself always carries the same old date.
+        let basic = of("Microsoft Basic Display Adapter", "6-21-2006");
+        assert_eq!(basic.advice, Some(Advice::Missing));
+        assert_eq!(of("A card", "unknown").advice, None);
+    }
+}

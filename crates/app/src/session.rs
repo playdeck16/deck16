@@ -26,6 +26,9 @@ pub struct GameEnd {
     /// and the version before is still there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub back: Option<deck16_core::versions::Offer>,
+    /// It fell over right at its start, and next time this draws it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn_by: Option<deck16_core::style::Renderer>,
 }
 
 #[derive(Default)]
@@ -113,6 +116,7 @@ impl Session {
                 seconds: started.elapsed().as_secs(),
                 clean,
                 back: None,
+                drawn_by: None,
             };
             at_end(&mut end);
             let mut inner = session.lock();

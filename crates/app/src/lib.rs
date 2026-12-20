@@ -96,6 +96,17 @@ fn diagnostics_report(shell: State<'_, Shell>) -> Diagnostics {
     shell.diagnostics()
 }
 
+/// Writes the report into a file and shows it: nothing is sent anywhere.
+#[tauri::command(async)]
+fn save_report(shell: State<'_, Shell>) -> Result<(), ErrorInfo> {
+    shell.save_report(show_in_folder)
+}
+
+#[tauri::command(async)]
+fn graphics_cards() -> Vec<deck16_core::card::Card> {
+    deck16_core::card::cards()
+}
+
 #[tauri::command(async)]
 fn third_party_licenses() -> &'static str {
     THIRD_PARTY_LICENSES
@@ -495,7 +506,7 @@ fn mods_news(shell: State<'_, Shell>, game: String) -> Result<Vec<mods::Entry>, 
 /// The mods that bring packages another one lacks.
 #[tauri::command(async)]
 fn mods_bringing(game: String, packages: Vec<String>) -> Vec<mods::index::Bringer> {
-    mods::index::bringing(&game, &packages)
+    mods::bringing(&game, &packages)
 }
 
 #[tauri::command(async)]
@@ -510,6 +521,11 @@ fn mod_details(
 #[tauri::command(async)]
 fn mods_library(shell: State<'_, Shell>) -> Result<mods::View, ErrorInfo> {
     shell.mods_library()
+}
+
+#[tauri::command(async)]
+fn mods_refresh(shell: State<'_, Shell>) -> Option<String> {
+    shell.mods_refresh()
 }
 
 #[tauri::command(async)]
@@ -953,10 +969,23 @@ fn window_action(app: AppHandle, window: WebviewWindow, action: String) {
 }
 
 /// The content reaches to the upper edge, so the interface says where the
-/// window can be taken hold of.
+/// window can be taken hold of. One that covers the screen becomes a window
+/// again under the pointer, as other programs do it.
 #[tauri::command(async)]
 fn drag_window(window: WebviewWindow) {
-    let _ = window.start_dragging();
+    let held = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if window_mode::is_fullscreen(&held) {
+            window_mode::set_fullscreen(&held, false);
+            if let (Ok(pointer), Ok(size)) = (held.cursor_position(), held.outer_size()) {
+                let _ = held.set_position(tauri::PhysicalPosition::new(
+                    pointer.x - f64::from(size.width) / 2.0,
+                    pointer.y - 14.0 * held.scale_factor().unwrap_or(1.0),
+                ));
+            }
+        }
+        let _ = held.start_dragging();
+    });
 }
 
 /// The settings files of a game, for changing them by hand.
@@ -1312,6 +1341,8 @@ pub fn run() {
             start,
             set_setting,
             diagnostics_report,
+            save_report,
+            graphics_cards,
             third_party_licenses,
             open_link,
             report_problem,
@@ -1352,6 +1383,7 @@ pub fn run() {
             mod_details,
             mods_bringing,
             mods_library,
+            mods_refresh,
             mod_fetch,
             cancel_mod,
             mod_switch,

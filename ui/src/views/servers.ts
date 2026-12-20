@@ -9,12 +9,13 @@ import { button, segment } from "../components/controls.ts";
 import { watchPlace } from "../components/place.ts";
 import { toast } from "../components/toast.ts";
 import * as commands from "../core/commands.ts";
-import type { ErrorInfo, Piece, SavedServers, ServerList, Visit } from "../core/types.ts";
+import type { ErrorInfo, Hosted, Piece, SavedServers, ServerList, Visit } from "../core/types.ts";
 import {
   choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, isSilent, mapOf, modeOf, modesOf, nameOf,
-  NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, type Wishes,
+  NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, underHubs, type Wishes,
 } from "../data/servers.ts";
 import type { Game } from "../data/games.ts";
+import { MEETINGS } from "../data/community.ts";
 import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import type { TextKey } from "../i18n/index.ts";
@@ -44,6 +45,13 @@ const COLUMNS: [Order, TextKey][] = [
   ["players", "servers.players"],
   ["ping", "servers.ping"],
 ];
+
+const STATES = {
+  waiting: "servers.stateWaiting", running: "servers.stateRunning", over: "servers.stateOver",
+} as const satisfies Record<string, TextKey>;
+
+/** What the core calls the mode of a hub. */
+const HUB = "Hub";
 
 interface Row {
   element: HTMLElement;
@@ -124,6 +132,8 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     { type: "button", class: "link", on: { click: () => void app.openLink(source.link) } },
     sourceText([]),
   );
+  const meetings = (MEETINGS[game] ?? []).map(({ link, name }) =>
+    h("button", { type: "button", class: "link", on: { click: () => void app.openLink(link) } }, name));
   const { i18n } = app.state;
   const life = new AbortController();
   const on = { signal: life.signal };
@@ -247,6 +257,12 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
 
   // ------------------------------------------------------------------ rows
 
+  const stateOf = ({ state, score }: Hosted) =>
+    state === "running" && score ? score : app.text(STATES[state]);
+
+  /** The matches that are open in a hub now. */
+  const matchesIn = (hub: string) => [...entries.values()].filter(({ server }) => server.hosted?.hub === hub);
+
   function makeRow(entry: Entry): Row {
     const { address } = entry.server;
     const star = h("button", {
@@ -268,7 +284,8 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       },
       name, map, mode, players, ping,
     );
-    const element = h("div", { class: "server-row" }, star, main);
+    const { hosted } = entry.server;
+    const element = h("div", { class: hosted ? "server-row hosted" : "server-row" }, star, main);
     const update = (now: Entry) => {
       const favourite = favourites.has(address);
       star.replaceChildren(icon(favourite ? "starred" : "star", 15));
@@ -276,11 +293,13 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       star.setAttribute("aria-label", app.text(favourite ? "servers.unstar" : "servers.star"));
       name.replaceChildren(
         ...(now.answer?.facts?.password ? [icon("lock", 13)] : []),
-        ...nameParts(now.answer?.facts?.name_pieces, nameOf(now)),
+        ...nameParts(now.server.hosted ? undefined : now.answer?.facts?.name_pieces, nameOf(now)),
+        ...(now.server.hosted ? [h("small", { class: now.server.hosted.state }, stateOf(now.server.hosted))] : []),
       );
       const found = peopleFound(now, wish.search);
       if (found.length > 0) name.prepend(h("b", { class: "found" }, found.slice(0, 3).join(", ")));
-      map.textContent = mapOf(now);
+      const matches = matchesIn(address).length;
+      map.textContent = matches > 0 ? app.text("servers.matches", { count: matches }) : mapOf(now);
       const [here, places] = [playersOf(now), placesOf(now)];
       players.textContent = `${here}/${places}`;
       players.classList.toggle("some", here > 0);
@@ -304,7 +323,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
   }
 
   function draw(): void {
-    shown = choose(entries.values(), wish, favourites);
+    shown = underHubs(choose(entries.values(), wish, favourites), entries);
     const elements = shown.slice(0, limit).map((entry) => rowOf(entry).element);
     if (elements.length > 0) {
       const { scrollTop } = body;
@@ -651,8 +670,11 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     const full = entry !== undefined && placesOf(entry) > 0 && playersOf(entry) >= placesOf(entry);
     const wanted = app.state.wanted?.address === address;
 
+    const hosted = entry?.server.hosted;
+    const hub = hosted && entries.get(hosted.hub);
+
     const parts: (Node | null)[] = [
-      h("h3", {}, ...nameParts(facts?.name_pieces, name)),
+      h("h3", {}, ...nameParts(hosted ? undefined : facts?.name_pieces, name)),
       h(
         "p",
         { class: "where" },
@@ -662,7 +684,10 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       h(
         "dl",
         { class: "facts" },
-        line("servers.mode", modeOf(facts?.mode || entry?.server.mode || "")),
+        hub ? h("div", {}, h("dt", {}, HUB), h("dd", {}, toServer(hub.server.address, nameOf(hub)))) : null,
+        line("servers.state", hosted && app.text(STATES[hosted.state])),
+        line("servers.points", hosted?.score),
+        line("servers.mode", modeOf(hosted ? entry!.server.mode : facts?.mode || entry?.server.mode || "")),
         entry && line("servers.players", `${playersOf(entry)}/${placesOf(entry)}`),
         line("servers.ping", visit ? `${visit.ping} ms` : entry && pingOf(entry) ? `${pingOf(entry)} ms` : null),
         line("servers.country", country && `${flag(country)} ${countryName(country)}`),
@@ -707,6 +732,8 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
                 ? app.text("game.incomplete")
                 : app.text("servers.notInstalled", { game: gameName }),
           ),
+      hosted?.netcode_plus ? netcodeNote() : null,
+      openMatches(address),
       facts?.password ? h("p", { class: "note" }, icon("lock", 13), app.text("servers.password")) : null,
       visitProblem &&
         h("p", { class: "note" }, i18n.code("error", visitProblem.code) ?? app.text("error.unknown")),
@@ -731,6 +758,34 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     details.replaceChildren(...parts.filter((part) => part !== null));
     const now = details.querySelector(".people");
     if (now) now.scrollTop = scrollTop;
+  }
+
+  const toServer = (address: string, name: string) =>
+    h("button", { type: "button", class: "link", on: { click: () => pick(address) } }, name);
+
+  /** What can be joined in a hub without waiting in it. */
+  function openMatches(hub: string): HTMLElement | null {
+    const matches = matchesIn(hub);
+    if (matches.length === 0) return null;
+    return h(
+      "ul",
+      { class: "matches" },
+      ...matches.map((entry) => {
+        const { server } = entry;
+        const what = `${server.mode} · ${mapOf(entry)} · ${playersOf(entry)}/${placesOf(entry)}`;
+        return h("li", {}, toServer(server.address, what), h("small", {}, stateOf(server.hosted!)));
+      }),
+    );
+  }
+
+  function netcodeNote(): HTMLElement {
+    return h(
+      "p",
+      { class: "note" },
+      app.text("servers.netcodePlus"), " ",
+      h("button", { type: "button", class: "link", on: { click: () => app.choose(game, "mods") } },
+        app.text("servers.toMods")),
+    );
   }
 
   function people(): HTMLElement | null {
@@ -891,6 +946,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
         stand,
         h("span", {}, app.text("servers.bots")),
         sourceLink,
+        meetings.length > 0 && h("p", { class: "meetings" }, app.text("servers.meet"), ...meetings),
       ),
     ],
     start,

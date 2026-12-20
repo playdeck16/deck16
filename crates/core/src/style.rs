@@ -231,6 +231,60 @@ pub fn choices(game: &str, os: Os) -> Option<Choices> {
     })
 }
 
+/// What draws the picture after `now` did not work: the next one in the list
+/// of this system. `None`: there is no other.
+fn after(game: &str, os: Os, now: Option<Renderer>) -> Option<Renderer> {
+    let all = choices(game, os)?.renderers;
+    let now = now.filter(|now| all.contains(now));
+    let at = now.map_or(Some(0), |now| all.iter().position(|one| *one == now))?;
+    all.get(at + 1).copied()
+}
+
+/// After a game fell over right at its start: lets another renderer draw it
+/// next time, which is what helps with most cards and drivers. Answers with
+/// the one it will be.
+pub fn try_another_renderer(
+    data_dir: &Path,
+    place: &Place,
+    game: &str,
+    remastered: bool,
+) -> Option<Renderer> {
+    let os = Os::current();
+    if remastered {
+        let mut styles = Styles::load(data_dir);
+        let mut tuning = styles.tuning(game);
+        let next = after(game, os, tuning.renderer)?;
+        tuning.renderer = Some(next);
+        styles.games.insert(game.to_owned(), tuning);
+        return styles.save(data_dir).is_ok().then_some(next);
+    }
+    let file = place.settings.as_deref()?;
+    let (text, encoding) = screen::read(file).ok()?;
+    let (text, next) = with_another_renderer(&text, game, os)?;
+    screen::write(file, &text, encoding).ok()?;
+    Some(next)
+}
+
+/// The same for the settings of the game itself.
+fn with_another_renderer(text: &str, game: &str, os: Os) -> Option<(String, Renderer)> {
+    let key = match game {
+        "ut2004" => "RenderDevice",
+        _ => "GameRenderDevice",
+    };
+    let said = value_of(text, "Engine.Engine", key)?;
+    let mut all = choices(game, os)?.renderers.iter().copied();
+    let now = all.find(|one| class(game, *one).eq_ignore_ascii_case(said.trim()));
+    let next = match now {
+        Some(now) => after(game, os, Some(now))?,
+        // One from the days of the game.
+        None => choices(game, os)?.renderers.first().copied()?,
+    };
+    Some((
+        with_added(text, "Engine.Engine", key, class(game, next)),
+        next,
+    ))
+}
+
 /// The class names of the renderers in the settings files.
 fn class(game: &str, renderer: Renderer) -> &'static str {
     match (renderer, game) {
@@ -1219,5 +1273,29 @@ mod tests {
         assert!(folder.join("Mine.utx").exists());
         assert!(home.path().join("game/out.utx").exists());
         assert!(!can_remove_hd_textures(&data, "ut99", &place));
+    }
+
+    #[test]
+    fn another_renderer_is_tried_once_each() {
+        let text = "[Engine.Engine]\nGameRenderDevice=D3DDrv.D3DRenderDevice\n";
+        let (text, next) = with_another_renderer(text, "ut99", Os::Windows).unwrap();
+        assert_eq!(next, Renderer::Direct3d11);
+        let mut now = text;
+        let mut seen = Vec::new();
+        while let Some((text, next)) = with_another_renderer(&now, "ut99", Os::Windows) {
+            now = text;
+            seen.push(next);
+        }
+        assert_eq!(
+            seen,
+            [Renderer::Vulkan, Renderer::Direct3d9, Renderer::Opengl]
+        );
+        // "Automatic" is the first of them.
+        assert_eq!(
+            after("ut2004", Os::Windows, None),
+            Some(Renderer::Direct3d9)
+        );
+        assert_eq!(after("ut2003", Os::Windows, None), None);
+        assert_eq!(after("ut99", Os::Linux, None), None);
     }
 }

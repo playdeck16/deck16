@@ -11,7 +11,7 @@ import { toast } from "../components/toast.ts";
 import { versionRows } from "../components/versions.ts";
 import * as commands from "../core/commands.ts";
 import type { Storage } from "../core/types.ts";
-import { diagnosticsReport, thirdPartyLicenses } from "../core/commands.ts";
+import { diagnosticsReport, graphicsCards, saveReport, thirdPartyLicenses } from "../core/commands.ts";
 import type { Edition, Game } from "../data/games.ts";
 import { systemOf } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
@@ -258,8 +258,15 @@ function about(app: App): HTMLElement {
           small: true,
           onClick: () => void copyDiagnostics(app),
         }),
+        button({
+          label: app.text("diagnostics.save"),
+          icon: "download",
+          small: true,
+          onClick: () => void saveReport().catch((thrown: unknown) => toast(app.errorText(thrown))),
+        }),
       ),
     ),
+    drivers(app),
     row(
       app.text("about.licenses"),
       app.text("about.license"),
@@ -310,6 +317,21 @@ function connections(app: App): HTMLElement {
 }
 
 // ------------------------------------------------------------- reports
+
+/** A word about the driver, if no card has one to trust. */
+function drivers(app: App): HTMLElement {
+  const note = h("p", { class: "row note", hidden: true });
+  graphicsCards().then((cards) => {
+    const [first] = cards;
+    if (!first || cards.some(({ advice }) => advice === null)) return;
+    const { name, date } = cards.find(({ advice }) => advice === "old") ?? first;
+    note.textContent = date && cards.some(({ advice }) => advice === "old")
+      ? app.text("diagnostics.driverOld", { card: name, date: app.state.i18n.date(date) })
+      : app.text("diagnostics.driverMissing");
+    note.hidden = false;
+  }, () => {});
+  return note;
+}
 
 async function report(app: App): Promise<string | null> {
   try {

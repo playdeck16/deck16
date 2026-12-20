@@ -68,6 +68,9 @@ pub const ERROR_CODES: [&str; 5] = [
 /// interface must not flush everything else out of the log.
 const MAX_REPORTED_PROBLEMS: u32 = 50;
 
+/// A game that falls over within so many seconds did not get to its menu.
+const AT_ITS_START: u64 = 20;
+
 /// How long a game may take to end by itself.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// The same for an emulator, which may have to write the saves of a console.
@@ -1234,7 +1237,7 @@ impl Shell {
                 None => format!("{game} with {} {}", emulator.name, emulator.version_here()),
             };
             self.write(Level::Info, "game-started", &message);
-            self.follow(game, child, PATIENCE_EMULATOR);
+            self.follow(game, child, PATIENCE_EMULATOR, None);
             self.session.may_pause();
             if let Some(port) = consoles.port_of(game).filter(|_| cfg!(target_os = "macos")) {
                 self.session.goes_on_anew(|| port.process());
@@ -1526,7 +1529,8 @@ impl Shell {
             // Only a note for next time; the game is on its way already.
             let _ = self.servers.joined(game, address);
         }
-        self.follow(game, child, PATIENCE);
+        let rescue = (!apart).then(|| (installed.place.clone(), remastered));
+        self.follow(game, child, PATIENCE, rescue);
         Ok(())
     }
 
@@ -1617,7 +1621,15 @@ impl Shell {
         Ok(fine)
     }
 
-    fn follow(&self, game: &str, child: Child, patience: Duration) {
+    /// `rescue`: where the game is and whether it is "Remastered", if another
+    /// renderer may help it up.
+    fn follow(
+        &self,
+        game: &str,
+        child: Child,
+        patience: Duration,
+        rescue: Option<(play::Place, bool)>,
+    ) {
         let log = Log::in_data_dir(&self.data_dir);
         let data_dir = self.data_dir.clone();
         Session::begin(&self.session, game, child, patience, move |end| {
@@ -1627,6 +1639,17 @@ impl Shell {
             let message = format!("{} {how} after {} s", end.game, end.seconds);
             let _ = log.write(Level::Info, "game-ended", &message);
             end.back = versions::after_game(&data_dir, &end.game, end.clean, end.seconds);
+            if let Some((place, remastered)) = rescue.filter(|_| {
+                // A version that was just exchanged is the likelier reason.
+                end.back.is_none() && !end.clean && end.seconds < AT_ITS_START
+            }) {
+                end.drawn_by =
+                    style::try_another_renderer(&data_dir, &place, &end.game, remastered);
+                if let Some(next) = end.drawn_by {
+                    let message = format!("{} is drawn by {next:?} from now on", end.game);
+                    let _ = log.write(Level::Warning, "renderer-changed", &message);
+                }
+            }
         });
     }
 
@@ -1685,6 +1708,24 @@ impl Shell {
             // It waits in the library while the game is open.
             Some(installed) if !installed.running => self.mod_switch(game, &id, true, false),
             _ => Ok(mods::Outcome::of(&id)),
+        }
+    }
+
+    /// Keeps NetcodePlus at the version servers ask for. Not being able to is
+    /// no reason to bother anybody: the next start tries again.
+    pub fn mods_refresh(&self) -> Option<String> {
+        let installed = play::find(self.catalog().ok()?, "ut4")?;
+        match self.mods.refresh(&installed, &Cancel::default()) {
+            Ok(name) => {
+                if let Some(name) = &name {
+                    self.write(Level::Info, "mod-renewed", name);
+                }
+                name
+            }
+            Err(error) => {
+                self.write(Level::Warning, "mod-not-renewed", &error.to_string());
+                None
+            }
         }
     }
 
@@ -1797,6 +1838,25 @@ impl Shell {
 
     pub fn diagnostics(&self) -> Diagnostics {
         diagnostics(&self.data_dir, &self.built_in_catalog)
+    }
+
+    /// The report as a file, for attaching it to a message. One is enough:
+    /// the next takes its place.
+    pub fn save_report(
+        &self,
+        show: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<(), ErrorInfo> {
+        let file = self.data_dir.join("Deck16-Report.json");
+        let report = self.diagnostics();
+        serde_json::to_vec_pretty(&report)
+            .map_err(std::io::Error::from)
+            .and_then(|text| std::fs::write(&file, text))
+            .and_then(|()| show(&file))
+            .map_err(|error| ErrorInfo {
+                code: "io-error",
+                message: format!("the report cannot be written: {error}"),
+                details: Vec::new(),
+            })
     }
 
     pub fn art(&self, name: &str) -> Option<Art> {

@@ -239,6 +239,40 @@ pub struct Server {
     pub country: String,
     pub players: u32,
     pub max_players: u32,
+    /// A match inside a hub of the pre-alpha.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosted: Option<Hosted>,
+}
+
+/// A match somebody opened in a hub: a server of its own for as long as it
+/// lasts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hosted {
+    /// The address of the hub.
+    pub hub: String,
+    pub state: MatchState,
+    /// The points of the teams, such as `3:2`.
+    pub score: String,
+    /// Only those who have the add-on NetcodePlus can join.
+    pub netcode_plus: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchState {
+    Waiting,
+    Running,
+    Over,
+}
+
+impl MatchState {
+    fn read(state: &str) -> Self {
+        match state {
+            "WaitingToStart" | "EnteringMap" | "PlayerIntro" | "CountdownToBegin" => Self::Waiting,
+            "WaitingPostMatch" | "MapVoteHappening" | "LeavingMap" | "Aborted" => Self::Over,
+            _ => Self::Running,
+        }
+    }
 }
 
 impl Server {
@@ -941,6 +975,7 @@ fn server_from(ip: Ipv4Addr, port: u16, query_port: u16, facts: Facts) -> Server
         country: String::new(),
         players: facts.players.unwrap_or(0).min(999),
         max_players: facts.max_players.unwrap_or(0).min(999),
+        hosted: None,
     }
 }
 
@@ -959,6 +994,7 @@ fn known_servers() -> Vec<Server> {
                 country: String::new(),
                 players: 0,
                 max_players: 0,
+                hosted: None,
             })
         })
         .collect()
@@ -1052,6 +1088,7 @@ fn read_list(bytes: &[u8], allow_local: bool) -> Result<(Vec<Server>, usize), Se
                 },
                 players: count("numplayers"),
                 max_players: count("maxplayers"),
+                hosted: None,
             })
         })
         .collect();
@@ -1061,12 +1098,79 @@ fn read_list(bytes: &[u8], allow_local: bool) -> Result<(Vec<Server>, usize), Se
 /// The map on which a hub waits. People there are choosing a match.
 const HUB_MAP: &str = "UT-Entry";
 
+/// What a server of the pre-alpha is told apart by.
+const SERVER_ID: &str = "UT_SERVERINSTANCEGUID_s";
+
+/// The hubs in a list, and what people called the matches in them.
+#[derive(Default)]
+struct Hubs<'a> {
+    addresses: HashMap<&'a str, String>,
+    names: HashMap<&'a str, &'a str>,
+}
+
+/// What belongs to NetcodePlus, as servers write it down: its own modes and
+/// the packages that count on it.
+const NETCODE_PLUS: [&str; 8] = [
+    "elimplus",
+    "ncplus",
+    "netcodeplus",
+    "ncstockweapons",
+    "ncwepmut",
+    "mutinstagibncp",
+    "wipeoutmutator",
+    "utplus",
+];
+
+/// What the list says of a match inside a hub.
+fn hosted(about: &serde_json::Value, hubs: &Hubs) -> Option<Hosted> {
+    let word = |key: &str| about[key].as_str().unwrap_or_default();
+    let id = word("UT_HUBGUID_s");
+    // A server that is no hub names itself there.
+    let hub = hubs.addresses.get(id).filter(|_| id != word(SERVER_ID))?;
+    let asks = ["GAMEMODE_s", "UU_FORCEDMUTATORS_s", "UU_GAMEOPTIONS_s"]
+        .map(|key| word(key).to_lowercase())
+        .join(" ");
+    let teams: Vec<&str> = word("UU_TEAMSCORES_s").split(',').collect();
+    let points = teams.len() == 2
+        && teams
+            .iter()
+            .all(|one| (1..=3).contains(&one.len()) && one.bytes().all(|b| b.is_ascii_digit()));
+    Some(Hosted {
+        hub: hub.clone(),
+        state: MatchState::read(word("UT_MATCHSTATE_s")),
+        score: if points {
+            teams.join(":")
+        } else {
+            String::new()
+        },
+        netcode_plus: NETCODE_PLUS.iter().any(|one| asks.contains(one)),
+    })
+}
+
 /// Reads the answer of the master server of the Unreal Tournament of 2014:
 /// a list of sessions as Epic's service used to describe them.
 fn read_unreal4_list(bytes: &[u8], allow_local: bool) -> Result<Vec<Server>, ServerError> {
     use serde_json::Value;
     let entries: Vec<Value> =
         serde_json::from_slice(bytes).map_err(|e| ServerError::BadList(e.to_string()))?;
+    let address_of = |entry: &Value| {
+        let ip: Ipv4Addr = entry["serverAddress"].as_str()?.trim().parse().ok()?;
+        let port = u16::try_from(entry["serverPort"].as_u64()?).ok()?;
+        (port != 0 && acceptable(ip, allow_local)).then(|| format!("{ip}:{port}"))
+    };
+    let mut hubs = Hubs::default();
+    for entry in &entries {
+        let about = &entry["attributes"];
+        if about["MAPNAME_s"] != HUB_MAP {
+            continue;
+        }
+        if let (Some(address), Some(id)) = (address_of(entry), about[SERVER_ID].as_str()) {
+            hubs.addresses.insert(id, address);
+        }
+        let names = about["UU_CUSTOMMATCHNAMES_s"].as_str().unwrap_or_default();
+        let names = names.lines().filter_map(|line| line.split_once(':'));
+        hubs.names.extend(names);
+    }
     let mut seen = HashSet::new();
     let mut servers: Vec<Server> = entries
         .iter()
@@ -1074,18 +1178,21 @@ fn read_unreal4_list(bytes: &[u8], allow_local: bool) -> Result<Vec<Server>, Ser
             let about = &entry["attributes"];
             let word = |value: &Value| text::from_web(value.as_str().unwrap_or_default().trim());
             let count = |value: &Value| u32::try_from(value.as_u64()?).ok().map(|n| n.min(999));
-            let ip: Ipv4Addr = entry["serverAddress"].as_str()?.trim().parse().ok()?;
-            let port = u16::try_from(entry["serverPort"].as_u64()?).ok()?;
-            if port == 0 || !acceptable(ip, allow_local) {
-                return None;
-            }
-            let address = format!("{ip}:{port}");
+            let address = address_of(entry)?;
+            let port = address.rsplit_once(':')?.1.parse().ok()?;
             if !seen.insert(address.clone()) {
                 return None;
             }
-            let name = [&about["UT_SERVERNAME_s"], &entry["serverName"]]
+            let given = about[SERVER_ID]
+                .as_str()
+                .and_then(|id| hubs.names.get(id))
+                .map(|name| text::from_web(name.trim()))
+                // Some are drawn out of blocks, and one is the same for all.
+                .filter(|name| name.chars().filter(|c| c.is_alphanumeric()).count() > 2)
+                .filter(|name| name != "Game Over");
+            let name = given
                 .into_iter()
-                .map(word)
+                .chain([&about["UT_SERVERNAME_s"], &entry["serverName"]].map(word))
                 .find(|name| !name.is_empty())
                 .unwrap_or_else(|| address.clone());
             let map = word(&about["MAPNAME_s"]);
@@ -1107,6 +1214,7 @@ fn read_unreal4_list(bytes: &[u8], allow_local: bool) -> Result<Vec<Server>, Ser
                     .or_else(|| count(&entry["totalPlayers"]))
                     .unwrap_or(0),
                 max_players: count(&about["UT_MAXPLAYERS_i"]).unwrap_or(0),
+                hosted: hosted(about, &hubs),
             })
         })
         .collect();
@@ -1149,6 +1257,38 @@ mod tests {
         );
         assert_eq!((server.players, server.max_players), (3, 15));
         assert!(read_unreal4_list(b"{}", false).is_err());
+    }
+
+    #[test]
+    fn matches_belong_to_their_hub() {
+        let list = br#"[
+            {"serverAddress":"109.230.239.30","serverPort":7877,"attributes":{"MAPNAME_s":"UT-Entry",
+             "UT_SERVERNAME_s":"Hub","UT_SERVERINSTANCEGUID_s":"H","UU_CUSTOMMATCHNAMES_s":"A:Friday cup\nB:\u2588 \u2588"}},
+            {"serverAddress":"109.230.239.30","serverPort":8001,"attributes":{"MAPNAME_s":"DM-Chill",
+             "GAMEMODE_s":"/Game/ElimPlus.ElimPlus_C","UT_SERVERNAME_s":"Elim on DM-Chill","UT_HUBGUID_s":"H",
+             "UT_SERVERINSTANCEGUID_s":"A","UT_MATCHSTATE_s":"InProgress","UU_TEAMSCORES_s":"3,2"}},
+            {"serverAddress":"109.230.239.30","serverPort":8002,"attributes":{"MAPNAME_s":"DM-Chill",
+             "UT_SERVERNAME_s":"DM on DM-Chill","UT_HUBGUID_s":"H","UT_SERVERINSTANCEGUID_s":"B",
+             "UT_MATCHSTATE_s":"WaitingToStart","UU_TEAMSCORES_s":"x,2"}},
+            {"serverAddress":"85.215.170.86","serverPort":7777,"attributes":{"MAPNAME_s":"DM-Chill",
+             "UT_HUBGUID_s":"C","UT_SERVERINSTANCEGUID_s":"C"}}
+        ]"#;
+        let servers = read_unreal4_list(list, false).unwrap();
+        let find = |port: u16| servers.iter().find(|one| one.query_port == port).unwrap();
+        assert_eq!(find(7877).hosted, None);
+        assert_eq!(find(7777).hosted, None);
+        assert_eq!(find(8001).name, "Friday cup");
+        let hosted = |state, score: &str, netcode_plus| {
+            Some(Hosted {
+                hub: "109.230.239.30:7877".into(),
+                state,
+                score: score.into(),
+                netcode_plus,
+            })
+        };
+        assert_eq!(find(8001).hosted, hosted(MatchState::Running, "3:2", true));
+        assert_eq!(find(8002).name, "DM on DM-Chill");
+        assert_eq!(find(8002).hosted, hosted(MatchState::Waiting, "", false));
     }
 
     const LIST: &str = r#"[[

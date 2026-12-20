@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import type { Answer, Facts, Server } from "../src/core/types.ts";
 import {
-  choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, modeOf, modesOf, readable,
+  choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, modeOf, modesOf, readable, underHubs,
 } from "../src/data/servers.ts";
 
 const server = (address: string, changes: Partial<Server> = {}): Server => ({
@@ -37,6 +37,21 @@ test("servers with people come first, the near ones before the far", () => {
   assert.equal(names(choose(LIST, DEFAULT_WISHES, none)), "b d a e");
   assert.equal(names(choose(LIST, { ...DEFAULT_WISHES, show: "all" }, none)), "b d a e c");
   assert.equal(names(choose(LIST, { ...DEFAULT_WISHES, order: "ping" }, none)), "d b a e");
+});
+
+test("matches stand below their hub, which comes along for them", () => {
+  const hosted = { hub: "h", state: "running" as const, score: "", netcode_plus: false };
+  const list: Entry[] = [
+    { server: server("a", { players: 5 }) },
+    { server: server("h") },
+    { server: server("m", { players: 8, hosted }) },
+    { server: server("n", { players: 2, hosted }) },
+    { server: server("o", { players: 1, hosted: { ...hosted, hub: "gone" } }) },
+  ];
+  const all = new Map(list.map((entry) => [entry.server.address, entry]));
+  assert.equal(names(underHubs(choose(list, DEFAULT_WISHES, none), all)), "h m n a o");
+  const everything = choose(list, { ...DEFAULT_WISHES, show: "all" }, none);
+  assert.equal(names(underHubs(everything, all)), "h m n a o");
 });
 
 test("filters and search work together", () => {

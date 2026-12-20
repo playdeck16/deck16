@@ -19,6 +19,7 @@ import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
 import { showFinds } from "./components/finds.ts";
 import { refreshMods } from "./components/mod-work.ts";
+import { RENDERERS } from "./components/remastered.ts";
 import { askScreen } from "./components/screen.ts";
 import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
@@ -340,6 +341,9 @@ export class App {
       const end = await commands.waitForGame();
       if (end?.back) {
         offerWayBack(this, name, end.back);
+      } else if (end?.drawn_by) {
+        toast(this.text("game.otherRenderer", { game: name, renderer: RENDERERS[end.drawn_by] }));
+        await this.refreshStyles();
       } else if (end && !end.clean && end.seconds < TOO_SHORT) {
         toast(this.text("game.endedAtOnce", { game: name }));
       }

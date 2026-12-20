@@ -417,6 +417,51 @@
   display: none;
 }
 
+/* ------------------------------------------------------------ essentials */
+
+.essentials-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.essentials-head .note {
+  max-width: 720px;
+  margin: 0;
+}
+
+.essential {
+  position: relative;
+  min-width: 0;
+}
+
+.essential-tick {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: rgb(6 9 12 / 0.86);
+  cursor: pointer;
+}
+
+.essential-tick input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.essentials [hidden] {
+  display: none;
+}
+
 .mod-next {
   margin: 28px 0 18px;
 }

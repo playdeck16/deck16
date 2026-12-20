@@ -101,7 +101,7 @@ const DOM: &[&str] = &["DOM"];
 const BR: &[&str] = &["BR"];
 
 #[rustfmt::skip]
-const KINDS: [Kind; 37] = [
+const KINDS: [Kind; 42] = [
     kind("ut99", "dm", "Deathmatch", DM, "Botpack.DeathMatchPlus", of_1999("Botpack.DeathMatchPlus", "FragLimit")),
     kind("ut99", "tdm", "Team Deathmatch", DM, "Botpack.TeamGamePlus", of_1999("Botpack.TeamGamePlus", "GoalTeamScore")),
     kind("ut99", "ctf", "Capture the Flag", CTF, "Botpack.CTFGame", of_1999("Botpack.CTFGame", "GoalTeamScore")),
@@ -121,6 +121,9 @@ const KINDS: [Kind; 37] = [
     kind("ut2003", "lms", "Last Man Standing", DM, "BonusPack.xLastManStandingGame", None),
     kind("ut2003", "mutant", "Mutant", DM, "BonusPack.xMutantGame", None),
     kind("ut2003", "invasion", "Invasion", DM, "SkaarjPack.Invasion", None),
+    kind("ut2003", "freeze", "Team Freeze", DM, "TeamFreeze.TeamFreezeTeamGame", None),
+    kind("ut2003", "koth", "King of the Hill", &["KOTH"], "ChaosGames.KOTH", None),
+    kind("ut2003", "duel", "Chaos Duel", &["Duel"], "ChaosGames.Duel", None),
 
     kind("ut2004", "dm", "Deathmatch", DM, "XGame.xDeathMatch", later("XGame.xDeathMatch")),
     kind("ut2004", "tdm", "Team Deathmatch", DM, "XGame.xTeamGame", later("XGame.xTeamGame")),
@@ -130,6 +133,8 @@ const KINDS: [Kind; 37] = [
     kind("ut2004", "dom", "Double Domination", DOM, "XGame.xDoubleDom", later("XGame.xDoubleDom")),
     kind("ut2004", "br", "Bombing Run", BR, "XGame.xBombingRun", later("XGame.xBombingRun")),
     kind("ut2004", "invasion", "Invasion", DM, "SkaarjPack.Invasion", None),
+    kind("ut2004", "tam", "Team ArenaMaster", DM, "3SPNv3141.TeamArenaMaster", None),
+    kind("ut2004", "freon", "Freon", DM, "3SPNv3141.Freon", None),
 
     kind("ut3", "dm", "Deathmatch", DM, "UTGame.UTDeathmatch", later("UTGame.UTGame")),
     kind("ut3", "tdm", "Team Deathmatch", DM, "UTGame.UTTeamGame", later("UTGame.UTTeamGame")),

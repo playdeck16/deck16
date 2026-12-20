@@ -32,6 +32,20 @@ export const setSetting = (key: string, value: string | null) =>
 
 export const diagnosticsReport = () => call<unknown>("diagnostics_report");
 
+/** Writes the same into a file and shows it in its folder. */
+export const saveReport = () => call<void>("save_report");
+
+/** The graphics cards and their drivers; none where that is not known. */
+export const graphicsCards = () => call<GraphicsCard[]>("graphics_cards");
+
+export interface GraphicsCard {
+  name: string;
+  driver: string;
+  date: string | null;
+  /** Windows makes do without the maker's driver, or it is years old. */
+  advice: "missing" | "old" | null;
+}
+
 export const thirdPartyLicenses = () => call<string>("third_party_licenses");
 
 /** Opens a page from the app's fixed list in the user's browser. */
@@ -212,6 +226,9 @@ export const modsBringing = (game: string, packages: string[]) =>
   call<ModBringer[]>("mods_bringing", { game, packages });
 export const modDetails = (game: string, page: string) => call<ModDetails>("mod_details", { game, page });
 
+/** Brings NetcodePlus up to date; answers with its name if it was. */
+export const modsRefresh = () => call<string | null>("mods_refresh");
+
 export const modsLibrary = () => call<ModLibrary>("mods_library");
 
 /** Fetches a mod into the library and switches it on if that can be. */
@@ -327,6 +344,9 @@ export interface FineChoice {
   showFps: boolean;
   /** The size of the picture on the full screen, null for that of the screen. */
   size: [number, number] | null;
+  /** Less that glares and hides others, as in matches. */
+  clear: boolean;
+  quickMaps: boolean;
 }
 
 /** What the games call the same thing, for those that can be told. */
@@ -344,7 +364,7 @@ export interface FineView extends Fine {
   can: Record<string, {
     view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean; record: boolean;
     sensitivity: [number, number] | null; invert: boolean; music: boolean; effects: boolean; voice: boolean;
-    sync: boolean; show_fps: boolean; size: boolean; name: boolean; steady: number | null;
+    sync: boolean; show_fps: boolean; size: boolean; clear: boolean; quick_maps: boolean; name: boolean; steady: number | null;
   }>;
   /** What the game is set to by itself, where it says so. */
   now: {

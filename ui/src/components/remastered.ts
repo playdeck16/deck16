@@ -15,7 +15,7 @@ import { button, type Choice, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
 import { askForTextures } from "./hd.ts";
 
-const RENDERERS: Record<Renderer, string> = {
+export const RENDERERS: Record<Renderer, string> = {
   metal: "Metal",
   direct3d11: "Direct3D 11",
   direct3d9: "Direct3D 9",

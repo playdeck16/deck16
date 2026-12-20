@@ -24,6 +24,7 @@ import { setRest } from "./motion/rest.ts";
 import { askToLeave } from "./components/leave.ts";
 import { firstStart } from "./components/first-start.ts";
 import { hideDropZone, showDropZone } from "./components/drop-zone.ts";
+import { refreshMods } from "./components/mod-work.ts";
 import { toast } from "./components/toast.ts";
 import { windowControls } from "./components/window-controls.ts";
 import { PICKS } from "./data/picks.ts";
@@ -260,12 +261,24 @@ function followWindow(app: App): Promise<void> {
     }
     if (event.key === "Escape" && !document.querySelector("dialog[open]")) askToLeave(app);
   });
-  // Where the title bar would be, the window can be taken hold of.
+  // Where the title bar would be, and between the things in the row below it,
+  // the window can be taken hold of. One that covers the screen only follows
+  // a real pull, so that a click there does nothing.
+  let pulledFrom: number[] | null = null;
   addEventListener("pointerdown", (event) => {
     const height = parseFloat(getComputedStyle(root).getPropertyValue("--title")) || 0;
     const target = event.target as Element;
-    if (event.button !== 0 || event.clientY >= height || target.closest("button,a,input,select,dialog")) return;
-    void commands.dragWindow();
+    if (event.button !== 0 || (event.clientY >= height && !target.closest(".top"))) return;
+    if (target.closest("button,a,input,select,label,dialog")) return;
+    if (app.state.fullscreen) pulledFrom = [event.clientX, event.clientY];
+    else void commands.dragWindow();
+  });
+  addEventListener("pointerup", () => (pulledFrom = null));
+  addEventListener("pointermove", ({ buttons, clientX, clientY }) => {
+    if (!pulledFrom) return;
+    const far = Math.hypot(clientX - pulledFrom[0]!, clientY - pulledFrom[1]!) > 12;
+    if (buttons !== 1 || far) pulledFrom = null;
+    if (buttons === 1 && far) void commands.dragWindow();
   });
   return known;
 }
@@ -326,6 +339,11 @@ async function main(): Promise<void> {
   installTips();
   restWhileAway(app);
   await Promise.all([preparePictures(app), followWindow(app), watchGames(app)]);
+  void commands.modsRefresh().then(async (name) => {
+    if (!name) return;
+    await refreshMods(app);
+    toast(app.text("mods.renewed", { name }));
+  }, () => {});
   await firstStart(app);
   new Window(app);
   document.body.append(windowControls(app));

@@ -56,6 +56,47 @@ pub fn noted_folder(game: &str) -> Option<PathBuf> {
         })
 }
 
+/// The graphics cards Windows has a driver for: name, version of the driver
+/// and its date. One that was taken out may still be among them.
+pub fn graphics_drivers() -> Vec<[String; 3]> {
+    (0..8)
+        .filter_map(|number| {
+            let key = wide(format!(
+                "SYSTEM\\CurrentControlSet\\Control\\Class\\\
+                 {{4d36e968-e325-11ce-bfc1-08002be10318}}\\{number:04}"
+            ));
+            let text = |name: &str| text_at(HKEY_LOCAL_MACHINE, &key, name);
+            Some([
+                text("DriverDesc")?,
+                text("DriverVersion")?,
+                text("DriverDate")?,
+            ])
+        })
+        .collect()
+}
+
+/// A text in the registry. `key` ends with a zero.
+fn text_at(root: HKEY, key: &[u16], name: &str) -> Option<String> {
+    let name = wide(name);
+    let mut text = [0u16; 512];
+    let mut size = std::mem::size_of_val(&text) as u32;
+    // SAFETY: both names end with a zero, and `size` is the size of `text`
+    // in bytes.
+    let result = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    let length = text.iter().position(|c| *c == 0)?;
+    (result == 0 && length > 0).then(|| String::from_utf16_lossy(&text[..length]))
+}
+
 /// The memory of the largest graphics card, in bytes.
 pub fn graphics_memory() -> Option<u64> {
     let name = wide("HardwareInformation.qwMemorySize");

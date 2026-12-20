@@ -81,7 +81,9 @@ export function modesOf(entries: Iterable<Entry>): [string, number][] {
 }
 
 // What the server said itself is newer than the list.
-export const nameOf = (entry: Entry) => entry.answer?.facts?.name || entry.server.name;
+// Only the list knows what people called their match in a hub.
+export const nameOf = ({ server, answer }: Entry) =>
+  (server.hosted ? "" : answer?.facts?.name) || server.name;
 export const mapOf = (entry: Entry) => entry.answer?.facts?.map || entry.server.map;
 export const playersOf = (entry: Entry) => entry.answer?.facts?.players ?? entry.server.players;
 export const placesOf = (entry: Entry) => entry.answer?.facts?.max_players ?? entry.server.max_players;
@@ -129,6 +131,23 @@ export function choose(
         first(a, b) || COMPARE.players(a, b) || COMPARE.ping(a, b) || COMPARE.name(a, b) ||
         a.server.address.localeCompare(b.server.address),
     );
+}
+
+/**
+ * Puts the matches of a hub right below it. The hub stands where the first of
+ * them or itself would, and comes along if only its matches were chosen.
+ */
+export function underHubs(chosen: readonly Entry[], all: ReadonlyMap<string, Entry>): Entry[] {
+  const groups = new Map<string, Entry[]>();
+  for (const entry of chosen) {
+    const { address, hosted } = entry.server;
+    const hub = hosted && all.get(hosted.hub);
+    const key = hub ? hosted.hub : address;
+    const group = groups.get(key) ?? [hub ?? entry];
+    if (hub) group.push(entry);
+    groups.set(key, group);
+  }
+  return [...groups.values()].flat();
 }
 
 /** From here on a search can mean a player. */

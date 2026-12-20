@@ -17,19 +17,22 @@
 //!
 //! Only what the engine itself reads is taken from a download (packages,
 //! maps, sounds, music, their texts and settings). Programs and libraries
-//! for an operating system stay out.
+//! for an operating system stay out. The few plugins for the Unreal Tournament
+//! of 2014 that Deck16 names itself are the exception, see [`plugin`].
 
 pub mod archive;
+mod bonus;
 pub mod index;
 mod later;
 mod own;
+mod plugin;
 mod sort;
 pub mod umod;
 mod utcc;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -438,7 +441,18 @@ pub fn details(page: &str) -> Result<Details, ModError> {
     if utcc::number(page).is_some() {
         return utcc::details(page);
     }
-    archive::details(page)
+    plugin::details(page)
+        .or_else(|| bonus::details(page))
+        .map_or_else(|| archive::details(page), Ok)
+}
+
+/// The mods that bring these packages.
+pub fn bringing(game: &str, packages: &[String]) -> Vec<index::Bringer> {
+    let mut all = bonus::bringing(game, packages);
+    let known = |package: &String| all.iter().any(|one| one.packages.contains(package));
+    let rest: Vec<String> = packages.iter().filter(|one| !known(one)).cloned().collect();
+    all.extend(index::bringing(game, &rest));
+    all
 }
 
 /// The library.
@@ -637,8 +651,7 @@ impl Mods {
         let on = mods
             .iter()
             .filter(|owned| owned.on && owned.game == installed.game);
-        let theirs = on.flat_map(|owned| &owned.maps);
-        maps.extend(theirs.map(|map| map.rsplit('/').next().unwrap_or(map).to_owned()));
+        maps.extend(on.flat_map(Owned::map_names));
         maps.sort_by_key(|map| map.to_lowercase());
         maps.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         maps
@@ -713,6 +726,41 @@ impl Mods {
             loaded.and_then(|()| self.take_in(game, &order.entry, download, &file, cancel, tell));
         let _ = fs::remove_file(&file);
         taken.map(|()| download.sha1.clone())
+    }
+
+    /// Brings NetcodePlus up to date where it is in the library: a server
+    /// lets nobody in with an older one. Answers with the name of the new
+    /// version, if there was one.
+    pub fn refresh(
+        &self,
+        installed: &Installed,
+        cancel: &Cancel,
+    ) -> Result<Option<String>, ModError> {
+        let here = |library: Library| {
+            let mut mods = library.mods.into_iter();
+            mods.find(|one| one.game == later::UT4 && one.entry.page == plugin::NETCODE_PLUS)
+        };
+        let Some(old) = here(self.load()).filter(|_| installed.game == later::UT4) else {
+            return Ok(None);
+        };
+        not_running(installed)?;
+        let Some(now) = plugin::current() else {
+            return Ok(None);
+        };
+        if plugin::version_of(&now.file) <= plugin::version_of(&old.file) {
+            return Ok(None);
+        }
+        let order = Order {
+            entry: old.entry.clone(),
+            sha1: Some(now.sha1.clone()),
+        };
+        let id = self.fetch(&old.game, &order, cancel, &mut |_| ())?;
+        // Only a whole new one takes the place of the old one.
+        if old.on {
+            self.switch(installed, &id, true, true)?;
+        }
+        self.remove(Some(installed), &old.id)?;
+        Ok(Some(now.title))
     }
 
     /// Takes a mod of the user's own into the library: one archive or
@@ -847,7 +895,12 @@ impl Mods {
         cancel: &Cancel,
     ) -> Result<(), ModError> {
         let unpacked = work.0.join(UNPACKED);
-        let sorted = sort::sort(game, &unpacked).map_err(write_error(&unpacked))?;
+        let sorted = if plugin::is(game, &entry.page) {
+            plugin::sort(&entry.page, &unpacked)
+        } else {
+            sort::sort(game, &unpacked)
+        };
+        let sorted = sorted.map_err(write_error(&unpacked))?;
         if sorted.files.is_empty() {
             return Err(ModError::Nothing(download.file.clone()));
         }
@@ -1053,11 +1106,18 @@ impl Mods {
             .into_keys()
             .collect();
         let from = self.folder.join(id);
+        let game = library.mods[at].game.clone();
+        let target = |piece: &Piece| {
+            let own = plugin::root(&game, place, &piece.folder);
+            own.as_ref().unwrap_or(&root).join(piece.path())
+        };
+        let is_plugin = plugin::is(&game, &library.mods[at].entry.page);
         for piece in &mut library.mods[at].pieces {
             let key = piece.key();
+            let beside = Some(target(piece)).filter(|file| is_plugin && file.is_file());
             piece.standing = if brought.contains(&key) {
                 Standing::Shared
-            } else if let Some(there) = contents.find(piece) {
+            } else if let Some(there) = contents.find(piece).or(beside.as_ref()) {
                 if is_same(there, piece) {
                     Standing::Same
                 } else {
@@ -1067,6 +1127,15 @@ impl Mods {
                 Standing::Placed
             };
         }
+        let pieces = &mut library.mods[at].pieces;
+        if is_plugin && pieces.iter().any(|one| one.standing == Standing::Other) {
+            // The user's own one, of another version: never half of each.
+            for piece in pieces.iter_mut() {
+                if piece.standing == Standing::Placed {
+                    piece.standing = Standing::Other;
+                }
+            }
+        }
         library.mods[at].on = true;
         // Written down before the first file is laid: if Deck16 is killed
         // in between, it still knows which files are its own.
@@ -1075,7 +1144,7 @@ impl Mods {
         let placed = pieces
             .iter()
             .filter(|piece| piece.standing == Standing::Placed)
-            .try_for_each(|piece| lay(&from.join(piece.path()), &root.join(piece.path())));
+            .try_for_each(|piece| lay(&from.join(piece.path()), &target(piece)));
         if let Err(error) = placed {
             let _ = self.off(library, place, id);
             return Err(error);
@@ -1101,7 +1170,8 @@ impl Mods {
         let mut pieces = library.mods[at].pieces.clone();
         for piece in &mut pieces {
             if piece.standing == Standing::Placed && !hand_over(library, &game, id, piece) {
-                let target = root.join(piece.path());
+                let own = plugin::root(&game, place, &piece.folder);
+                let target = own.as_ref().unwrap_or(&root).join(piece.path());
                 let failed = write_error(&target);
                 if piece.is_settings() && target.is_file() {
                     let kept = self.folder.join(id).join(piece.path());
@@ -1118,6 +1188,13 @@ impl Mods {
         let owned = &mut library.mods[at];
         if let Some(start) = &owned.start {
             crate::remove::remove_empty_folders(&place.data_dir.join(start));
+        }
+        if plugin::is(&game, &owned.entry.page) {
+            for piece in &pieces {
+                if let Some(own) = plugin::root(&game, place, &piece.folder) {
+                    plugin::clear(&own, std::iter::once(piece.folder.as_str()));
+                }
+            }
         }
         if game == later::UT3 {
             later::forget_maps(&root, pieces.iter().map(Piece::path));
@@ -1357,7 +1434,10 @@ fn unpack(
         sort::walk(to, &mut |path| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let ending = name.rsplit('.').next().unwrap_or_default().to_lowercase();
-            if umod::is_package(&name) || ["zip", "rar", "7z"].contains(&ending.as_str()) {
+            if umod::is_package(&name)
+                || ["zip", "rar", "7z"].contains(&ending.as_str())
+                || bonus::is_setup(&name)
+            {
                 inner.push(path.to_owned());
             }
         });
@@ -1387,6 +1467,19 @@ fn unpack_one(
         fs::create_dir_all(to)
             .and_then(|()| fs::copy(file, &target))
             .map_err(write_error(&target))?;
+        return Ok(());
+    }
+    if let Some(start) = bonus::archive_in(name) {
+        // Beside it: what is unpacked wants an empty folder.
+        let inside = to.with_extension("archive");
+        let failed = write_error(&inside);
+        let mut from = File::open(file).map_err(&failed)?;
+        from.seek(SeekFrom::Start(start)).map_err(&failed)?;
+        let mut only = File::create(&inside).map_err(&failed)?;
+        io::copy(&mut from, &mut only).map_err(&failed)?;
+        let unpacked = extract_archive_watched(&inside, to, &LIMITS, watch);
+        let _ = fs::remove_file(&inside);
+        unpacked?;
         return Ok(());
     }
     if !umod::is_package(name) {
@@ -1452,6 +1545,7 @@ fn load_from(
     let mut file = fs::File::create(to).map_err(write_error(to))?;
     let mut hasher = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
     let mut other = download.md5.as_ref().map(|_| Md5::default());
+    let mut longer = download.sha256.as_ref().map(|_| Sha256::new());
     // Some sites do not say how large a file is.
     let most = match download.size {
         0 => LIMITS.max_total_bytes,
@@ -1474,6 +1568,9 @@ fn load_from(
                 if let Some(other) = &mut other {
                     md5::Digest::update(other, &chunk);
                 }
+                if let Some(longer) = &mut longer {
+                    longer.update(&chunk);
+                }
                 file.write_all(&chunk).map_err(write_error(to))?;
                 tell(Progress {
                     step: Step::Load,
@@ -1489,8 +1586,9 @@ fn load_from(
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
-    let right = match (other, &download.md5) {
-        (Some(other), Some(md5)) => hex(&md5::Digest::finalize(other)) == *md5,
+    let right = match (other, &download.md5, longer, &download.sha256) {
+        (_, _, Some(longer), Some(sha256)) => hex(&longer.finalize()) == *sha256,
+        (Some(other), Some(md5), ..) => hex(&md5::Digest::finalize(other)) == *md5,
         _ => hex(hasher.finish().as_ref()) == download.sha1,
     };
     if !right {

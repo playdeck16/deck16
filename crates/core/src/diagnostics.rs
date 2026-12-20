@@ -14,6 +14,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use crate::api::{build_info, BuildInfo, ErrorInfo};
+use crate::card::{cards, Card};
 use crate::catalog::{
     overview_for_this_machine, CatalogSource, CatalogStore, GameOverview, StartCatalog, StartNote,
 };
@@ -67,6 +68,8 @@ pub struct Diagnostics {
     /// The data directory, with the home directory written as `~`.
     pub data_dir: String,
     pub catalog: Part<CatalogStatus>,
+    /// The graphics cards and their drivers, on Windows.
+    pub cards: Vec<Card>,
     /// The games as they stand for this machine. Empty without a catalog.
     pub games: Vec<GameOverview>,
     pub settings: Part<Settings>,
@@ -101,6 +104,7 @@ pub fn diagnostics(data_directory: &Path, bundled_catalog: &[u8]) -> Diagnostics
         build: build_info(),
         data_dir: hide(&data_directory.display().to_string()),
         catalog,
+        cards: cards(),
         games,
         settings: match settings::load(data_directory) {
             Ok(settings) => Part::Ok(settings),

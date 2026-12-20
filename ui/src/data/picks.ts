@@ -4,7 +4,7 @@
 // one is tried where. Pages, names, authors and pictures are those of the
 // Unreal Archive.
 
-import type { Mod, ModEntry } from "../core/types.ts";
+import type { Mod, ModEntry, ModKind } from "../core/types.ts";
 import type { TextKey } from "../i18n/index.ts";
 import type { ModGame } from "./mods.ts";
 
@@ -30,10 +30,11 @@ const OPEN: Ways = { macos: "untested", windows: "community", linux: "untested" 
 
 const pick = (
   page: string, name: string, author: string, date: string, picture: string | null, text: TextKey,
-  { begins, cover, from, ways = MAC }: { begins?: string; cover?: string; from?: string; ways?: Ways } = {},
+  { begins, cover, from, kind = "gametype", ways = MAC }:
+    { begins?: string; cover?: string; from?: string; kind?: ModKind; ways?: Ways } = {},
 ): Pick => ({
   entry: {
-    page: `${page}/index.html`, name, kind: "gametype", author, date, description: "",
+    page: page.endsWith(".html") ? page : `${page}/index.html`, name, kind, author, date, description: "",
     ...((cover ?? picture) && { picture: `s/${page}/${cover ?? picture}` }),
   },
   text,
@@ -47,6 +48,8 @@ const pick = (
 const U = "unreal/gametypes";
 const UT = "unreal-tournament/gametypes";
 const UT3 = "unreal-tournament-2003/gametypes";
+/** What the makers gave out for free themselves. */
+const BONUS = "unreal-tournament-2003/patches-updates/bonus-packs";
 const U4 = "unreal-tournament-2004/gametypes";
 
 /**
@@ -91,8 +94,13 @@ export const PICKS: Record<ModGame, readonly Pick[]> = {
     pick(`${UT3}/T/team-freeze-2003`, "Team Freeze 2003", "Gerard Ryan", "2003-01-07", "title.png", "pick.freeze",
       { cover: "gallery/tf1.jpg", ways: OPEN }),
     pick(`${UT3}/M/marble-mania-2003`, "Marble Mania 2003", "Lost Marbles Team", "2003-10", "title.png",
-      "pick.marbles", { cover: "gallery/mm3.jpg", ways: OPEN }),
-    pick(`${UT3}/C/chaosut2`, "ChaosUT2", "Chaotic Dreams", "2003-11-29", "title.png", "pick.chaos2003", { ways: OPEN }),
+      "pick.marbles", { begins: "MMS-Level01", cover: "gallery/mm3.jpg", ways: OPEN }),
+    pick(`${UT3}/C/chaosut2`, "ChaosUT2", "Chaotic Dreams", "2003-11-29", "title.png", "pick.chaos2003"),
+    pick(`${BONUS}/epic-bonus-pack`, "Epic Bonus Pack", "Epic Games", "2003-03-11", null, "pick.bonusEpic"),
+    pick(`${BONUS}/digital-extremes-bonus-pack`, "Digital Extremes Bonus Pack", "Digital Extremes", "2003-01-31", null,
+      "pick.bonusDe", { begins: "DM-DE-Ironic", kind: "pack" }),
+    pick("unreal-tournament-2003/mutators/T/ttm-2003-v30_5c4d3f2b.html", "TTM 2003 v3.0", "SchmaKK", "2003-05", null, "pick.ttm",
+      { kind: "mutator", ways: OPEN }),
   ],
   ut2004: [
     pick(`${U4}/K/killing-floor`, "Killing Floor", "ShatterLine Productions", "2010-05", "title.png",

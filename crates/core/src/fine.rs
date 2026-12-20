@@ -86,6 +86,10 @@ pub struct Choice {
     /// The size of the picture on the full screen, in pixels. `None`: that of
     /// the screen.
     pub size: Option<(u32, u32)>,
+    /// Less that shines and hides others, more pictures: as in matches.
+    pub clear: bool,
+    /// Maps are there sooner. Some kinds of match need it off.
+    pub quick_maps: bool,
 }
 
 /// The longest name all these games take.
@@ -120,6 +124,8 @@ pub struct Can {
     pub sync: bool,
     pub show_fps: bool,
     pub size: bool,
+    pub clear: bool,
+    pub quick_maps: bool,
     pub name: bool,
     /// The pictures a second Deck16 holds the game to by itself, on a screen
     /// that shows this many or a multiple.
@@ -176,6 +182,9 @@ pub fn can(game: &str) -> Can {
             && (matches!(game, "ut4" | "ut99" | "unreal")
                 || (matches!(game, "ut3" | "ut2003" | "unreal2") && crate::wine::is_quick_mac())),
         size: sized(game),
+        // For the others "Competitive" is one of the levels of the picture.
+        clear: game == "ut4",
+        quick_maps: game == "ut4",
         name: old,
         steady: steady(game),
     }
@@ -393,6 +402,8 @@ impl Fine {
             choice.invert = choice.invert.filter(|_| can.invert);
             choice.sync = choice.sync.filter(|_| can.sync);
             choice.show_fps &= can.show_fps;
+            choice.clear &= can.clear;
+            choice.quick_maps &= can.quick_maps;
             choice.size = choice.size.filter(|_| can.size).map(|(width, height)| {
                 (width.clamp(LEAST.0, 16_384), height.clamp(LEAST.1, 16_384))
             });
@@ -941,6 +952,36 @@ const LINE: u32 = 25_000;
 /// The game of 2014 tells more about every player.
 const LINE_UT4: u32 = 100_000;
 
+/// What those who play matches switch off: what glares, blurs and hides
+/// others, and the stutter when the game tidies up its memory. A choice from
+/// the settings of the UT4 Community Launcher by jmortley
+/// (<https://github.com/jmortley/netcodeplus-launcher>, Apache-2.0), without
+/// those that take the fog or the surfaces from the maps.
+const CLEAR_UT4: [(&str, &str, &str); 17] = [
+    (
+        "/Script/UnrealTournament.UTGameEngine",
+        "bSmoothFrameRate",
+        "False",
+    ),
+    ("SystemSettings", "r.MotionBlurQuality", "0"),
+    ("SystemSettings", "r.DepthOfFieldQuality", "0"),
+    ("SystemSettings", "r.BloomQuality", "0"),
+    ("SystemSettings", "r.LensFlareQuality", "0"),
+    ("SystemSettings", "r.LightShaftQuality", "0"),
+    ("SystemSettings", "r.SceneColorFringeQuality", "0"),
+    ("SystemSettings", "r.Tonemapper.GrainQuantization", "0"),
+    ("SystemSettings", "r.EyeAdaptationQuality", "0"),
+    ("SystemSettings", "r.RefractionQuality", "0"),
+    ("SystemSettings", "r.AmbientOcclusionLevels", "0"),
+    ("SystemSettings", "r.SSR.Quality", "0"),
+    ("SystemSettings", "r.ShadowQuality", "0"),
+    ("SystemSettings", "r.DetailMode", "1"),
+    (GARBAGE, "gc.TimeBetweenPurgingPendingKillObjects", "0"),
+    (GARBAGE, "gc.ActorClusteringEnabled", "True"),
+    (GARBAGE, "gc.BlueprintClusteringEnabled", "True"),
+];
+const GARBAGE: &str = "/Script/Engine.GarbageCollectionSettings";
+
 fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     let can = can(wish.game);
     let choice = fine.games.get(wish.game).copied().unwrap_or_default();
@@ -1183,6 +1224,21 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
             // The game does it for matches on servers only.
             "ut2004" => add(user, "XGame.xPlayer", "bAutoDemoRec", "True".into()),
             _ => {}
+        }
+    }
+
+    // ------------------------------------------- as those in matches play it
+    if wish.game == "ut4" {
+        for folder in &files.folders {
+            let file = Some(folder.join("Engine.ini"));
+            if choice.clear && can.clear {
+                for (section, key, value) in CLEAR_UT4 {
+                    add(&file, section, key, value.into());
+                }
+            }
+            if choice.quick_maps && can.quick_maps {
+                add(&file, "SystemSettings", "net.AllowAsyncLoading", "0".into());
+            }
         }
     }
 
@@ -1623,5 +1679,37 @@ mod tests {
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(value_of(&text, CLIENTS[0], "FrameRateLimit"), Some("0"));
         assert_eq!(value_of(&text, device, "UseVSync"), Some("False"));
+    }
+
+    #[test]
+    fn competitive_ut4_leaves_the_rest_and_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let wish = Wish {
+            game: "ut4",
+            ..WISH
+        };
+        let files = Files {
+            folders: vec![dir.path().to_owned()],
+            ..Files::of(&place, &wish)
+        };
+        let mut fine = Fine::default();
+        let has = |fine: &Fine, key: &str| {
+            let all = wanted(&fine.clone().checked(), &wish, &files);
+            all.into_iter()
+                .find(|set| set.key == key)
+                .map(|set| set.value)
+        };
+        assert_eq!(has(&fine, "r.ShadowQuality"), None);
+        let choice = Choice {
+            clear: true,
+            ..Choice::default()
+        };
+        fine.games.insert("ut4".into(), choice);
+        assert_eq!(has(&fine, "r.ShadowQuality").as_deref(), Some("0"));
+        assert_eq!(has(&fine, "net.AllowAsyncLoading"), None);
+        // No other game knows it.
+        fine.games.insert("ut3".into(), choice);
+        assert!(!fine.checked().games.contains_key("ut3"));
     }
 }

@@ -272,14 +272,8 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
         _ => display.size.1,
     };
     if wish.game == "ut2004" {
-        // Its menus grow by themselves, what is said and who was killed does
-        // not. Counted from the largest of its fonts, 5 is 14 pixels high.
-        let font = match height {
-            ..1200 => "5",
-            1200..1700 => "3",
-            _ => "1",
-        };
-        user.set("Engine.HUD", "ConsoleFontSize", font, Some("5"));
+        // Its menus grow by themselves.
+        lay_messages(user, height);
         return;
     }
     let root = "UMenu.UMenuRootWindow";
@@ -299,6 +293,20 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
     if user.is_ours(fonts, "bEnableInGameScaling") {
         user.set(fonts, "InGameScalingFactor", "1.000000", Some("1"));
     }
+}
+
+/// What is said and who was killed, in Unreal Tournament 2003 and 2004. Both
+/// stop counting at a screen 1600 wide.
+fn lay_messages(user: &mut File, height: u32) {
+    // Counted from the largest of the fonts down, and from the usual one up.
+    let (said, happened) = match height {
+        ..1200 => ("5", "0"),
+        1200..1700 => ("3", "1"),
+        _ => ("1", "2"),
+    };
+    let hud = "Engine.HUD";
+    user.set(hud, "ConsoleFontSize", said, Some("5"));
+    user.set(hud, "MessageFontOffset", happened, Some("0"));
 }
 
 /// What a menu package of Deck16's own was called, and the class in it.
@@ -398,6 +406,20 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
         (true, Some(display), _) => display.size.0,
         _ => 0,
     };
+    if let (true, Some(display)) = (wish.large, wish.display) {
+        let height = match wish.screen {
+            Some(Screen::Window) => display.size.1 / 4 * 3,
+            _ => display.size.1,
+        };
+        let file = own.with_file_name(USER);
+        let defaults = own.with_file_name("DefUser.ini");
+        // Better with small messages than not at all.
+        if defaults.is_file() {
+            let mut user = File::open(&file, Some(&defaults), wish.remastered)?;
+            lay_messages(&mut user, height);
+            user.save()?;
+        }
+    }
     // Better with small texts than not at all.
     let _ = lay_fonts(&place.executable.with_file_name(TEXTS), width);
     let first = "MasterServerAddress[0]";

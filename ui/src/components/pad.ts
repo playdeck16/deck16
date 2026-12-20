@@ -6,6 +6,7 @@
 import type { App } from "../app.ts";
 import type { Pad } from "../data/games.ts";
 import { css, h, svg } from "../design/dom.ts";
+import { createSteps } from "../motion/pad-steps.ts";
 import { createSparks, type Sparks } from "../motion/sparks.ts";
 import { padPicture } from "./pictures.ts";
 
@@ -86,6 +87,7 @@ export function createPad(app: App, pad: Pad, width: number): HTMLElement {
     "div",
     { class: "pad", "aria-hidden": "true" },
     padPicture(app, pad.picture) ?? drawnPad(pad),
+    ...[createSteps(app, pad)].filter((steps) => steps !== null),
     h(
       "div",
       { class: "glow" },

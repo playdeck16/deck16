@@ -8,9 +8,9 @@
 // the picture. Unturned, that gives the picture itself.
 
 import { padSource } from "../components/pictures.ts";
-import type { App } from "../app.ts";
 import type { Pad } from "../data/games.ts";
 import { h } from "../design/dom.ts";
+import { showSteps } from "./pad-steps.ts";
 
 /** Room around the picture for corners that stick out on the way. */
 const MARGIN = 0.12;
@@ -94,39 +94,6 @@ void main() {
   gl_FragColor = colour * (1.0 - outside * moved);
 }`;
 
-// The rendered steps lie in rows in one picture. The angle picks two of them.
-const STEPS = `
-precision highp float;
-varying vec2 at;
-uniform sampler2D picture;
-uniform float turned;   // radians
-uniform float frames;   // how many steps
-uniform float columns;  // and how they lie
-uniform float rows;
-uniform float start;    // the angle of the first step, in degrees
-uniform float step;     // between two steps
-uniform float repeat;   // after this the platform looks the same; 0 if never
-vec4 frame(float i) {
-  float column = mod(i, columns);
-  float row = floor(i / columns);
-  return texture2D(picture, vec2((column + at.x) / columns, (row + at.y) / rows));
-}
-void main() {
-  float f = (-degrees(turned) - start) / step;
-  float first;
-  float next;
-  if (repeat > 0.0) {
-    f = mod(f, frames);
-    first = floor(f);
-    next = mod(first + 1.0, frames);
-  } else {
-    f = clamp(f, 0.0, frames - 1.0);
-    first = floor(f);
-    next = min(first + 1.0, frames - 1.0);
-  }
-  gl_FragColor = mix(frame(first), frame(next), f - first);
-}`;
-
 interface Program {
   set: (name: string, ...values: number[]) => void;
   use: () => void;
@@ -136,7 +103,6 @@ interface Stage {
   canvas: HTMLCanvasElement;
   gl: WebGLRenderingContext;
   solid: Program;
-  steps: Program;
 }
 
 /** One canvas for all platforms; only one of them turns at a time. */
@@ -146,8 +112,7 @@ let stop = () => {};
 /** How long the last step takes to give way to the picture, in ms. */
 const SETTLE = 260;
 let fading = 0;
-/** Counts the turns asked for, so that a late one does not start. */
-let asks = 0;
+
 
 function program(gl: WebGLRenderingContext, fragment: string, corners: WebGLBuffer): Program | null {
   const made = gl.createProgram();
@@ -189,8 +154,7 @@ function setStage(): Stage | null {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
   const solid = program(gl, FRAGMENT, corners);
-  const steps = program(gl, STEPS, corners);
-  return solid && steps ? { canvas, gl, solid, steps } : null;
+  return solid ? { canvas, gl, solid } : null;
 }
 
 function upload(gl: WebGLRenderingContext, picture: TexImageSource): WebGLTexture | null {
@@ -223,66 +187,6 @@ function texture(gl: WebGLRenderingContext, name: string): boolean {
   return true;
 }
 
-/**
- * The rendered steps of every platform. They are unpacked away from the page
- * and put onto the graphics card one by one while nothing moves, so that a
- * turn never waits for them.
- */
-const steps = new Map<string, WebGLTexture>();
-const coming = new Map<string, Promise<void>>();
-
-/** Lets the page breathe between two platforms. */
-const pause = () =>
-  new Promise<void>((done) =>
-    "requestIdleCallback" in window ? requestIdleCallback(() => done(), { timeout: 400 }) : setTimeout(done, 60),
-  );
-
-/** Fetches the steps of a platform in the background, ready for its turn. */
-export function holdTurn(app: App, pad: Pad): Promise<void> {
-  const name = pad.turn?.atlas;
-  if (!name || steps.has(name)) return Promise.resolve();
-  const known = coming.get(name);
-  if (known) return known;
-  const loading = fetchSteps(app, name).finally(() => coming.delete(name));
-  coming.set(name, loading);
-  return loading;
-}
-
-/** Gets the steps of all platforms ready, the one shown first. */
-export async function holdTurns(app: App, pads: readonly Pad[]): Promise<void> {
-  for (const pad of pads) {
-    await holdTurn(app, pad);
-    await pause();
-  }
-}
-
-async function fetchSteps(app: App, name: string): Promise<void> {
-  const address = app.picture(name);
-  if (!address) return;
-  let picture: ImageBitmap;
-  try {
-    const answer = await fetch(address);
-    // Unpacked off the page, with the alpha the card expects.
-    picture = await createImageBitmap(await answer.blob(), {
-      premultiplyAlpha: "premultiply",
-      colorSpaceConversion: "none",
-    });
-  } catch {
-    return;
-  }
-  await pause();
-  stage ??= setStage();
-  if (stage && !stage.gl.isContextLost() && !steps.has(name)) {
-    const { gl } = stage;
-    // The picture has its alpha applied already.
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
-    const made = upload(gl, picture);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
-    if (made) steps.set(name, made);
-  }
-  picture.close();
-}
-
 /** Gets the graphics card ready, so that the first turn does not stutter. */
 export function preparePads(names: readonly (string | undefined)[]): void {
   stage ??= setStage();
@@ -300,36 +204,15 @@ export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement
   stop();
   if (!element) return;
   const picture = element.querySelector<HTMLElement>("canvas.pad-picture");
-  const { shape, turn } = pad;
+  const steps = pad.turn ? element.querySelector<HTMLElement>(".pad-steps") : null;
+  if (steps) return turnSteps(element, steps, pad, body);
+  const { shape } = pad;
   let drawn: Program | null = null;
   let bound: WebGLTexture | null = null;
-  asks++;
-  if (picture && pad.picture && (turn || shape)) {
+  if (picture && pad.picture && shape) {
     stage ??= setStage();
     const live = stage && !stage.gl.isContextLost() ? stage : null;
-    if (live && turn) {
-      const made = steps.get(turn.atlas);
-      const later = made ? undefined : coming.get(turn.atlas);
-      if (later) {
-        // Unpacking took longer than the old box needed to turn away.
-        const asked = ++asks;
-        void later.then(() => {
-          if (asked === asks && element.isConnected) turnPad(element, pad, body);
-        });
-      }
-      if (made) {
-        live.steps.use();
-        live.gl.bindTexture(live.gl.TEXTURE_2D, made);
-        bound = made;
-        drawn = live.steps;
-        drawn.set("frames", turn.frames);
-        drawn.set("columns", turn.columns);
-        drawn.set("rows", Math.ceil(turn.frames / turn.columns));
-        drawn.set("start", turn.start);
-        drawn.set("step", turn.step);
-        drawn.set("repeat", turn.repeat ?? 0);
-      }
-    } else if (live && shape) {
+    if (live && shape) {
       live.solid.use();
       if (texture(live.gl, pad.picture)) {
         bound = textures.get(pad.picture) ?? null;
@@ -397,6 +280,26 @@ export function turnPad(element: HTMLElement | null, pad: Pad, body: HTMLElement
       canvas.classList.remove("settling");
       canvas.remove();
     }, SETTLE);
+  };
+  draw();
+}
+
+/** Turns a platform that brings its rendered steps. Nothing is drawn. */
+function turnSteps(element: HTMLElement, steps: HTMLElement, pad: Pad, body: HTMLElement): void {
+  let frame = 0;
+  element.classList.add("turning");
+  const draw = () => {
+    const turned = turnOf(body);
+    showSteps(steps, pad, turned);
+    const moving = body.getAnimations().some(({ playState }) => playState === "running");
+    if (moving && element.isConnected) frame = requestAnimationFrame(draw);
+    else if (Math.abs(turned) < 0.01 || !element.isConnected) stop();
+  };
+  // At rest the steps fade away over the sharper picture (see pad.css).
+  stop = () => {
+    stop = () => {};
+    cancelAnimationFrame(frame);
+    element.classList.remove("turning");
   };
   draw();
 }

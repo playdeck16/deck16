@@ -30,6 +30,43 @@
   visibility: hidden;
 }
 
+/* The rendered steps of a turning platform (see motion/pad-steps.ts): a
+   window with room around the picture, the two nearest steps in it. They lie
+   on the graphics card all the time; a turn only moves and fades them. At
+   rest they fade away over the sharper picture. */
+.pad-steps {
+  position: absolute;
+  left: -12%;
+  top: 0;
+  z-index: 1;
+  width: 124%;
+  height: 124%;
+  transform: translateY(-9.677%);
+  opacity: 0;
+  transition: opacity 0.26s ease-out;
+  will-change: opacity;
+}
+
+.pad.turning .pad-steps {
+  opacity: 1;
+  transition: none;
+}
+
+.pad-steps .step {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  will-change: opacity;
+}
+
+.pad-steps img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  will-change: transform;
+}
+
 /* The last step gives way to the picture underneath. */
 .pad-turning.settling {
   opacity: 0;

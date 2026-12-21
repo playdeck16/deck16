@@ -341,7 +341,7 @@
   "key.later": "Später eingeben",
   "key.waits": "Der Key für {game} wird eingetragen, sobald das Spiel fertig ist.",
   "key.nowOrLater": "Du kannst ihn jetzt eingeben oder später. Die Installation läuft schon weiter.",
-  "key.wrong": "Das sieht nicht wie ein Key aus. Er hat vier Gruppen mit je fünf Zeichen.",
+  "key.wrong": "Das sieht nicht wie ein Key aus. Er hat vier Gruppen mit je {signs} Zeichen.",
   "key.note": "Der Key bleibt auf diesem Computer. Deck16 trägt ihn nur dort ein, wo das Spiel ihn sucht. Ob er stimmt, prüft das Spiel selbst.",
   "disc.setupEnded": "Das Setup von {game} ist zu, aber das Spiel ist nicht da. Hast du es abgebrochen, zieh die Disc einfach noch einmal hierher. Ging es von selbst zu, stammt die Disc vermutlich nicht vom Hersteller: Dann braucht Deck16 die Original-Disc oder den fertigen Spielordner, etwa aus Steam.",
   "disc.text": "Zieh dein Spiel einfach ins Fenster: RAR, ZIP, 7Z, ISO oder BIN. Deck16 entpackt es, deine Datei bleibt, wie sie ist. Ein fertiges Spiel ist danach sofort startbar, von einer Disc startet die Installation. Ist das Spiel schon da, findet Deck16 es von selbst.",

@@ -348,7 +348,7 @@ fn without_hardware(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// The file the game makes its settings from at its first start, and those
 /// of a game that has started already.
-fn ut3_settings(place: &Place) -> Vec<PathBuf> {
+pub(crate) fn ut3_settings(place: &Place) -> Vec<PathBuf> {
     let Some(game) = place.executable.parent().and_then(Path::parent) else {
         return Vec::new();
     };
@@ -376,7 +376,7 @@ pub(crate) fn settings_folders(game: &str, place: &Place) -> Vec<PathBuf> {
 
 /// Sets one line in a settings file that is there. One byte for a
 /// character, as the game writes them.
-fn with_setting(file: &Path, section: &str, key: &str, value: &str) -> bool {
+pub(crate) fn with_setting(file: &Path, section: &str, key: &str, value: &str) -> bool {
     let Ok(bytes) = fs::read(file) else {
         return false;
     };

@@ -59,6 +59,11 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp -shared \
         -o "$work/image/Deck16.app/Contents/Resources/near.dll" \
         packaging/wine/near.c packaging/wine/near.def -lole32
+    # The one that locks the key of UT3 the way the game does. It comes with
+    # the same compiler, but for 32-bit programs.
+    i686-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp \
+        -o "$work/image/Deck16.app/Contents/Resources/key.exe" packaging/wine/key.c \
+        -lcrypt32 -liphlpapi
 else
     echo "no x86_64-w64-mingw32-gcc: building without what is in packaging/wine" >&2
 fi

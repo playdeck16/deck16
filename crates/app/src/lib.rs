@@ -1334,6 +1334,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         deck16_core::wine::set_placer(resources.join("place.exe"));
         deck16_core::wine::set_nearer(resources.join("near.dll"));
         deck16_core::wine::set_hand(resources.join("hand.exe"));
+        deck16_core::wine::set_locker(resources.join("key.exe"));
         deck16_core::early_pads::set_library(resources.join("pads.dylib"));
         deck16_core::early_pads::set_catch(resources.join("catch.dylib"));
         deck16_core::early_pads::set_centre(resources.join("centre.dylib"));

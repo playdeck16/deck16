@@ -341,7 +341,7 @@
   "key.later": "Enter it later",
   "key.waits": "The key for {game} goes in as soon as the game is ready.",
   "key.nowOrLater": "You can enter it now or later. The installation is already going on.",
-  "key.wrong": "That does not look like a key. It has four groups of five characters.",
+  "key.wrong": "That does not look like a key. It has four groups of {signs} characters.",
   "key.note": "The key stays on this computer. Deck16 writes it only where the game looks for it. The game itself checks whether it is right.",
   "disc.setupEnded": "The setup of {game} has closed, but the game is not there. If you stopped it, just drop the disc here once more. If it closed by itself, the disc is probably not the maker's own: Deck16 then needs the original disc or the installed game folder, from Steam for instance.",
   "disc.text": "Just drag your game into the window: RAR, ZIP, 7Z, ISO or BIN. Deck16 unpacks it and leaves your file as it is. A complete game is ready to start right away; a disc starts its installation. If the game is already there, Deck16 finds it by itself.",

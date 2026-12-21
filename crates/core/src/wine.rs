@@ -636,6 +636,66 @@ pub fn set_hand(program: PathBuf) {
     }
 }
 
+/// And one (packaging/wine/key.c) that locks the key of UT3 the way the game
+/// does, which only Windows itself can.
+static LOCKER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tells where that one is. Left out, UT3 asks for its key itself.
+pub fn set_locker(program: PathBuf) {
+    if program.is_file() {
+        let _ = LOCKER.set(program);
+    }
+}
+
+pub(crate) fn can_lock() -> bool {
+    LOCKER.get().is_some()
+}
+
+/// How long that may take. The first program in a Windows folder starts all
+/// of Windows.
+const LOCKS_WITHIN: Duration = Duration::from_secs(90);
+
+/// Has a key locked in the Windows folder of a game. The key goes through a
+/// pipe and is in no command line. Nothing else may run there.
+pub(crate) fn locked(game: &Path, key: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    let (prefix, locker) = (prefix_of(game)?, LOCKER.get()?);
+    fit(prefix);
+    let (folder, name) = place(prefix.parent().unwrap_or(prefix), build_of(prefix));
+    steady(&folder.join(name));
+    let mut child = wine(prefix)
+        .arg(locker)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let given = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(key.as_bytes()).is_ok());
+    let until = std::time::Instant::now() + LOCKS_WITHIN;
+    let done = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if given && std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    // What Wine started beside it holds the pipe too: it has to go before
+    // the pipe is read to its end.
+    end_in(prefix);
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    done.then(|| out.trim().to_owned())
+}
+
 pub(crate) fn can_place() -> bool {
     PLACER.get().is_some()
 }

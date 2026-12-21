@@ -341,7 +341,7 @@
   "key.later": "Później",
   "key.waits": "Klucz do {game} zostanie zapisany, gdy tylko gra będzie gotowa.",
   "key.nowOrLater": "Możesz wpisać go teraz albo później. Instalacja już trwa.",
-  "key.wrong": "To nie wygląda na klucz. Ma cztery grupy po pięć znaków.",
+  "key.wrong": "To nie wygląda na klucz. Ma cztery grupy, liczba znaków w każdej: {signs}.",
   "key.note": "Klucz zostaje na tym komputerze. Deck16 zapisuje go tylko tam, gdzie szuka go gra. To, czy jest poprawny, sprawdza sama gra.",
   "disc.setupEnded": "Instalator gry {game} się zamknął, ale gry nie ma. Jeśli go przerwałeś, po prostu przeciągnij płytę tu jeszcze raz. Jeśli zamknął się sam, płyta prawdopodobnie nie pochodzi od wydawcy: Deck16 potrzebuje wtedy oryginalnej płyty albo folderu zainstalowanej gry, na przykład ze Steam.",
   "disc.text": "Po prostu przeciągnij grę do okna: RAR, ZIP, 7Z, ISO lub BIN. Deck16 ją rozpakuje, a twój plik zostanie bez zmian. Kompletna gra jest od razu gotowa, a płyta uruchamia instalację. Jeśli gra już jest, Deck16 sam ją znajdzie.",

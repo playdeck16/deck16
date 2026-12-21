@@ -1276,10 +1276,6 @@ mod tests {
             merge(Path::new(&discs), &discs_in(&target), false).unwrap();
             assert!(from_discs("ut2003", &target, &cancel, &mut tell).unwrap());
             assert!(!workshop(&target).exists());
-            assert!(crate::cdkey::missing("ut2003"));
-            // Not a key, only written like one.
-            assert!(crate::cdkey::set("ut2003", "AAAAA-BBBBB-CCCCC-DDDDD").unwrap());
-            assert!(!crate::cdkey::missing("ut2003"));
             let env = play::environment;
             let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
             let place = play::own_place("ut2003", &env).unwrap();
@@ -1291,6 +1287,10 @@ mod tests {
                 executable,
                 settings: None,
             };
+            assert!(crate::cdkey::missing("ut2003", &place));
+            // Not a key, only written like one.
+            assert!(crate::cdkey::set("ut2003", &place, "AAAAA-BBBBB-CCCCC-DDDDD").unwrap());
+            assert!(!crate::cdkey::missing("ut2003", &place));
             let data = home.join("Library/Application Support/Deck16");
             assert!(crate::online::set_up("ut2003", &place, &data, &cancel).unwrap());
         }

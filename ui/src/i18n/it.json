@@ -341,7 +341,7 @@
   "key.later": "Più tardi",
   "key.waits": "La chiave di {game} verrà inserita appena il gioco è pronto.",
   "key.nowOrLater": "Puoi inserirla ora o più tardi. L’installazione intanto prosegue.",
-  "key.wrong": "Non sembra una chiave. Ha quattro gruppi di cinque caratteri.",
+  "key.wrong": "Non sembra una chiave. Ha quattro gruppi di {signs} caratteri.",
   "key.note": "La chiave resta su questo computer. Deck16 la scrive solo dove il gioco la cerca. È il gioco stesso a controllare se è giusta.",
   "disc.setupEnded": "Il setup di {game} si è chiuso, ma il gioco non c’è. Se l’hai interrotto, trascina di nuovo qui il disco. Se si è chiuso da solo, probabilmente il disco non è quello originale: allora Deck16 ha bisogno del disco originale o della cartella del gioco già installato, per esempio da Steam.",
   "disc.text": "Trascina il gioco nella finestra: RAR, ZIP, 7Z, ISO o BIN. Deck16 lo estrae e lascia il tuo file com’è. Un gioco completo è subito pronto, un disco avvia la sua installazione. Se il gioco c’è già, Deck16 lo trova da solo.",

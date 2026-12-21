@@ -11,6 +11,9 @@ import { button } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 
+/** How many characters each of the four groups of a key has. */
+const signs = (game: string): number => (game === "ut3" ? 4 : 5);
+
 /** Answers whether the game has its key now. `coming`: it is still being
  *  installed; then the key waits for it, or is asked for at the first start. */
 export function askKey(app: App, game: string, coming = false): Promise<boolean> {
@@ -20,7 +23,7 @@ export function askKey(app: App, game: string, coming = false): Promise<boolean>
     const problem = h("p", { class: "note problem", role: "alert", hidden: true });
     const field = h("input", {
       type: "text", class: "key-field", spellcheck: "false", autocomplete: "off", maxlength: "40",
-      "aria-label": app.text("key.field"), placeholder: "XXXXX-XXXXX-XXXXX-XXXXX",
+      "aria-label": app.text("key.field"), placeholder: Array(4).fill("X".repeat(signs(game))).join("-"),
     });
     const keep = async () => {
       try {
@@ -31,7 +34,7 @@ export function askKey(app: App, game: string, coming = false): Promise<boolean>
           close();
           return;
         }
-        problem.textContent = app.text("key.wrong");
+        problem.textContent = app.text("key.wrong", { signs: signs(game) });
       } catch (thrown) {
         problem.textContent = app.errorText(thrown);
       }

@@ -423,7 +423,7 @@ pub struct Installed {
 /// Looks for a game on this machine. Changes nothing.
 pub fn find(catalog: &Catalog, game: &str) -> Option<Installed> {
     let mut installed = find_on(catalog, game, Os::current(), Arch::current(), &environment)?;
-    installed.needs_key = crate::cdkey::missing(game);
+    installed.needs_key = crate::cdkey::missing(game, &installed.place);
     installed.takes_key = crate::cdkey::takes(game);
     Some(installed)
 }

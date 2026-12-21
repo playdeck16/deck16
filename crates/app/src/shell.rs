@@ -1138,7 +1138,7 @@ impl Shell {
                 let installed = installed.map(|mut installed| {
                     self.keep_again(game, None);
                     self.set_waiting_key(game);
-                    installed.needs_key = cdkey::missing(game);
+                    installed.needs_key = cdkey::missing(game, &installed.place);
                     installed
                 });
                 self.write(Level::Info, what, game);
@@ -1193,7 +1193,7 @@ impl Shell {
         let installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         let coming = installing.contains_key(game) || !self.is_there(game);
         if coming && cdkey::takes(game) {
-            if !cdkey::looks_right(key) {
+            if !cdkey::looks_right(game, key) {
                 return Ok(false);
             }
             self.keys
@@ -1208,7 +1208,7 @@ impl Shell {
         if installed.running {
             return Err(ErrorInfo::from(&PlayError::AlreadyRunning(game.to_owned())));
         }
-        let set = cdkey::set(game, key)
+        let set = cdkey::set(game, &installed.place, key)
             .map_err(|error| self.logged("key-not-set", ErrorInfo::from(&error)))?;
         self.write(
             Level::Info,
@@ -1220,7 +1220,10 @@ impl Shell {
 
     /// Whether Deck16 can ask for the key of a game before it is there.
     pub fn takes_key(&self, game: &str) -> bool {
-        cdkey::takes(game) && (!self.is_there(game) || cdkey::missing(game))
+        cdkey::takes(game)
+            && self
+                .catalog()
+                .is_ok_and(|catalog| play::find(catalog, game).is_none_or(|there| there.needs_key))
     }
 
     /// Writes down the key that was typed while the game was on its way.

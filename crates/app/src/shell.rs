@@ -1841,6 +1841,12 @@ impl Shell {
         Session::begin(&self.session, game, child, patience, move |end| {
             wine::end_all(&end.game);
             needs::take_sound_back(&data_dir);
+            let settings = rescue
+                .as_ref()
+                .and_then(|(place, _)| place.settings.as_deref());
+            if let Some(Err(error)) = settings.map(classic::play_again) {
+                let _ = log.write(Level::Warning, "still-watching", &error.to_string());
+            }
             let how = if end.clean { "ended" } else { "failed" };
             let message = format!("{} {how} after {} s", end.game, end.seconds);
             let _ = log.write(Level::Info, "game-ended", &message);

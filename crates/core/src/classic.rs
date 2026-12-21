@@ -53,6 +53,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     let Some(own) = place.settings.as_deref() else {
         return Ok(Vec::new());
     };
+    play_again(own)?;
     if wish.game == "ut2003" {
         return prepare_2003(place, own, wish).map(|()| Vec::new());
     }
@@ -112,6 +113,35 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     game.save()?;
     user.save()?;
     Ok(arguments)
+}
+
+/// The games keep how somebody last went to a server for the next time.
+/// After one visit as a spectator every match on their own is watched too,
+/// and so is every server they mean to play on. Whoever wants to watch says
+/// so anew each time. Called before a game starts and after it has ended, so
+/// that it also holds for a start past Deck16.
+pub fn play_again(settings: &Path) -> io::Result<()> {
+    let user = settings.with_file_name(USER);
+    for file in [crate::style::marked(&user), user] {
+        if !file.is_file() {
+            continue;
+        }
+        let file = fs::canonicalize(&file).unwrap_or(file);
+        let (text, encoding) = screen::read(&file)?;
+        let mut now = text.clone();
+        let player = "DefaultPlayer";
+        let class = value_of(&now, player, "OverrideClass");
+        if class.is_some_and(|class| class.to_ascii_lowercase().contains("spectator")) {
+            now = crate::fine::without(&now, player, "OverrideClass");
+        }
+        if value_of(&now, player, "SpectatorOnly").is_some() {
+            now = crate::fine::without(&now, player, "SpectatorOnly");
+        }
+        if now != text {
+            screen::write(&file, &now, encoding)?;
+        }
+    }
+    Ok(())
 }
 
 /// What the game has to have in its surroundings. Without it SDL reads the
@@ -1084,6 +1114,34 @@ mod tests {
             prepare(&place, &small).unwrap();
             assert_eq!(fonts(), then);
         }
+    }
+
+    #[test]
+    fn who_watched_once_plays_the_next_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UnrealTournament");
+        let user = dir.path().join("System").join(USER);
+        let profile = Profile::default();
+        let player = "[DefaultPlayer]\nName=Player\nClass=Botpack.TMale2\n";
+        for (game, kept) in [
+            ("ut99", "OverrideClass=Botpack.CHSpectator\n"),
+            ("unreal", "OverrideClass=UnrealShare.UnrealSpectator\n"),
+            ("ut2003", "SpectatorOnly=1\n"),
+            ("ut2004", "SpectatorOnly=1\n"),
+        ] {
+            for file in [&user, &crate::style::marked(&user)] {
+                fs::write(file, format!("{player}{kept}\n[Engine.Input]\nA=B\n")).unwrap();
+            }
+            prepare(&place, &wish(game, &profile, None)).unwrap();
+            for file in [&user, &crate::style::marked(&user)] {
+                let text = fs::read_to_string(file).unwrap();
+                assert!(text.starts_with(player) && !text.contains("Spectator"), "{text}");
+            }
+        }
+        // Another class of the user's is none to watch with.
+        fs::write(&user, "[DefaultPlayer]\nOverrideClass=My.Hero\n").unwrap();
+        play_again(place.settings.as_deref().unwrap()).unwrap();
+        assert!(fs::read_to_string(&user).unwrap().contains("My.Hero"));
     }
 
     #[test]

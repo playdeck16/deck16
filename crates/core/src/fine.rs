@@ -610,7 +610,7 @@ fn noted(data_dir: &Path) -> BTreeMap<String, Vec<Set>> {
 }
 
 /// The text without one line of one section.
-fn without(text: &str, section: &str, key: &str) -> String {
+pub(crate) fn without(text: &str, section: &str, key: &str) -> String {
     let header = format!("[{section}]");
     let mut inside = false;
     text.split_inclusive('\n')

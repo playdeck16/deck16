@@ -33,6 +33,8 @@ const STAMP: &str = "made-from.txt";
 static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
 /// The one for Flycast, see `packaging/mac/catch.m`.
 static CATCH: OnceLock<PathBuf> = OnceLock::new();
+/// The one for RPCS3, see `packaging/mac/centre.m`.
+static CENTRE: OnceLock<PathBuf> = OnceLock::new();
 /// Two buttons that change places in the game started next.
 static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 /// The screen the game started next is to open on, and whether there is a
@@ -72,10 +74,23 @@ pub fn set_catch(library: PathBuf) {
     }
 }
 
-/// What the emulator needs in its surroundings for that.
+/// Tells where the one is with which RPCS3 can put the pointer back into the
+/// middle of its window.
+pub fn set_centre(library: PathBuf) {
+    if library.is_file() {
+        let _ = CENTRE.set(library);
+    }
+}
+
+/// What the emulator needs in its surroundings for its mouse.
 pub(crate) fn catching(emulator: &str) -> Option<(&'static str, OsString)> {
-    let library = CATCH.get().filter(|file| file.is_file())?;
-    (emulator == "flycast").then(|| ("DYLD_INSERT_LIBRARIES", library.into()))
+    let library = match emulator {
+        "flycast" => &CATCH,
+        "rpcs3" => &CENTRE,
+        _ => return None,
+    };
+    let library = library.get().filter(|file| file.is_file())?;
+    Some(("DYLD_INSERT_LIBRARIES", library.into()))
 }
 
 /// The program to start in place of the game's own, if it is one of those

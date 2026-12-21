@@ -1732,7 +1732,7 @@ fn play_command(
             let directory = app.data_dir()?;
             let screen = opening.screen.unwrap_or(Screen::Fullscreen);
             let child = deck16_core::emulator::Consoles::load(&directory)
-                .play(game, &directory, screen, opening.on, false)
+                .play(game, &directory, screen, opening.on, None)
                 .map_err(|error| ErrorInfo::from(&error))?;
             // Some emulators get the game only once they run.
             deck16_core::emulator::wait_for_hand_overs();

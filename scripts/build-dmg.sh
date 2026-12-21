@@ -80,6 +80,11 @@ clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 
     -mmacosx-version-min=13.0 -framework AppKit \
     -o "$work/image/Deck16.app/Contents/Resources/catch.dylib" packaging/mac/catch.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/catch.dylib"
+# The one that lets RPCS3 put the pointer back into the middle.
+clang -dynamiclib -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
+    -mmacosx-version-min=13.0 -framework CoreGraphics \
+    -o "$work/image/Deck16.app/Contents/Resources/centre.dylib" packaging/mac/centre.m
+codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/centre.dylib"
 # Seals everything, the pictures included.
 codesign --force --sign - --options runtime --entitlements crates/app/entitlements.plist \
     "$work/image/Deck16.app"

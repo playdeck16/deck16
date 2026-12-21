@@ -85,8 +85,8 @@ fn room_of(path: &Path) -> Option<PathBuf> {
 struct Wishes<'a> {
     profile: &'a Profile,
     player: &'a str,
-    /// A controller is there.
-    pad: bool,
+    /// What the controller calls itself, if there is one.
+    pad: Option<&'a str>,
     /// Drawn sharper than on the console, see [`SHARPER`].
     sharp: bool,
 }
@@ -452,15 +452,15 @@ impl Consoles {
 
     /// Starts a title. Its emulator has to be set up.
     /// `on` is the screen its window goes on, and with it the full screen:
-    /// the one Deck16 is on. `None`: where the emulator likes. `pad`: there
-    /// is a controller.
+    /// the one Deck16 is on. `None`: where the emulator likes. `pad`: what
+    /// the controller calls itself, if there is one.
     pub fn play(
         &self,
         title: &str,
         data_dir: &Path,
         screen: Screen,
         on: Option<OnScreen>,
-        pad: bool,
+        pad: Option<&str>,
     ) -> Result<Child, PlayError> {
         let missing = || PlayError::NotInstalled(title.to_owned());
         if let Some(port) = self.port_of(title) {
@@ -661,7 +661,7 @@ impl Consoles {
                 values.extend(XEMU_KEYS.map(|(key, code)| (KEYS, key, code.to_string())));
                 let file = data.join("xemu.toml");
                 change(&file, "", &values)?;
-                xemu_port(&file, pad || !keyboard_stands_in())
+                xemu_port(&file, pad.is_some() || !keyboard_stands_in())
             }
             "pcsx2" => {
                 let root = data.join("PCSX2");
@@ -739,12 +739,16 @@ impl Consoles {
                     ("main_window", "infoBoxEnabledWelcome", "false".to_owned()),
                     ("main_window", "confirmationBoxExitGame", "false".to_owned()),
                     ("Meta", "checkUpdateStart", "false".to_owned()),
+                    // Escape belongs to the game. With its keys on, RPCS3
+                    // leaves the full screen at the same time.
+                    ("GSFrame", "disableKbHotkeys", "true".to_owned()),
                 ];
                 change(
                     &home.join("GuiConfigs").join("CurrentSettings.ini"),
                     "",
                     &values,
                 )?;
+                rpcs3_controller(&home, pad)?;
                 // Full screen only when Deck16 asks for it, and gone with
                 // the game.
                 Self::rpcs3_config(
@@ -1171,6 +1175,87 @@ version = 4
 /// Lays down the controls of the game about to start, as its profile has
 /// them, but never over what the user set up in Flycast: a file is only
 /// written again while it is still the way Deck16 left it.
+/// The first line of the file for the controller while it is Deck16's. RPCS3
+/// leaves it out when somebody changes the buttons there.
+const RPCS3_OURS: &str = "# Written by Deck16 at every start.";
+
+/// The first controller of RPCS3. Without one of its own, RPCS3 lets the
+/// keyboard press all its buttons, beside being the keyboard of the console:
+/// a key then does two things at once. Unreal Tournament III knows a
+/// keyboard and a mouse, but wants to see a controller, asks some questions
+/// only of that one, and starts a match only with its Start button. So the
+/// keyboard presses just what the game takes from nothing else.
+fn rpcs3_controller(home: &Path, pad: Option<&str>) -> io::Result<()> {
+    let file = home
+        .join("input_configs")
+        .join("global")
+        .join("Default.yml");
+    match fs::read_to_string(&file) {
+        Ok(now) if !now.starts_with(RPCS3_OURS) => return Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let text = match pad {
+        Some(name) => {
+            let lower = name.to_ascii_lowercase();
+            let (handler, device) = if lower.contains("dualsense") {
+                ("DualSense", "DualSense Pad #1".to_owned())
+            } else if lower.contains("dualshock 4") {
+                ("DualShock 4", "DS4 Pad #1".to_owned())
+            } else {
+                ("SDL", format!("{} 1", name.replace(['"', '\\'], "")))
+            };
+            // The buttons are those RPCS3 gives such a controller.
+            format!("{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: {handler}\n  Device: \"{device}\"\n")
+        }
+        None => {
+            const PRESSED: [(&str, &str); 7] = [
+                ("Start", "Tab"),
+                ("Cross", "Return"),
+                ("Circle", "Esc"),
+                ("Left", "Left"),
+                ("Down", "Down"),
+                ("Right", "Right"),
+                ("Up", "Up"),
+            ];
+            const LEFT_ALONE: [&str; 18] = [
+                "Left Stick Left",
+                "Left Stick Down",
+                "Left Stick Right",
+                "Left Stick Up",
+                "Right Stick Left",
+                "Right Stick Down",
+                "Right Stick Right",
+                "Right Stick Up",
+                "Select",
+                "PS Button",
+                "Square",
+                "Triangle",
+                "R1",
+                "R2",
+                "R3",
+                "L1",
+                "L2",
+                "L3",
+            ];
+            let mut text = format!(
+                "{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n"
+            );
+            for (button, key) in PRESSED {
+                text.push_str(&format!("    {button}: {key}\n"));
+            }
+            for button in LEFT_ALONE {
+                text.push_str(&format!("    {button}: \"\"\n"));
+            }
+            text
+        }
+    };
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(file, text)
+}
+
 fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     let mut written = Written::load(&folder.join("mappings"));
@@ -1973,7 +2058,7 @@ fn fetch_emulator(
                     Wishes {
                         profile: &Profile::default(),
                         player: "",
-                        pad: true,
+                        pad: Some("DualSense Wireless Controller"),
                         sharp: true,
                     },
                 )
@@ -2104,7 +2189,7 @@ mod tests {
                 Wishes {
                     profile: &Profile::default(),
                     player: "Player",
-                    pad: false,
+                    pad: None,
                     sharp: true,
                 },
             )
@@ -2114,6 +2199,25 @@ mod tests {
         assert!(text.contains("keyboard_mode=1"), "{text}");
         assert!(text.contains("[HID.WinKey]"), "{text}");
         assert!(text.contains("keybind_left_thumb_up=\"W\""), "{text}");
+    }
+
+    #[test]
+    fn the_keyboard_presses_only_what_the_ps3_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("input_configs/global/Default.yml");
+        let text = || fs::read_to_string(&file).unwrap();
+        rpcs3_controller(dir.path(), None).unwrap();
+        assert!(text().contains("    Cross: Return\n"));
+        assert!(text().contains("    Left Stick Up: \"\"\n"));
+        assert!(!text().contains(": X\n"));
+        rpcs3_controller(dir.path(), Some("DualSense Wireless Controller")).unwrap();
+        assert!(text().ends_with("Handler: DualSense\n  Device: \"DualSense Pad #1\"\n"));
+        rpcs3_controller(dir.path(), Some("Xbox Wireless Controller")).unwrap();
+        assert!(text().ends_with("Handler: SDL\n  Device: \"Xbox Wireless Controller 1\"\n"));
+        // What somebody set up in RPCS3 stays.
+        fs::write(&file, "Player 1 Input:\n  Handler: Keyboard\n").unwrap();
+        rpcs3_controller(dir.path(), None).unwrap();
+        assert_eq!(text(), "Player 1 Input:\n  Handler: Keyboard\n");
     }
 
     #[test]
@@ -2426,7 +2530,7 @@ mod tests {
             let wishes = Wishes {
                 profile: &Profile::default(),
                 player: "",
-                pad: false,
+                pad: None,
                 sharp: consoles.sharp("dc"),
             };
             let program = dir.path().join("flycast");
@@ -2476,7 +2580,7 @@ mod tests {
                     Wishes {
                         profile: &Profile::default(),
                         player: "",
-                        pad: true,
+                        pad: Some("DualSense Wireless Controller"),
                         sharp: true,
                     },
                 )

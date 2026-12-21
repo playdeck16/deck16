@@ -1402,7 +1402,7 @@ impl Shell {
                     &self.data_dir,
                     screen,
                     on,
-                    !crate::pad::connected().is_empty(),
+                    crate::pad::connected().first().map(|pad| pad.name.as_str()),
                 )
                 .map_err(refused)?;
             let away = screens.is_some_and(|screens| {

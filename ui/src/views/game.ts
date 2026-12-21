@@ -192,7 +192,10 @@ export function gameView(app: App): View {
     body = h("div", { class: "body" }, box);
     const grip = h("div", { class: "float" }, body);
     shownPad = game.look.pad;
-    const pad = createPad(app, game.look.pad, Math.round(width * 0.8));
+    // By the box as it is drawn: the small case of a Dreamcast game does not
+    // fill the height, so its pad would be far too wide.
+    const drawn = width * (edition.scale ?? 1);
+    const pad = createPad(app, game.look.pad, Math.round(drawn * 0.8));
     pad.prepend(h("div", { class: "shadow" }));
     scene.replaceChildren(grip, pad);
     lightTimer = window.setTimeout(() => {

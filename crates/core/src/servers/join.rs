@@ -33,6 +33,8 @@ const MAX_WORDS: usize = 4_096;
 pub struct Piece {
     /// 32 digits, which tell two versions of a file apart.
     pub guid: String,
+    /// Under this name the game keeps it, without the ending.
+    pub kept_as: String,
     pub package: String,
     pub file: String,
     pub size: u64,
@@ -53,6 +55,8 @@ struct Manners {
     login: fn(&str) -> String,
     watch: &'static str,
     packed: &'static str,
+    /// Whether the game keeps files with their generation in the name.
+    generations: bool,
 }
 
 /// The games whose servers can be asked. Neither wants a key: the servers of
@@ -67,12 +71,14 @@ fn manners(game: &str) -> Option<Manners> {
             },
             watch: "?OverrideClass=Botpack.CHSpectator",
             packed: ".uz",
+            generations: false,
         }),
         "ut2004" => Some(Manners {
             hello: "HELLO REVISION=0 MINVER=3180 VER=3374",
             login: |manner| format!("Index.ut2?Name=Player{manner}"),
             watch: "?SpectatorOnly=1",
             packed: ".uz2",
+            generations: true,
         }),
         _ => None,
     }
@@ -161,7 +167,9 @@ fn talk(address: SocketAddrV4, manners: &Manners, manner: &str) -> Result<Needs,
                         ),
                     ]);
                 }
-                "USES" if needs.pieces.len() < MAX_PIECES => needs.pieces.extend(piece(rest)),
+                "USES" if needs.pieces.len() < MAX_PIECES => {
+                    needs.pieces.extend(piece(rest, manners.generations))
+                }
                 "DLMGR" if needs.shelf.is_none() => needs.shelf = shelf(rest, manners.packed),
                 "WELCOME" => break 'talk Ok(()),
                 "FAILURE" | "FAILCODE" | "UPGRADE" => {
@@ -194,7 +202,7 @@ fn value<'a>(words: &'a str, key: &str) -> Option<&'a str> {
         .find_map(|word| word.strip_prefix(key)?.strip_prefix('='))
 }
 
-fn piece(words: &str) -> Option<Piece> {
+fn piece(words: &str, generations: bool) -> Option<Piece> {
     let guid = value(words, "GUID")?;
     if guid.len() != 32 || !guid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -214,8 +222,16 @@ fn piece(words: &str) -> Option<Piece> {
             && !name.contains(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c))
     };
     let package = value(words, "PKG")?;
+    let guid = guid.to_ascii_uppercase();
+    let kept_as = if generations {
+        let generation: u32 = value(words, "GEN")?.parse().ok()?;
+        format!("{guid}-{generation}")
+    } else {
+        guid.clone()
+    };
     (sound(file) && sound(package)).then(|| Piece {
-        guid: guid.to_ascii_uppercase(),
+        guid,
+        kept_as,
         package: package.to_owned(),
         file: file.to_owned(),
         size: value(words, "SIZE")
@@ -555,18 +571,21 @@ mod tests {
     fn files_are_read_and_strange_names_left_out() {
         let guid = "GUID=46A54E61447D24626E236AAF3C7A7287";
         let uses = |file: &str| {
-            piece(&format!(
-                "{guid} PKG=BP1 FLAGS=1 SIZE=22806 GEN=1 FNAME={file}"
-            ))
+            let words = format!("{guid} PKG=BP1 FLAGS=1 SIZE=22806 GEN=2 FNAME={file}");
+            piece(&words, true)
         };
         let found = uses("BP 1.u").unwrap();
         assert_eq!((found.file.as_str(), found.size), ("BP 1.u", 22_806));
         assert_eq!(uses("\"BP 1.u\""), uses("BP 1.u"));
+        assert_eq!(found.kept_as, "46A54E61447D24626E236AAF3C7A7287-2");
         for bad in ["\"\"", "../a.u", "a/b.u", "a\\b.u", "", ".u", "C:a.u"] {
             assert_eq!(uses(bad), None, "{bad}");
         }
         assert_eq!(
-            piece("GUID=../../../../../../../../../../abc PKG=a FNAME=a.u"),
+            piece(
+                "GUID=../../../../../../../../../../abc PKG=a FNAME=a.u",
+                false
+            ),
             None
         );
         assert_eq!(

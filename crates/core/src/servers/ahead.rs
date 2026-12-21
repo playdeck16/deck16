@@ -114,7 +114,7 @@ fn missing<'a>(place: &Place, needs: &'a Needs) -> Vec<&'a Piece> {
         .pieces
         .iter()
         .filter(|piece| {
-            let kept = cache.join(format!("{}.uxx", piece.guid));
+            let kept = cache.join(format!("{}.uxx", piece.kept_as));
             let own = there.get(&piece.package.to_lowercase());
             !kept.is_file()
                 && !own
@@ -195,6 +195,7 @@ pub fn fetch(
     let (next, over) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let failed = AtomicUsize::new(0);
     let list = Mutex::new(());
+    let mut far = 0;
     std::thread::scope(|scope| {
         let work = || {
             while !cancel.is_set() {
@@ -219,10 +220,9 @@ pub fn fetch(
             scope.spawn(work);
         }
         while over.load(Ordering::Acquire) < AT_ONCE {
-            tell(Progress {
-                done: done.iter().map(|one| one.load(Ordering::Relaxed)).sum(),
-                total,
-            });
+            // A second try begins at nothing; the bar does not go back for it.
+            far = far.max(done.iter().map(|one| one.load(Ordering::Relaxed)).sum());
+            tell(Progress { done: far, total });
             std::thread::sleep(Duration::from_millis(100));
         }
     });
@@ -295,14 +295,14 @@ fn one(
 
 /// Lays a file where the game looks for it, and writes down its name.
 fn keep(cache: &Path, piece: &Piece, bytes: &[u8]) -> io::Result<()> {
-    screen::replace(&cache.join(format!("{}.uxx", piece.guid)), bytes)?;
+    screen::replace(&cache.join(format!("{}.uxx", piece.kept_as)), bytes)?;
     let list = cache.join("cache.ini");
     let (text, encoding) = if list.is_file() {
         screen::read(&list)?
     } else {
         (String::new(), screen::Encoding::Bytes)
     };
-    let text = crate::style::with_added(&text, CACHE, &piece.guid, &piece.file);
+    let text = crate::style::with_added(&text, CACHE, &piece.kept_as, &piece.file);
     screen::write_as_is(&list, &text, encoding)
 }
 
@@ -342,6 +342,7 @@ mod tests {
     fn piece(package: &str) -> Piece {
         Piece {
             guid: GUID.to_owned(),
+            kept_as: GUID.to_owned(),
             package: package.to_owned(),
             file: format!("{package}.u"),
             size: 52,
@@ -422,7 +423,7 @@ mod tests {
         let into = std::env::var("DECK16_INTO").map_or(dir.path().to_owned(), PathBuf::from);
         let place = Place {
             install_dir: PathBuf::from(&game),
-            executable: Path::new(&game).join("UnrealTournament"),
+            executable: Path::new(&game).join("program"),
             ..place(&into)
         };
         let needs = super::super::join::ask(&std::env::var("DECK16_ID").unwrap(), address).unwrap();

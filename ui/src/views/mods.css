@@ -61,7 +61,8 @@
   align-items: center;
   /* The same for every one, so that nothing below it moves. */
   height: clamp(380px, 54vh, 560px);
-  padding: 18px;
+  /* Room for the blades at the sides. */
+  padding: 18px 68px;
 }
 
 .pick-hero > .mod-image {
@@ -80,7 +81,7 @@
 
 .pick-hero.plain {
   grid-template-columns: minmax(0, 760px);
-  padding: 26px 30px;
+  padding: 26px 68px;
 }
 
 .pick-text {

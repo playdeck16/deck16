@@ -6,9 +6,9 @@
 import type { App } from "../app.ts";
 import type { Extra } from "../data/vault.ts";
 import { css, h } from "../design/dom.ts";
-import { icon } from "../design/icons.ts";
 import { artAddress } from "../core/bridge.ts";
 import { coming, farPicture, missing } from "./far-picture.ts";
+import { blade, swipes } from "./slides.ts";
 import { openStage } from "./stage.ts";
 
 export type Shot = NonNullable<Extra["pictures"]>[number];
@@ -56,23 +56,20 @@ export function openGallery(app: App, title: string, shots: readonly Shot[]): vo
     return one;
   });
   const arrow = (step: -1 | 1) =>
-    h(
-      "button",
-      {
-        type: "button",
-        class: `turn ${step < 0 ? "left" : "right"}`,
-        "aria-label": app.text(step < 0 ? "vault.previousPicture" : "vault.nextPicture"),
-        on: { click: () => void show(now + step) },
-      },
-      icon(step < 0 ? "left" : "right", 22),
-    );
+    blade(app.text(step < 0 ? "vault.previousPicture" : "vault.nextPicture"), step, () => void show(now + step));
 
   const { element } = openStage(
     app, title, "gallery", [],
     h("div", { class: "desk" }, place, arrow(-1), arrow(1), h("footer", {}, caption, h("div", { class: "strip" }, ...small))),
     () => (turn += 1),
   );
-  place.addEventListener("click", () => void show(now + 1));
+  let swiped = -Infinity;
+  swipes(place, (step) => {
+    swiped = performance.now();
+    void show(now + step);
+  });
+  // The click that ends a swipe is none.
+  place.addEventListener("click", () => performance.now() - swiped > 300 && void show(now + 1));
   element.addEventListener("keydown", (event) => {
     const to = { ArrowLeft: now - 1, ArrowRight: now + 1, Home: 0, End: shots.length - 1 }[event.key];
     if (to === undefined) return;

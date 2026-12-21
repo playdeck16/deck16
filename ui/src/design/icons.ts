@@ -10,6 +10,7 @@ const line = (d: string, width = 1.6): Shape => [
   { d, stroke: "currentColor", "stroke-width": width, fill: "none" },
 ];
 const area = (d: string): Shape => ["path", { d, fill: "currentColor" }];
+const faint = (d: string): Shape => ["path", { d, fill: "currentColor", "fill-opacity": 0.4 }];
 
 const ICONS = {
   // Rounded by its own outline, and as far from the middle as its weight asks.
@@ -59,6 +60,12 @@ const ICONS = {
   windowed: [line("M4 7h9v9H4z", 1.5), line("M7 7V4h9v9h-3", 1.5)],
   left: [line("M12.5 4 6.5 10l6 6", 2)],
   right: [line("M7.5 4l6 6-6 6", 2)],
+  // Two blades, the one behind like an echo of the first.
+  before: [area("M13.4 3h-3.6L4.2 10l5.6 7h3.6L7.8 10z"), faint("M17.2 5.8h-2.4L11.4 10l3.4 4.2h2.4L13.8 10z")],
+  after: [area("M6.6 3h3.6l5.6 7-5.6 7H6.6l5.6-7z"), faint("M2.8 5.8h2.4L8.6 10l-3.4 4.2H2.8L6.2 10z")],
+  // To stop a stage and let it go on, with the cut corners of everything here.
+  hold: [area("M6.6 3.5h2v11l-2 2h-2v-11zM13.4 3.5h2v11l-2 2h-2v-11z")],
+  roll: [area("M5 3h2.4L16.8 8.9v2.2L7.4 17H5z")],
   pause: [area("M5.5 4h3.2v12H5.5zM11.3 4h3.2v12h-3.2z")],
   previous: [area("M4.5 4h2.2v12H4.5z"), area("M16 4.2v11.6L7.6 10z")],
   next: [area("M13.3 4h2.2v12h-2.2z"), area("M4 4.2v11.6L12.4 10z")],

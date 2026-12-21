@@ -1148,41 +1148,131 @@
   outline: none;
 }
 
-/* Which of several is on the stage: small and quiet. */
-.dots {
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  margin-top: 10px;
+/* A stage that goes on by itself, and what steers it (components/slides.ts). */
+.slides-frame {
+  position: relative;
 }
 
-.dots[hidden] {
+/* To the one before and the one after, at the sides of a stage. */
+.blade {
+  --cut: 10px;
+  position: absolute;
+  top: 50%;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 76px;
+  margin-top: -38px;
+  color: rgb(255 255 255 / 0.72);
+  background: rgb(8 12 16 / 0.62);
+  clip-path: var(--cut-shape);
+  transition: color 0.2s, background 0.2s;
+}
+
+.blade.left {
+  left: 12px;
+}
+
+.blade.right {
+  right: 12px;
+}
+
+.blade .i {
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.blade:hover,
+.blade:focus-visible {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.blade.left:hover .i {
+  transform: translateX(-3px);
+}
+
+.blade.right:hover .i {
+  transform: translateX(3px);
+}
+
+.blade[hidden] {
   display: none;
+}
+
+.slides-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.slides-toggle {
+  --cut: 7px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+  color: var(--soft);
+  background: rgb(255 255 255 / 0.08);
+  clip-path: var(--cut-shape);
+  transition: color 0.2s, background 0.2s;
+}
+
+.slides-toggle:hover,
+.slides-toggle:focus-visible,
+.slides[data-stopped] .slides-toggle {
+  color: var(--accent);
+  background: rgb(255 255 255 / 0.14);
+}
+
+.dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .dots button {
   display: grid;
   place-items: center;
-  min-width: 16px;
-  height: 20px;
+  min-width: 18px;
+  height: 28px;
 }
 
-.dots button::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 3px;
+.dots i {
+  position: relative;
+  width: 10px;
+  height: 4px;
+  overflow: hidden;
   background: rgb(255 255 255 / 0.28);
   transition: width 0.3s ease, background 0.3s;
 }
 
-.dots button:hover::before {
+.dots button:hover i {
   background: rgb(255 255 255 / 0.55);
 }
 
-.dots button[aria-pressed="true"]::before {
-  width: 16px;
-  background: rgb(255 255 255 / 0.85);
+.dots button[aria-pressed="true"] i {
+  width: 34px;
+}
+
+/* How long this one still stays. Stopped, the mark is simply full. */
+.dots b {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform-origin: left;
+  visibility: hidden;
+}
+
+.dots button[aria-pressed="true"] b {
+  visibility: visible;
+}
+
+.slides[data-stopped] .dots button[aria-pressed="true"] i {
+  background: var(--accent);
 }
 
 /* A sentence that does not fit any more goes to the next line as a whole. */

@@ -15,6 +15,7 @@ import { button } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
 import { about, loadModPicture, modImage } from "./mod-card.ts";
 import { fetchMod, openAtArchive, ownedFrom, playMod, switchMod } from "./mod-work.ts";
+import { blade, swipes } from "./slides.ts";
 
 /** Pictures narrower than this are left out of the sheet. */
 const SHOW_LEAST = 200;
@@ -51,7 +52,13 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
   const facts = h("div", { class: "mod-facts" });
   const work = h("div", { class: "mod-work" });
   const text = extras.text ?? entry.description;
-  const pictures = h("div", { class: "mod-pictures", hidden: true }, show, strip);
+  const blades = [
+    blade(app.text("vault.previousPicture"), -1, () => turnTo(-1)),
+    blade(app.text("vault.nextPicture"), 1, () => turnTo(1)),
+  ];
+  const pictures = h(
+    "div", { class: "mod-pictures", hidden: true }, h("div", { class: "slides-frame" }, show, ...blades), strip,
+  );
 
   const sheet = h(
     "div",
@@ -88,6 +95,12 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
     looked = name;
     mark(name);
   };
+  /** The picture before or after the large one, round and round. */
+  const turnTo = (step: -1 | 1) => {
+    const names = [...strip.children].map((one) => (one as HTMLElement).dataset["name"]!);
+    if (names.length > 1) look(names[(names.indexOf(looked) + step + names.length) % names.length]!);
+  };
+  swipes(show, turnTo);
   const drawPictures = async () => {
     const names = [...new Set([entry.picture, ...(details?.pictures ?? [])].filter((name) => name !== undefined))].slice(0, 16);
     if (names.join() === asked) return;
@@ -101,6 +114,7 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
       const worth = names.filter((_, i) => (sizes[i] ?? 0) >= SHOW_LEAST);
       const waiting = sizes.includes(undefined);
       pictures.hidden = worth.length === 0;
+      for (const one of blades) one.hidden = worth.length < 2;
       sheet.classList.toggle("plain", worth.length === 0 && !waiting);
       if (worth.length === 0) return;
       strip.replaceChildren(
@@ -270,6 +284,12 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
     if (changed.has("fetching") || changed.has("mods") || changed.has("installed") || changed.has("playing")) drawWork();
   });
   const dialog = openWorkDialog(app, entry.name, { closed: unsubscribe }, sheet);
+  sheet.closest("dialog")?.addEventListener("keydown", (event) => {
+    const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    if (!step || (event.target as Element).closest("input,select")) return;
+    event.preventDefault();
+    turnTo(step);
+  });
   void drawPictures();
   drawFacts();
   drawWork();

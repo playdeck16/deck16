@@ -205,7 +205,7 @@ export function vault(app: App): View {
     };
     const stage = h("div", { class: "glass showcase" }, stand, caption);
     let first = true;
-    const { element: dots, go } = slides(app, stage, items.map((one) => one.name), (index) => {
+    const { element: large, go } = slides(app, stage, items.map((one) => one.name), (index) => {
       item = items[index]!;
       show = item.shows[0]!;
       tell();
@@ -214,7 +214,7 @@ export function vault(app: App): View {
       first = false;
     });
     choose = go;
-    return h("div", {}, stage, dots, items.length > 1 && row);
+    return h("div", {}, large, items.length > 1 && row);
   };
 
   // ----------------------------------------------------- books, stories

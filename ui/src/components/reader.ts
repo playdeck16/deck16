@@ -155,7 +155,7 @@ export function openBook(app: App, book: Book): void {
         "aria-label": app.text(direction < 0 ? "vault.previousPage" : "vault.nextPage"),
         on: { click: () => go(turned + direction) },
       },
-      icon(direction < 0 ? "left" : "right", 22),
+      icon(direction < 0 ? "before" : "after", 28),
     );
   const [previous, next] = [arrow(-1), arrow(1)];
 

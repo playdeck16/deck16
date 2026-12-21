@@ -189,8 +189,10 @@ export function modsView(app: App): View {
         ),
       ),
     );
-    const { element: dots } = slides(app, stage, all.map(({ entry }) => entry.name), (index) => put(all[index]!));
-    return h("div", { class: "picks" }, stage, dots, all.length > 1 && shelf);
+    const { element: large, stop } = slides(app, stage, all.map(({ entry }) => entry.name), (index) => put(all[index]!));
+    // Who opens one below reads as well.
+    shelf.addEventListener("click", stop);
+    return h("div", { class: "picks" }, large, all.length > 1 && shelf);
   };
 
   // ------------------------------------------------------------- discover

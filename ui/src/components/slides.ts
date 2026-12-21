@@ -72,6 +72,21 @@ export function swipes(element: HTMLElement, turn: (step: -1 | 1) => void): void
   element.addEventListener("pointercancel", () => (from = null));
 }
 
+/** Keys for a window inside the window, as long as it is the one in front.
+ *  Heard everywhere: after a click WebKit gives the focus to nobody. */
+export function dialogKeys(dialog: HTMLDialogElement, keys: Record<string, () => void>): void {
+  const listen = (event: KeyboardEvent) => {
+    if (!dialog.isConnected) return removeEventListener("keydown", listen);
+    const act = Object.hasOwn(keys, event.key) && keys[event.key];
+    if (!act || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if ([...document.querySelectorAll("dialog[open]")].at(-1) !== dialog) return;
+    if ((event.target as Element).closest?.("input,select,textarea")) return;
+    event.preventDefault();
+    act();
+  };
+  addEventListener("keydown", listen);
+}
+
 /** `put` shows the one with this number. The first is shown right away. */
 export function slides(
   app: App, stage: HTMLElement, names: readonly string[], put: (index: number) => void,

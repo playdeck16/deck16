@@ -8,7 +8,7 @@ import type { Extra } from "../data/vault.ts";
 import { css, h } from "../design/dom.ts";
 import { artAddress } from "../core/bridge.ts";
 import { coming, farPicture, missing } from "./far-picture.ts";
-import { blade, swipes } from "./slides.ts";
+import { blade, dialogKeys, swipes } from "./slides.ts";
 import { openStage } from "./stage.ts";
 
 export type Shot = NonNullable<Extra["pictures"]>[number];
@@ -16,6 +16,17 @@ export type Shot = NonNullable<Extra["pictures"]>[number];
 /** Those of its pictures that came with the app. */
 export const shotsOf = (app: App, extra: Extra): Shot[] =>
   (extra.pictures ?? []).filter(({ picture }) => app.picture(`vault/${picture}_show.webp`));
+
+/** Whether the click met the picture itself, not the empty room it leaves
+ *  in its own frame. */
+function isOn(image: HTMLImageElement, { clientX, clientY }: MouseEvent): boolean {
+  const { left, top, width, height } = image.getBoundingClientRect();
+  const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+  return (
+    Math.abs(clientX - left - width / 2) <= (image.naturalWidth * scale) / 2 &&
+    Math.abs(clientY - top - height / 2) <= (image.naturalHeight * scale) / 2
+  );
+}
 
 export function openGallery(app: App, title: string, shots: readonly Shot[]): void {
   let now = 0;
@@ -58,7 +69,7 @@ export function openGallery(app: App, title: string, shots: readonly Shot[]): vo
   const arrow = (step: -1 | 1) =>
     blade(app.text(step < 0 ? "vault.previousPicture" : "vault.nextPicture"), step, () => void show(now + step));
 
-  const { element } = openStage(
+  const { element, close } = openStage(
     app, title, "gallery", [],
     h("div", { class: "desk" }, place, arrow(-1), arrow(1), h("footer", {}, caption, h("div", { class: "strip" }, ...small))),
     () => (turn += 1),
@@ -69,12 +80,18 @@ export function openGallery(app: App, title: string, shots: readonly Shot[]): vo
     void show(now + step);
   });
   // The click that ends a swipe is none.
-  place.addEventListener("click", () => performance.now() - swiped > 300 && void show(now + 1));
-  element.addEventListener("keydown", (event) => {
-    const to = { ArrowLeft: now - 1, ArrowRight: now + 1, Home: 0, End: shots.length - 1 }[event.key];
-    if (to === undefined) return;
-    event.preventDefault();
-    void show(to);
+  element.addEventListener("click", (event) => {
+    if (performance.now() - swiped < 300) return;
+    const { target } = event;
+    if (target instanceof HTMLImageElement && isOn(target, event)) void show(now + 1);
+    // Beside the picture, and beside everything that can be clicked.
+    else if (!(target as Element).closest("button,a,.strip,.shot-name,.far-note")) close();
+  });
+  dialogKeys(element, {
+    ArrowLeft: () => void show(now - 1),
+    ArrowRight: () => void show(now + 1),
+    Home: () => void show(0),
+    End: () => void show(shots.length - 1),
   });
   void show(0);
 }

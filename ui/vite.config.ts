@@ -35,7 +35,7 @@ const recordedVault: Plugin = {
       const [name = "", page] = path.split("/");
       if (name === "mods") {
         const store = page === "i" ? "https://unreal-archive-img.s3.sgp.io.cloud.ovh.net/" : "https://unrealarchive.org/";
-        response.writeHead(302, { Location: store + path.slice("mods/i/".length).replace(/\/small$/, "") }).end();
+        response.writeHead(302, { Location: store + path.slice("mods/i/".length).replace(/\/(small|show)$/, "") }).end();
         return;
       }
       // Those that come with the app.

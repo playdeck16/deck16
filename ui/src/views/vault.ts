@@ -186,7 +186,18 @@ export function vault(app: App): View {
                   icon: "search",
                   small: true,
                   onClick: () => {
-                    if ("piece" in show) lookCloser(app, show.note ?? item.name, picturesOf(show.piece)[0]!);
+                    // Every side of every look, one after the other.
+                    const all = item.shows.flatMap((one) =>
+                      "piece" in one
+                        ? picturesOf(one.piece).map((name) => ({ name, title: one.note ?? item.name, one }))
+                        : []);
+                    lookCloser(app, all, Math.max(0, all.findIndex(({ one }) => one === show)), (index) => {
+                      const { one } = all[index]!;
+                      if (one === show) return;
+                      show = one;
+                      tell();
+                      void put();
+                    });
                   },
                 }),
               ]

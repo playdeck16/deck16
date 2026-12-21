@@ -15,7 +15,7 @@ import { button } from "./controls.ts";
 import { openWorkDialog } from "./dialog.ts";
 import { about, loadModPicture, modImage } from "./mod-card.ts";
 import { fetchMod, openAtArchive, ownedFrom, playMod, switchMod } from "./mod-work.ts";
-import { blade, swipes } from "./slides.ts";
+import { blade, dialogKeys, swipes } from "./slides.ts";
 
 /** Pictures narrower than this are left out of the sheet. */
 const SHOW_LEAST = 200;
@@ -87,7 +87,7 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
         "button",
         {
           type: "button", "aria-label": app.text("vault.closer"),
-          on: { click: () => lookCloser(app, entry.name, `mods/${name}`) },
+          on: { click: () => closer(name) },
         },
         modImage(name, 0, () => {}),
       ),
@@ -95,9 +95,18 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
     looked = name;
     mark(name);
   };
+  const shown = () => [...strip.children].map((one) => (one as HTMLElement).dataset["name"]!);
+  /** As large as the window; what is looked at there is large here after. */
+  const closer = (name: string) => {
+    const all = shown();
+    const names = all.includes(name) ? all : [name];
+    lookCloser(app, names.map((one) => ({ name: `mods/${one}`, title: entry.name })), names.indexOf(name), (index) => {
+      if (names[index] !== looked) look(names[index]!);
+    });
+  };
   /** The picture before or after the large one, round and round. */
   const turnTo = (step: -1 | 1) => {
-    const names = [...strip.children].map((one) => (one as HTMLElement).dataset["name"]!);
+    const names = shown();
     if (names.length > 1) look(names[(names.indexOf(looked) + step + names.length) % names.length]!);
   };
   swipes(show, turnTo);
@@ -284,12 +293,8 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
     if (changed.has("fetching") || changed.has("mods") || changed.has("installed") || changed.has("playing")) drawWork();
   });
   const dialog = openWorkDialog(app, entry.name, { closed: unsubscribe }, sheet);
-  sheet.closest("dialog")?.addEventListener("keydown", (event) => {
-    const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-    if (!step || (event.target as Element).closest("input,select")) return;
-    event.preventDefault();
-    turnTo(step);
-  });
+  const around = sheet.closest("dialog");
+  if (around) dialogKeys(around, { ArrowLeft: () => turnTo(-1), ArrowRight: () => turnTo(1) });
   void drawPictures();
   drawFacts();
   drawWork();

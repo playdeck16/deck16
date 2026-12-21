@@ -689,14 +689,25 @@
   outline: none;
 }
 
+.closer-frame {
+  min-height: 0;
+}
+
+.closer-count {
+  font-size: 13px;
+  color: var(--mute);
+}
+
 .closer {
+  height: 100%;
   display: grid;
   place-items: center;
   overflow: hidden;
 }
 
 .closer img {
-  max-width: calc(100vw - 48px);
+  /* Room for the blades at the sides. */
+  max-width: calc(100vw - 144px);
   max-height: calc(100vh - 100px);
   cursor: zoom-in;
   user-select: none;

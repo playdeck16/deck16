@@ -31,6 +31,7 @@ const ICONS = {
     line("M3 13.5v3.5h14v-3.5"),
   ],
   tune: [line("M3 5h14M3 10h14M3 15h14", 1.4), area("M11 3h3v4h-3zM5 8h3v4H5zM12 13h3v4h-3z")],
+  again: [line("M16 10a6 6 0 1 1-1.9-4.4", 1.8), area("M16.8 2.6v5.2h-5.2z")],
   ok: [line("M4 10.5 8 14.5 16 6", 2.2)],
   heart: [area("M10 17 3.2 10.2A4 4 0 0 1 10 5a4 4 0 0 1 6.8 5.2z")],
   globe: [

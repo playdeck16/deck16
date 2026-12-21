@@ -30,6 +30,8 @@ const PING_LASTS = 120_000;
 const VISIT_EVERY = 15_000;
 /** After this time the people on a server are asked for anew. */
 const PEOPLE_LAST = 180_000;
+/** A server that was asked less than this ago is not asked again by hand. */
+const JUST_ASKED = 5_000;
 /** Fewer players than this are no number to show off. */
 const MANY = 10;
 
@@ -467,7 +469,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
 
   // ------------------------------------------------------------- questions
 
-  let asking = false;
+  let asking: Promise<void> | null = null;
 
   /** The next servers to ask: those in sight, then those with players. */
   function nextToAsk(): string[] {
@@ -488,9 +490,14 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
   }
 
   /** Asks one group after the other until all are known. */
-  async function ask(): Promise<void> {
-    if (asking) return;
-    asking = true;
+  function ask(): Promise<void> {
+    asking ??= askAll().finally(() => {
+      asking = null;
+    });
+    return asking;
+  }
+
+  async function askAll(): Promise<void> {
     try {
       while (alive() && !atRest()) {
         const addresses = nextToAsk();
@@ -506,8 +513,6 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       }
     } catch (thrown) {
       if (alive()) stand.textContent = app.errorText(thrown);
-    } finally {
-      asking = false;
     }
   }
 
@@ -622,6 +627,33 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       draw();
       stand.textContent = app.errorText(thrown);
     }
+  }
+
+  /**
+   * Everything anew by hand: players and pings straight from the servers, and
+   * the list itself if it is time for that, which the core alone decides.
+   */
+  async function refresh(): Promise<void> {
+    if (app.state.playing !== null) {
+      toast(app.text("servers.playing"));
+      return;
+    }
+    const before = list?.fetched ?? null;
+    await load();
+    if (!alive()) return;
+    const old = Date.now() - JUST_ASKED;
+    for (const entry of entries.values()) {
+      if ((entry.asked ?? 0) < old) entry.asked = 0;
+      if ((entry.peopleAsked ?? 0) < old) entry.peopleAsked = 0;
+    }
+    void askPeople();
+    await Promise.all([ask(), look()]);
+    if (!alive() || !list || entries.size === 0) return;
+    toast(
+      list.fetched !== before
+        ? app.text("servers.refreshedList")
+        : app.text("servers.refreshed", { time: clock(app, list.next) }),
+    );
   }
 
   // -------------------------------------------------------------- one server
@@ -1063,7 +1095,17 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
         { class: "servers-head" },
         h("div", {}, h("h2", {}, app.text("nav.servers")), summary,
           ofPc ? h("p", { class: "note" }, app.text("servers.ofPc", { game: gameName })) : null),
-        quickSlot,
+        h(
+          "div",
+          { class: "servers-ways" },
+          button({
+            label: app.text("servers.refresh"),
+            icon: "again",
+            tip: app.text("servers.refreshTip"),
+            onClick: refresh,
+          }),
+          quickSlot,
+        ),
       ),
       h(
         "div",

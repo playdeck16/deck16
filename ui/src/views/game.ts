@@ -111,11 +111,11 @@ export function gameView(app: App): View {
   let turn = 0;
   let shownPad = app.game.look.pad;
 
-  /** As large as the window allows. In a full screen it takes its room, and
-   *  the pad grows with it. */
+  /** Its upper edge is about level with the system and the year beside it,
+   *  also in a full screen. The pad goes with it. */
   const boxHeight = () => {
     const most = clamp(innerWidth * 0.3, 240, 620);
-    return Math.round(clamp(innerHeight * (innerHeight > 900 ? 0.53 : 0.46), 240, most));
+    return Math.round(clamp(innerHeight * 0.46, 240, most));
   };
   /** The versions of the game below its box: the one that runs best on the
    *  left, then the others, down to what hardly runs. Each one opens. */

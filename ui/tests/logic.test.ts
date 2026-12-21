@@ -254,20 +254,31 @@ test("the rooms of The Vault fit what the core can fetch", () => {
   );
   const seen = new Set<string>();
   for (const [id, room] of Object.entries(ROOMS)) {
-    assert.ok(room.stories.length > 1, `${id} tells nothing`);
+    assert.ok(room.sagas.length > 0, `${id} tells nothing`);
+    for (const extra of room.extras) {
+      assert.equal(extra.kind === "gallery", Boolean(extra.pictures), `${extra.id}: only a gallery has pictures`);
+    }
     for (const { piece } of room.exhibits.flatMap((exhibit) => exhibit.looks)) {
+      // Cut out of a larger scan: comes with the app and is never fetched.
+      if (piece.kind === "case") {
+        for (const name of picturesOf(piece)) assert.match(name, /^case-[\w-]+$/);
+        continue;
+      }
       for (const name of picturesOf(piece)) {
         assert.ok(name in list.pictures, name);
         seen.add(name);
       }
     }
     for (const book of room.books) {
-      const { pages } = list.books[book.id]!;
-      seen.add(book.id);
+      assert.equal(Boolean(book.own), !(book.id in list.books), `${book.id}: fetched, or with the app`);
       assert.equal(book.papers.length % 2, 0, `${book.id}: a sheet has two sides`);
       book.papers.forEach((paper, i) => {
         if (!paper) return;
-        assert.ok(paper.page < pages, `${book.id}/${paper.page}`);
+        const from = paper.of ?? book.id;
+        if (!book.own) {
+          assert.ok(paper.page < list.books[from]!.pages, `${from}/${paper.page}`);
+          seen.add(from);
+        }
         // The left page of an open booklet is the back of a sheet. The
         // scan of a whole cover has its back on the left, too.
         if (paper.part === "left") assert.equal(i % 2, 1, `${book.id}/${paper.page}`);

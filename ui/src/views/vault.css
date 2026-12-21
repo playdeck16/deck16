@@ -151,39 +151,117 @@
   padding-top: 8px;
 }
 
-/* The other things of this room, as cards like those of the mods. */
+/* The other things of this room. Each stands in the light before the scene
+   of its game, its name at the lower left. */
 .pieces {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 22px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 14px;
   margin-top: 20px;
 }
 
-.piece .mod-frame .whole {
-  inset: 7%;
-  width: 86%;
-  height: 86%;
-  filter: drop-shadow(0 8px 14px rgb(0 0 0 / 0.55));
+.piece {
+  --cut: 14px;
+  position: relative;
+  display: block;
+  height: 172px;
+  overflow: hidden;
+  text-align: left;
+  background: #0a1013;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
 }
 
-.piece .mod-frame.round .whole {
-  left: 50%;
-  width: auto;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  translate: -50% 0;
+.piece::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(7 11 14 / 0.95) 22%, rgb(7 11 14 / 0.5) 60%, rgb(7 11 14 / 0.25)),
+    var(--scene, none) 50% 35% / cover;
+  opacity: 0.8;
+  transition: opacity 0.25s;
 }
 
-.piece .mod-frame .behind {
-  filter: blur(18px) brightness(0.34) saturate(1.2);
+.piece:hover::before,
+.piece[aria-pressed="true"]::before {
+  opacity: 1;
 }
 
-.piece[aria-pressed="true"] .mod-frame {
-  box-shadow: 0 0 0 2px var(--accent);
+/* The one in the showcase has a line of light at its left. */
+.piece::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
+  scale: 1 0;
+  transition: scale 0.25s;
 }
 
-.piece[aria-pressed="true"] b {
-  color: var(--accent);
+.piece[aria-pressed="true"]::after {
+  scale: 1;
+}
+
+.piece-text {
+  position: absolute;
+  left: 20px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 44%;
+}
+
+.piece-text small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--mute);
+}
+
+.piece-text b {
+  font: 600 17px/1.2 var(--display);
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.piece .ground {
+  position: absolute;
+  inset: 0 0 0 48%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 900px;
+}
+
+.piece .ground::after {
+  content: "";
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  bottom: 5px;
+  height: 24px;
+  background: radial-gradient(50% 50% at 50% 50%, rgb(0 0 0 / 0.75), transparent);
+}
+
+.piece .stands {
+  position: relative;
+  z-index: 1;
+  transform-style: preserve-3d;
+  transform: rotateX(-4deg) rotateY(26deg);
+  transition: transform 0.45s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+.piece .stands.round {
+  transform: rotateX(-3deg) rotateY(-16deg);
+}
+
+.piece:hover .stands,
+.piece:focus-visible .stands {
+  transform: rotateX(-3deg) rotateY(10deg) scale(1.04);
+}
+
+.piece .many .stands + .stands {
+  margin-left: -46px;
 }
 
 .far-note {
@@ -362,6 +440,169 @@
   color: #98a3ad;
 }
 
+/* A side of the paper nobody has scanned. */
+.paper .logo-plate {
+  color: #fff;
+}
+
+/* ------------------------------------------------- the story of a game */
+
+.saga {
+  --cut: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.2fr);
+}
+
+.saga + .saga,
+.saga + .stories {
+  margin-top: 26px;
+}
+
+.saga-cover {
+  position: relative;
+  min-height: 290px;
+}
+
+.made-scene {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.made-scene img:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.made-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(75% 75% at 50% 50%, rgb(4 7 9 / 0.55), rgb(4 7 9 / 0.2) 70%, rgb(4 7 9 / 0.45));
+}
+
+.made-scene .logo {
+  position: relative;
+  z-index: 2;
+  width: 62%;
+  max-height: 46%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 18px rgb(0 0 0 / 0.8));
+}
+
+.saga-text {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 30px 32px 26px;
+}
+
+.saga-text h4 {
+  margin: 0;
+  font: 600 26px/1.18 var(--display);
+  text-wrap: balance;
+}
+
+.saga-text p {
+  max-width: 64ch;
+  margin: 0;
+  line-height: 1.65;
+  text-wrap: pretty;
+  color: var(--soft);
+}
+
+.saga-text .ways,
+.extra .ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  margin-top: auto;
+}
+
+/* --------------------------------------------------- behind the scenes */
+
+.extras {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 30px 24px;
+}
+
+.extra {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extra-cover {
+  --cut: 14px;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 8px;
+  overflow: hidden;
+  background: #0a1013;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+}
+
+.extra-cover > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 30%;
+}
+
+.extra-cover > img,
+.extra-cover .made-scene {
+  transition: scale 0.5s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+.extra-cover:hover > img,
+.extra-cover:hover .made-scene,
+.extra-cover:focus-visible > img {
+  scale: 1.035;
+}
+
+.extra-cover .count {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  background: rgb(6 9 12 / 0.82);
+}
+
+.extra small {
+  font: 600 12px/1.3 var(--display);
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.extra h4 {
+  margin: 0;
+  font: 600 20px/1.25 var(--display);
+}
+
+.extra p {
+  max-width: 60ch;
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.6;
+  text-wrap: pretty;
+  color: var(--soft);
+}
+
 /* -------------------------------------------------------------- stories */
 
 .stories {
@@ -471,6 +712,59 @@
   max-height: none;
   margin: auto;
   cursor: grab;
+}
+
+/* -------------------------------------------------------------- gallery */
+
+.shot {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 4px 76px;
+}
+
+.shot img {
+  max-width: min(100%, var(--most-w));
+  max-height: min(calc(100vh - 210px), var(--most-h));
+  width: auto;
+  height: 100vh;
+  object-fit: contain;
+  cursor: pointer;
+  user-select: none;
+  animation: appear 0.25s ease;
+}
+
+.gallery .desk footer {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.strip {
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.strip button {
+  flex: none;
+  width: 84px;
+  height: 54px;
+  background: #10161a 50% 25% / cover no-repeat;
+  opacity: 0.5;
+  transition: opacity 0.2s;
+}
+
+.strip button:hover,
+.strip button[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.strip button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* --------------------------------------------------------------- reader */
@@ -608,6 +902,10 @@
 }
 
 @media (max-width: 1080px) {
+  .saga {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .showcase {
     grid-template-columns: minmax(0, 1fr);
   }

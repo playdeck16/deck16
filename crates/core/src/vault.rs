@@ -430,10 +430,10 @@ mod tests {
             "https://archive.org/download/Unreal_Anthology_USA/01.%20Box%20Front.jpg"
         );
         assert_eq!(front.sha256.unwrap().len(), 64);
-        let small = wanted("fansite-kit/small").unwrap();
+        let small = wanted("disc-te/small").unwrap();
         assert_eq!(
             small.address,
-            "https://archive.org/download/UT2004fansitekit/UT2004_Kit_Cover_thumb.jpg"
+            "https://archive.org/download/redump-id-99166/Scan2022-11-08_082713_004_thumb.jpg"
         );
     }
 

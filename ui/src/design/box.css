@@ -159,6 +159,33 @@
   color: var(--soft);
 }
 
+/* The logo of the game on plain green. */
+.logo-plate {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8%;
+  text-align: center;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgb(255 255 255 / 0.05), transparent 60%),
+    linear-gradient(160deg, #173d3b, #0c2223 72%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+
+.logo-plate img {
+  width: 64%;
+  max-height: 46%;
+  object-fit: contain;
+  opacity: 0.88;
+}
+
+.logo-plate span {
+  font: 600 18px/1.25 var(--display);
+  color: rgb(255 255 255 / 0.86);
+}
+
 /* ------------------------------------ DVD case: a printed paper inlay
    under clear plastic, with a spine, a seam and a notch for the thumb */
 

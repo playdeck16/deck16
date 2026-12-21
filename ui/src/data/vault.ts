@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// What stands in The Vault: one room for each game. The pictures come from
-// the Internet Archive when they are looked at; their names are those of
-// crates/core/src/vault.json. What is told here has been read at the source
-// named beside it.
+// What stands in The Vault: one room for each game. The pictures come with
+// the app where it has them; the others come from the Internet Archive when
+// they are looked at, by their names in crates/core/src/vault.json. What was
+// cut out of larger scans (scripts/build-vault-art.py) is only there with
+// the app: `isHere` in components/exhibit.ts asks for it. What is told here
+// has been read at the source named beside it.
 
 import type { TextKey } from "../i18n/index.ts";
+import type { Edition } from "./games.ts";
 
 /** A name that is the same everywhere, or one that is translated. */
 type Name = string | { text: TextKey };
 
 export type Piece =
+  /** A case or a carton, built like the boxes of the games. */
+  | { kind: "case"; edition: Edition }
   | { kind: "box"; sides: Record<Side, string>; width: number; depth: number }
   | { kind: "disc"; picture: string }
   | { kind: "sheet"; picture: string };
@@ -36,7 +41,12 @@ export interface Exhibit {
  * One side of a sheet of paper. A scan shows one page or both of an open
  * booklet. Nothing: there is no scan of it, or it is empty.
  */
-export type Paper = { page: number; part: "whole" | "left" | "right" } | null;
+export type Paper = {
+  page: number;
+  part: "whole" | "left" | "right";
+  /** The book the scan is found in, if not in this one. */
+  of?: string;
+} | null;
 
 export interface Book {
   id: string;
@@ -48,6 +58,8 @@ export interface Book {
   /** In the order they are read, the outside of the cover first. Two
    *  after each other are the front and the back of one sheet. */
   papers: readonly Paper[];
+  /** Only there where its pages come with the app. */
+  own?: true;
 }
 
 export interface Story {
@@ -57,7 +69,36 @@ export interface Story {
   source: { link: string; name: string };
 }
 
+/** The story of a whole game, told at length before a picture of it. */
+export interface Saga {
+  title: TextKey;
+  text: TextKey;
+  /** The scene and the logo its cover is made of. */
+  scene: string;
+  logo: string;
+  sources: readonly Story["source"][];
+}
+
+/** Something from the making of a game: pictures to go through, or a film, a
+ *  talk or an article to be found at its source. */
+export interface Extra {
+  id: string;
+  kind: "gallery" | "video" | "talk" | "article";
+  name: Name;
+  origin: TextKey;
+  text: TextKey;
+  source: { link: string };
+  /** Its picture on the card; without one, a cover is made like a saga's. */
+  cover?: string;
+  scene: string;
+  logo: string;
+  /** What a gallery shows, with what each picture is called. */
+  pictures?: readonly { picture: string; name?: string }[];
+}
+
 export interface Room {
+  sagas: readonly Saga[];
+  extras: readonly Extra[];
   exhibits: readonly Exhibit[];
   books: readonly Book[];
   stories: readonly Story[];
@@ -81,6 +122,18 @@ const disc = (picture: string, note?: TextKey): Look => ({
   piece: { kind: "disc", picture },
   ...(note && { note }),
 });
+
+/** A side of a case that was cut out of a scan. */
+const side = (name: string) => `vault/case-${name}_show.webp`;
+/** What stands on a side nobody has scanned: the logo, on this green. */
+const GREEN = "#143532";
+const numbered = (name: string, count: number, names: readonly string[] = []) =>
+  range(1, count).map((number) => {
+    const called = names[number - 1];
+    return { picture: `${name}-${number}`, ...(called && { name: called }) };
+  });
+/** A cover: the scene of a game with its logo before it. */
+const cover = (scene: string, logo = scene) => ({ scene: `bgb/${scene}.jpg`, logo: `logo/${logo}.webp` });
 
 const UNREAL = { link: "wikipedia-unreal", name: "Wikipedia" };
 const UT = { link: "wikipedia-ut99", name: "Wikipedia" };
@@ -117,13 +170,47 @@ const ANTHOLOGY: Exhibit = {
       },
       note: "vault.anthologyBox",
     },
-    sheet("anthology-case", "vault.anthologyCase"),
+    {
+      piece: {
+        kind: "case",
+        edition: {
+          id: "vault-anthology", title: "Unreal Anthology", year: "2006", region: "region.northAmerica",
+          front: side("anthology-front"), back: side("anthology-back"), spine: side("anthology-spine"),
+          width: 0.711, depth: 0.077, colour: "#0c0d10",
+        },
+      },
+      note: "vault.anthologyCase",
+    },
   ],
 };
 
 /** By the id of the title, see titles.ts. */
 export const ROOMS: Readonly<Record<string, Room>> = {
   unreal: {
+    sagas: [
+      {
+        title: "vault.saga.unreal", text: "vault.saga.unrealText", ...cover("unreal"),
+        sources: [{ link: "music-unreal", name: "Liandri Archives" }],
+      },
+    ],
+    extras: [
+      {
+        id: "prototypes", kind: "gallery",
+        name: { text: "vault.proto" }, origin: "vault.protoOrigin", text: "vault.protoText",
+        source: { link: "vault-prototypes" }, cover: "proto-6", ...cover("unreal"),
+        pictures: numbered("proto", 11, [
+          "Tech demo · 9/1995", "Tech demo · 12/1995", "Unreal 0.83 · 1996", "Unreal 0.864v", "Unreal 0.867z",
+          "Unreal 0.874d", "Unreal 0.88", "Unreal 0.99", "Unreal · PlayStation", "Unreal II · Build 411",
+          "Unreal II · Build 697",
+        ]),
+      },
+      {
+        id: "splash", kind: "gallery",
+        name: { text: "vault.splash" }, origin: "vault.splashOrigin", text: "vault.splashText",
+        source: { link: "vault-splash" }, cover: "splash-12", ...cover("unreal"),
+        pictures: numbered("splash", 25),
+      },
+    ],
     exhibits: [
       {
         id: "max",
@@ -132,8 +219,17 @@ export const ROOMS: Readonly<Record<string, Room>> = {
         text: "vault.max",
         source: { link: "vault-max" },
         looks: [
-          sheet("max-front", "vault.maxFront"),
-          sheet("max-back", "vault.maxBack"),
+          {
+            piece: {
+              kind: "case",
+              edition: {
+                id: "vault-max", title: "Unreal Gold", year: "2001",
+                front: side("max-front"), back: side("max-back"), spine: side("max-spine"),
+                width: 1.136, depth: 0.083, colour: "#16181a", jewel: true,
+              },
+            },
+            note: "vault.maxBox",
+          },
           disc("max-disc", "vault.maxDisc"),
         ],
       },
@@ -161,7 +257,13 @@ export const ROOMS: Readonly<Record<string, Room>> = {
         about: "vault.bookGerman98",
         source: { link: "vault-book-unreal-de" },
         ratio: 0.707,
-        papers: pages(0, 31),
+        // The loose sheet that lay in it, open before the back cover.
+        papers: [
+          ...pages(0), null, ...pages(2, 30),
+          { page: 0, part: "left", of: "unreal-de-extra" },
+          { page: 0, part: "right", of: "unreal-de-extra" },
+          ...pages(31),
+        ],
       },
       {
         id: "unreal-it",
@@ -192,6 +294,22 @@ export const ROOMS: Readonly<Record<string, Room>> = {
     ],
   },
   ut99: {
+    sagas: [
+      {
+        title: "vault.saga.ut99", text: "vault.saga.ut99Text", ...cover("ut99"),
+        sources: [
+          { link: "vault-postmortem", name: "Game Developer" },
+          { link: "music-ut99", name: "Liandri Archives" },
+        ],
+      },
+    ],
+    extras: [
+      {
+        id: "postmortem", kind: "article",
+        name: { text: "vault.postmortem" }, origin: "vault.postmortemOrigin", text: "vault.postmortemText",
+        source: { link: "vault-postmortem" }, ...cover("ut99-goty-f", "ut99"),
+      },
+    ],
     exhibits: [
       {
         id: "studio",
@@ -213,7 +331,18 @@ export const ROOMS: Readonly<Record<string, Room>> = {
         origin: "vault.ps2Origin",
         text: "vault.ps2",
         source: { link: "vault-ps2" },
-        looks: [sheet("ps2-wrap")],
+        looks: [
+          {
+            piece: {
+              kind: "case",
+              edition: {
+                id: "vault-ps2", title: "Unreal Tournament", year: "2000", region: "region.northAmerica",
+                front: side("ps2-front"), back: side("ps2-back"), spine: side("ps2-spine"),
+                width: 0.71, depth: 0.077, colour: "#15132c",
+              },
+            },
+          },
+        ],
       },
       {
         id: "player",
@@ -233,9 +362,24 @@ export const ROOMS: Readonly<Record<string, Room>> = {
         ratio: 0.66,
         papers: [null, null, ...pages(0, 40), null],
       },
+      {
+        id: "ut99-ps2",
+        name: "Unreal Tournament",
+        about: "vault.bookPs2",
+        source: { link: "vault-book-ut99-ps2" },
+        ratio: 0.63,
+        papers: pages(0, 23),
+      },
+      {
+        id: "ut99-guide",
+        name: "GameSpot Game Guide",
+        about: "vault.bookGuide",
+        source: { link: "vault-book-ut99-guide" },
+        ratio: 0.773,
+        papers: [...pages(0, 126), null],
+      },
     ],
     stories: [
-      { when: "1998", title: "vault.addon", text: "vault.addonText", source: UT },
       { when: "1999", title: "vault.porter", text: "vault.porterText", source: UT },
       { when: "1999", title: "vault.numbers", text: "vault.numbersText", source: UT },
       { when: "1999", title: "vault.brackets", text: "vault.bracketsText", source: LIANDRI },
@@ -244,6 +388,13 @@ export const ROOMS: Readonly<Record<string, Room>> = {
     ],
   },
   uc: {
+    sagas: [
+      {
+        title: "vault.saga.uc", text: "vault.saga.ucText", ...cover("uc"),
+        sources: [UC, { link: "music-uc", name: "Liandri Archives" }],
+      },
+    ],
+    extras: [],
     exhibits: [],
     books: [
       {
@@ -256,11 +407,23 @@ export const ROOMS: Readonly<Record<string, Room>> = {
       },
     ],
     stories: [
-      { when: "2002", title: "vault.patch", text: "vault.patchText", source: UC },
       { when: "2010", title: "vault.live", text: "vault.liveText", source: UC },
     ],
   },
   ut2003: {
+    sagas: [
+      {
+        title: "vault.saga.ut2003", text: "vault.saga.ut2003Text", ...cover("ut2003"),
+        sources: [{ link: "liandri-ut2003", name: "Liandri Archives" }],
+      },
+    ],
+    extras: [
+      {
+        id: "cliffyb", kind: "video",
+        name: { text: "vault.cliffy" }, origin: "vault.cliffyOrigin", text: "vault.cliffyText",
+        source: { link: "vault-cliffyb" }, cover: "cliffyb", ...cover("ut2003"),
+      },
+    ],
     exhibits: [],
     books: [
       {
@@ -275,37 +438,94 @@ export const ROOMS: Readonly<Record<string, Room>> = {
     stories: [
       { when: "2002", title: "vault.demo", text: "vault.demoText", source: UT2003 },
       { when: "2002", title: "vault.engine", text: "vault.engineText", source: UT2003 },
-      { when: "2002", title: "vault.twin", text: "vault.twinText", source: UC },
     ],
   },
   unreal2: {
+    sagas: [
+      {
+        title: "vault.saga.unreal2", text: "vault.saga.unreal2Text", ...cover("unreal2"),
+        sources: [
+          { link: "pcgamer-unreal2", name: "PC Gamer" },
+          { link: "liandri-unreal2", name: "Liandri Archives" },
+        ],
+      },
+      {
+        title: "vault.saga.xmp", text: "vault.saga.xmpText", ...cover("u2x", "unreal2"),
+        sources: [{ link: "liandri-xmp", name: "Liandri Archives" }, UNREAL2],
+      },
+    ],
+    extras: [],
     exhibits: [
       {
-        id: "korea",
-        name: "Unreal II · Special Edition",
-        origin: "vault.koreaOrigin",
-        text: "vault.korea",
-        source: { link: "vault-korea" },
-        looks: [sheet("unreal2-korea")],
+        id: "nbox",
+        name: "Unreal II · MSI NBox",
+        origin: "vault.nboxOrigin",
+        text: "vault.nbox",
+        source: { link: "vault-nbox" },
+        looks: [
+          {
+            piece: {
+              kind: "case",
+              edition: {
+                id: "vault-nbox", title: "Unreal II", year: "2003",
+                front: side("nbox-front"), logo: "logo/unreal2.webp",
+                width: 1.136, depth: 0.083, colour: GREEN, jewel: true,
+              },
+            },
+          },
+        ],
       },
     ],
     books: [
+      {
+        id: "unreal2",
+        name: "Unreal II: The Awakening",
+        about: "vault.bookUnreal2",
+        source: { link: "vault-book-unreal2-shop" },
+        ratio: 1.007,
+        papers: [null, ...spreads(1, 17), null],
+      },
       {
         id: "unreal2-oem",
         name: "Unreal II: The Awakening",
         about: "vault.bookOem",
         source: { link: "vault-book-unreal2" },
         ratio: 0.637,
-        papers: pages(0, 19),
+        papers: [...pages(0), null, ...pages(2, 17), null, ...pages(19)],
       },
     ],
     stories: [
       { when: "1989", title: "vault.legend", text: "vault.legendText", source: LEGEND },
       { when: "2003", title: "vault.britain", text: "vault.britainText", source: UNREAL2 },
-      { when: "2003", title: "vault.xmp", text: "vault.xmpText", source: UNREAL2 },
     ],
   },
   ut2004: {
+    sagas: [
+      {
+        title: "vault.saga.ut2004", text: "vault.saga.ut2004Text", ...cover("ut2004"),
+        sources: [UT2004, { link: "music-ut2004", name: "Liandri Archives" }],
+      },
+    ],
+    extras: [
+      {
+        id: "kit", kind: "gallery",
+        name: "UT2004 Fansite Kit", origin: "vault.kitOrigin", text: "vault.kit",
+        source: { link: "vault-kit" }, cover: "kit-cover", ...cover("ut2004-2", "ut2004"),
+        pictures: [
+          { picture: "kit-cover" },
+          { picture: "kit-flap" },
+          ...numbered("kit", 8, [
+            "Aryss · Tamika", "Jakob · Othello", "Kane · Rae", "Axon", "Enigma", "Cathode", "Xan Kriegor",
+            "Skaarj Guardian",
+          ]),
+        ],
+      },
+      {
+        id: "bonus-dvd", kind: "video",
+        name: { text: "vault.dvd" }, origin: "vault.dvdOrigin", text: "vault.dvdText",
+        source: { link: "vault-bonus-dvd" }, cover: "bonus-dvd", ...cover("ut2004-3", "ut2004"),
+      },
+    ],
     exhibits: [
       ANTHOLOGY,
       {
@@ -316,32 +536,40 @@ export const ROOMS: Readonly<Record<string, Room>> = {
         source: { link: "vault-art" },
         looks: [sheet("ut2004-art-1"), sheet("ut2004-art-2")],
       },
-      {
-        id: "kit",
-        name: "UT2004 Fansite Kit",
-        origin: "vault.kitOrigin",
-        text: "vault.kit",
-        source: { link: "vault-kit" },
-        looks: [sheet("fansite-kit")],
-      },
     ],
     books: [],
     stories: [
-      { when: "2004", title: "vault.psyonix", text: "vault.psyonixText", source: UT2004 },
-      { when: "2004", title: "vault.headset", text: "vault.headsetText", source: UT2004 },
       { when: "2004", title: "vault.contest", text: "vault.contestText", source: { link: "wikipedia-contest", name: "Wikipedia" } },
     ],
   },
   uc2: {
+    sagas: [
+      {
+        title: "vault.saga.uc2", text: "vault.saga.uc2Text", ...cover("uc2"),
+        sources: [UC2],
+      },
+    ],
+    extras: [],
     exhibits: [],
     books: [],
     stories: [
-      { when: "2005", title: "vault.raiden", text: "vault.raidenText", source: UC2 },
-      { when: "2005", title: "vault.engine2x", text: "vault.engine2xText", source: UC2 },
       { when: "2021", title: "vault.windows", text: "vault.windowsText", source: UC2 },
     ],
   },
   ut3: {
+    sagas: [
+      {
+        title: "vault.saga.ut3", text: "vault.saga.ut3Text", ...cover("ut3"),
+        sources: [{ link: "music-ut3", name: "Liandri Archives" }, UT3],
+      },
+    ],
+    extras: [
+      {
+        id: "gdc", kind: "talk",
+        name: { text: "vault.gdc" }, origin: "vault.gdcOrigin", text: "vault.gdcText",
+        source: { link: "vault-gdc" }, ...cover("ut3ps3", "ut3"),
+      },
+    ],
     exhibits: [
       {
         id: "ut3-korea",
@@ -349,24 +577,64 @@ export const ROOMS: Readonly<Record<string, Room>> = {
         origin: "vault.ut3KoreaOrigin",
         text: "vault.ut3Korea",
         source: { link: "vault-ut3-korea" },
-        looks: [disc("ut3-korea")],
+        looks: [
+          {
+            piece: {
+              kind: "case",
+              edition: {
+                id: "vault-ut3-korea", title: "Unreal Tournament 3", year: "2008", region: "region.korea",
+                front: side("ut3-korea-front"), back: side("ut3-korea-back"), spine: side("ut3-korea-spine"),
+                width: 0.71, depth: 0.077, colour: "#8dba49", shell: "xbox360",
+              },
+            },
+            note: "vault.maxBox",
+          },
+          disc("ut3-korea", "vault.ut3KoreaDisc"),
+        ],
       },
     ],
-    books: [],
+    books: [
+      {
+        id: "ut3-korea-manual",
+        name: "Unreal Tournament 3",
+        about: "vault.bookKorea360",
+        source: { link: "vault-ut3-korea" },
+        ratio: 0.637,
+        papers: [...pages(0), ...spreads(1, 19), ...pages(20)],
+        own: true,
+      },
+      {
+        id: "ut3-ps3-korea",
+        name: "Unreal Tournament 3",
+        about: "vault.bookKoreaPs3",
+        source: { link: "vault-book-ut3-ps3" },
+        ratio: 0.74,
+        papers: [...pages(1, 43), ...pages(0)],
+        own: true,
+      },
+    ],
     stories: [
-      { when: "2005", title: "vault.renamed", text: "vault.renamedText", source: UT3 },
-      { when: "2007", title: "vault.tin", text: "vault.tinText", source: UT3 },
       { when: "2007", title: "vault.ps3", text: "vault.ps3Text", source: UT3 },
       { when: "2008", title: "vault.linux", text: "vault.linuxText", source: UT3 },
     ],
   },
   ut4: {
+    sagas: [
+      {
+        title: "vault.saga.ut4", text: "vault.saga.ut4Text", ...cover("ut4"),
+        sources: [UT4],
+      },
+    ],
+    extras: [
+      {
+        id: "concept", kind: "gallery",
+        name: { text: "vault.concept" }, origin: "vault.conceptOrigin", text: "vault.conceptText",
+        source: { link: "vault-concept" }, cover: "concept-2", ...cover("ut4"),
+        pictures: numbered("concept", 12),
+      },
+    ],
     exhibits: [],
     books: [],
-    stories: [
-      { when: "2014", title: "vault.stream", text: "vault.streamText", source: UT4 },
-      { when: "2017", title: "vault.lastPatch", text: "vault.lastPatchText", source: UT4 },
-      { when: "2023", title: "vault.lights", text: "vault.lightsText", source: UT4 },
-    ],
+    stories: [],
   },
 };

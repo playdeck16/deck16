@@ -36,12 +36,6 @@
       "size": 180950,
       "sha256": "d49de603669def2d7eb110b757890b74de71dd60275d0b6936fe7afa4686a909"
     },
-    "anthology-case": {
-      "item": "Unreal_Anthology_USA",
-      "file": "07.%20Keep%20Case.jpg",
-      "size": 1348817,
-      "sha256": "b7a0ddf6ab7fe90be954f393e5a421409a2d39216f835ee7f56db69569dc3707"
-    },
     "disc-te": {
       "item": "redump-id-99166",
       "file": "Scan2022-11-08_082713_004.jpg",
@@ -72,35 +66,11 @@
       "size": 4241217,
       "sha256": "3fbcedc52323f22e0f393d5ed157ce87e1ae4e3a024dbbfcd7607a6fa5188d23"
     },
-    "max-front": {
-      "item": "unreal_gold_serie_max_scans",
-      "file": "1-UnrealGoldFrontCover.jpg",
-      "size": 236672,
-      "sha256": "ab3285827b39c4d673f12a6e5ad9b2e6073754dd59f9d88092498af1bd1fa6c2"
-    },
-    "max-back": {
-      "item": "unreal_gold_serie_max_scans",
-      "file": "2-UnrealGoldBackCover.jpg",
-      "size": 254589,
-      "sha256": "056a091c00147e0e687c7850e12d5f9cdf124dcab7de20dc9c4ea43b4e91af15"
-    },
     "max-disc": {
       "item": "unreal_gold_serie_max_scans",
       "file": "3-UnrealGoldMedia.jpg",
       "size": 256702,
       "sha256": "3637566eb1fdde16857db74b7156eb67604de65f3405a3f26e1c50148235e0d1"
-    },
-    "unreal2-korea": {
-      "item": "unreal-ii-korean-se",
-      "file": "Cover_Unreal_II_KR.jpg",
-      "size": 80032,
-      "sha256": "f1f3c8f6d4ccde997562a11fd7456380781ab228b7b7d0cc2ccb1c2fcacde5e5"
-    },
-    "fansite-kit": {
-      "item": "UT2004fansitekit",
-      "file": "UT2004_Kit_Cover.png",
-      "size": 686537,
-      "sha256": "540679b18c46bea31b3efc1118589eff87158c5594a487bdc98c81a7f7036c3c"
     },
     "ut2004-art-1": {
       "item": "unreal-tournament-2004-wide-wallpaper",
@@ -125,12 +95,6 @@
       "file": "995950_217917068358643_1285964363_n.jpg",
       "size": 173767,
       "sha256": "fc82568dcd4673044fb2eedff935e0b5c22cbbf354efab1cc2c7a8d762b4ade1"
-    },
-    "ps2-wrap": {
-      "item": "unreal-tournament-ps2-hiresscans",
-      "file": "Unreal%20Tournament%20-%20Box.jpg",
-      "size": 7268913,
-      "sha256": "1d5b34437b845d89561d1e074c9eb20de35b0c98e8d7281d4210ad7160cac27f"
     }
   },
   "books": {
@@ -173,6 +137,26 @@
       "item": "unreal-ii-oem-manual",
       "pages": 20,
       "width": 1000
+    },
+    "unreal-de-extra": {
+      "item": "unreal-1998-german-addendum",
+      "pages": 1,
+      "width": 1000
+    },
+    "ut99-guide": {
+      "item": "Unreal_Tournament_Manual",
+      "pages": 127,
+      "width": 1000
+    },
+    "ut99-ps2": {
+      "item": "ps2_Unreal_Tournament_USA",
+      "pages": 24,
+      "width": 1000
+    },
+    "unreal2": {
+      "item": "Unreal_II",
+      "pages": 19,
+      "width": 1500
     }
   }
 }

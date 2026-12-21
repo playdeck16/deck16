@@ -351,6 +351,14 @@ address as the artwork, below `vault/`, and can ask for nothing that is not
 in the list. What is told about them is in `ui/src/data/vault.ts` and in the
 texts, each with the source it was read at.
 
+A build with the private pictures has all of them at hand.
+`scripts/build-vault-art.py` makes them from the scans in `assets/vault`: it
+cuts the wrap of a case into front, spine and back, straightens what lay
+askew, and writes every page of the manuals. Cases, galleries and the Korean
+manuals only exist this way; without the pictures the interface leaves the
+cases and those manuals out, and a gallery opens its source instead. A side
+or page nobody has scanned shows the logo of the game on green.
+
 ### Mods
 
 Maps, mutators, skins and whole mods for Unreal, Unreal Tournament, UT2003,

@@ -39,8 +39,9 @@ const recordedVault: Plugin = {
         return;
       }
       // Those that come with the app.
-      const own = `../assets/app-art/vault/${path.replaceAll("/", "_")}.webp`;
-      if (/^[\w/-]+$/.test(path) && existsSync(own)) {
+      const shipped = path.replace(/\.webp$/, "").replaceAll("/", "_");
+      const own = `../assets/app-art/vault/${shipped}.webp`;
+      if (/^[\w-]+$/.test(shipped) && existsSync(own)) {
         response.setHeader("Content-Type", "image/webp");
         response.end(readFileSync(own));
         return;

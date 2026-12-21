@@ -9,6 +9,7 @@ import { type Book, type Paper, ROOMS } from "../data/vault.ts";
 import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 import { clamp } from "../motion/physics.ts";
+import { logoPlate } from "./box.ts";
 import { button } from "./controls.ts";
 import { farPicture } from "./far-picture.ts";
 import { openStage } from "./stage.ts";
@@ -19,15 +20,22 @@ const AHEAD = 2;
 const ROUGH_AFTER = 250;
 const NEARER = 1.9;
 
-const pageName = (book: Book, paper: NonNullable<Paper>) => `${book.id}/${paper.page}`;
+const pageName = (book: Book, paper: NonNullable<Paper>) => `${paper.of ?? book.id}/${paper.page}`;
+
+/** Books cut out of larger scans are only there with the app. */
+export const hasBook = (app: App, book: Book): boolean =>
+  !book.own || app.picture(`vault/${book.id}_0.webp`) !== null;
+
+/** The game a book belongs to. */
+const titleOf = (app: App, book?: Book) =>
+  (book && app.titles.find(({ id }) => ROOMS[id]?.books.includes(book))) ?? app.title;
 
 /** The picture of the cover of a book, if there is one. */
 export const coverName = (book: Book): string | null => (book.papers[0] ? pageName(book, book.papers[0]) : null);
 
 /** The front of the box of the game a book belongs to. */
 export function frontOf(app: App, book?: Book): string | null {
-  const title = (book && app.titles.find(({ id }) => ROOMS[id]?.books.includes(book))) ?? app.title;
-  for (const game of title.versions) {
+  for (const game of titleOf(app, book).versions) {
     for (const { front } of [app.edition(game), ...game.look.editions]) {
       const address = app.picture(front);
       if (address) return address;
@@ -100,10 +108,12 @@ export function openBook(app: App, book: Book): void {
     }
   };
 
+  const [game] = titleOf(app, book).versions;
   const side = (index: number, kind: string) => {
     const paper = papers[index] ?? null;
     const cover = index === 0 && !paper;
-    return h("div", { class: `paper ${kind}${paper ? "" : " blank"}${cover ? " made-cover" : ""}` }, cover && plainCover(app, book));
+    return h("div", { class: `paper ${kind}${paper ? "" : " blank"}${cover ? " made-cover" : ""}` }, 
+      cover ? plainCover(app, book) : !paper && logoPlate(app, game.look.logo, game.name));
   };
   const leaves = Array.from({ length: sheets }, (_, i) =>
     h("div", { class: "leaf" }, side(i * 2, "recto"), side(i * 2 + 1, "verso")),

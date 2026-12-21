@@ -6,17 +6,18 @@
 import "./vault.css";
 
 import type { App } from "../app.ts";
-import { createBox } from "../components/box.ts";
+import { createBox, logoPlate } from "../components/box.ts";
 import { button } from "../components/controls.ts";
 import { lookCloser } from "../components/closer.ts";
-import { buildPiece, picturesOf, type Space } from "../components/exhibit.ts";
+import { buildPiece, isHere, picturesOf, type Space } from "../components/exhibit.ts";
 import { slides } from "../components/slides.ts";
 import { coming, farPicture, missing } from "../components/far-picture.ts";
-import { bookCover, frontOf, openBook } from "../components/reader.ts";
+import { openGallery, shotsOf } from "../components/gallery.ts";
+import { bookCover, hasBook, openBook } from "../components/reader.ts";
 import type { Edition, Game } from "../data/games.ts";
 import type { Title } from "../data/titles.ts";
 import { systemOf } from "../data/titles.ts";
-import { type Book, type Look, type Piece, ROOMS, type Story } from "../data/vault.ts";
+import { type Book, type Extra, type Look, type Piece, ROOMS, type Saga, type Story } from "../data/vault.ts";
 import { css, h } from "../design/dom.ts";
 import { BoxMotion } from "../motion/box-motion.ts";
 import type { TextKey } from "../i18n/index.ts";
@@ -91,7 +92,7 @@ export function vault(app: App): View {
         const { piece } = show;
         const slow = setTimeout(() => now === turn && stand.replaceChildren(coming(app)), 150);
         try {
-          box = await buildPiece(piece, space, again);
+          box = await buildPiece(app, piece, space, again);
         } catch {
           if (now === turn) stand.replaceChildren(missing(app, () => void put(true)));
           return;
@@ -103,7 +104,7 @@ export function vault(app: App): View {
       const body = h("div", { class: "body" }, box);
       const grip = h("div", { class: "float" }, body);
       stand.replaceChildren(grip, h("div", { class: "plinth", "aria-hidden": "true" }));
-      const flat = "piece" in show && show.piece.kind !== "box";
+      const flat = "piece" in show && (show.piece.kind === "disc" || show.piece.kind === "sheet");
       motion = new BoxMotion({ box, grip, body, pad: null }, flat ? { x: -3, y: -9 } : { x: -5, y: 18 });
     };
     refit = () => void put();
@@ -122,34 +123,37 @@ export function vault(app: App): View {
       return it;
     };
 
-    /** One more thing to see: whole, over a blurred copy of itself. */
+    /**
+     * One more thing to see. It stands in the light as in the showcase, a
+     * box as a box, before the scene of the game.
+     */
     const tile = (one: Item, on: boolean, click: () => void) => {
-      const first = one.shows[0]!;
-      const frame = h("span", { class: "mod-frame waiting", "aria-hidden": "true" });
+      const ground = h("span", { class: "ground", "aria-hidden": "true" });
       const it = h(
         "button",
-        { type: "button", class: "mod-card piece", "aria-pressed": String(on), on: { click } },
-        frame,
-        h("b", { title: one.name }, one.name),
-        h("span", { class: "mod-kind", title: one.origin }, one.origin),
+        { type: "button", class: "piece", "aria-pressed": String(on), on: { click } },
+        ground,
+        h("span", { class: "piece-text" }, h("small", {}, one.origin), h("b", {}, one.name)),
       );
-      const show = (src: string) => {
-        const copy = (kind: string) => h("img", { class: kind, src, alt: "", draggable: "false" });
-        frame.classList.remove("waiting");
-        frame.replaceChildren(copy("behind"), copy("whole"));
-      };
-      if ("game" in first) {
-        const src = app.picture(first.edition.front);
-        if (src) show(src);
-      } else {
-        if (first.piece.kind === "disc") frame.classList.add("round");
-        farPicture(`${picturesOf(first.piece)[0]}/small`).then(
-          ({ src }) => show(src),
-          // Without it there is still the box of the game to look at.
+      const scene = app.picture(`bgs/${app.title.versions[0].look.backdrop}.jpg`);
+      if (scene) css(it, { "--scene": `url("${scene}")` });
+      const stands = (box: HTMLElement, round = false) => h("span", { class: `stands${round ? " round" : ""}` }, box);
+      const [first] = one.shows;
+      if (first && "game" in first) {
+        // The boxes of the game: one behind the other.
+        const some = one.shows.slice(0, 3).flatMap((show) => ("game" in show ? [show] : []));
+        ground.classList.add("many");
+        ground.replaceChildren(
+          ...some.map(({ game, edition }) => stands(createBox(app, game, Math.round(Math.min(136, 150 / edition.width)), edition))),
+        );
+      } else if (first) {
+        const { piece } = first;
+        const space = piece.kind === "sheet" ? { width: 230, height: 128 } : { width: 176, height: 136 };
+        buildPiece(app, piece, space, false, true).then(
+          (box) => ground.replaceChildren(stands(box, piece.kind === "disc" || piece.kind === "sheet")),
           () => {
-            const box = frontOf(app);
-            frame.classList.remove("waiting", "round");
-            if (box) show(box);
+            const { look, name } = app.title.versions[0];
+            ground.replaceChildren(logoPlate(app, look.logo, name));
           },
         );
       }
@@ -231,6 +235,64 @@ export function vault(app: App): View {
     );
   };
 
+  // ------------------------------------------- the game's story, its making
+
+  /** A cover of our own: the scene of the game and its logo. */
+  const madeCover = ({ scene, logo }: { scene: string; logo: string }) => {
+    const behind = app.picture(scene);
+    const before = app.picture(logo);
+    if (!behind) return logoPlate(app, logo, app.title.name);
+    return h(
+      "div",
+      { class: "made-scene", "aria-hidden": "true" },
+      h("img", { src: behind, alt: "", draggable: "false", loading: "lazy" }),
+      before && h("img", { class: "logo", src: before, alt: "", draggable: "false" }),
+    );
+  };
+
+  const saga = (one: Saga) =>
+    h(
+      "article",
+      { class: "glass saga" },
+      h("div", { class: "saga-cover" }, madeCover(one)),
+      h(
+        "div",
+        { class: "saga-text" },
+        h("h4", {}, app.text(one.title)),
+        h("p", {}, app.text(one.text)),
+        h("div", { class: "ways" }, ...one.sources.map(({ link, name: where }) => source(link, where))),
+      ),
+    );
+
+  const WAYS = { gallery: "vault.look", video: "vault.watch", talk: "vault.listen", article: "vault.read" } as const;
+
+  const extra = (one: Extra) => {
+    const shots = shotsOf(app, one);
+    const title = name(one.name);
+    const cover = one.cover && app.picture(`vault/${one.cover}_show.webp`);
+    const open = () => (shots.length > 0 ? openGallery(app, title, shots) : void app.openLink(one.source.link));
+    const label = app.text(one.kind === "gallery" && shots.length === 0 ? "vault.watch" : WAYS[one.kind]);
+    return h(
+      "article",
+      { class: "extra" },
+      h(
+        "button",
+        { type: "button", class: "extra-cover", "aria-label": `${title}: ${label}`, on: { click: open } },
+        cover ? h("img", { src: cover, alt: "", draggable: "false", loading: "lazy" }) : madeCover(one),
+        shots.length > 0 && h("span", { class: "count" }, app.text("vault.pictures", { count: String(shots.length) })),
+      ),
+      h("small", {}, app.text(one.origin)),
+      h("h4", {}, title),
+      h("p", {}, app.text(one.text)),
+      h(
+        "div",
+        { class: "ways" },
+        button({ label, icon: shots.length > 0 ? "search" : "globe", small: true, onClick: open }),
+        shots.length > 0 && source(one.source.link, one.id === "concept" ? "PC Gamer" : "Internet Archive"),
+      ),
+    );
+  };
+
   const story = ({ when, title, text, source: { link, name: where } }: Story) =>
     h(
       "article",
@@ -252,28 +314,36 @@ export function vault(app: App): View {
     motion?.destroy();
     motion = null;
     refit = () => {};
-    const room = ROOMS[title.id] ?? { exhibits: [], books: [], stories: [] };
+    const room = ROOMS[title.id] ?? { sagas: [], extras: [], exhibits: [], books: [], stories: [] };
+    const books = room.books.filter((book) => hasBook(app, book));
     const rare = room.exhibits.map(
       (exhibit): Item => ({
         name: name(exhibit.name),
         origin: app.text(exhibit.origin),
         text: app.text(exhibit.text),
         link: exhibit.source.link,
-        shows: exhibit.looks.map(({ piece, note }: Look) => ({ piece, note: note ? app.text(note) : null })),
+        shows: exhibit.looks.filter(({ piece }) => isHere(app, piece)).map(({ piece, note }: Look) => ({ piece, note: note ? app.text(note) : null })),
       }),
     );
-    const items = [...rare, ...ownBoxes(title)];
+    const items = [...rare.filter(({ shows }) => shows.length > 0), ...ownBoxes(title)];
     element.replaceChildren(
       h("p", { class: "room" }, app.text("nav.vault")),
       h("h2", {}, title.name),
       h("p", { class: "lead" }, app.text("vault.lead")),
       ...(items.length > 0 ? [block("vault.showcase", showcase(items))] : []),
-      ...(room.books.length > 0
-        ? [block("vault.books", h("div", { class: "booklets" }, ...room.books.map(onShelf)))]
+      ...(room.sagas.length + room.stories.length > 0
+        ? [
+            block(
+              "vault.stories",
+              ...room.sagas.map(saga),
+              ...(room.stories.length > 0 ? [h("div", { class: "stories" }, ...room.stories.map(story))] : []),
+            ),
+          ]
         : []),
-      ...(room.stories.length > 0
-        ? [block("vault.stories", h("div", { class: "stories" }, ...room.stories.map(story)))]
+      ...(room.extras.length > 0
+        ? [block("vault.behind", h("div", { class: "extras" }, ...room.extras.map(extra)))]
         : []),
+      ...(books.length > 0 ? [block("vault.books", h("div", { class: "booklets" }, ...books.map(onShelf)))] : []),
       h("p", { class: "note" }, app.text("vault.note")),
     );
     element.scrollTop = 0;

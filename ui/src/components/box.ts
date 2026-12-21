@@ -10,6 +10,19 @@ import { css, h } from "../design/dom.ts";
  *  of a CD counts however thick: Europe's Dreamcast had a thick one. */
 export const isCase = (edition: Edition): boolean => edition.jewel === true || edition.depth < 0.1;
 
+/**
+ * What stands where nobody has a scan: the logo of the game on plain green,
+ * like the mods that came without a picture.
+ */
+export function logoPlate(app: App, logo: string | undefined, name: string): HTMLElement {
+  const src = app.picture(logo);
+  return h(
+    "div",
+    { class: "logo-plate", "aria-hidden": "true" },
+    src ? h("img", { src, alt: "", draggable: "false" }) : h("span", {}, name),
+  );
+}
+
 /** What shows around the paper: the rim of the case, and on the front of
  *  a CD case its hinge. Both come from box.css. */
 const INLAY = "var(--around)";
@@ -49,7 +62,7 @@ export function createBox(
   const backPicture = app.picture(edition.back);
   const back = backPicture
     ? side(`back${edition.backWhole ? " whole" : ""}`, backPicture)
-    : side("back plain", null);
+    : side("back", null, logoPlate(app, edition.logo, name));
 
   const spine = app.picture(edition.spine);
   const edge = (kind: string) => {

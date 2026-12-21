@@ -12,8 +12,8 @@ import { ROOMS } from "../data/vault.ts";
 import { h } from "../design/dom.ts";
 import { wordmark } from "../design/icons.ts";
 import { button } from "./controls.ts";
-import { picturesOf } from "./exhibit.ts";
-import { coverName } from "./reader.ts";
+import { isHere, picturesOf } from "./exhibit.ts";
+import { coverName, hasBook } from "./reader.ts";
 
 /** Longer than this nobody waits; the rest comes while the window is used. */
 const PATIENCE = 20_000;
@@ -21,10 +21,11 @@ const AT_ONCE = 8;
 const FADE = 260;
 
 /** The pictures seen first in The Vault and among the mods. */
-function pictures(): string[] {
+function pictures(app: App): string[] {
   const rooms = Object.values(ROOMS);
-  const pieces = rooms.flatMap(({ exhibits }) => exhibits.flatMap(({ looks }) => looks));
-  const covers = rooms.flatMap(({ books }) => books.map(coverName));
+  const pieces = rooms.flatMap(({ exhibits }) => exhibits.flatMap(({ looks }) => looks))
+    .filter(({ piece }) => isHere(app, piece));
+  const covers = rooms.flatMap(({ books }) => books.filter((book) => hasBook(app, book)).map(coverName));
   const mods = Object.values(PICKS).flat().map(({ cover, entry }) => cover ?? entry.picture);
   return [
     ...new Set([
@@ -38,7 +39,7 @@ function pictures(): string[] {
 /** Answers when everything is there, or when nobody wants to wait longer. */
 export async function firstStart(app: App): Promise<void> {
   if (app.start.settings.interface["first-start"]) return;
-  const names = pictures();
+  const names = pictures(app);
   const all = names.length + 1;
   let done = 0;
   const bar = h("i", {});

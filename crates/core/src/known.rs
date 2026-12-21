@@ -187,7 +187,11 @@ fn family(name: &str) -> Option<(String, String)> {
 
 /// The known file that a file with this name was most likely meant to be.
 /// Only called for files that are none of the known ones.
-pub fn near<'a>(known: &'a [Known], name: &str, os: Os) -> Option<Near<'a>> {
+///
+/// Another version is about as large. A whole game may be called like one of
+/// its patches, and what it is, its content says.
+pub fn near<'a>(known: &'a [Known], name: &str, size: u64, os: Os) -> Option<Near<'a>> {
+    const TIMES_LARGER: u64 = 4;
     let same = known.iter().find(|known| {
         !matches!(known.part, Part::Online | Part::Library)
             && known.name.len() >= 8
@@ -199,6 +203,7 @@ pub fn near<'a>(known: &'a [Known], name: &str, os: Os) -> Option<Near<'a>> {
     let wanted = family(name)?;
     let alike = |known: &&Known| {
         matches!(known.part, Part::Patch | Part::Emulator | Part::Wine)
+            && size / TIMES_LARGER <= known.size
             && family(&known.name).as_ref() == Some(&wanted)
     };
     // The one that ends most like it, which tells the systems apart.
@@ -314,7 +319,7 @@ mod tests {
             known("UT_GOTY_CD1.ISO", Part::Disc, &[]),
             known("dinput8.dll", Part::Online, &[]),
         ];
-        let near = |name: &str| near(&list, name, Os::Macos);
+        let near = |name: &str| near(&list, name, 1, Os::Macos);
         let other = |name: &str| match near(name) {
             Some(Near::OtherVersion(known)) => known.name.clone(),
             other => panic!("{name}: {other:?}"),
@@ -331,6 +336,12 @@ mod tests {
         // called like the one for the servers.
         assert_eq!(near("UT_GOTY_CD2.ISO"), None);
         assert_eq!(near("dinput8.dll"), None);
+        // A whole game that is called like a patch is no version of it.
+        let game = 10_000 * list[0].size.max(1);
+        assert_eq!(
+            super::near(&list, "OldUnreal-UTPatch469.dmg", game, Os::Macos),
+            None
+        );
         assert_eq!(near("Urlaub 2019.jpg"), None);
         assert_eq!(near("OldUnreal-UTPatch.txt"), None);
     }

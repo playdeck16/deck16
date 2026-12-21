@@ -469,7 +469,7 @@ fn look_files(
                 continue;
             }
         }
-        let near = known::near(&context.known, &name, Os::current()).map(|near| match near {
+        let near = known::near(&context.known, &name, size, Os::current()).map(|near| match near {
             Near::Changed(known) => Note::Changed {
                 wanted: known.name.clone(),
             },

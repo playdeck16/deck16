@@ -47,6 +47,10 @@ let running: Promise<GameEnd> | null = null;
 
 /** ?brought=uc,ps2 for titles whose files are all there. */
 const brought = new Set(wishes.get("brought")?.split(",") ?? []);
+/** ?ported=uc2: titles that are here as a port as well; those in the
+ *  emulator now. */
+const ported = new Set(wishes.get("ported")?.split(",") ?? []);
+const emulated = new Set<string>();
 /** Console titles drawn as on the console. */
 const plain = new Set<string>();
 const consoles = (): ConsoleTitle[] => {
@@ -55,6 +59,9 @@ const consoles = (): ConsoleTitle[] => {
     ...(brought.has(title) && { game: `${title}.iso` }),
     files: files.map((file, i) => [file, brought.has(title) || i > 0]),
     ...(["xemu", "PCSX2", "Flycast"].includes(emulator) && { sharp: !plain.has(title) }),
+    ...(ported.has(title) && (emulated.has(title)
+      ? { also: "Port" }
+      : { also: emulator, emulator: "Port", port: true, files: [], menu_key: "F1" })),
   });
   const xbox = ["xbox-boot-rom", "xbox-bios"] as const;
   return [
@@ -88,6 +95,7 @@ const offer = (change: Partial<Offer>): Offer => ({
   ...change,
 });
 let packLooks = 0;
+let consolesAsked = 0;
 const hdPacks = (game: string, full: number, light: number) => [
   { link: `hd-${game}`, size: full, light: false }, { link: `hd-${game}-light`, size: light, light: true },
 ];
@@ -289,8 +297,17 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       if (args["sharp"]) plain.delete(args["title"] as string);
       else plain.add(args["title"] as string);
       return undefined as T;
-    case "consoles":
-      return consoles() as T;
+    case "choose_console_way":
+      await wait(80);
+      if (args["port"]) emulated.delete(args["title"] as string);
+      else emulated.add(args["title"] as string);
+      return undefined as T;
+    // ?slowconsoles: the first answer takes long, as after a game.
+    case "consoles": {
+      const now = consoles();
+      if (wishes.has("slowconsoles")) await wait(consolesAsked++ % 2 ? 20 : 1500);
+      return now as T;
+    }
     case "choose_console":
       return true as T;
     case "free_space":

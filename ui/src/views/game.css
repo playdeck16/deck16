@@ -93,8 +93,11 @@
   background: var(--accent);
 }
 
+.heading {
+  display: flex;
+}
+
 .info .logo {
-  align-self: flex-start;
   width: auto;
   max-width: min(460px, 100%);
   height: auto;
@@ -385,6 +388,12 @@
 
 .stage .ways .others {
   grid-column: 2 / -1;
+}
+
+/* The button itself is always what is pressed, not a word in it that may
+   change meanwhile. */
+.way > * {
+  pointer-events: none;
 }
 
 .way {

@@ -6,6 +6,7 @@
 
 import type { App } from "../app.ts";
 import { h } from "../design/dom.ts";
+import { reducedMotion } from "../motion/reduced.ts";
 import type { View } from "../views/view.ts";
 
 const FADE = 900;
@@ -13,6 +14,7 @@ const FADE = 900;
 export function backdrop(app: App): View {
   const element = h("div", { class: "backdrop", "aria-hidden": "true" });
   let shown = "";
+  let turn = 0;
 
   const draw = () => {
     const { page } = app.state;
@@ -24,18 +26,24 @@ export function backdrop(app: App): View {
       app.picture(`bgb/${name}.jpg`);
     if (shown === (picture ?? "")) return;
     shown = picture ?? "";
-    const old = [...element.children];
-    if (picture) {
-      const layer = h("i");
-      layer.style.backgroundImage = `url("${picture}")`;
+    const mine = ++turn;
+    const layer = h("img", { src: shown || null, alt: "", draggable: "false" });
+    const appear = () => {
+      // Another one was wanted while this one was being unpacked.
+      if (mine !== turn) return;
+      // What is below stays whole until this one covers it, also when several
+      // follow each other quickly. So the dark never shows through.
+      const below = [...element.children];
       element.append(layer);
-      const appear = () => layer.classList.add("on");
-      const image = new Image();
-      image.src = picture;
-      image.decode().then(appear, appear);
-    }
-    setTimeout(() => old.forEach((layer) => layer.remove()), FADE + 300);
-    if (!picture) old.forEach((layer) => layer.classList.remove("on"));
+      const fading = layer.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: reducedMotion() ? 0 : FADE,
+        easing: "ease",
+      });
+      fading.onfinish = () => below.forEach((old) => old.remove());
+    };
+    // The very element that is shown is unpacked first: it never comes in empty.
+    if (picture) layer.decode().then(appear, appear);
+    else appear();
   };
   draw();
   return {

@@ -108,6 +108,7 @@ export function gameView(app: App): View {
   const progress = installProgress(app);
   let motion: BoxMotion | null = null;
   let body: HTMLElement | null = null;
+  /** The timer of the box that turns away, 0 if none does. */
   let turn = 0;
   let shownPad = app.game.look.pad;
 
@@ -117,6 +118,10 @@ export function gameView(app: App): View {
     const most = clamp(innerWidth * 0.3, 240, 620);
     return Math.round(clamp(innerHeight * 0.46, 240, most));
   };
+  /** The buttons of the versions, and which they are. */
+  let shownWays = "";
+  const wayButtons: HTMLElement[] = [];
+
   /** The versions of the game below its box: the one that runs best on the
    *  left, then the others, down to what hardly runs. Each one opens. */
   const putWays = () => {
@@ -135,7 +140,7 @@ export function gameView(app: App): View {
         version, port,
         name: app.text(port ? "ways.port" : "ways.emulated", { system }),
         rated: rated.find((one) => (one.port ?? false) === port),
-        chosen: version === app.game && (console.port ?? false) === port,
+        chosen: version === app.game && app.playsPort(version.id) === port,
       }));
     });
     const [best, ...others] = cards;
@@ -148,13 +153,29 @@ export function gameView(app: App): View {
     const first = best.rated?.recommended
       ? [icon("star", 12), app.text("rating.recommended")]
       : others.length > 0 ? [app.text("ways.best")] : [];
+    // The buttons stay as they are and only change what they say: one that is
+    // made anew between the press and the release of the mouse is never clicked.
+    const state = (card: Card) => app.text(app.has(card.version.id) ? "systems.there" : "systems.missing");
+    const known = cards.map(({ version, port }) => `${version.id}:${port}`).join(" ");
+    if (known === shownWays) {
+      cards.forEach((card, i) => {
+        const element = wayButtons[i]!;
+        element.setAttribute("aria-pressed", String(card.chosen));
+        element.classList.toggle("there", app.has(card.version.id));
+        const small = element.querySelector("small")!;
+        if (small.textContent !== state(card)) small.textContent = state(card);
+      });
+      return;
+    }
+    shownWays = known;
+    wayButtons.length = 0;
     ways.style.setProperty("--ways", String(cards.length));
     ways.replaceChildren(
       h("p", {}, ...first),
       ...(others.length > 0 ? [h("p", { class: "others" }, app.text("ways.also"))] : []),
       ...cards.map((card) => {
         const { version, port, name, rated, chosen } = card;
-        return h(
+        const element = h(
           "button",
           {
             type: "button",
@@ -164,14 +185,16 @@ export function gameView(app: App): View {
             on: {
               click: () => {
                 app.choose(version.id, "play");
-                if (port !== undefined && !chosen) void app.chooseConsoleWay(version.id, port);
+                if (port !== undefined) void app.chooseConsoleWay(version.id, port);
               },
             },
           },
           h("b", {}, rated && ratingSign(rated), name),
           h("span", {}, how(card)),
-          h("small", {}, app.text(app.has(version.id) ? "systems.there" : "systems.missing")),
+          h("small", {}, state(card)),
         );
+        wayButtons.push(element);
+        return element;
       }),
     );
   };
@@ -197,7 +220,13 @@ export function gameView(app: App): View {
     const drawn = width * (edition.scale ?? 1);
     const pad = createPad(app, game.look.pad, Math.round(drawn * 0.8));
     pad.prepend(h("div", { class: "shadow" }));
+    const before = ways.getBoundingClientRect().top;
     scene.replaceChildren(grip, pad);
+    // Boxes differ a little in width, and their platforms in height with it.
+    const way = before - ways.getBoundingClientRect().top;
+    if (motion && Math.abs(way) > 0.5 && !reducedMotion()) {
+      ways.animate([{ transform: `translateY(${way}px)` }, { transform: "none" }], { duration: 280, easing: "ease-out" });
+    }
     lightTimer = window.setTimeout(() => {
       stopLight = light(pad);
     }, lightAfter);
@@ -209,22 +238,26 @@ export function gameView(app: App): View {
 
   /** The old box turns away, the new one turns in and settles. */
   const swapBox = () => {
-    const token = ++turn;
     if (!body || reducedMotion()) {
       putBox();
       return;
     }
-    body.animate([{ transform: "rotateY(0)" }, { transform: "rotateY(90deg)" }], {
+    // Already turning away: whatever is chosen by then turns in.
+    if (turn) return;
+    // From wherever they are, also in the middle of turning in.
+    const from = getComputedStyle(body).transform;
+    const oldPad = scene.querySelector<HTMLElement>(".pad");
+    const lit = oldPad ? getComputedStyle(oldPad).opacity : "1";
+    body.animate([{ transform: from }, { transform: "rotateY(90deg)" }], {
       duration: 230,
       easing: "cubic-bezier(.5,0,.9,.6)",
       fill: "forwards",
     });
-    scene
-      .querySelector(".pad")
-      ?.animate([{ opacity: 1 }, { opacity: 0.25 }], { duration: 230, fill: "forwards" });
-    turnPad(scene.querySelector<HTMLElement>(".pad"), shownPad, body);
-    setTimeout(() => {
-      if (token !== turn || !element.isConnected) return;
+    oldPad?.animate([{ opacity: lit }, { opacity: 0.25 }], { duration: 230, fill: "forwards" });
+    turnPad(oldPad, shownPad, body);
+    turn = window.setTimeout(() => {
+      turn = 0;
+      if (!element.isConnected) return;
       putBox(520);
       body!.animate(
         [
@@ -251,6 +284,32 @@ export function gameView(app: App): View {
     return now && (now.waiting ? atWork(installing).join() : "running");
   };
   let shownInstall: string | undefined;
+
+  // These stay while their content changes. A new pane of glass has to blur
+  // what is behind it first, and a new logo has to be unpacked: both blink.
+  const kicker = h("div", { class: "kicker" });
+  const heading = h("div", { class: "heading" });
+  const tagline = h("p", { class: "tagline" });
+  const card = h("div", { class: "glass card" });
+  const editionLine = h("div", { class: "edition" });
+  info.append(kicker, heading, tagline, card, editionLine, h("p", { class: "disclaimer" }, app.text("about.text")));
+  let shownLogo: string | undefined;
+  let shownWay = "";
+  const lasting = [kicker, heading, tagline, card];
+
+  /** Another version was chosen: what is new fades in, and what stays glides
+   *  to its new place. */
+  const ease = (before: number[]) => {
+    if (reducedMotion()) return;
+    const timing = { duration: 280, easing: "cubic-bezier(.25,.7,.35,1)" };
+    const places = lasting.map((part) => part.getBoundingClientRect().top);
+    lasting.forEach((part, i) => {
+      const way = before[i]! - places[i]!;
+      if (Math.abs(way) > 0.5) part.animate([{ transform: `translateY(${way}px)` }, { transform: "none" }], timing);
+    });
+    for (const part of card.children) part.animate([{ opacity: 0 }, {}], timing);
+  };
+
   /** How a game gets online today, with the way to the people who run it. */
   const onlineNote = ({ text, link, linkText }: NonNullable<Look["online"]>) =>
     h(
@@ -545,59 +604,55 @@ export function gameView(app: App): View {
         ),
       );
     }
-    info.replaceChildren(
-      h(
-        "div",
-        { class: "kicker" },
-        [systemOf(game), look.year].filter(Boolean).join(" · "),
-        coming && h("span", { class: "badge" }, app.text("game.testing")),
-      ),
-      logo ? h("img", { class: "logo", src: logo, alt: "", draggable: "false" }) : h("h1", {}, game.name),
-      h("p", { class: "tagline" }, look.tagline ? app.text(look.tagline) : ""),
-      h(
-        "div",
-        { class: "glass card" },
+    const way = `${game.id} ${title?.port ?? ""}`;
+    const other = shownWay !== "" && way !== shownWay;
+    shownWay = way;
+    // Those of a movement still under way count, so that nothing jumps.
+    const before = other ? lasting.map((part) => part.getBoundingClientRect().top) : [];
+    if (other) lasting.forEach((part) => part.getAnimations().forEach((one) => one.cancel()));
+
+    kicker.replaceChildren(
+      [systemOf(game), look.year].filter(Boolean).join(" · "),
+      ...(coming ? [h("span", { class: "badge" }, app.text("game.testing"))] : []),
+    );
+    const wanted = logo ?? `name:${game.name}`;
+    if (wanted !== shownLogo) {
+      shownLogo = wanted;
+      heading.replaceChildren(
+        logo ? h("img", { class: "logo", src: logo, alt: game.name, draggable: "false" }) : h("h1", {}, game.name),
+      );
+    }
+    tagline.textContent = look.tagline ? app.text(look.tagline) : "";
+    const parted: (Node | false | null | undefined)[] = [
+      h("p", { class: `status ${installed ? "available" : availability.kind}` }, statusText(app, game)),
+      ratingLine(app, game),
+      facts.length > 0 &&
+        h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
+      online,
+      ...parts,
+      actions.length > 0 && h("div", { class: "actions" }, ...actions),
+      levels,
+      ...notes.map((note) => h("p", { class: "note" }, note)),
+      entry &&
         h(
           "p",
-          { class: `status ${installed ? "available" : availability.kind}` },
-          statusText(app, game),
-        ),
-        ratingLine(app, game),
-        facts.length > 0 &&
-          h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
-        online,
-        ...parts,
-        actions.length > 0 && h("div", { class: "actions" }, ...actions),
-        levels,
-        ...notes.map((note) => h("p", { class: "note" }, note)),
-        entry &&
-          h(
-            "p",
-            { class: "systems", "aria-label": app.text("game.systems") },
-            ...entry.systems.flatMap(({ os, offered }) =>
-              os === "unknown" ? [] : [h("span", { class: offered ? "on" : "" }, systemMark(os), h("b", {}, SYSTEMS[os]))],
-            ),
+          { class: "systems", "aria-label": app.text("game.systems") },
+          ...entry.systems.flatMap(({ os, offered }) =>
+            os === "unknown" ? [] : [h("span", { class: offered ? "on" : "" }, systemMark(os), h("b", {}, SYSTEMS[os]))],
           ),
+        ),
+    ];
+    card.replaceChildren(...parted.filter((part) => part instanceof Node));
+    editionLine.hidden = look.editions.length < 2;
+    editionLine.replaceChildren(
+      h("span", {}, `${app.text("game.edition")}: ${app.editionTitle(edition)} · ${app.editionOrigin(edition)}`),
+      h(
+        "button",
+        { type: "button", class: "link", on: { click: () => app.go("settings") } },
+        app.text("game.editionChange"),
       ),
-      look.editions.length > 1
-        ? h(
-            "div",
-            { class: "edition" },
-            h(
-              "span",
-              {},
-              `${app.text("game.edition")}: ${app.editionTitle(edition)} · ${app.editionOrigin(edition)}`,
-            ),
-            h(
-              "button",
-              { type: "button", class: "link", on: { click: () => app.go("settings") } },
-              app.text("game.editionChange"),
-            ),
-          )
-        : "",
-      h("p", { class: "disclaimer" }, app.text("about.text")),
     );
-    if (logo) info.querySelector(".logo")?.setAttribute("alt", game.name);
+    if (other) ease(before);
   };
 
   /** Wherever there is a list of servers, right beside the way to play. */
@@ -703,7 +758,7 @@ export function gameView(app: App): View {
       }
     },
     update: (_, changed) => {
-      if (["game", "installed", "consoles", "playing", "installing"].some((part) => changed.has(part as "game"))) putWays();
+      if (["game", "installed", "consoles", "turning", "playing", "installing"].some((part) => changed.has(part as "game"))) putWays();
       if (changed.has("game") || changed.has("boxes")) {
         swapBox();
         putInfo();
@@ -719,7 +774,7 @@ export function gameView(app: App): View {
       document.removeEventListener("pointermove", follow);
       removeEventListener("resize", resized);
       clearTimeout(resizeTimer);
-      turn += 1;
+      clearTimeout(turn);
       calm();
       clearTimeout(lightTimer);
       stopLight();

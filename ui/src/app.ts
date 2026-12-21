@@ -39,6 +39,9 @@ export interface State extends Preferences {
   installed: Readonly<Record<string, Installed>>;
   /** The titles for consoles that can be played here, by id. */
   consoles: Readonly<Record<string, ConsoleTitle>>;
+  /** Titles on their way from the port to the emulator or back, and whether
+   *  it is the port they go to. */
+  turning: Readonly<Record<string, boolean>>;
   /** The id of a game that is open right now. Deck16 keeps still then. */
   playing: string | null;
   /** The installations that are running or waiting, and how far they are. */
@@ -64,6 +67,8 @@ export const isComplete = (title: ConsoleTitle | undefined): boolean =>
   title?.game !== undefined && title.files.every(([, there]) => there);
 
 const byTitle = (titles: ConsoleTitle[]) => Object.fromEntries(titles.map((title) => [title.title, title]));
+
+const isSame = (one: unknown, other: unknown): boolean => JSON.stringify(one) === JSON.stringify(other);
 
 /** A game that ends sooner than this did not really start. */
 const TOO_SHORT = 15;
@@ -124,6 +129,7 @@ export class App {
       i18n,
       installed: {},
       consoles: byTitle(start.consoles),
+      turning: {},
       playing: null,
       installing: {},
       finished: [],
@@ -290,16 +296,9 @@ export class App {
 
   /** Looks again which games are there and whether one is open. */
   async refreshInstalled(): Promise<void> {
+    const asked = ++this.#asked;
     const [found, consoles] = await Promise.all([commands.installedGames(), commands.consoles()]);
-    const playable = consoles.filter((title) => title.ready && isComplete(title));
-    this.store.set({
-      installed: Object.fromEntries([
-        ...found.map((game) => [game.game, game] as const),
-        ...playable.map(({ title }) => [title, { game: title, complete: true, running: false }] as const),
-      ]),
-      consoles: byTitle(consoles),
-      ...(!this.#waiting && { playing: found.find((game) => game.running)?.game ?? null }),
-    });
+    this.#heardOf(asked, consoles, found);
     // Looking through the music of all games takes long: only when one came
     // or went.
     const there = Object.keys(this.state.installed).sort().join(" ");
@@ -313,15 +312,42 @@ export class App {
 
   /** Looks again how the titles for consoles stand, and at nothing else. */
   async #refreshConsoles(): Promise<void> {
-    const consoles = await commands.consoles();
-    const others = Object.entries(this.state.installed).filter(([game]) => !consoles.some(({ title }) => title === game));
-    const playable = consoles.filter((title) => title.ready && isComplete(title));
-    this.store.set({
+    const asked = ++this.#asked;
+    this.#heardOf(asked, await commands.consoles());
+  }
+
+  /** Counts the questions for what is there: a slow answer to an old one
+   *  must not undo what a newer one said. */
+  #asked = 0;
+  readonly #answered = { found: 0, consoles: 0 };
+  #found: readonly Installed[] = [];
+
+  /** Takes an answer in. What is as it was stays the very same, so that
+   *  nothing is drawn anew for it, least of all under the mouse. */
+  #heardOf(asked: number, consoles: ConsoleTitle[], found?: Installed[]): void {
+    const newer = found !== undefined && asked > this.#answered.found;
+    if (newer) {
+      this.#answered.found = asked;
+      this.#found = found;
+    }
+    let titles = Object.values(this.state.consoles);
+    if (asked > this.#answered.consoles) {
+      this.#answered.consoles = asked;
+      titles = consoles;
+    }
+    const playable = titles.filter((title) => title.ready && isComplete(title));
+    const now = {
       installed: Object.fromEntries([
-        ...others,
+        ...this.#found.map((game) => [game.game, game] as const),
         ...playable.map(({ title }) => [title, { game: title, complete: true, running: false }] as const),
       ]),
-      consoles: byTitle(consoles),
+      consoles: byTitle(titles),
+    };
+    const { state } = this;
+    this.store.set({
+      ...(!isSame(now.installed, state.installed) && { installed: now.installed }),
+      ...(!isSame(now.consoles, state.consoles) && { consoles: now.consoles }),
+      ...(newer && !this.#waiting && { playing: this.#found.find((game) => game.running)?.game ?? null }),
     });
   }
 
@@ -544,9 +570,28 @@ export class App {
   }
 
   /** Plays a title with its port, or with its emulator after all. */
-  async chooseConsoleWay(title: string, port: boolean): Promise<void> {
-    await commands.chooseConsoleWay(title, port);
-    await this.#refreshConsoles();
+  chooseConsoleWay(title: string, port: boolean): Promise<void> {
+    if (this.playsPort(title) === port) return this.#turned;
+    this.store.set({ turning: { ...this.state.turning, [title]: port } });
+    // One after the other, and only the last of many quick clicks counts.
+    this.#turned = this.#turned.then(async () => {
+      if (this.state.turning[title] !== port) return;
+      try {
+        await commands.chooseConsoleWay(title, port);
+        await this.#refreshConsoles();
+      } catch (thrown) {
+        toast(this.errorText(thrown));
+      }
+      if (this.state.turning[title] === port) this.store.set({ turning: without(this.state.turning, title) });
+    });
+    return this.#turned;
+  }
+
+  #turned: Promise<void> = Promise.resolve();
+
+  /** Whether a title is played with its port, as chosen last. */
+  playsPort(title: string): boolean {
+    return this.state.turning[title] ?? this.state.consoles[title]?.port ?? false;
   }
 
   /** Draws a title sharper than the console did, or just like it. */

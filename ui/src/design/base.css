@@ -121,16 +121,14 @@ svg {
   background: #05070a;
 }
 
-.backdrop i {
+.backdrop img {
   position: absolute;
-  inset: -4%;
-  background: center 35% / cover;
-  opacity: 0;
-  transition: opacity 0.9s ease;
-}
-
-.backdrop i.on {
-  opacity: 1;
+  left: -4%;
+  top: -4%;
+  width: 108%;
+  height: 108%;
+  object-fit: cover;
+  object-position: center 35%;
 }
 
 /* Darkness over the picture, more where there is a lot to read. */

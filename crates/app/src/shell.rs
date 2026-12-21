@@ -2168,7 +2168,11 @@ impl Shell {
     /// `name/show` is one in the size of the showcase. Where it comes with
     /// the app it is there at once, like the small ones and the first pages
     /// of the books; else it is the scan itself.
+    ///
+    /// Pictures that only come with the app are also asked for by the name of
+    /// their file, `case-x_show.webp`.
     pub fn vault_picture(&self, name: &str) -> Result<Art, VaultError> {
+        let name = name.strip_suffix(".webp").unwrap_or(name);
         if !name.starts_with("mods/") {
             let file = format!("vault/{}.webp", name.replace('/', "_"));
             if let Some(art) = self.art.read(&file) {
@@ -2341,6 +2345,19 @@ mod tests {
             assert_eq!(styles.last.get(game), Some(&Style::Remastered), "{game}");
             assert!(styles.games.contains_key(game), "{game}");
         }
+    }
+
+    #[test]
+    fn a_picture_of_the_vault_is_found_by_its_name_and_by_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("art/vault")).unwrap();
+        fs::write(dir.path().join("art/vault/case-x_show.webp"), b"x").unwrap();
+        let shell = shell(&dir);
+        for name in ["case-x/show", "case-x_show.webp"] {
+            assert_eq!(shell.vault_picture(name).unwrap().bytes, b"x", "{name}");
+        }
+        assert!(shell.vault_picture("case-y_show.webp").is_err());
+        assert!(shell.vault_picture("../case-x_show.webp").is_err());
     }
 
     #[test]

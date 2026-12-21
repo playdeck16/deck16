@@ -17,17 +17,20 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use super::join::{Needs, Piece};
-use crate::install::{free_space, uz, Cancel};
+use crate::install::{epic, free_space, uz, Cancel};
 use crate::play::Place;
 use crate::{screen, web};
 
-const FOLDERS: [&str; 6] = [
+const FOLDERS: [&str; 9] = [
     "System",
     "Maps",
     "Textures",
     "Sounds",
     "Music",
     "SystemLocalized",
+    "StaticMeshes",
+    "Animations",
+    "Speech",
 ];
 const CACHE: &str = "Cache";
 const AT_ONCE: usize = 4;
@@ -85,6 +88,12 @@ fn missing<'a>(place: &Place, needs: &'a Needs) -> Vec<&'a Piece> {
             .parent()
             .and_then(Path::parent)
             .map(Path::to_owned),
+        // On a Mac, most of Unreal Tournament 2004 lies here.
+        place
+            .executable
+            .parent()
+            .and_then(Path::parent)
+            .map(|contents| contents.join("Resources")),
     ];
     for root in roots.into_iter().flatten() {
         for folder in FOLDERS {
@@ -163,7 +172,7 @@ pub fn fetch(
     tell: &mut dyn FnMut(Progress),
 ) -> io::Result<usize> {
     let missing = missing(place, needs);
-    let Some((shelf, packed)) = &needs.shelf else {
+    let Some((shelf, ending)) = &needs.shelf else {
         return Ok(missing.len());
     };
     if missing.is_empty() {
@@ -192,8 +201,8 @@ pub fn fetch(
                 let at = next.fetch_add(1, Ordering::Relaxed);
                 let Some(piece) = missing.get(at) else { break };
                 // Such places are often small; a second try mostly helps.
-                let bytes = one(shelf, *packed, piece, cancel, &done[at])
-                    .or_else(|_| one(shelf, *packed, piece, cancel, &done[at]));
+                let bytes = one(shelf, ending, piece, cancel, &done[at])
+                    .or_else(|_| one(shelf, ending, piece, cancel, &done[at]));
                 let came = bytes.and_then(|bytes| {
                     let _alone = list.lock().unwrap_or_else(|e| e.into_inner());
                     keep(&cache, piece, &bytes)
@@ -242,7 +251,7 @@ fn is_out_there(address: &str) -> bool {
 
 fn one(
     shelf: &str,
-    packed: bool,
+    ending: &str,
     piece: &Piece,
     cancel: &Cancel,
     done: &AtomicU64,
@@ -251,7 +260,6 @@ fn one(
     if piece.size == 0 || piece.size > MAX_FILE {
         return Err(refused("no size to believe"));
     }
-    let ending = if packed { ".uz" } else { "" };
     let address = format!("{shelf}{}{ending}", in_address(&piece.file));
     let (mut from, length) = web::open_from_server(&address).map_err(io::Error::other)?;
     let limit = piece.size + piece.size / 4 + SLACK;
@@ -273,9 +281,11 @@ fn one(
         let so_far = (bytes.len() as u64).min(of);
         done.store(piece.size * so_far / of, Ordering::Relaxed);
     }
-    if packed {
-        bytes = uz::unpack(&bytes).map_err(refused)?;
-    }
+    bytes = match ending {
+        ".uz" => uz::unpack(&bytes).map_err(refused)?,
+        ".uz2" => epic::unpack(&bytes, piece.size).ok_or_else(|| refused("damaged"))?,
+        _ => bytes,
+    };
     let own = guid(&mut io::Cursor::new(&bytes)).ok().flatten();
     if bytes.len() as u64 != piece.size || own.as_ref() != Some(&piece.guid) {
         return Err(refused("another file than the server has"));
@@ -402,7 +412,7 @@ mod tests {
     }
 
     /// Fetches everything of a real server into a folder of its own:
-    /// DECK16_SERVER=ip:port DECK16_GAME=folder cargo test fetches_for_real -- --ignored --nocapture
+    /// DECK16_ID=ut2004 DECK16_SERVER=ip:port DECK16_GAME=folder cargo test fetches_for_real -- --ignored --nocapture
     #[test]
     #[ignore = "needs a real server"]
     fn fetches_for_real() {
@@ -415,7 +425,7 @@ mod tests {
             executable: Path::new(&game).join("UnrealTournament"),
             ..place(&into)
         };
-        let needs = super::super::join::ask(address).unwrap();
+        let needs = super::super::join::ask(&std::env::var("DECK16_ID").unwrap(), address).unwrap();
         let most: u64 = std::env::var("DECK16_MOST").map_or(u64::MAX, |most| most.parse().unwrap());
         let needs = Needs {
             pieces: needs

@@ -240,7 +240,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       ] as T;
     // ?files=there or =game: all of them are there, or only the game gets them.
     case "server_files": {
-      if (game !== "ut99") return null as T;
+      if (game !== "ut99" && game !== "ut2004") return null as T;
       await wait(1200);
       const there = filesCame || wishes.get("files") === "there";
       const missing = there ? [] : [

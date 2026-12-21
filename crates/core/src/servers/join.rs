@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! What a server of Unreal Tournament needs of those who join. It answers
+//! What a server of Unreal Tournament, the first or the one of 2004, needs
+//! of those who join. It answers
 //! no question about that; it says so only in the first words of a visit. So
 //! Deck16 begins one as the game does, listens to the list, and leaves
 //! before it would come in: nobody on the server sees anything of it.
@@ -41,8 +42,45 @@ pub struct Piece {
 pub struct Needs {
     pub pieces: Vec<Piece>,
     /// Where on the web the files lie, if the server names a place, and
-    /// whether they are packed there.
-    pub shelf: Option<(String, bool)>,
+    /// what their names end in there as well, if they are packed.
+    pub shelf: Option<(String, &'static str)>,
+}
+
+/// How the visitors of a game introduce themselves.
+struct Manners {
+    hello: &'static str,
+    /// Where a visitor who only watches says so.
+    login: fn(&str) -> String,
+    watch: &'static str,
+    packed: &'static str,
+}
+
+/// The games whose servers can be asked. Neither wants a key: the servers of
+/// Unreal Tournament 2004 no longer ask for one. Those that keep statistics
+/// want an account there, though, and Deck16 has none to give.
+fn manners(game: &str) -> Option<Manners> {
+    match game {
+        "ut99" => Some(Manners {
+            hello: "HELLO REV=101 MINVER=432 VER=469",
+            login: |manner| {
+                format!("Index.unr?Name=Player?Class=Botpack.TMale2?team=255{manner}?Checksum=NoChecksum")
+            },
+            watch: "?OverrideClass=Botpack.CHSpectator",
+            packed: ".uz",
+        }),
+        "ut2004" => Some(Manners {
+            hello: "HELLO REVISION=0 MINVER=3180 VER=3374",
+            login: |manner| format!("Index.ut2?Name=Player{manner}"),
+            watch: "?SpectatorOnly=1",
+            packed: ".uz2",
+        }),
+        _ => None,
+    }
+}
+
+/// Whether the servers of a game say what they need.
+pub fn can_ask(game: &str) -> bool {
+    manners(game).is_some()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -56,20 +94,22 @@ pub enum JoinError {
 }
 
 /// Asks a server for its list. `address` is the one to join.
-pub fn ask(address: SocketAddrV4) -> Result<Needs, JoinError> {
+pub fn ask(game: &str, address: SocketAddrV4) -> Result<Needs, JoinError> {
+    let manners = manners(game).ok_or(JoinError::Silent)?;
     // Watching takes no place from the players, but some allow it to nobody.
-    match talk(address, "?OverrideClass=Botpack.CHSpectator") {
-        Err(JoinError::Refused(_)) => talk(address, ""),
+    // A code stands for a reason that has nothing to do with that.
+    match talk(address, &manners, manners.watch) {
+        Err(JoinError::Refused(why)) if !why.starts_with("FAILCODE") => talk(address, &manners, ""),
         answer => answer,
     }
 }
 
-fn talk(address: SocketAddrV4, manner: &str) -> Result<Needs, JoinError> {
+fn talk(address: SocketAddrV4, manners: &Manners, manner: &str) -> Result<Needs, JoinError> {
     let socket = UdpSocket::bind("0.0.0.0:0")?;
     socket.connect(address)?;
     socket.set_read_timeout(Some(Duration::from_millis(100)))?;
     let mut line = Line::default();
-    line.say(&["HELLO REV=101 MINVER=432 VER=469"]);
+    line.say(&[manners.hello]);
     let mut needs = Needs::default();
     let began = Instant::now();
     let mut heard = false;
@@ -115,13 +155,14 @@ fn talk(address: SocketAddrV4, manner: &str) -> Result<Needs, JoinError> {
                     line.say(&[
                         "NETSPEED 20000",
                         &format!(
-                            "LOGIN RESPONSE={} URL=Index.unr?Name=Player?Class=Botpack.TMale2?team=255{manner}?Checksum=NoChecksum",
-                            response(challenge)
+                            "LOGIN RESPONSE={} URL={}",
+                            response(challenge),
+                            (manners.login)(manner)
                         ),
                     ]);
                 }
                 "USES" if needs.pieces.len() < MAX_PIECES => needs.pieces.extend(piece(rest)),
-                "DLMGR" if needs.shelf.is_none() => needs.shelf = shelf(rest),
+                "DLMGR" if needs.shelf.is_none() => needs.shelf = shelf(rest, manners.packed),
                 "WELCOME" => break 'talk Ok(()),
                 "FAILURE" | "FAILCODE" | "UPGRADE" => {
                     break 'talk Err(JoinError::Refused(text.chars().take(200).collect()));
@@ -159,7 +200,13 @@ fn piece(words: &str) -> Option<Piece> {
         return None;
     }
     // The name of the file comes last and may have spaces in it.
+    // Newer servers put it in quotes, and leave it empty for what is part of
+    // every game.
     let file = words.split_once("FNAME=").map(|(_, file)| file)?;
+    let file = file
+        .strip_prefix('"')
+        .and_then(|file| file.strip_suffix('"'))
+        .unwrap_or(file);
     let sound = |name: &str| {
         !name.is_empty()
             && name.len() < 128
@@ -177,13 +224,14 @@ fn piece(words: &str) -> Option<Piece> {
     })
 }
 
-fn shelf(words: &str) -> Option<(String, bool)> {
+fn shelf(words: &str, packed: &'static str) -> Option<(String, &'static str)> {
     if value(words, "CLASS")? != "IpDrv.HTTPDownload" {
         return None;
     }
     let place = value(words, "PARAMS")?;
     let web = place.starts_with("http://") || place.starts_with("https://");
-    web.then(|| (place.to_owned(), value(words, "COMPRESSION") == Some("1")))
+    let is_packed = value(words, "COMPRESSION") == Some("1");
+    web.then(|| (place.to_owned(), if is_packed { packed } else { "" }))
 }
 
 // ---------------------------------------------------------------- the line
@@ -513,7 +561,8 @@ mod tests {
         };
         let found = uses("BP 1.u").unwrap();
         assert_eq!((found.file.as_str(), found.size), ("BP 1.u", 22_806));
-        for bad in ["../a.u", "a/b.u", "a\\b.u", "", ".u", "C:a.u"] {
+        assert_eq!(uses("\"BP 1.u\""), uses("BP 1.u"));
+        for bad in ["\"\"", "../a.u", "a/b.u", "a\\b.u", "", ".u", "C:a.u"] {
             assert_eq!(uses(bad), None, "{bad}");
         }
         assert_eq!(
@@ -521,26 +570,35 @@ mod tests {
             None
         );
         assert_eq!(
-            shelf("CLASS=IpDrv.HTTPDownload PARAMS=http://files.example.org/ COMPRESSION=1"),
-            Some(("http://files.example.org/".to_owned(), true))
+            shelf(
+                "CLASS=IpDrv.HTTPDownload PARAMS=http://files.example.org/ COMPRESSION=1",
+                ".uz2"
+            ),
+            Some(("http://files.example.org/".to_owned(), ".uz2"))
         );
         assert_eq!(
-            shelf("CLASS=IpDrv.HTTPDownload PARAMS=file:///etc/ COMPRESSION=0"),
+            shelf(
+                "CLASS=IpDrv.HTTPDownload PARAMS=file:///etc/ COMPRESSION=0",
+                ""
+            ),
             None
         );
         assert_eq!(
-            shelf("CLASS=Engine.ChannelDownload PARAMS=Enabled COMPRESSION=0"),
+            shelf(
+                "CLASS=Engine.ChannelDownload PARAMS=Enabled COMPRESSION=0",
+                ""
+            ),
             None
         );
     }
 
-    /// Asks a real server: DECK16_SERVER=ip:port cargo test asks_for_real -- --ignored --nocapture
+    /// Asks a real server: DECK16_ID=ut2004 DECK16_SERVER=ip:port cargo test asks_for_real -- --ignored --nocapture
     #[test]
     #[ignore = "needs a real server"]
     fn asks_for_real() {
         let address = std::env::var("DECK16_SERVER").unwrap().parse().unwrap();
         let began = Instant::now();
-        let needs = ask(address).unwrap();
+        let needs = ask(&std::env::var("DECK16_ID").unwrap(), address).unwrap();
         println!(
             "{:?} {} files in {:?}",
             needs.shelf,

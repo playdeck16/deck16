@@ -715,7 +715,7 @@ impl ServerBook {
     /// an answer holds for a while, and no answer does too. `None` for games
     /// whose servers cannot be asked, and for servers that do not say.
     pub fn needs(&self, game: &str, address: &str, map: &str) -> Option<Arc<join::Needs>> {
-        let listed = listed(game).ok().filter(|listed| listed.game == "ut99")?;
+        let listed = listed(game).ok().filter(|listed| join::can_ask(listed.game))?;
         self.known(listed.game, address)?;
         let door = address.parse().ok()?;
         {
@@ -730,7 +730,7 @@ impl ServerBook {
                 }
             }
         }
-        let said = join::ask(door).ok().map(Arc::new);
+        let said = join::ask(listed.game, door).ok().map(Arc::new);
         let answer = (Instant::now(), map.to_owned(), said.clone());
         lock(&self.needs).insert(address.to_owned(), answer);
         said

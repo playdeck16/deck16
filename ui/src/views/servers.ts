@@ -44,7 +44,7 @@ const REACT = ["installed", "playing", "wanted", "friends"] as const;
 const NEEDS_LOOKED_UP: readonly string[] = ["unreal", "ut99", "ut2003", "ut2004", "ut3"];
 
 /** The games whose servers say themselves which files they need. */
-const FILES_NAMED: readonly string[] = ["ut99"];
+const FILES_NAMED: readonly string[] = ["ut99", "ut2004"];
 /** Whoever only passes a server with the arrow keys does not ask it. */
 const STAYS = 700;
 

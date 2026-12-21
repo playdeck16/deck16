@@ -139,7 +139,7 @@ impl Discs {
             }
             if item.packed {
                 let bytes = fs::read(from).map_err(write_error(from))?;
-                let plain = unpack(&bytes)
+                let plain = unpack(&bytes, u64::MAX)
                     .filter(|plain| item.size.is_none_or(|size| size == plain.len() as u64))
                     .ok_or_else(|| {
                         InstallError::BadMap(item.to.clone(), "this file on the disc is damaged")
@@ -181,8 +181,8 @@ fn writable(file: &Path) -> std::io::Result<()> {
 }
 
 /// A `.uz2`: pieces one behind the other, each with its packed and its whole
-/// size in front.
-fn unpack(mut packed: &[u8]) -> Option<Vec<u8>> {
+/// size in front. `None` if it is damaged or comes out larger than `most`.
+pub(crate) fn unpack(mut packed: &[u8], most: u64) -> Option<Vec<u8>> {
     /// No piece is larger, packed or not.
     const MOST: u32 = 64 * 1024;
     let mut plain = Vec::new();
@@ -194,6 +194,9 @@ fn unpack(mut packed: &[u8]) -> Option<Vec<u8>> {
             return None;
         }
         let (piece, rest) = rest.split_at_checked(length as usize)?;
+        if plain.len() as u64 + u64::from(size) > most {
+            return None;
+        }
         plain.extend(super::gog::unpack_zlib(piece, size.into()).ok()?);
         packed = rest;
     }
@@ -257,11 +260,12 @@ mod tests {
 
     #[test]
     fn a_damaged_file_is_an_error() {
-        assert_eq!(unpack(&packed(b"abc")).unwrap(), b"abc");
+        assert_eq!(unpack(&packed(b"abc"), 3).unwrap(), b"abc");
+        assert_eq!(unpack(&packed(b"abc"), 2), None);
         let mut broken = packed(&[1; 50_000]);
         broken.truncate(broken.len() - 3);
-        assert_eq!(unpack(&broken), None);
-        assert_eq!(unpack(&[0xff; 20]), None);
-        assert_eq!(unpack(&[1, 2, 3]), None);
+        assert_eq!(unpack(&broken, 99), None);
+        assert_eq!(unpack(&[0xff; 20], 99), None);
+        assert_eq!(unpack(&[1, 2, 3], 99), None);
     }
 }

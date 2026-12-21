@@ -79,6 +79,9 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     if mac {
         lay_pad(&mut game, &mut user, wish);
     }
+    if wish.game == "ut99" {
+        lay_fonts_99(&mut user);
+    }
     if matches!(wish.game, "ut99" | "ut2004") && wish.large {
         lay_size(&mut game, &mut user, wish);
     }
@@ -301,6 +304,17 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
     user.set(fonts, "bEnableInGameScaling", "True", Some("False"));
     if user.is_ours(fonts, "bEnableInGameScaling") {
         user.set(fonts, "InGameScalingFactor", "1.000000", Some("1"));
+    }
+}
+
+/// The class of the fonts, by name. The game itself does without this line,
+/// but the display of servers with FragNewNet brings a default that names no
+/// package. It then has no fonts at all, and the game ends with a bus error
+/// at the first text it measures. A full name in the settings goes first.
+fn lay_fonts_99(user: &mut File) {
+    let (hud, key) = ("Botpack.ChallengeHUD", "FontInfoClass");
+    if !user.value(hud, key).is_some_and(|now| now.contains('.')) {
+        user.force(hud, key, "Botpack.FontInfo");
     }
 }
 
@@ -1048,6 +1062,28 @@ mod tests {
         assert_eq!(key("JoyV"), "");
         // The seventeenth button is none for this game.
         assert_eq!(key("UnknownD8"), "-");
+    }
+
+    #[test]
+    fn servers_with_a_display_of_their_own_find_the_fonts() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "UnrealTournament");
+        let profile = Profile::default();
+        let small = Wish {
+            large: false,
+            ..wish("ut99", &profile, None)
+        };
+        let hud = "Botpack.ChallengeHUD";
+        let fonts = || at(&place, USER, hud, "FontInfoClass");
+        prepare(&place, &small).unwrap();
+        assert_eq!(fonts(), "Botpack.FontInfo");
+        // One without its package cannot be found; another one is a choice.
+        let user = dir.path().join("System").join(USER);
+        for (there, then) in [("FontConfig", "Botpack.FontInfo"), ("My.Fonts", "My.Fonts")] {
+            fs::write(&user, format!("[{hud}]\nFontInfoClass={there}\n")).unwrap();
+            prepare(&place, &small).unwrap();
+            assert_eq!(fonts(), then);
+        }
     }
 
     #[test]

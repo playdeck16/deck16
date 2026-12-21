@@ -6,9 +6,15 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::cell::RefCell;
 
-/// Shift and Escape. Escape alone belongs to the games' own menus.
+/// What ends every program of the system: on a Mac Command and Q. Wine and
+/// the emulators would end a game at once with it; Deck16 asks before.
+/// Elsewhere Shift and Escape, as Escape alone belongs to the games' menus.
 fn keys() -> HotKey {
-    HotKey::new(Some(Modifiers::SHIFT), Code::Escape)
+    if cfg!(target_os = "macos") {
+        HotKey::new(Some(Modifiers::META), Code::KeyQ)
+    } else {
+        HotKey::new(Some(Modifiers::SHIFT), Code::Escape)
+    }
 }
 
 thread_local! {
@@ -23,16 +29,19 @@ thread_local! {
 /// itself, as Unreal Tournament does. Asking whether a key is down works all
 /// the same, and needs no permission.
 #[cfg(target_os = "macos")]
-pub fn watch_keys(running: impl Fn() -> bool, pressed: impl Fn()) {
+pub fn watch_keys(running: impl Fn() -> bool, in_front: impl Fn() -> bool, pressed: impl Fn()) {
     use objc2_core_graphics::{CGEventFlags, CGEventSource, CGEventSourceStateID};
-    const ESCAPE: u16 = 53;
+    /// The key that carries Q on most keyboards. On others the system's own
+    /// way, [`listen`], knows better.
+    const Q: u16 = 12;
     let state = CGEventSourceStateID::CombinedSessionState;
     let mut before = false;
     while running() {
         std::thread::sleep(std::time::Duration::from_millis(40));
-        let now = CGEventSource::key_state(state, ESCAPE)
-            && CGEventSource::flags_state(state).contains(CGEventFlags::MaskShift);
-        if now && !before {
+        let now = CGEventSource::key_state(state, Q)
+            && CGEventSource::flags_state(state).contains(CGEventFlags::MaskCommand);
+        // Whoever ends another program meanwhile does not mean the game.
+        if now && !before && in_front() {
             pressed();
         }
         before = now;

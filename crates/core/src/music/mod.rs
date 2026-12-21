@@ -9,10 +9,10 @@
 //! Deck16 installs the game from, and checked like it.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use crate::play::Place;
 
@@ -101,7 +101,7 @@ pub fn games() -> Vec<String> {
 pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
     let music = CATALOG.games.get(game)?;
     let files = place
-        .map(|place| found(place, &music.format))
+        .map(|place| look(place, &music.format))
         .unwrap_or_default();
     let parts = |at: usize| Some(files[at].parts.len()).filter(|&count| count > 1);
     let mut taken = BTreeSet::new();
@@ -173,11 +173,9 @@ pub fn recording(
         )
     };
     let music = CATALOG.games.get(game).ok_or_else(missing)?;
-    let piece = found(place, &music.format)
-        .into_iter()
-        .nth(number)
-        .ok_or_else(missing)?;
-    match piece.parts.into_iter().nth(part).ok_or_else(missing)? {
+    let pieces = known(place, &music.format);
+    let piece = pieces.get(number).ok_or_else(missing)?;
+    match piece.parts.get(part).ok_or_else(missing)? {
         Source::Whole(path) => Ok(Recording {
             media_type: match music.format.as_str() {
                 "ogg" => "audio/ogg",
@@ -186,15 +184,15 @@ pub fn recording(
             bytes: fs::read(path)?,
         }),
         Source::Wave(path, wave) => Ok(Recording {
-            bytes: ue3::recording(&path, &wave)?,
+            bytes: ue3::recording(path, wave)?,
             media_type: "audio/ogg",
         }),
         Source::Asset(path, asset) => Ok(Recording {
-            bytes: ue4::recording(&path, &asset)?,
+            bytes: ue4::recording(path, asset)?,
             media_type: "audio/ogg",
         }),
         Source::Banked(path, wave) => Ok(Recording {
-            bytes: xbox::recording(&path, &wave)?,
+            bytes: xbox::recording(path, wave)?,
             media_type: "audio/wav",
         }),
     }
@@ -222,6 +220,30 @@ fn kind(format: &str) -> &'static str {
     } else {
         "stream"
     }
+}
+
+/// What was found in each game, by its program. Looking through the packages
+/// of a game takes too long to do it for every track somebody clicks.
+static LOOKED: LazyLock<Mutex<HashMap<PathBuf, Arc<Vec<Piece>>>>> = LazyLock::new(Mutex::default);
+
+/// Looks at the music of a game anew, and remembers it for its tracks.
+fn look(place: &Place, format: &str) -> Arc<Vec<Piece>> {
+    let pieces = Arc::new(found(place, format));
+    LOOKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(place.executable.clone(), pieces.clone());
+    pieces
+}
+
+/// The music of a game as it was when the list was made.
+fn known(place: &Place, format: &str) -> Arc<Vec<Piece>> {
+    let before = LOOKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&place.executable)
+        .cloned();
+    before.unwrap_or_else(|| look(place, format))
 }
 
 /// The music of an installed game, in one order that stays: by name.

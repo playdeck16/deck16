@@ -4,6 +4,11 @@
      game it started opens the microphone; without a reason here it refuses. -->
 <plist version="1.0">
 <dict>
+	<!-- Deck16 starts games and is none: macOS keeps its game mode for them. -->
+	<key>LSSupportsGameMode</key>
+	<false/>
+	<key>GCSupportsGameMode</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>For the voice chat of a game you start. Deck16 itself never listens.</string>
 </dict>

@@ -9,9 +9,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
 
+use image::codecs::jpeg::JpegEncoder;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -38,6 +40,15 @@ const SMALL_PAGE_WIDTH: u32 = 300;
 /// Pictures of maps and mods come from the Unreal Archive, under this and
 /// the name they have there. See [`crate::mods`].
 const MODS: &str = "mods/";
+/// `mods/<name>/small` is the same picture for a card. The archive has only
+/// the original, so Deck16 makes the small one itself and keeps it.
+const SMALL: &str = "/small";
+/// Where the small ones are kept, beside the others.
+const SMALL_DIR: &str = "mods-small";
+/// The longest side of a small one: a card on a screen with fine pixels.
+const SMALL_SIDE: u32 = 640;
+/// They are a tenth of the size, so far more of them may stay.
+const SMALL_KEPT: usize = 4000;
 /// They are small, and a page of them shows two dozen.
 const MODS_AT_ONCE: usize = 10;
 /// How many of them are kept. Looking around goes through thousands.
@@ -209,6 +220,12 @@ impl Vault {
         name: &str,
         fetch: impl FnOnce(&Wanted) -> Result<Vec<u8>, WebError>,
     ) -> Result<Art, VaultError> {
+        if let Some(large) = name
+            .strip_suffix(SMALL)
+            .filter(|name| name.starts_with(MODS))
+        {
+            return self.small_with(large, fetch);
+        }
         let wanted = wanted(name).ok_or_else(|| VaultError::Unknown(name.to_owned()))?;
         let file = self.file(name);
         if let Some(art) = kept(&file) {
@@ -236,6 +253,33 @@ impl Vault {
             keep_newest(folder, MODS_KEPT);
         }
         Ok(Art { bytes, media_type })
+    }
+
+    /// The small copy of a mod's picture, made from the original once.
+    fn small_with(
+        &self,
+        large: &str,
+        fetch: impl FnOnce(&Wanted) -> Result<Vec<u8>, WebError>,
+    ) -> Result<Art, VaultError> {
+        let folder = self.folder.join(SMALL_DIR);
+        let file = folder.join(format!("{:x}", Sha256::digest(large.as_bytes())));
+        if let Some(art) = kept(&file) {
+            return Ok(art);
+        }
+        let original = self.picture_with(large, fetch)?;
+        // What cannot be read here the page may still be able to show.
+        let Some(bytes) = smaller(&original.bytes) else {
+            return Ok(original);
+        };
+        let half = file.with_extension("half");
+        let _ = fs::create_dir_all(&folder)
+            .and_then(|()| fs::write(&half, &bytes))
+            .and_then(|()| fs::rename(&half, &file));
+        keep_newest(&folder, SMALL_KEPT);
+        Ok(Art {
+            bytes,
+            media_type: "image/jpeg",
+        })
     }
 
     /// Where a picture is kept.
@@ -279,6 +323,30 @@ impl Drop for Turn<'_> {
             .remove(&self.name);
         self.vault.done.notify_all();
     }
+}
+
+/// The picture at the size of a card. `None` if it is small already, or not
+/// one that can be read.
+fn smaller(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    // Pictures come from strangers: none may ask for all the memory.
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(300 * 1024 * 1024);
+    reader.limits(limits);
+    let picture = reader.decode().ok()?;
+    if picture.width().max(picture.height()) <= SMALL_SIDE {
+        return None;
+    }
+    let small = picture.thumbnail(SMALL_SIDE, SMALL_SIDE).to_rgb8();
+    let mut made = Vec::new();
+    JpegEncoder::new_with_quality(&mut made, 84)
+        .encode_image(&small)
+        .ok()?;
+    Some(made)
 }
 
 /// Removes the oldest files until few enough are left, with some room so
@@ -357,6 +425,28 @@ mod tests {
             small.address,
             "https://archive.org/download/UT2004fansitekit/UT2004_Kit_Cover_thumb.jpg"
         );
+    }
+
+    #[test]
+    fn a_card_gets_a_small_copy_made_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        let mut large = Vec::new();
+        image::RgbImage::from_pixel(1600, 1200, image::Rgb([200, 40, 10]))
+            .write_to(&mut Cursor::new(&mut large), image::ImageFormat::Png)
+            .unwrap();
+        let name = "mods/s/unreal-tournament/x/shot_1.png/small";
+        let art = vault.picture_with(name, |_| Ok(large.clone())).unwrap();
+        assert_eq!(art.media_type, "image/jpeg");
+        let small = image::load_from_memory(&art.bytes).unwrap();
+        assert_eq!((small.width(), small.height()), (640, 480));
+        // Without the original at hand, and without the archive.
+        fs::remove_dir_all(dir.path().join(DIR_NAME).join(MODS)).unwrap();
+        let again = vault.picture_with(name, |_| panic!("it is there already"));
+        assert_eq!(again.unwrap().bytes, art.bytes);
+        // Small already: it stays what it is.
+        assert!(smaller(&art.bytes).is_none());
+        assert!(smaller(PAGE).is_none());
     }
 
     #[test]

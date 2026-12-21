@@ -66,7 +66,12 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
   );
 
   /** The pictures worth showing, in the order the archive has them. */
-  let shown: string[] = [];
+  /** The pictures asked for last. */
+  let asked = "";
+  /** The picture that is large now. */
+  let looked = "";
+  const mark = (name: string) =>
+    [...strip.children].forEach((one) => one.setAttribute("aria-pressed", String((one as HTMLElement).dataset["name"] === name)));
   const look = (name: string) => {
     show.replaceChildren(
       h(
@@ -78,31 +83,44 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
         modImage(name, 0, () => {}),
       ),
     );
-    [...strip.children].forEach((one) => one.setAttribute("aria-pressed", String((one as HTMLElement).dataset["name"] === name)));
+    looked = name;
+    mark(name);
   };
   const drawPictures = async () => {
-    const names = [...new Set([entry.picture, ...(details?.pictures ?? [])].filter((name) => name !== undefined))];
-    const sizes = await Promise.all(
-      names.slice(0, 16).map((name) => loadModPicture(name).then((image) => image.naturalWidth, () => 0)),
+    const names = [...new Set([entry.picture, ...(details?.pictures ?? [])].filter((name) => name !== undefined))].slice(0, 16);
+    if (names.join() === asked) return;
+    asked = names.join();
+    const turn = asked;
+    // The small ones tell enough, and each shows as soon as it is there.
+    const sizes: (number | undefined)[] = names.map(() => undefined);
+    const put = () => {
+      if (turn !== asked) return;
+      // A stamp next to real pictures says nothing.
+      const worth = names.filter((_, i) => (sizes[i] ?? 0) >= SHOW_LEAST);
+      const waiting = sizes.includes(undefined);
+      pictures.hidden = worth.length === 0;
+      sheet.classList.toggle("plain", worth.length === 0 && !waiting);
+      if (worth.length === 0) return;
+      strip.replaceChildren(
+        ...(worth.length > 1
+          ? worth.map((name) =>
+              h(
+                "button",
+                { type: "button", "data-name": name, "aria-label": entry.name, on: { click: () => look(name) } },
+                modImage(name, 0, () => {}, true),
+              ))
+          : []),
+      );
+      // Who looks at one already keeps it.
+      if (!looked || !worth.includes(looked)) look(worth[0]!);
+      else mark(looked);
+    };
+    await Promise.all(
+      names.map(async (name, i) => {
+        sizes[i] = await loadModPicture(name, true).then((image) => image.naturalWidth, () => 0);
+        put();
+      }),
     );
-    // A stamp next to real pictures says nothing.
-    const worth = names.filter((_, i) => sizes[i]! >= SHOW_LEAST);
-    if (worth.join() === shown.join()) return;
-    shown = worth;
-    pictures.hidden = worth.length === 0;
-    sheet.classList.toggle("plain", worth.length === 0);
-    if (worth.length === 0) return;
-    strip.replaceChildren(
-      ...(worth.length > 1
-        ? worth.map((name) =>
-            h(
-              "button",
-              { type: "button", "data-name": name, "aria-label": entry.name, on: { click: () => look(name) } },
-              modImage(name, 0, () => {}),
-            ))
-        : []),
-    );
-    look(worth[0]!);
   };
 
   const drawFacts = () => {

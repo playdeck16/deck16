@@ -22,7 +22,7 @@ export function lookCloser(app: App, title: string, name: string): void {
         missing(app, () => {
           room.replaceChildren(coming(app));
           void show(true);
-        }),
+        }, name.startsWith("mods/")),
       );
       return;
     }

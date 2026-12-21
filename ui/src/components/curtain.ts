@@ -19,9 +19,12 @@ const FADE = 260;
  * from its box, and its name in letters only where Deck16 has no logo,
  * before the picture that stands behind the game everywhere else. The
  * answer lifts it again, and can tell meanwhile of work that has to be done
- * before the start; `stop` is for who does not want to wait for that.
+ * before the start; `stop` is for who does not want to wait for that. `hint`
+ * is something quiet below it all.
  */
-export function lowerCurtain(app: App, name: string, logo?: string | null, picture?: string | null): {
+export function lowerCurtain(
+  app: App, name: string, logo?: string | null, picture?: string | null, hint?: string,
+): {
   lift: () => void;
   tell: (progress: InstallProgress | null, stop?: () => void) => void;
 } {
@@ -31,7 +34,7 @@ export function lowerCurtain(app: App, name: string, logo?: string | null, pictu
     : h("b", {}, name);
   const line = h("span", {}, app.text("game.curtain"));
   const bar = h("i", {});
-  const inner = h("div", {}, title, line, bar);
+  const inner = h("div", {}, title, line, bar, hint ? h("p", { class: "curtain-hint" }, hint) : null);
   const curtain = h("div", { class: "curtain", role: "status" }, inner);
   if (picture) {
     const scene = h("s", { "aria-hidden": "true" });

@@ -11,8 +11,9 @@ import { button } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 
-/** Answers whether the game has its key now. */
-export function askKey(app: App, game: string): Promise<boolean> {
+/** Answers whether the game has its key now. `coming`: it is still being
+ *  installed; then the key waits for it, or is asked for at the first start. */
+export function askKey(app: App, game: string, coming = false): Promise<boolean> {
   return new Promise((resolve) => {
     const name = app.nameOf(game);
     let done = false;
@@ -26,7 +27,7 @@ export function askKey(app: App, game: string): Promise<boolean> {
         done = await commands.setKey(game, field.value);
         if (done) {
           await app.refreshInstalled();
-          toast(app.text("key.kept", { game: name }));
+          toast(app.text(coming ? "key.waits" : "key.kept", { game: name }));
           close();
           return;
         }
@@ -49,13 +50,14 @@ export function askKey(app: App, game: string): Promise<boolean> {
         "div",
         { class: "find-buttons" },
         button({ label: app.text("key.keep"), kind: "primary", onClick: () => void keep() }),
-        button({ label: app.text("install.cancel"), onClick: () => close() }),
+        button({ label: app.text(coming ? "key.later" : "install.cancel"), onClick: () => close() }),
       ),
     );
     const close = openDialog(
       app,
       app.text("key.title", { game: name }),
       h("p", { class: "lead" }, app.text("key.lead", { game: name })),
+      coming ? h("p", {}, app.text("key.nowOrLater")) : null,
       form,
       h("p", { class: "note" }, app.text("key.note")),
     );

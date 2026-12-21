@@ -30,7 +30,7 @@ function pictures(): string[] {
     ...new Set([
       ...pieces.map(({ piece }) => `${picturesOf(piece)[0]}/small`),
       ...covers.filter((name) => name !== null),
-      ...mods.filter((name) => name !== undefined).map((name) => `mods/${name}`),
+      ...mods.filter((name) => name !== undefined).map((name) => `mods/${name}/small`),
     ]),
   ];
 }
@@ -52,6 +52,16 @@ export async function firstStart(app: App): Promise<void> {
     { class: "curtain working first-start", role: "status" },
     h("div", {}, h("div", { class: "first-boxes", "aria-hidden": "true" }, ...boxes), wordmark(44), h("span", {}, app.text("firstStart.title")), bar),
   );
+  const scene = app.picture("bgb/ut99.jpg");
+  if (scene) {
+    const behind = h("s", { "aria-hidden": "true" });
+    behind.style.backgroundImage = `url("${scene}")`;
+    curtain.prepend(behind);
+    // Before anything is shown, so that the picture does not jump in.
+    const ready = new Image();
+    ready.src = scene;
+    await ready.decode().catch(() => {});
+  }
   const step = () => {
     done += 1;
     bar.style.setProperty("--done", `${(100 * done) / all}%`);
@@ -73,7 +83,7 @@ export async function firstStart(app: App): Promise<void> {
     setTimeout(resolve, PATIENCE);
   });
   const skip = button({ label: app.text("firstStart.skip"), small: true, onClick: () => enough() });
-  curtain.firstElementChild!.append(
+  curtain.lastElementChild!.append(
     h("div", { class: "curtain-work" }, h("p", {}, app.text("firstStart.text")), skip),
   );
   await Promise.race([work, patience]);

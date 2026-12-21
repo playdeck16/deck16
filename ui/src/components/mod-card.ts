@@ -17,28 +17,37 @@ import { icon } from "../design/icons.ts";
 import { askToRemove, broughtIn, broughtSwitch } from "./brought.ts";
 import { ownedFrom } from "./mod-work.ts";
 
-/** Pictures already asked for, by name. Kept while Deck16 runs. */
+/** Small pictures already asked for, by name. Kept while Deck16 runs. */
 const pictures = new Map<string, Promise<HTMLImageElement>>();
 
-/** Gets a picture of the archive ready, once; later asks are answered at once. */
-export function loadModPicture(name: string): Promise<HTMLImageElement> {
-  const before = pictures.get(name);
-  if (before) return before;
+function load(name: string): Promise<HTMLImageElement> {
   const image = new Image();
   image.decoding = "async";
   image.src = artAddress(`vault/mods/${name}`);
-  const ready = image.decode().then(() => image);
+  return image.decode().then(() => image);
+}
+
+/**
+ * Gets a picture of the archive ready. `small` is the one for a card: the
+ * core makes it once, and it stays at hand. The large ones are the original
+ * files; held on to, a few dozen of them fill the memory.
+ */
+export function loadModPicture(name: string, small = false): Promise<HTMLImageElement> {
+  if (!small) return load(name);
+  const before = pictures.get(name);
+  if (before) return before;
+  const ready = load(`${name}/small`);
   pictures.set(name, ready);
   ready.catch(() => pictures.delete(name));
   return ready;
 }
 
-/** Fetches pictures ahead, a few at a time, so they are there when looked at. */
+/** Fetches small pictures ahead, a few at a time, so they are there when looked at. */
 export function warmModPictures(names: readonly string[]): void {
   const waiting = names.filter((name) => !pictures.has(name));
   const next = () => {
     const name = waiting.shift();
-    if (name) void loadModPicture(name).catch(() => {}).finally(next);
+    if (name) void loadModPicture(name, true).catch(() => {}).finally(next);
   };
   for (let i = 0; i < 4; i += 1) next();
 }
@@ -46,15 +55,15 @@ export function warmModPictures(names: readonly string[]): void {
 /**
  * The picture in its own shape, at most as wide as it really is. `least` is
  * the width below which it is only a stamp and stays away; `gone` is told
- * then, or when there is none.
+ * then, or when there is none. `small`: the one for a card is enough.
  */
-export function modImage(name: string | undefined, least: number, gone: () => void): HTMLElement {
+export function modImage(name: string | undefined, least: number, gone: () => void, small = false): HTMLElement {
   const frame = h("div", { class: "mod-image waiting", "aria-hidden": "true" });
   if (!name) {
     queueMicrotask(gone);
     return frame;
   }
-  loadModPicture(name).then(
+  loadModPicture(name, small).then(
     (loaded) => {
       if (loaded.naturalWidth < least) return gone();
       const image = h("img", { src: loaded.src, alt: "", draggable: "false" });
@@ -105,7 +114,7 @@ export function modPicture(app: App, entry: ModEntry, name: string | undefined =
   const frame = h("div", { class: "mod-frame waiting", "aria-hidden": "true" });
   const none = () => frame.replaceWith(modPlate(app, entry));
   if (!name) return modPlate(app, entry);
-  loadModPicture(name).then((loaded) => {
+  loadModPicture(name, true).then((loaded) => {
     if (loaded.naturalWidth < CARD_LEAST) return none();
     const shape = loaded.naturalWidth / loaded.naturalHeight;
     const copy = (kind: string) => h("img", { class: kind, src: loaded.src, alt: "", draggable: "false" });

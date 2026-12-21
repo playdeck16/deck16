@@ -102,6 +102,8 @@ export class Music {
   #moduleLength = 0;
   /** Counts the tracks started; what belongs to an older one is ignored. */
   #turn = 0;
+  /** Ends the loading of a track nobody waits for any more. */
+  #loading: AbortController | null = null;
   /** Tracks that failed one after the other: past all, it stops. */
   #failed = 0;
   /** The last track the worklet said is over. */
@@ -162,6 +164,8 @@ export class Music {
     const track = tracks[index];
     if (!track || track.number === undefined) return;
     const turn = (this.#turn += 1);
+    this.#loading?.abort();
+    const { signal } = (this.#loading = new AbortController());
     this.#resumeAt = null;
     this.#halt();
     this.#endTheme(0.4);
@@ -172,7 +176,7 @@ export class Music {
       const count = track.parts ?? 1;
       const parts = await Promise.all(
         Array.from({ length: count }, (_, part) =>
-          fetch(artAddress(`music/${game}/${track.number}${count > 1 ? `/${part}` : ""}`)).then((answer) => {
+          fetch(artAddress(`music/${game}/${track.number}${count > 1 ? `/${part}` : ""}`), { signal }).then((answer) => {
             if (!answer.ok) throw new Error(`no music: ${answer.status}`);
             return answer.arrayBuffer();
           }),

@@ -54,6 +54,11 @@ fn tidy(typed: &str) -> Option<String> {
     Some(groups.join("-"))
 }
 
+/// Whether this is written like a key.
+pub fn looks_right(typed: &str) -> bool {
+    tidy(typed).is_some()
+}
+
 /// Writes the key down for the game. False: it is not written like one. Not
 /// to be called while the game is running.
 pub fn set(game: &str, typed: &str) -> Result<bool, InstallError> {

@@ -84,6 +84,8 @@ export const SETTING = {
   startScreen: "interface.start-screen",
   lastGame: "interface.last-game",
   firstStart: "interface.first-start",
+  /** How often the way out of a game has been told. */
+  wayOut: "interface.way-out",
   friends: "interface.friends",
   line: "interface.line",
   box: (game: string) => `interface.${BOX}${game}`,

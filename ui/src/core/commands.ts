@@ -152,6 +152,8 @@ export const setupOpen = (game: string) => call<boolean>("setup_open", { game })
 export const showSetup = (game: string) => call<boolean>("show_setup", { game });
 
 /** Writes down the key of a game. False: it cannot be one. */
+/** Whether Deck16 can take the key of a game that is still on its way. */
+export const takesKey = (game: string) => call<boolean>("takes_key", { game });
 export const setKey = (game: string, key: string) => call<boolean>("set_key", { game, key });
 
 export const styles = () => call<Styles>("styles");

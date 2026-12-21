@@ -949,6 +949,16 @@
   transition: background-size 0.3s ease;
 }
 
+.curtain .curtain-hint {
+  margin: 18px 0 0;
+  max-width: 52ch;
+  color: rgb(255 255 255 / 0.66);
+  font-size: 13px;
+  line-height: 1.5;
+  text-shadow: 0 1px 8px rgb(0 0 0 / 0.8);
+  text-wrap: balance;
+}
+
 .curtain-work {
   display: grid;
   justify-items: center;

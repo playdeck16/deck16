@@ -859,6 +859,7 @@ mod tests {
             display: Some(Display {
                 size: (3456, 2234),
                 sharp: true,
+                camera: 0,
                 hertz: None,
                 origin: None,
             }),

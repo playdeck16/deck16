@@ -320,6 +320,9 @@ pub struct Display {
     pub origin: Option<(i32, i32)>,
     /// It has two pixels for every point of the system.
     pub sharp: bool,
+    /// How much of its height is lost to a camera at the top, in the same
+    /// pixels: 0 where there is none.
+    pub camera: u32,
     /// How many pictures a second it shows, if the system says so.
     pub hertz: Option<u32>,
 }
@@ -355,6 +358,22 @@ impl Display {
         })
     }
 
+    /// The part of the screen below the camera of a MacBook. What a game
+    /// draws beside the camera nobody can see: the clock, the score, the
+    /// top of its menus.
+    fn below_camera(self) -> Self {
+        let (width, height) = self.size;
+        let camera = self.camera.min(height);
+        Self {
+            size: (width, height - camera),
+            origin: self
+                .origin
+                .map(|(left, top)| (left, top.saturating_add_unsigned(camera))),
+            camera: 0,
+            ..self
+        }
+    }
+
     /// The same screen for a game that gets one pixel for every point.
     fn coarse(self) -> Self {
         if !self.sharp {
@@ -363,6 +382,7 @@ impl Display {
         Self {
             size: (self.size.0 / 2, self.size.1 / 2),
             origin: self.origin.map(|(left, top)| (left / 2, top / 2)),
+            camera: self.camera / 2,
             sharp: false,
             ..self
         }
@@ -464,6 +484,13 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
             origin: None,
             ..screens.main
         }
+    };
+    // UT99 has to be told the size of the whole desktop, or it takes every
+    // screen for itself; macOS then lays it below the camera.
+    let display = if screen == Some(Screen::Fullscreen) && game != "ut99" {
+        display.below_camera()
+    } else {
+        display
     };
     if COARSE.contains(&game) {
         display.coarse()
@@ -1027,10 +1054,38 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "x");
     }
 
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_full_screen_stays_below_the_camera() {
+        let here = Display {
+            size: (3456, 2234),
+            origin: Some((0, 0)),
+            sharp: true,
+            camera: 66,
+            hertz: None,
+        };
+        let screens = Screens {
+            main: here,
+            here,
+            here_index: Some(0),
+        };
+        let full = Some(Screen::Fullscreen);
+        assert_eq!(display_for("ut2004", full, &screens).size, (3456, 2168));
+        // This one is told the size of the desktop itself.
+        assert_eq!(display_for("ut99", full, &screens).size, (3456, 2234));
+        // Halved after that, so that both ends still meet the edges.
+        let laid = here.below_camera().coarse();
+        assert_eq!((laid.size, laid.origin), ((1728, 1084), Some((0, 33))));
+        // A window can be put anywhere.
+        let window = display_for("ut2004", Some(Screen::Window), &screens);
+        assert_eq!(window.size, (3456, 2234));
+    }
+
     const BUILT_IN: Display = Display {
         size: (3456, 2234),
         origin: Some((0, 0)),
         sharp: true,
+        camera: 0,
         hertz: None,
     };
     /// A plain screen to the left of the main one.
@@ -1038,6 +1093,7 @@ mod tests {
         size: (1920, 1080),
         origin: Some((-1920, 37)),
         sharp: false,
+        camera: 0,
         hertz: None,
     };
 

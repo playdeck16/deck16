@@ -290,7 +290,29 @@ export class App {
       consoles: byTitle(consoles),
       ...(!this.#waiting && { playing: found.find((game) => game.running)?.game ?? null }),
     });
+    // Looking through the music of all games takes long: only when one came
+    // or went.
+    const there = Object.keys(this.state.installed).sort().join(" ");
+    if (there === this.#heard) return;
+    this.#heard = there;
     await this.music.refresh();
+  }
+
+  /** The games the music player knows of. */
+  #heard: string | null = null;
+
+  /** Looks again how the titles for consoles stand, and at nothing else. */
+  async #refreshConsoles(): Promise<void> {
+    const consoles = await commands.consoles();
+    const others = Object.entries(this.state.installed).filter(([game]) => !consoles.some(({ title }) => title === game));
+    const playable = consoles.filter((title) => title.ready && isComplete(title));
+    this.store.set({
+      installed: Object.fromEntries([
+        ...others,
+        ...playable.map(({ title }) => [title, { game: title, complete: true, running: false }] as const),
+      ]),
+      consoles: byTitle(consoles),
+    });
   }
 
   /** The running game was started from here, so it can be ended from here. */
@@ -324,7 +346,7 @@ export class App {
     // What is not the game itself has no logo here; the game's would be wrong.
     const look = this.games.find((known) => known.id === game)?.look;
     const logo = extra || called ? null : this.picture(look?.logo);
-    const { lift, tell } = lowerCurtain(this, name, logo, look && this.picture(`bgb/${look.backdrop}.jpg`));
+    const { lift, tell } = lowerCurtain(this, name, logo, look && this.picture(`bgb/${look.backdrop}.jpg`), this.#wayOut());
     try {
       await commands.makeReady(game, (progress) => tell(progress, () => void commands.cancelInstall(game)));
     } catch (thrown) {
@@ -354,6 +376,19 @@ export class App {
     this.store.set({ playing: null });
     await this.refreshInstalled();
   }
+
+  /** How to get out of a game again, told at the first three starts. */
+  #wayOut(): string | undefined {
+    const { settings, build } = this.start;
+    const told = Number(settings.interface["way-out"] ?? 0) + this.#told;
+    if (told >= 3) return undefined;
+    this.#told += 1;
+    void this.#save(SETTING.wayOut, String(told + 1));
+    return this.text("game.wayOut", { keys: build.os === "macos" ? "⌘Q" : "Shift+Esc" });
+  }
+
+  /** How often that was in this run. */
+  #told = 0;
 
   /** How a game is played next. */
   styleOf(game: string): Style {
@@ -441,6 +476,10 @@ export class App {
       this.install(game);
     });
     brought.titles.forEach((title, i) => this.#brought(title, i === 0 && brought.games.length === 0));
+    // The work goes on meanwhile; nothing waits for a key.
+    for (const game of brought.games) {
+      if (await commands.takesKey(game).catch(() => false)) await askKey(this, game, true);
+    }
   }
 
   /** Says which mods of the user's own are in now, with a way back. */
@@ -478,13 +517,13 @@ export class App {
   /** Plays a title with its port, or with its emulator after all. */
   async chooseConsoleWay(title: string, port: boolean): Promise<void> {
     await commands.chooseConsoleWay(title, port);
-    await this.refreshInstalled();
+    await this.#refreshConsoles();
   }
 
   /** Draws a title sharper than the console did, or just like it. */
   async chooseConsoleSharp(title: string, sharp: boolean): Promise<void> {
     await commands.chooseConsoleSharp(title, sharp);
-    await this.refreshInstalled();
+    await this.#refreshConsoles();
   }
 
   /** There is something new for a console. If that was all, it goes on. */

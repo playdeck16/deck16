@@ -132,6 +132,34 @@ pub fn set_up<R: Runtime>(window: &WebviewWindow<R>) {
     });
 }
 
+/// The strip beside the camera at the top of a screen: the upper left corner
+/// of that screen and the height of the strip, in the system's points.
+#[derive(Debug, Clone, Copy)]
+pub struct Camera {
+    pub left: f64,
+    pub top: f64,
+    pub height: f64,
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn cameras<R: Runtime>(_: &WebviewWindow<R>) -> Vec<Camera> {
+    Vec::new()
+}
+
+/// Every screen with a camera in it. Only the main thread may ask macOS.
+#[cfg(target_os = "macos")]
+pub fn cameras<R: Runtime>(window: &WebviewWindow<R>) -> Vec<Camera> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let asked = window.run_on_main_thread(move || {
+        let _ = tell.send(mac::cameras());
+    });
+    let long = std::time::Duration::from_secs(2);
+    asked
+        .ok()
+        .and_then(|()| told.recv_timeout(long).ok())
+        .unwrap_or_default()
+}
+
 #[cfg(not(target_os = "macos"))]
 fn edges<R: Runtime>(_: &WebviewWindow<R>) -> WindowState {
     WindowState::default()
@@ -156,7 +184,7 @@ mod mac {
     use super::*;
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::sel;
-    use objc2_app_kit::NSWindow;
+    use objc2_app_kit::{NSScreen, NSWindow};
     use std::sync::OnceLock;
 
     /// The window buttons and the menu both end up here.
@@ -187,6 +215,31 @@ mod mac {
                 .map_or(0.0, |screen| screen.safeAreaInsets().top)
         })
         .unwrap_or_default()
+    }
+
+    pub fn cameras() -> Vec<Camera> {
+        let Some(main) = objc2::MainThreadMarker::new() else {
+            return Vec::new();
+        };
+        let screens = NSScreen::screens(main);
+        // macOS counts upwards from the lower edge of the first screen.
+        let zero = screens
+            .firstObject()
+            .map_or(0.0, |first| first.frame().size.height);
+        screens
+            .iter()
+            .filter_map(|screen| {
+                let height = screen.safeAreaInsets().top;
+                let frame = screen.frame();
+                (height > 0.0).then_some(Camera {
+                    left: frame.origin.x,
+                    top: zero - frame.origin.y - frame.size.height,
+                    // The menu bar beside it ends a point lower, and so does
+                    // the room macOS gives a full screen.
+                    height: height + 1.0,
+                })
+            })
+            .collect()
     }
 
     /// Whatever asks the window for the system's fullscreen gets ours.

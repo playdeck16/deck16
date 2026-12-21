@@ -64,6 +64,7 @@
     "allow-setup-open",
     "allow-show-setup",
     "allow-set-key",
+    "allow-takes-key",
     "allow-play",
     "allow-wait-for-game",
     "allow-return-to-game",

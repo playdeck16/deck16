@@ -118,7 +118,7 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     const start = mod?.on && (mod.own_start ? null : mapsOf(mod).length === 1 && mapsOf(mod)[0]);
     const starts = mod && (start || (mod.on && mod.own_start));
     const picture = mod
-      ? modImage(pictureOf(mod), 96, () => picture.replaceWith(modPlate(app, mod)))
+      ? modImage(pictureOf(mod), 96, () => picture.replaceWith(modPlate(app, mod)), true)
       : h("div", { class: "mod-plate" }, icon("eye", 22));
     const line = h(
       "li",

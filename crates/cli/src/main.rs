@@ -1809,6 +1809,7 @@ fn play_command(
                 size,
                 origin: None,
                 sharp: true,
+                camera: 0,
                 hertz: None,
             });
             screen::arguments(game, screen, display)

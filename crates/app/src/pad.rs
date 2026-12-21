@@ -33,6 +33,8 @@ pub enum PadButton {
 pub struct Held {
     pub start: bool,
     pub select: bool,
+    /// The button in the middle with the sign of the maker.
+    pub home: bool,
     pub up: bool,
     pub down: bool,
     pub left: bool,
@@ -55,7 +57,7 @@ impl Held {
 }
 
 /// Watches the controllers while `running` says so. `leave` is called once
-/// Start and Select have been held long enough, `pressed` for each button
+/// Home, or Start and Select, have been held long enough, `pressed` for each button
 /// that goes down.
 pub fn watch(running: impl Fn() -> bool, leave: impl Fn(), pressed: impl Fn(PadButton)) {
     let mut before = Held::default();
@@ -64,7 +66,7 @@ pub fn watch(running: impl Fn() -> bool, leave: impl Fn(), pressed: impl Fn(PadB
     while running() {
         std::thread::sleep(LOOK_EVERY);
         let now = system::held();
-        if now.start && now.select {
+        if (now.start && now.select) || now.home {
             let since = *since.get_or_insert_with(Instant::now);
             // Once for each time they are held.
             if since.elapsed() >= HOLD && !asked {
@@ -163,7 +165,7 @@ mod system {
     use super::{Control, Held};
     use deck16_core::classic;
     use objc2_game_controller::{
-        GCController, GCControllerButtonInput, GCDevice, GCExtendedGamepad,
+        GCController, GCControllerButtonInput, GCDevice, GCExtendedGamepad, GCSystemGestureState,
     };
 
     pub fn prepare() {
@@ -273,6 +275,14 @@ mod system {
                 let (x, y) = (stick.xAxis().value(), stick.yAxis().value());
                 held.start |= down(Some(&pad.buttonMenu()));
                 held.select |= down(pad.buttonOptions().as_deref());
+                if let Some(home) = pad.buttonHome() {
+                    // Otherwise macOS opens its own overlay with it. Where
+                    // its settings insist on that, Start and Select remain.
+                    if home.preferredSystemGestureState() != GCSystemGestureState::Disabled {
+                        home.setPreferredSystemGestureState(GCSystemGestureState::Disabled);
+                    }
+                    held.home |= home.isPressed();
+                }
                 held.up |= down(Some(&dpad.up())) || y > 0.6;
                 held.down |= down(Some(&dpad.down())) || y < -0.6;
                 held.left |= down(Some(&dpad.left())) || x < -0.6;

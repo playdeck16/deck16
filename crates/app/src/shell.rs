@@ -43,7 +43,7 @@ use deck16_core::versions;
 use deck16_core::wine;
 use serde::Serialize;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -237,6 +237,14 @@ pub struct Shell {
     /// One fetch of the start screen's title at a time, and one try a run:
     /// true once it was tried.
     theme_tried: Mutex<bool>,
+    /// Where the games are whose music is in the player. Finding a game
+    /// anew for every track would let the player wait.
+    music_places: Mutex<HashMap<String, play::Place>>,
+    /// Keys typed while their games are still being installed. Only in
+    /// memory, until the game is there; never on the disk or in the log.
+    keys: Mutex<HashMap<String, String>>,
+    /// Files of the user that were gone and have been looked for.
+    moved: Mutex<BTreeSet<PathBuf>>,
 }
 
 /// Which files a game is still to be installed from.
@@ -291,6 +299,9 @@ impl Shell {
             alone,
             elsewhere,
             theme_tried: Mutex::default(),
+            music_places: Mutex::default(),
+            keys: Mutex::default(),
+            moved: Mutex::default(),
             log: Log::in_data_dir(&data_dir),
             art: ArtLibrary::new(art_folders),
             vault: Vault::new(&data_dir),
@@ -952,7 +963,32 @@ impl Shell {
 
     /// The titles for consoles that can be played here, and what they need.
     pub fn consoles(&self) -> Vec<TitleState> {
+        self.find_moved();
         Consoles::load(&self.data_dir).titles(&self.data_dir)
+    }
+
+    /// Discs the user put somewhere else are found again, instead of the game
+    /// not starting any more. Looked for once per run and per lost file.
+    fn find_moved(&self) {
+        let mut looked = self.moved.lock().unwrap_or_else(|e| e.into_inner());
+        let mut consoles = Consoles::load(&self.data_dir);
+        let lost: BTreeSet<PathBuf> = consoles
+            .places()
+            .filter(|place| !place.exists())
+            .map(Path::to_owned)
+            .collect();
+        if lost.is_subset(&looked) {
+            return;
+        }
+        looked.extend(lost);
+        if consoles.find_moved() {
+            let kept = consoles.save(&self.data_dir);
+            self.write(
+                Level::Info,
+                "discs-found-again",
+                if kept.is_ok() { "kept" } else { "not kept" },
+            );
+        }
     }
 
     /// Plays a title that has a port with the port, or with its emulator.
@@ -1099,9 +1135,12 @@ impl Shell {
                 } else {
                     "setup-started"
                 };
-                if installed.is_some() {
+                let installed = installed.map(|mut installed| {
                     self.keep_again(game, None);
-                }
+                    self.set_waiting_key(game);
+                    installed.needs_key = cdkey::missing(game);
+                    installed
+                });
                 self.write(Level::Info, what, game);
                 Ok(installed)
             }
@@ -1150,6 +1189,20 @@ impl Shell {
     /// Writes the key of a game down where the game looks for it. The key
     /// itself goes into no log. False: it cannot be one.
     pub fn set_key(&self, game: &str, key: &str) -> Result<bool, ErrorInfo> {
+        // On its way: the key goes in as soon as the game is there.
+        let installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        let coming = installing.contains_key(game) || !self.is_there(game);
+        if coming && cdkey::takes(game) {
+            if !cdkey::looks_right(key) {
+                return Ok(false);
+            }
+            self.keys
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(game.to_owned(), key.to_owned());
+            return Ok(true);
+        }
+        drop(installing);
         let installed = play::find(self.catalog()?, game)
             .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))?;
         if installed.running {
@@ -1163,6 +1216,24 @@ impl Shell {
             game,
         );
         Ok(set)
+    }
+
+    /// Whether Deck16 can ask for the key of a game before it is there.
+    pub fn takes_key(&self, game: &str) -> bool {
+        cdkey::takes(game) && (!self.is_there(game) || cdkey::missing(game))
+    }
+
+    /// Writes down the key that was typed while the game was on its way.
+    fn set_waiting_key(&self, game: &str) {
+        let key = self
+            .keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(game);
+        // What goes wrong is in the log; the first start asks again.
+        if let Some(key) = key {
+            let _ = self.set_key(game, &key);
+        }
     }
 
     /// Notes the better textures that came, and switches them on.
@@ -1334,7 +1405,9 @@ impl Shell {
                     !crate::pad::connected().is_empty(),
                 )
                 .map_err(refused)?;
-            let away = screens.is_some_and(|screens| screens.here.origin != screens.main.origin);
+            let away = screens.is_some_and(|screens| {
+                screens.here.origin != screens.main.origin || screens.here.camera > 0
+            });
             let frame =
                 screen::frame(screen, display).filter(|_| away && cfg!(target_os = "macos"));
             if let (Some(port), Some(frame)) = (port, frame) {
@@ -1974,6 +2047,15 @@ impl Shell {
     /// The music of a game, with what of it the user's own installation has.
     pub fn soundtrack(&self, game: &str) -> Option<deck16_core::music::Soundtrack> {
         let place = self.music_place(game, true);
+        let mut places = self
+            .music_places
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner());
+        match &place {
+            Some(place) => places.insert(game.to_owned(), place.clone()),
+            None => places.remove(game),
+        };
+        drop(places);
         deck16_core::music::soundtrack(game, place.as_ref())
     }
 
@@ -1992,7 +2074,13 @@ impl Shell {
     /// `part` of track `number`. Only from the game's music, never any other
     /// file.
     pub fn music(&self, game: &str, number: usize, part: usize) -> Option<Art> {
-        let place = self.music_place(game, false)?;
+        let known = self
+            .music_places
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner())
+            .get(game)
+            .cloned();
+        let place = known.or_else(|| self.music_place(game, false))?;
         let found = deck16_core::music::recording(game, &place, number, part)
             .inspect_err(|error| self.write(Level::Warning, "music-missing", &error.to_string()))
             .ok()?;
@@ -2365,13 +2453,19 @@ mod tests {
             sure: true,
         };
         assert_eq!(finds[0].what, what);
-        // Only Windows and macOS can take such a game.
-        assert_eq!(finds[0].usable, cfg!(any(windows, target_os = "macos")));
+        // Only Windows and macOS can take such a game, and only where it is
+        // not there already.
+        let there = shell.is_there("unreal2");
+        let takes = cfg!(any(windows, target_os = "macos")) && !there;
+        assert_eq!(finds[0].usable, takes);
         let brought = shell.bring_dropped(&[0], false, &mut |_| ()).unwrap();
         if finds[0].usable {
             assert_eq!(brought.games, ["unreal2"]);
         } else {
             assert!(brought.games.is_empty());
+            if there {
+                return;
+            }
             let error = shell.install("unreal2", &mut |_| ()).unwrap_err();
             assert_eq!(error.code, "catalog-has-no-game");
         }

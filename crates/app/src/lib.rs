@@ -48,6 +48,11 @@ use deck16_core::style::{Profile, Style, Tuning};
 use deck16_core::vault::VaultError;
 use std::borrow::Cow;
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 use tauri::http::{Response, StatusCode};
 use tauri::ipc::Channel;
@@ -389,7 +394,7 @@ async fn bring_dropped(
 }
 
 /// Ends the look at dropped files, or the work with them.
-#[tauri::command]
+#[tauri::command(async)]
 fn cancel_dropped(shell: State<'_, Shell>) {
     shell.cancel_dropped();
 }
@@ -715,13 +720,25 @@ fn set_key(shell: State<'_, Shell>, game: String, key: String) -> Result<bool, E
     shell.set_key(&game, &key)
 }
 
+/// Whether Deck16 can take the key of a game that is still on its way.
+#[tauri::command(async)]
+fn takes_key(shell: State<'_, Shell>, game: String) -> bool {
+    shell.takes_key(&game)
+}
+
 /// A screen in its own pixels, which is how the games count that Deck16
 /// has to tell a size.
-fn display_of(monitor: &tauri::Monitor) -> Display {
+fn display_of(monitor: &tauri::Monitor, cameras: &[window_mode::Camera]) -> Display {
+    let at = monitor.position().to_logical::<f64>(monitor.scale_factor());
+    let camera = cameras
+        .iter()
+        .find(|camera| (camera.left - at.x).abs() < 1.0 && (camera.top - at.y).abs() < 1.0)
+        .map_or(0.0, |camera| camera.height * monitor.scale_factor());
     Display {
         size: (monitor.size().width, monitor.size().height),
         origin: Some((monitor.position().x, monitor.position().y)),
         sharp: monitor.scale_factor() >= 1.5,
+        camera: camera.round() as u32,
         hertz: hertz_of(monitor),
     }
 }
@@ -733,9 +750,10 @@ fn screens_of(window: &WebviewWindow) -> Option<Screens> {
     // the main screen came up as a stamp there. So both are passed on.
     let main = window.primary_monitor().ok().flatten();
     let all = window.available_monitors().unwrap_or_default();
+    let cameras = window_mode::cameras(window);
     Some(Screens {
-        main: display_of(main.as_ref().unwrap_or(&here)),
-        here: display_of(&here),
+        main: display_of(main.as_ref().unwrap_or(&here), &cameras),
+        here: display_of(&here, &cameras),
         here_index: sdl_index(&here, main.as_ref(), &all),
     })
 }
@@ -815,6 +833,7 @@ fn play(
     #[cfg(target_os = "macos")]
     let full = how.screen == Some(deck16_core::screen::Screen::Fullscreen);
     shell.play(&game, server.as_deref(), how, screens)?;
+    #[cfg(not(target_os = "macos"))]
     listen_for_keys(&app, true);
     if let Some(window) = app.get_webview_window(WINDOW) {
         let session = shell.session();
@@ -866,9 +885,18 @@ fn play(
         };
         #[cfg(target_os = "macos")]
         {
+            let ahead = Arc::new(AtomicBool::new(false));
+            {
+                let (session, ahead, app) = (session.clone(), ahead.clone(), app.clone());
+                std::thread::spawn(move || listen_while_ahead(&session, &ahead, &app));
+            }
             let (session, leave) = (session.clone(), leave.clone());
             std::thread::spawn(move || {
-                game_window::watch_keys(|| session.process().is_some(), leave)
+                game_window::watch_keys(
+                    || session.process().is_some(),
+                    || ahead.load(Ordering::Relaxed),
+                    leave,
+                )
             });
         }
         #[cfg(target_os = "macos")]
@@ -938,6 +966,21 @@ fn bring_when_open(session: &crate::session::Session, deck16: &WebviewWindow) {
             }
         }
     }
+}
+
+/// Command and Q mean the game only while it is in front. As soon as the user
+/// is in another program they belong to that one again.
+#[cfg(target_os = "macos")]
+fn listen_while_ahead(session: &crate::session::Session, ahead: &AtomicBool, app: &AppHandle) {
+    while let Some(process) = session.process() {
+        let now = matches!(game_window::place_of(process), game_window::Place::InFront);
+        if ahead.swap(now, Ordering::Relaxed) != now {
+            listen_for_keys(app, now);
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    ahead.store(false, Ordering::Relaxed);
+    listen_for_keys(app, false);
 }
 
 /// The keys for leaving a game work only while one is running.
@@ -1112,20 +1155,20 @@ fn expert_open(
 }
 
 /// Whether mods can be searched in all games at once: only with the index.
-#[tauri::command]
+#[tauri::command(async)]
 fn mods_everywhere() -> bool {
     deck16_core::mods::index::here()
 }
 
 /// The controller profiles.
-#[tauri::command]
+#[tauri::command(async)]
 fn controls(shell: State<'_, Shell>) -> deck16_core::controls::Controls {
     shell.controls()
 }
 
 /// Sets a controller profile: for everything without `game`, else for one
 /// game. Without `profile` it goes back to how controllers come.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_controls(
     shell: State<'_, Shell>,
     game: Option<String>,
@@ -1198,6 +1241,8 @@ fn picture(shell: &Shell, path: &str) -> Response<Vec<u8>> {
     let name = path.trim_start_matches('/');
     // The pictures of the mods of ModDB come with the app, beside the index.
     if let Some(file) = name.strip_prefix(MODDB_PICTURES) {
+        // They are small enough for a card as they are.
+        let file = file.strip_suffix("/small").unwrap_or(file);
         let found = shell
             .art(&format!("mods/moddb/{file}"))
             .ok_or(StatusCode::NOT_FOUND);
@@ -1425,6 +1470,7 @@ pub fn run() {
             setup_open,
             show_setup,
             set_key,
+            takes_key,
             mods_search,
             mods_news,
             mod_details,

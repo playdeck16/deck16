@@ -64,6 +64,23 @@ pub struct Consoles {
     sharper: BTreeSet<String>,
 }
 
+/// The endings of discs and system files that are looked for when they moved.
+const MOVABLE: [&str; 9] = [
+    "iso", "xiso", "chd", "cue", "gdi", "img", "bin", "rom", "mdf",
+];
+
+/// The nearest folder above a file that is still there. `None`: that is the
+/// home itself or something above it, too much to look through.
+fn room_of(path: &Path) -> Option<PathBuf> {
+    let room = path.ancestors().skip(1).find(|folder| folder.is_dir())?;
+    let home = ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .any(|home| Path::new(&home).starts_with(room));
+    // `/Volumes` holds every disk there is.
+    (!home && room.components().count() > 2).then(|| room.to_owned())
+}
+
 /// What the user wants of an emulator.
 struct Wishes<'a> {
     profile: &'a Profile,
@@ -238,6 +255,52 @@ impl Consoles {
         other.map(Taken::Other)
     }
 
+    /// Looks for discs and system files that are no longer where they were:
+    /// the user moved or renamed them, or a folder above them. Only below
+    /// the nearest folder that is still there, and never through the whole
+    /// home. What a file is counts, not its name. Answers whether one was
+    /// found.
+    pub fn find_moved(&mut self) -> bool {
+        let gone = |path: &Path| !path.exists();
+        let lost: Vec<PathBuf> = (self.games.values().map(|game| &game.path))
+            .chain(self.files.values())
+            .filter(|path| gone(path))
+            .cloned()
+            .collect();
+        let mut rooms: Vec<PathBuf> = lost.iter().filter_map(|path| room_of(path)).collect();
+        rooms.sort();
+        rooms.dedup();
+        // One inside another is looked through with it.
+        let all = rooms.clone();
+        rooms.retain(|room| {
+            !all.iter()
+                .any(|other| other != room && room.starts_with(other))
+        });
+        let mut again = false;
+        for file in with_folders(&rooms) {
+            let ending = file.extension().map(|end| end.to_ascii_lowercase());
+            if !ending.is_some_and(|end| MOVABLE.iter().any(|known| end == *known)) {
+                continue;
+            }
+            match identify(&file) {
+                Ok(Some((Found::Game { title, begins, .. }, path))) => {
+                    if let Some(game) = self.games.get_mut(title).filter(|game| gone(&game.path)) {
+                        *game = Game { path, begins };
+                        again = true;
+                    }
+                }
+                Ok(Some((Found::System { file }, path))) => {
+                    if let Some(place) = self.files.get_mut(&file).filter(|place| gone(place)) {
+                        *place = path;
+                        again = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        again
+    }
+
     /// The title a system file is most likely meant for.
     fn title_for<'a>(&self, file: SystemFile, in_view: Option<&'a str>) -> Option<&'a str>
     where
@@ -257,6 +320,12 @@ impl Consoles {
     /// The file of a title, whether it is still there or not.
     pub(crate) fn game_file(&self, title: &str) -> Option<&Path> {
         self.games.get(title).map(|game| game.path.as_path())
+    }
+
+    /// Every file that is remembered, whether it is still there or not.
+    pub fn places(&self) -> impl Iterator<Item = &Path> {
+        let games = self.games.values().map(|game| game.path.as_path());
+        games.chain(self.files.values().map(PathBuf::as_path))
     }
 
     /// Everything else that is remembered.
@@ -592,7 +661,7 @@ impl Consoles {
                 values.extend(XEMU_KEYS.map(|(key, code)| (KEYS, key, code.to_string())));
                 let file = data.join("xemu.toml");
                 change(&file, "", &values)?;
-                xemu_port(&file, pad)
+                xemu_port(&file, pad || !keyboard_stands_in())
             }
             "pcsx2" => {
                 let root = data.join("PCSX2");
@@ -722,24 +791,27 @@ impl Consoles {
                 for key in ["draw_resolution_scale_x", "draw_resolution_scale_y"] {
                     values.push(("GPU", key, scale.to_owned()));
                 }
-                // The keyboard plays beside the controller, in the same
-                // slot. A mouse the emulator does not take: the right hand
-                // looks with the arrows and fires with the keys beside them.
-                // On Windows the keys have another place and are off at first.
+                // The games of this console know a controller and nothing
+                // else, so no key presses its buttons. On Windows the keys
+                // have another place.
+                let keys = keyboard_stands_in();
                 let part = if cfg!(windows) {
-                    values.push(("HID", "keyboard_mode", "1".to_owned()));
+                    let mode = if keys { "1" } else { "0" };
+                    values.push(("HID", "keyboard_mode", mode.to_owned()));
                     "HID.WinKey"
                 } else {
                     "HID.Key"
                 };
-                let more: &[_] = if cfg!(windows) { &XENIA_WINKEYS } else { &[] };
-                values.extend(
-                    XENIA_KEYS
-                        .iter()
-                        .chain(more)
-                        .map(|(key, keys)| (part, *key, format!("\"{keys}\""))),
-                );
-                // On a Mac Deck16 plays with the mouse through this file.
+                let more: &[_] = if cfg!(windows) || !keys {
+                    &XENIA_WINKEYS
+                } else {
+                    &[]
+                };
+                values.extend(XENIA_KEYS.iter().chain(more).map(|(key, codes)| {
+                    let codes = if keys { codes } else { "" };
+                    (part, *key, format!("\"{codes}\""))
+                }));
+                // On a Mac Deck16 can play with the mouse through this file.
                 if cfg!(target_os = "macos") {
                     let script = data.join(MOUSE_SCRIPT);
                     fs::write(&script, "")?;
@@ -941,9 +1013,15 @@ const XEMU_KEYS: [(&str, u32); 24] = [
     ("dpad_right", 15),
 ];
 
-/// xemu takes one device for each port, and the keyboard only if told. So
-/// the keyboard plays when there is no controller. With one, the port is
-/// left free, and xemu takes the controller for it.
+/// Whether the keyboard may stand in for a controller on the consoles whose
+/// games know none. Those games are played with what they were made for; this
+/// is only for testing them where no controller is at hand.
+fn keyboard_stands_in() -> bool {
+    std::env::var_os("DECK16_KEYBOARD_AS_PAD").is_some_and(|value| value == "1")
+}
+
+/// xemu takes one device for each port, and the keyboard only if told. The
+/// port is left free, and xemu takes the controller for it.
 fn xemu_port(file: &Path, pad: bool) -> io::Result<()> {
     const SECTION: &str = "input.bindings";
     const KEYBOARD: &str = "'keyboard'";
@@ -967,7 +1045,7 @@ const MOUSE_SCRIPT: &str = "deck16-mouse.txt";
 /// emulator takes none. It is there once the title was started.
 pub fn mouse_script(title: &str, data_dir: &Path) -> Option<PathBuf> {
     let emulator = Emulator::for_title(title)?;
-    let takes = cfg!(target_os = "macos") && emulator.id == "xenia";
+    let takes = cfg!(target_os = "macos") && emulator.id == "xenia" && keyboard_stands_in();
     takes.then(|| saves_dir(emulator, data_dir).join(MOUSE_SCRIPT))
 }
 
@@ -2107,6 +2185,32 @@ mod tests {
         let titles = consoles.titles(&ours);
         let u2x = titles.iter().find(|state| state.title == "u2x").unwrap();
         assert_eq!(u2x.files[0], (SystemFile::XboxBootRom, false));
+    }
+
+    #[test]
+    fn a_file_that_moved_is_found_by_what_is_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = dir.path().join("discs/Xbox/mcpx.bin");
+        fs::create_dir_all(before.parent().unwrap()).unwrap();
+        fs::write(&before, boot_rom()).unwrap();
+        let mut consoles = Consoles::default();
+        consoles.take(std::slice::from_ref(&before), None).unwrap();
+        // Everything is where it was: nothing to do.
+        assert!(!consoles.find_moved());
+        // The folder and the file have other names now.
+        let folder = dir.path().join("discs/Consoles (clean)");
+        fs::rename(before.parent().unwrap(), &folder).unwrap();
+        fs::rename(folder.join("mcpx.bin"), folder.join("Boot ROM.bin")).unwrap();
+        fs::write(folder.join("Another.bin"), [1; 512]).unwrap();
+        assert!(consoles.find_moved());
+        assert_eq!(
+            consoles.places().collect::<Vec<_>>(),
+            [folder.join("Boot ROM.bin")]
+        );
+        // Gone for good: the place stays, in case the disk comes back.
+        fs::remove_file(folder.join("Boot ROM.bin")).unwrap();
+        assert!(!consoles.find_moved());
+        assert_eq!(consoles.places().count(), 1);
     }
 
     #[test]

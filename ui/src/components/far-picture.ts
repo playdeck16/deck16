@@ -44,11 +44,12 @@ export const coming = (app: App): HTMLElement =>
     app.text("vault.loading"),
   );
 
-/** Says that it did not come, with a way to ask again. */
-export const missing = (app: App, again: () => void): HTMLElement =>
+/** Says that it did not come, with a way to ask again. Those of mods come
+ *  from other places than the scans of The Vault. */
+export const missing = (app: App, again: () => void, ofMod = false): HTMLElement =>
   h(
     "div",
     { class: "far-note", role: "status" },
-    h("p", {}, app.text("vault.missing")),
+    h("p", {}, app.text(ofMod ? "mods.pictureMissing" : "vault.missing")),
     button({ label: app.text("activity.again"), small: true, onClick: again }),
   );

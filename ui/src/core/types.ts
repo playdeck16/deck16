@@ -547,6 +547,20 @@ export interface ForServer {
   from: ModBringer | null;
 }
 
+/** What the game lacks of the files a server names itself. */
+export interface ServerFiles {
+  /** How many the server names, those of the game included. */
+  all: number;
+  missing: { name: string; size: number }[];
+  /** Whether they can be fetched beforehand. If not, only the game gets them. */
+  can_fetch: boolean;
+}
+
+export interface ServerFilesProgress {
+  done: number;
+  total: number;
+}
+
 export interface ModBringer {
   entry: ModEntry;
   sha1: string;

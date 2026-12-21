@@ -34,7 +34,7 @@ use deck16_core::ratings::{ratings, Rated};
 use deck16_core::remove;
 use deck16_core::screen::{self, Screen, Screens};
 use deck16_core::servers::{
-    listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
+    ahead, listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
 };
 use deck16_core::settings::{self, Settings};
 use deck16_core::style::{self, Offer, Profile, Style, Styles, Tuning, Wish};
@@ -211,7 +211,8 @@ pub struct Shell {
     session: Arc<Session>,
     /// Stops the installations that are running, by game.
     installing: Mutex<BTreeMap<String, Cancel>>,
-    /// Stops the mods that are on their way, by their page.
+    /// Stops the mods that are on their way, by their page, and the files of
+    /// servers, by address.
     fetching: Mutex<BTreeMap<String, Cancel>>,
     /// The images of original discs the user chose, by game. Only their
     /// names go to the interface.
@@ -1894,6 +1895,73 @@ impl Shell {
             return Ok(Vec::new());
         };
         Ok(self.mods.for_server(&installed, map, mutators))
+    }
+
+    /// What the game lacks of the files a server names itself. `None` if the
+    /// server cannot be asked or does not say.
+    pub fn server_files(
+        &self,
+        game: &str,
+        address: &str,
+        map: &str,
+    ) -> Result<Option<ahead::Ahead>, ErrorInfo> {
+        let Some(installed) = play::find(self.catalog()?, game) else {
+            return Ok(None);
+        };
+        let needs = self.servers.needs(game, address, map);
+        Ok(needs.map(|needs| ahead::look(&installed.place, &needs)))
+    }
+
+    /// Fetches these files, and answers how many did not come.
+    pub fn server_files_fetch(
+        &self,
+        game: &str,
+        address: &str,
+        map: &str,
+        tell: &mut dyn FnMut(ahead::Progress),
+    ) -> Result<usize, ErrorInfo> {
+        let installed = self.installed_for_mods(game)?;
+        if installed.running {
+            // The game writes the list of what it keeps when it ends.
+            return Err(ErrorInfo::from(&PlayError::AlreadyRunning(game.to_owned())));
+        }
+        let Some(needs) = self.servers.needs(game, address, map) else {
+            return Ok(0);
+        };
+        let cancel = Cancel::default();
+        {
+            let mut fetching = self.fetching.lock().unwrap_or_else(|e| e.into_inner());
+            if fetching.contains_key(address) {
+                return Err(ErrorInfo {
+                    code: "install-running",
+                    message: "these files are being fetched already".to_owned(),
+                    details: Vec::new(),
+                });
+            }
+            fetching.insert(address.to_owned(), cancel.clone());
+        }
+        let fetched = ahead::fetch(&installed.place, &needs, &cancel, tell);
+        self.fetching
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(address);
+        let failed = fetched.map_err(|error| {
+            let code = match error.kind() {
+                std::io::ErrorKind::StorageFull => "not-enough-space",
+                _ => "io-error",
+            };
+            self.logged(
+                "server-files-failed",
+                ErrorInfo {
+                    code,
+                    message: error.to_string(),
+                    details: Vec::new(),
+                },
+            )
+        })?;
+        let message = format!("{game}: {address}, {failed} did not come");
+        self.write(Level::Info, "server-files-fetched", &message);
+        Ok(failed)
     }
 
     pub fn mods_library(&self) -> Result<mods::View, ErrorInfo> {

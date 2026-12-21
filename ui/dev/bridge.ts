@@ -145,6 +145,7 @@ if (wishes.has("mods")) {
   }
 }
 const stoppedMods = new Set<string>();
+let filesCame = false;
 const found = (wish: ModWish) =>
   archive.filter(({ game, kind, name, author }) =>
     game === wish.game && (!wish.kind || kind === wish.kind) &&
@@ -237,6 +238,17 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           entry: recordedMods[0], sha1: "x", size: 12_582_912, packages: [args?.["map"]] } },
         { name: "InstaGib", map: false, there: true, from: null },
       ] as T;
+    // ?files=there or =game: all of them are there, or only the game gets them.
+    case "server_files": {
+      if (game !== "ut99") return null as T;
+      await wait(1200);
+      const there = filesCame || wishes.get("files") === "there";
+      const missing = there ? [] : [
+        { name: "BP1H262.u", size: 9_400_000 }, { name: "DM-Morpheus][.unr", size: 3_100_000 },
+        { name: "Announcer.uax", size: 21_800_000 },
+      ];
+      return { all: 71, missing, can_fetch: wishes.get("files") !== "game" } as T;
+    }
     case "takes_key":
       return (args?.["game"] === "ut2003") as T;
     case "set_key":
@@ -501,6 +513,17 @@ export async function callAndFollow<T, P>(
     const id = sha1 ?? entry.page;
     library.mods.push({ ...asMod(entry, args["game"] as string, true), id });
     return { id, conflicts: [] } as T;
+  }
+  if (command === "server_files_fetch") {
+    const address = args["address"] as string;
+    stoppedMods.delete(address);
+    for (let done = 0; done <= 34_300_000; done += 700_000) {
+      onProgress({ done, total: 34_300_000 } as P);
+      await wait(120);
+      if (stoppedMods.has(address)) return 0 as T;
+    }
+    filesCame = true;
+    return 0 as T;
   }
   if (command === "make_ready") {
     // ?wine: the game moves to another Wine first.

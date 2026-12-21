@@ -588,6 +588,14 @@
   white-space: nowrap;
 }
 
+.server-needs .note {
+  margin: 0;
+}
+
+.server-ready .btn {
+  justify-self: start;
+}
+
 .server-needs small {
   color: var(--mute);
 }

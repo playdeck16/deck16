@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Fetching from the web. Encrypted connections only, with limits on time
-//! and size. Says "Deck16" and its version as its name and nothing else.
+//! and size; the two exceptions are [`PLAIN_HOSTS`] and [`open_from_server`].
+//! Says "Deck16" and its version as its name and nothing else.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -128,6 +129,33 @@ pub fn open(address: &str, from: u64) -> Result<(Box<dyn Read + Send>, bool), We
         });
     }
     Ok((Box::new(response.into_body().into_reader()), resumed))
+}
+
+/// Opens a file from the place a game server names for its files, and says
+/// how long it is. Those places are mostly not encrypted, and the games fetch
+/// from them the same way. So nothing from there is ever started or laid
+/// among the files of a game; it goes where the game itself keeps what
+/// servers send. Never leads into the network at home, and is not sent on.
+pub(crate) fn open_from_server(address: &str) -> Result<(Box<dyn Read + Send>, u64), WebError> {
+    let host = host(address);
+    let unreachable = |message: String| WebError::Unreachable {
+        host: host.clone(),
+        message,
+    };
+    let response = agent_for(None, true)
+        .get(address)
+        .call()
+        .map_err(|error| unreachable(error.to_string()))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(WebError::Status { host, status });
+    }
+    let length = response
+        .headers()
+        .get("Content-Length")
+        .and_then(|length| length.to_str().ok()?.parse().ok())
+        .unwrap_or(0);
+    Ok((Box::new(response.into_body().into_reader()), length))
 }
 
 #[cfg(test)]

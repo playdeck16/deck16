@@ -23,6 +23,8 @@
 //! and only from servers on the list or saved by the user. A front end
 //! cannot make Deck16 send anything to an address of its own choice.
 
+pub mod ahead;
+pub mod join;
 pub mod masters;
 pub mod query;
 pub mod text;
@@ -33,8 +35,8 @@ use std::fs;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::api::ErrorInfo;
 use crate::web::{self, WebError};
@@ -43,6 +45,10 @@ use query::{Details, Facts, Protocol};
 
 /// Seconds between two requests for the same list.
 pub const LIST_INTERVAL: u64 = 8 * 60;
+/// How long the list of files of a server holds while it stays on its map.
+const SAID_HOLDS: Duration = Duration::from_secs(15 * 60);
+/// How long a server that did not answer is left in peace.
+const SILENCE_HOLDS: Duration = Duration::from_secs(3 * 60);
 /// Directory of the lists inside the Deck16 data directory.
 pub const SERVERS_DIR_NAME: &str = "servers";
 
@@ -374,6 +380,9 @@ impl Found {
     }
 }
 
+/// When a server was asked, on which map it was, and what it said.
+type Said = (Instant, String, Option<Arc<join::Needs>>);
+
 /// All of the above for one data directory.
 pub struct ServerBook {
     directory: PathBuf,
@@ -385,6 +394,8 @@ pub struct ServerBook {
     /// Only one round of questions at a time.
     asking: Mutex<()>,
     saving: Mutex<()>,
+    /// What servers said they need, by address. `None`: they said nothing.
+    needs: Mutex<HashMap<String, Said>>,
 }
 
 impl ServerBook {
@@ -406,6 +417,7 @@ impl ServerBook {
             lists: Mutex::default(),
             asking: Mutex::default(),
             saving: Mutex::default(),
+            needs: Mutex::default(),
         }
     }
 
@@ -696,6 +708,32 @@ impl ServerBook {
             max_players: Some(server.max_players),
             ..facts
         })
+    }
+
+    /// The files a server needs while it plays `map`. Asking is a visit at
+    /// the door of the server, and many let nobody in who comes too often. So
+    /// an answer holds for a while, and no answer does too. `None` for games
+    /// whose servers cannot be asked, and for servers that do not say.
+    pub fn needs(&self, game: &str, address: &str, map: &str) -> Option<Arc<join::Needs>> {
+        let listed = listed(game).ok().filter(|listed| listed.game == "ut99")?;
+        self.known(listed.game, address)?;
+        let door = address.parse().ok()?;
+        {
+            let mut needs = lock(&self.needs);
+            needs.retain(|_, (when, _, said)| {
+                let holds = if said.is_some() { SAID_HOLDS } else { SILENCE_HOLDS };
+                when.elapsed() < holds
+            });
+            if let Some((_, of, said)) = needs.get(address) {
+                if of == map || said.is_none() {
+                    return said.clone();
+                }
+            }
+        }
+        let said = join::ask(door).ok().map(Arc::new);
+        let answer = (Instant::now(), map.to_owned(), said.clone());
+        lock(&self.needs).insert(address.to_owned(), answer);
+        said
     }
 
     /// Where to send questions about a server, if it is a known one.

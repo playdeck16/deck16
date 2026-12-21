@@ -42,7 +42,7 @@ use deck16_core::mods;
 use deck16_core::paths::data_dir;
 use deck16_core::play::Installed;
 use deck16_core::screen::{Display, Screens};
-use deck16_core::servers::{Answer, SavedServers, ServerList, Visit};
+use deck16_core::servers::{ahead, Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
 use deck16_core::style::{Profile, Style, Tuning};
 use deck16_core::vault::VaultError;
@@ -528,6 +528,30 @@ fn server_needs(
     mutators: Vec<String>,
 ) -> Result<Vec<mods::ForServer>, ErrorInfo> {
     shell.server_needs(&game, &map, &mutators)
+}
+
+/// What the game lacks of the files a server names itself.
+#[tauri::command(async)]
+fn server_files(
+    shell: State<'_, Shell>,
+    game: String,
+    address: String,
+    map: String,
+) -> Result<Option<ahead::Ahead>, ErrorInfo> {
+    shell.server_files(&game, &address, &map)
+}
+
+#[tauri::command(async)]
+fn server_files_fetch(
+    shell: State<'_, Shell>,
+    game: String,
+    address: String,
+    map: String,
+    progress: Channel<ahead::Progress>,
+) -> Result<usize, ErrorInfo> {
+    shell.server_files_fetch(&game, &address, &map, &mut |now| {
+        let _ = progress.send(now);
+    })
 }
 
 #[tauri::command(async)]
@@ -1494,6 +1518,8 @@ pub fn run() {
             mod_details,
             mods_bringing,
             server_needs,
+            server_files,
+            server_files_fetch,
             mods_library,
             mods_refresh,
             mod_fetch,

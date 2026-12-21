@@ -46,6 +46,8 @@
     "allow-mod-details",
     "allow-mods-bringing",
     "allow-server-needs",
+    "allow-server-files",
+    "allow-server-files-fetch",
     "allow-mods-library",
     "allow-mods-refresh",
     "allow-mod-fetch",

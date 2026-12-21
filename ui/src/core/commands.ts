@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
-  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerList, Storage,
+  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerFiles, ServerFilesProgress, ServerList, Storage,
   Extra, Find, Looking, ForServer, ModBringer, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
   Settings, Soundtrack, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
@@ -232,6 +232,13 @@ export const modsNews = (game: string) => call<ModEntry[]>("mods_news", { game }
 /** The mods that bring these packages; what none is known for is left out. */
 export const serverNeeds = (game: string, map: string, mutators: readonly string[]) =>
   call<ForServer[]>("server_needs", { game, map, mutators });
+/** The files a server names itself, `null` if it cannot be asked. */
+export const serverFiles = (game: string, address: string, map: string) =>
+  call<ServerFiles | null>("server_files", { game, address, map });
+/** Fetches those that are missing. Answers how many did not come. */
+export const serverFilesFetch = (
+  game: string, address: string, map: string, onProgress: (progress: ServerFilesProgress) => void,
+) => callAndFollow<number, ServerFilesProgress>("server_files_fetch", { game, address, map }, onProgress);
 export const modsBringing = (game: string, packages: string[]) =>
   call<ModBringer[]>("mods_bringing", { game, packages });
 export const modDetails = (game: string, page: string) => call<ModDetails>("mod_details", { game, page });
@@ -246,6 +253,7 @@ export const modFetch = (
   game: string, entry: ModEntry, sha1: string | null, onProgress: (progress: ModProgress) => void,
 ) => callAndFollow<ModOutcome, ModProgress>("mod_fetch", { game, order: { entry, sha1 } }, onProgress);
 
+/** Stops a mod by its page, or the files of a server by its address. */
 export const cancelMod = (page: string) => call<void>("cancel_mod", { page });
 
 /** `replace`: those it cannot be on with go off. */

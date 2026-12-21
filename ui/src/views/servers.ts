@@ -10,7 +10,7 @@ import { fetchMissing, fetchMod, ownedFrom } from "../components/mod-work.ts";
 import { watchPlace } from "../components/place.ts";
 import { toast } from "../components/toast.ts";
 import * as commands from "../core/commands.ts";
-import type { ErrorInfo, ForServer, Hosted, Piece, SavedServers, ServerList, Visit } from "../core/types.ts";
+import type { ErrorInfo, ForServer, Hosted, Piece, SavedServers, ServerFiles, ServerFilesProgress, ServerList, Visit } from "../core/types.ts";
 import {
   byKind, choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, HUB, isHub, isSilent, mapOf, modeOf, modesOf, nameOf,
   NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, underHubs, type Wishes,
@@ -42,6 +42,11 @@ const wishes = new Map<string, Wishes>();
 const REACT = ["installed", "playing", "wanted", "friends"] as const;
 /** The games for which Deck16 can say what a server plays with. */
 const NEEDS_LOOKED_UP: readonly string[] = ["unreal", "ut99", "ut2003", "ut2004", "ut3"];
+
+/** The games whose servers say themselves which files they need. */
+const FILES_NAMED: readonly string[] = ["ut99"];
+/** Whoever only passes a server with the arrow keys does not ask it. */
+const STAYS = 700;
 
 const COLUMNS: [Order, TextKey][] = [
   ["name", "servers.server"],
@@ -669,6 +674,8 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       if (entry) rows.get(changed)?.update(entry);
     }
     needs = null;
+    files = null;
+    namesFiles = null;
     drawDetails();
     void look();
   }
@@ -686,7 +693,10 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
         learn(entry, now);
         rows.get(address)?.update(entry);
       }
-      if (preparing !== address) void lookForNeeds(address);
+      if (preparing !== address) {
+        void lookForNeeds(address);
+        void lookForFiles(address);
+      }
     } catch (thrown) {
       if (!alive() || chosen !== address) return;
       visitProblem = commands.asErrorInfo(thrown);
@@ -754,7 +764,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
           label: app.text("servers.watch"),
           icon: "eye",
           tip: app.text("servers.watchTip"),
-          disabled: !ready,
+          disabled: !ready || preparing !== null,
           onClick: () => void join(address, true),
         }),
         full || wanted
@@ -906,6 +916,36 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     if (JSON.stringify(needs) !== before) drawDetails();
   }
 
+  /** What the chosen server itself says it needs, and on which map. */
+  let files: { of: string; map: string; now: ServerFiles } | null = null;
+  /** The server that is asked for that right now. */
+  let namesFiles: string | null = null;
+  /** How far those files are. */
+  let filesNow: ServerFilesProgress | null = null;
+  /** Whether the user stopped what was on its way. */
+  let stopped = false;
+
+  /** `anew`: after something was fetched, which changes what is missing. */
+  async function lookForFiles(address: string, anew = false): Promise<void> {
+    if (!FILES_NAMED.includes(game) || !app.state.installed[game]) return;
+    const map = visit?.facts.map || entries.get(address)?.server.map || "";
+    if (namesFiles === address || (!anew && files?.of === address && files.map === map)) return;
+    namesFiles = address;
+    if (!anew) await new Promise((go) => setTimeout(go, STAYS));
+    // Coming back to it within that time has started a round of its own.
+    if (!alive() || chosen !== address || namesFiles !== address) return;
+    if (files?.of !== address) drawDetails();
+    const now = await commands.serverFiles(game, address, map).catch(() => null);
+    if (!alive() || chosen !== address) return;
+    namesFiles = null;
+    files = now && { of: address, map, now };
+    drawDetails();
+  }
+
+  /** What Deck16 can fetch from the place the server names. */
+  const filesFor = (address: string) =>
+    files?.of === address && files.now.can_fetch && files.now.missing.length > 0 ? files : null;
+
   /** The archive does not know how large its maps are; until the first byte
    *  comes, such a one counts as much as a usual map. */
   const USUAL_MAP = 8e6;
@@ -916,9 +956,9 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
 
   /** How far the missing things are, all together. */
   function progressNow(address: string): { part: number; seconds: number | null } {
-    const all = missingFor(address);
-    const total = all.reduce((sum, one) => sum + sizeOf(one), 0);
-    let done = 0;
+    const all = filesNow ? [] : missingFor(address);
+    const total = filesNow?.total ?? all.reduce((sum, one) => sum + sizeOf(one), 0);
+    let done = filesNow?.done ?? 0;
     for (const one of all) {
       const { from } = one;
       const coming = app.state.fetching[from!.entry.page];
@@ -953,10 +993,22 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     if (preparing) return false;
     preparing = address;
     began = 0;
-    drawDetails();
+    stopped = false;
     let all = true;
+    const own = filesFor(address);
+    if (own) filesNow = { done: 0, total: 0 };
+    drawDetails();
     try {
-      for (const { from } of missingFor(address)) {
+      if (own) {
+        const failed = await commands.serverFilesFetch(game, address, own.map, (now) => {
+          filesNow = now;
+          if (alive()) drawProgress();
+        });
+        all = failed === 0;
+        if (failed > 0 && !stopped) toast(app.text("servers.filesFailed", { count: failed }));
+      }
+      for (const { from } of own ? [] : missingFor(address)) {
+        if (stopped) break;
         const { entry, sha1 } = from!;
         if (!(await fetchMod(app, game, entry, sha1))) {
           all = false;
@@ -965,48 +1017,87 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
         const mod = ownedFrom(app, entry.page);
         if (mod) await fetchMissing(app, mod);
       }
+    } catch (thrown) {
+      all = false;
+      toast(app.errorText(thrown));
     } finally {
       preparing = null;
+      filesNow = null;
     }
     if (!alive()) return false;
-    await lookForNeeds(address);
+    await Promise.all([lookForNeeds(address), lookForFiles(address, true)]);
     drawDetails();
-    return all;
+    return all && !stopped;
   }
 
-  /** What the server plays with, each with a tick once it is there. */
+  function stopPreparing(address: string): void {
+    stopped = true;
+    void commands.cancelMod(address);
+    for (const { from } of missingFor(address)) void commands.cancelMod(from!.entry.page);
+  }
+
+  /** How many files of the server are still missing, in a sentence. */
+  function filesText(address: string): string | null {
+    if (files?.of !== address) return namesFiles === address ? app.text("servers.filesAsking") : null;
+    const { all, missing, can_fetch } = files.now;
+    if (missing.length === 0) return app.text("servers.filesThere", { all });
+    const size = i18n.size(missing.reduce((sum, one) => sum + one.size, 0));
+    return app.text(can_fetch ? "servers.filesMissing" : "servers.filesOnlyGame", { count: missing.length, all, size });
+  }
+
+  /** Whether something is missing and the way to get it, in sight at once;
+   *  then what the server plays with, each with a tick once it is there. */
   function needsList(address: string): HTMLElement | null {
-    if (needs?.of !== address || needs.all.length === 0) return null;
-    const missing = missingFor(address);
+    const said = filesText(address);
+    const items = needs?.of === address ? needs.all : [];
+    if (items.length === 0 && !said) return null;
+    const own = filesFor(address);
+    const complete = files?.of === address && files.now.missing.length === 0;
+    const missing = own || complete ? [] : missingFor(address);
     const known = missing.every(({ from }) => from!.size > 0);
     const size = missing.reduce((sum, { from }) => sum + from!.size, 0);
-    const unknown = needs.all.some(({ there, from }) => !there && !from);
+    const unknown = !said && items.some(({ there, from }) => !there && !from);
     if (preparing === address) drawProgress();
     return h(
       "div",
       { class: "server-needs" },
-      h("b", {}, app.text("servers.needs")),
-      h(
-        "ul",
-        {},
-        ...needs.all.map(({ name, there, from }) =>
-          h(
-            "li",
-            { class: there ? "there" : "" },
-            h("i", { "aria-hidden": "true" }, there ? icon("ok", 12) : null),
-            h("span", {}, name),
-            h("small", {}, there ? app.text("servers.isThere") : from ? from.size > 0 && i18n.size(from.size) : app.text("servers.fromServer")),
-          ),
-        ),
-      ),
+      said && preparing !== address ? h("p", { class: "note" }, said) : null,
       preparing === address
-        ? h("div", { class: "server-ready" }, readyText, h("div", { class: "install-bar" }, readyBar))
+        ? h(
+            "div",
+            { class: "server-ready" },
+            readyText,
+            h("div", { class: "install-bar" }, readyBar),
+            button({ label: app.text("install.cancel"), icon: "close", small: true, onClick: () => stopPreparing(address) }),
+          )
+        : own
+          ? button({
+              label: app.text("servers.filesFetch", {
+                size: i18n.size(own.now.missing.reduce((sum, one) => sum + one.size, 0)),
+              }),
+              icon: "download", small: true, disabled: !app.canPlay(game) || preparing !== null,
+              onClick: () => void prepare(address),
+            })
         : missing.length > 0
           ? button({
               label: known ? app.text("servers.getReady", { size: i18n.size(size) }) : app.text("servers.getReadyPlain"), icon: "download", small: true,
               disabled: !app.canPlay(game) || preparing !== null, onClick: () => void prepare(address),
             })
           : null,
+      items.length > 0 ? h("b", {}, app.text("servers.needs")) : null,
+      items.length === 0 ? null : h(
+        "ul",
+        {},
+        ...items.map(({ name, there, from }) =>
+          h(
+            "li",
+            { class: there || complete ? "there" : "" },
+            h("i", { "aria-hidden": "true" }, there || complete ? icon("ok", 12) : null),
+            h("span", {}, name),
+            h("small", {}, there || complete ? app.text("servers.isThere") : from ? from.size > 0 && i18n.size(from.size) : app.text("servers.fromServer")),
+          ),
+        ),
+      ),
       unknown ? h("p", { class: "note" }, app.text("servers.fromServerNote")) : null,
     );
   }
@@ -1026,7 +1117,10 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     if (!app.canPlay(game) || preparing) return;
     // Loading first is quicker than what the server sends, and shows how far
     // it is. Without it the game fetches everything itself, as ever.
-    if (chosen === address && missingFor(address).length > 0) await prepare(address);
+    if (chosen === address && (filesFor(address) || missingFor(address).length > 0)) {
+      await prepare(address);
+      if (stopped) return;
+    }
     if (!alive() || !app.canPlay(game)) return;
     await app.play(game, address, watch);
     if (!alive()) return;

@@ -372,6 +372,7 @@
   "console.mouse": "Vanno anche mouse e tastiera: WASD per muoversi, la barra spaziatrice per saltare.",
   "console.mouseClick": "Un clic nell’immagine cattura il mouse, Ctrl+Opzione lo libera.",
   "console.mouseMenus": "Nei menu Invio seleziona, Esc torna indietro, Tab è il tasto Start.",
+  "console.portKeys": "Tasti nei menu: frecce per muoversi, Z seleziona, X torna indietro, Invio è Start.",
   "console.padOnly": "Si gioca con il controller, come sulla console.",
   "console.mouseKeys": "Ctrl+Alt cattura il mouse e lo libera.",
   "console.menuKey": "Nessuna barra dei menu disturba mentre giochi. Il tasto {key} apre il menu di {name} con tutte le impostazioni.",

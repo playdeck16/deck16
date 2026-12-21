@@ -372,6 +372,7 @@
   "console.mouse": "Maus und Tastatur gehen auch: WASD läuft, die Leertaste springt.",
   "console.mouseClick": "Ein Klick ins Bild fängt die Maus, Control+Option lässt sie los.",
   "console.mouseMenus": "In den Menüs wählt Return aus, Esc geht zurück, Tab ist die Start-Taste.",
+  "console.portKeys": "Tasten in den Menüs: Pfeile bewegen, Z wählt aus, X geht zurück, Return ist Start.",
   "console.padOnly": "Wird wie auf der Konsole mit dem Controller gespielt.",
   "console.mouseKeys": "Strg+Alt fängt die Maus und lässt sie wieder los.",
   "console.menuKey": "Im Spiel stört keine Menüleiste. Die Taste {key} öffnet das Menü von {name} mit allen Einstellungen.",

@@ -372,6 +372,7 @@
   "console.mouse": "También van ratón y teclado: WASD para moverte, la barra espaciadora para saltar.",
   "console.mouseClick": "Un clic en la imagen captura el ratón, Control+Opción lo suelta.",
   "console.mouseMenus": "En los menús, Intro selecciona, Esc vuelve atrás y Tab es el botón Start.",
+  "console.portKeys": "Teclas en los menús: flechas para moverse, Z selecciona, X vuelve atrás, Intro es Start.",
   "console.padOnly": "Se juega con mando, como en la consola.",
   "console.mouseKeys": "Ctrl+Alt captura el ratón y lo vuelve a soltar.",
   "console.menuKey": "Ninguna barra de menús molesta mientras juegas. La tecla {key} abre el menú de {name} con todos sus ajustes.",

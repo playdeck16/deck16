@@ -348,6 +348,7 @@ export function gameView(app: App): View {
         const held = app.start.build.os === "macos" ? "console.mouseClick" : "console.mouseKeys";
         notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held), game.id === "ut3ps3" && app.text("console.mouseMenus")].filter(Boolean).join(" "));
       }
+      if (title?.port && !running) notes.push(app.text("console.portKeys"));
       // What the game was made for, and nothing else.
       if (!running && (title?.emulator === "xemu" || game.id === "ut3x360")) notes.push(app.text("console.padOnly"));
       if (wine && !running) notes.push(app.text("wine.text"));

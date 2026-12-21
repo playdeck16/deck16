@@ -372,6 +372,7 @@
   "console.mouse": "Mysz i klawiatura też działają: WASD to ruch, spacja to skok.",
   "console.mouseClick": "Kliknięcie w obraz chwyta mysz, Control+Option ją zwalnia.",
   "console.mouseMenus": "W menu Return wybiera, Esc cofa, a Tab to przycisk Start.",
+  "console.portKeys": "Klawisze w menu: strzałki przesuwają, Z wybiera, X cofa, Return to Start.",
   "console.padOnly": "Gra się kontrolerem, jak na konsoli.",
   "console.mouseKeys": "Ctrl+Alt chwyta mysz i ją zwalnia.",
   "console.menuKey": "Podczas gry nie przeszkadza żaden pasek menu. Klawisz {key} otwiera menu programu {name} ze wszystkimi ustawieniami.",

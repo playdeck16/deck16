@@ -262,9 +262,11 @@ fn limit_for(most: u32, hertz: Option<u32>, sync: Option<bool>) -> u32 {
 }
 
 /// Whether what draws the game holds its pictures back, and not the game:
-/// for those that know no limit, or only a bad one.
+/// for those that know no limit, or only a bad one. Held to 60 by itself, the
+/// Unreal Tournament of 2014 showed every twentieth picture half as long
+/// again; held by what draws it, all of them equally long.
 fn from_outside(game: &str) -> bool {
-    matches!(game, "ut2003" | "unreal2" | "ut3") && crate::wine::is_quick_mac()
+    matches!(game, "ut2003" | "unreal2" | "ut3" | "ut4") && crate::wine::is_quick_mac()
 }
 
 /// The most pictures a second the part that draws a game is to show: for the
@@ -1163,10 +1165,12 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
 
     // ------------------------------------------------ pictures per second
     let limit = match hold {
+        // Its own limit only stands above that from outside.
+        Hold::At(most) if from_outside(wish.game) => Some(most + most / 10),
         Hold::At(most) => Some(limit_for(most, wish.hertz, choice.sync)),
         _ => None,
     };
-    if hold != Hold::Own && !from_outside(wish.game) {
+    if hold != Hold::Own && (!from_outside(wish.game) || wish.game == "ut4") {
         match wish.game {
             "ut2004" => {
                 for client in CLIENTS {

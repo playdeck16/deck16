@@ -1411,7 +1411,13 @@ impl Shell {
             let frame =
                 screen::frame(screen, display).filter(|_| away && cfg!(target_os = "macos"));
             #[cfg(target_os = "macos")]
-            crate::window_mode::laid_at(frame.filter(|_| port.is_some()));
+            {
+                let laid = port.is_some() && frame.is_some();
+                let here = screens
+                    .filter(|_| laid)
+                    .and_then(|screens| screens.here.area());
+                crate::window_mode::laid_at(here);
+            }
             if let (Some(port), Some(frame)) = (port, frame) {
                 port.lay_over(&self.data_dir, frame);
             }
@@ -1635,7 +1641,7 @@ impl Shell {
         }
         // XMP is laid over the screen as the main game is.
         if let (Some((_, _, width, height)), true) = (frame, ready && (!apart || is_xmp)) {
-            if let Err(error) = screen::lay_window(game, &installed.place, (width, height)) {
+            if let Err(error) = screen::lay_window(game, &place, (width, height)) {
                 self.write(
                     Level::Warning,
                     "screen-not-set",
@@ -1702,7 +1708,11 @@ impl Shell {
         let child = child.map_err(refused)?;
         wine::look_after(&installed.place.executable, frame);
         #[cfg(target_os = "macos")]
-        crate::window_mode::laid_at(frame);
+        {
+            // In the points of the system; some games count pixels.
+            let here = screens.filter(|_| frame.is_some());
+            crate::window_mode::laid_at(here.and_then(|screens| screens.here.area()));
+        }
         if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }

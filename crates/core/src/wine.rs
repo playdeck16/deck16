@@ -1182,6 +1182,11 @@ fn wine_by(build: &Build, prefix: &Path) -> Command {
             // Its translator does the ciphers of x86 with those of the chip,
             // and gets one wrong that this game needs to start.
             command.env("FEX_HOSTFEATURES", "disablecrypto");
+            // DXMT holds the pictures to the beat of the screen.
+            if let most @ 1.. = AT_MOST.load(Ordering::Relaxed) {
+                let limit = format!("d3d11.preferredMaxFrameRate={most}");
+                command.env("DXMT_CONFIG", limit);
+            }
         }
     }
     command

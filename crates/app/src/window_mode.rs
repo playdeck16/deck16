@@ -163,19 +163,22 @@ pub fn cameras<R: Runtime>(window: &WebviewWindow<R>) -> Vec<Camera> {
         .unwrap_or_default()
 }
 
-/// The middle of the game's own window on the main screen's scale, while a
-/// game is laid below the camera of a MacBook.
+/// The middle of the screen a game is laid on, in the points of the system,
+/// while one is laid below the camera of a MacBook.
 #[cfg(target_os = "macos")]
 static LAID: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
-/// Remembers where the game started next is laid: left, top, width, height.
+/// Remembers the screen the game started next is laid on.
 /// `None`: it takes care of the whole screen itself, or is in a window.
 #[cfg(target_os = "macos")]
-pub fn laid_at(frame: Option<(i32, i32, u32, u32)>) {
+pub fn laid_at(screen: Option<deck16_core::screen::Area>) {
     if let Ok(mut laid) = LAID.lock() {
-        *laid = frame.map(|(left, top, width, height)| {
+        *laid = screen.map(|screen| {
             let middle = |from: i32, long: u32| f64::from(from) + f64::from(long) / 2.0;
-            (middle(left, width), middle(top, height))
+            (
+                middle(screen.left, screen.width),
+                middle(screen.top, screen.height),
+            )
         });
     }
 }

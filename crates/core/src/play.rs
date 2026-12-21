@@ -622,6 +622,13 @@ pub fn start(
         // keep them signed in. Its "Sign In" in the menu goes online.
         command.arg("-playoffline");
     }
+    if game == "ut4" {
+        // A mod that asks for a file this last version of the game does not
+        // have, as NetcodePlus does, opens a window of warnings in front of
+        // it, and the game waits until somebody has read them. Told that
+        // nobody is there to answer, it writes them into its log alone.
+        command.arg("-unattended");
+    }
     if game == "ut4" && !cfg!(windows) {
         // Asked for its own address, the game looks up the name of the
         // machine, once for every server it pings. Under Wine on a Mac that

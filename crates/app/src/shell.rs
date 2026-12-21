@@ -1383,6 +1383,8 @@ impl Shell {
             let screen = screen
                 .or_else(|| settings::load_at_start(&self.data_dir).settings.screen)
                 .unwrap_or(Screen::Window);
+            // The disc may have moved since the page was drawn.
+            self.find_moved();
             let consoles = Consoles::load(&self.data_dir);
             // On the screen Deck16 is on.
             let on = screens.and_then(|screens| {
@@ -2208,6 +2210,7 @@ impl Shell {
                 },
             )
         };
+        self.find_moved();
         let place = Consoles::load(&self.data_dir)
             .place_of(game)
             .ok_or_else(|| not_shown(format!("there is no game of the user's for {game}")))?;

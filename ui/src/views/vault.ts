@@ -10,6 +10,7 @@ import { createBox } from "../components/box.ts";
 import { button } from "../components/controls.ts";
 import { lookCloser } from "../components/closer.ts";
 import { buildPiece, picturesOf, type Space } from "../components/exhibit.ts";
+import { slides } from "../components/slides.ts";
 import { coming, farPicture, missing } from "../components/far-picture.ts";
 import { bookCover, frontOf, openBook } from "../components/reader.ts";
 import type { Edition, Game } from "../data/games.ts";
@@ -54,7 +55,7 @@ export function vault(app: App): View {
   const ownBoxes = (title: Title): Item[] => {
     const shows = title.versions.flatMap((game) =>
       game.look.editions
-        .filter((edition) => app.picture(edition.front))
+        .filter((edition) => !edition.madeUp && app.picture(edition.front))
         .map((edition) => ({
           game,
           edition,
@@ -71,6 +72,7 @@ export function vault(app: App): View {
     const row = h("div", { class: "pieces", role: "group", "aria-label": app.text("vault.more") });
     let item = items[0]!;
     let show = item.shows[0]!;
+    let choose: (index: number) => void = () => {};
 
     const put = async (again = false) => {
       const now = (turn += 1);
@@ -190,21 +192,25 @@ export function vault(app: App): View {
       );
       if (items.length > 1) {
         row.replaceChildren(
-          ...items.map((one) => {
+          ...items.map((one, index) => {
             const on = one === item;
-            return tile(one, on, () => {
-              if (one === item) return;
-              item = one;
-              show = one.shows[0]!;
-              tell();
-              void put();
-            });
+            return tile(one, on, () => !on && choose(index));
           }),
         );
       }
     };
-    tell();
-    return h("div", {}, h("div", { class: "glass showcase" }, stand, caption), items.length > 1 && row);
+    const stage = h("div", { class: "glass showcase" }, stand, caption);
+    let first = true;
+    const { element: dots, go } = slides(app, stage, items.map((one) => one.name), (index) => {
+      item = items[index]!;
+      show = item.shows[0]!;
+      tell();
+      // The first is put there as soon as there is a place for it.
+      if (!first) void put();
+      first = false;
+    });
+    choose = go;
+    return h("div", {}, stage, dots, items.length > 1 && row);
   };
 
   // ----------------------------------------------------- books, stories

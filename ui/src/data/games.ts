@@ -29,6 +29,8 @@ export interface Edition {
   scale?: number;
   /** The plastic of its case, if it is not the black of a DVD case. */
   shell?: "xbox" | "xbox360" | "clear";
+  /** There never was such a box; it only stands for the game. */
+  madeUp?: boolean;
   /** A case as around a CD, as the Dreamcast has it: wider than tall, with
    *  the hinge left of the booklet. Its back is the card under the tray. */
   jewel?: boolean;
@@ -282,7 +284,7 @@ LOOKS["ut4"] = {
   online: { text: "online.ut4", link: "ut4-account", linkText: "online.ut4Link" },
   editions: [{
     id: "pre", title: "Pre-Alpha", year: "2014",
-    front: "box/ut4-f.webp", logo: "logo/ut4.webp",
+    front: "box/ut4-f.webp", logo: "logo/ut4.webp", madeUp: true,
     width: 0.737, depth: 0.075, colour: "#20262c",
   }],
   pad: {

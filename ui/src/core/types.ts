@@ -481,8 +481,6 @@ export interface ModEntry {
   link?: string;
   /** That site. */
   source?: "unrealarchive" | "utcc" | "gamebanana" | "moddb";
-  /** Marked by its site as for grown-ups only. */
-  adult?: boolean;
 }
 
 export interface ModsFound {
@@ -496,8 +494,8 @@ export interface ModWish {
   words: string;
   offset: number;
   limit: number;
-  /** Leaves out what is marked for grown-ups only. */
-  hideAdult?: boolean;
+  /** Another kind that belongs to it. */
+  also?: ModKind | null;
 }
 
 export interface ModDownload {
@@ -541,6 +539,14 @@ export interface Mod extends ModEntry {
 }
 
 /** A mod that brings packages others lack. */
+/** Something a server plays with; `from` says where it can be had. */
+export interface ForServer {
+  name: string;
+  map: boolean;
+  there: boolean;
+  from: ModBringer | null;
+}
+
 export interface ModBringer {
   entry: ModEntry;
   sha1: string;

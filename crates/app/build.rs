@@ -48,6 +48,7 @@ const COMMANDS: &[&str] = &[
     "mods_news",
     "mod_details",
     "mods_bringing",
+    "server_needs",
     "mods_library",
     "mods_refresh",
     "mod_fetch",

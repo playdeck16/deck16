@@ -13,7 +13,7 @@ import { essentialsShelf } from "../components/essentials.ts";
 import { about, by, type Card, modCard, modImage, modPicture, warmModPictures } from "../components/mod-card.ts";
 import { openMod } from "../components/mod-details.ts";
 import { refreshMods } from "../components/mod-work.ts";
-import { toast } from "../components/toast.ts";
+import { slides } from "../components/slides.ts";
 import * as commands from "../core/commands.ts";
 import type { ModEntry, ModKind } from "../core/types.ts";
 import { KINDS, MOD_GAMES, type ModGame, modGameOf, playedMaps } from "../data/mods.ts";
@@ -42,15 +42,23 @@ type Side = "discover" | "library";
 // Kept while the app runs, so that coming back finds everything as it was.
 let side: Side = "discover";
 const wishes = new Map<string, { words: string; kind: ModKind | null }>();
-/** What most people look for; the other kinds come with one more click. */
-const FIRST_KINDS: readonly (ModKind | null)[] = [null, "map", "gametype", "mutator", "skin"];
-/** Whether the index is there, which also knows what is for grown-ups. */
+/** Whether the index is there, which knows what the players liked. */
 let indexed: Promise<boolean> | null = null;
 const played = new Map<string, Promise<{ entry: ModEntry; servers: number }[]>>();
 const fresh = new Map<string, Promise<ModEntry[]>>();
 
 /** The games whose players gave marks; for the others nobody knows. */
 const RATED: readonly ModGame[] = ["ut99", "ut2003", "ut2004", "ut3"];
+/** What can be asked for. A skin is a new look for a figure of the game, a
+ *  model a figure of its own: whoever wants to look different wants both. */
+const FILTERS: readonly [ModKind | null, TextKey][] = [
+  [null, "mods.all"], ["map", "mods.maps"], ["gametype", "mods.gametypes"], ["mutator", "mods.mutators"],
+  ["model", "mods.figures"], ["pack", "mods.packs"], ["voice", "mods.voices"],
+];
+/** What no archive has for a game is not asked for. */
+const LACKING: Partial<Record<ModGame, readonly ModKind[]>> = {
+  ut2003: ["voice"], ut3: ["voice"], ut4: ["model", "pack", "voice"],
+};
 /** How many of the best liked are shown, and of what. */
 const LIKED = 10;
 const LIKED_KINDS: readonly [ModKind, TextKey][] = [["map", "mods.likedMaps"], ["model", "mods.likedModels"]];
@@ -102,13 +110,10 @@ export function modsView(app: App): View {
 
   const card = (entry: ModEntry, note?: string): HTMLElement => {
     const own = entry.game ?? game!;
-    // What Deck16 cannot bring itself opens on its site.
+    // What Deck16 cannot bring itself has the way to its site in there.
     const elsewhere = (entry.source !== undefined && !FETCHED.includes(entry.source)) ||
       !(MOD_GAMES as readonly string[]).includes(own);
-    const open = () =>
-      elsewhere
-        ? void commands.openModPage(entry.page).catch((thrown: unknown) => toast(app.errorText(thrown)))
-        : openMod(app, own, entry, picked(entry));
+    const open = () => openMod(app, own, entry, { ...picked(entry), elsewhere });
     const one = modCard(app, entry, open, note);
     cards.push(one);
     return one.element;
@@ -125,7 +130,7 @@ export function modsView(app: App): View {
   const liked = async (game: ModGame, kind: ModKind): Promise<ModEntry[]> => {
     if (!RATED.includes(game) || !(await indexed)) return [];
     const { entries } = await commands.modsSearch({
-      game, kind, words: "", offset: 0, limit: AT_ONCE, hideAdult: app.state.hideAdult,
+      game, kind, words: "", offset: 0, limit: AT_ONCE,
     });
     return entries.filter(({ picture }) => picture).slice(0, LIKED);
   };
@@ -148,7 +153,7 @@ export function modsView(app: App): View {
     ];
   };
 
-  /** One of them large in its own picture, the others on a shelf below. */
+  /** One after the other large in its own picture, all of them below. */
   const picks = (all: readonly Pick[]): HTMLElement => {
     warmModPictures(all.flatMap(({ cover, entry }) => [cover ?? entry.picture ?? ""]).filter(Boolean));
     const stage = h("div", { class: "glass pick-hero" });
@@ -172,21 +177,20 @@ export function modsView(app: App): View {
           h("div", {}, button({ label: app.text("mods.look"), kind: "primary", onClick: () => openMod(app, game!, entry, picked(entry)) })),
         ),
       );
-      [...shelf.children].forEach((one, i) => one.setAttribute("aria-pressed", String(all[i] === pick)));
     };
     shelf.append(
       ...all.map((pick) =>
         h(
           "button",
-          { type: "button", class: "mod-card pick-tile", on: { click: () => put(pick) } },
+          { type: "button", class: "mod-card pick-tile", on: { click: () => openMod(app, game!, pick.entry, picked(pick.entry)) } },
           modPicture(app, pick.entry, pick.cover ?? pick.entry.picture),
           h("b", {}, pick.entry.name),
           h("span", { class: "mod-kind" }, by(pick.entry) || app.text(KINDS[pick.entry.kind].one)),
         ),
       ),
     );
-    put(all[0]!);
-    return h("div", { class: "picks" }, stage, all.length > 1 && shelf);
+    const { element: dots } = slides(app, stage, all.map(({ entry }) => entry.name), (index) => put(all[index]!));
+    return h("div", { class: "picks" }, stage, dots, all.length > 1 && shelf);
   };
 
   // ------------------------------------------------------------- discover
@@ -209,10 +213,9 @@ export function modsView(app: App): View {
     });
     search.value = wish.words;
 
-    const kinds: [ModKind | null, TextKey][] = [
-      [null, "mods.all"],
-      ...(Object.entries(KINDS) as [ModKind, { many: TextKey }][]).map(([kind, { many }]): [ModKind, TextKey] => [kind, many]),
-    ];
+    const lacks = LACKING[game] ?? [];
+    const kinds = FILTERS.filter(([kind]) => kind === null || !lacks.includes(kind));
+    if (!kinds.some(([kind]) => kind === wish.kind)) wish.kind = null;
     const chips = kinds.map(([kind, label]) =>
       h(
         "button",
@@ -229,46 +232,7 @@ export function modsView(app: App): View {
         app.text(label),
       ),
     );
-    const others = chips.filter((_, i) => !FIRST_KINDS.includes(kinds[i]![0]));
-    const moreKinds = h(
-      "button",
-      {
-        type: "button", class: "chip", "aria-label": app.text("mods.moreKinds"), tip: app.text("mods.moreKinds"),
-        on: {
-          click: () => {
-            others.forEach((chip) => (chip.hidden = false));
-            moreKinds.remove();
-            others[0]?.focus();
-          },
-        },
-      },
-      "…",
-    );
-    const hidden = FIRST_KINDS.includes(wish.kind);
-    others.forEach((chip) => (chip.hidden = hidden));
-
-    const scope = h("div", { class: "mod-scope", hidden: true });
     indexed ??= commands.modsEverywhere().catch(() => false);
-    void indexed.then((can) => {
-      if (!can) return;
-      scope.hidden = false;
-      // The one filter for what is for grown-ups: shown, marked, unless hidden here.
-      const adult = segment<"show" | "hide">(
-        app.text("mods.adult"),
-        [
-          { value: "show", label: app.text("mods.adultShow") },
-          { value: "hide", label: app.text("mods.adultHide") },
-        ],
-        app.state.hideAdult ? "hide" : "show",
-        (value) => {
-          app.setHideAdult(value === "hide");
-          draw();
-        },
-      );
-      adult.classList.add("mod-adult-filter");
-      adult.title = app.text("mods.adultTip");
-      scope.replaceChildren(h("span", {}, app.text("mods.adult")), adult);
-    });
 
     /** Opens a map nobody looked for, best one with a picture. */
     const surprise = async (): Promise<void> => {
@@ -356,12 +320,12 @@ export function modsView(app: App): View {
         try {
           const { total, entries } = await commands.modsSearch({
             game, kind: wish.kind, words: wish.words, offset, limit: AT_ONCE,
-            hideAdult: app.state.hideAdult,
+            also: wish.kind === "model" ? "skin" : null,
           });
           if (now !== turn) return;
           offset += AT_ONCE;
           const last = Math.min(total, DEEPEST);
-          count.textContent = total === 0 ? app.text("mods.nothing") : app.text("mods.found", {
+          count.textContent = total === 0 ? app.text(wish.words.trim() ? "mods.nothing" : "mods.nothingYet") : app.text("mods.found", {
             count: new Intl.NumberFormat(app.state.i18n.language).format(total),
           });
           // Something new may have moved the others on by one.
@@ -394,7 +358,7 @@ export function modsView(app: App): View {
         h("label", { class: "search" }, icon("search", 16), search),
         button({ label: app.text("mods.surprise"), icon: "quick", tip: app.text("mods.surpriseTip"), onClick: surprise }),
       ),
-      h("div", { class: "chips", role: "group", "aria-label": app.text("mods.kinds") }, ...chips, hidden && moreKinds, scope),
+      h("div", { class: "chips", role: "group", "aria-label": app.text("mods.kinds") }, ...chips),
       room,
       h("p", { class: "note" }, app.text("mods.source")),
     );

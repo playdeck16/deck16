@@ -46,6 +46,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
+/** Takes a short text apart, so that a sentence that does not fit any more
+ *  goes to the next line as a whole (`.sentence` in controls.css). */
+export function sentences(text: string): Child[] {
+  const all = text.split(/(?<=[.!?…])\s+(?=[^\p{Ll}])/u);
+  if (all.length < 2) return [text];
+  return all.flatMap((one, i) => [i > 0 && " ", h("span", { class: "sentence" }, one)]);
+}
+
 export function svg(
   tag: string,
   attributes: Record<string, string | number> = {},

@@ -84,7 +84,7 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
       mod.readme && h("button", { type: "button", class: "link", on: { click: () => void readMod(app, mod) } }, app.text("mods.readme")),
       // What the user brought has no page anywhere.
       !mod.page.startsWith("own/") &&
-        h("button", { type: "button", class: "link", on: { click: () => void openAtArchive(app, mod.page) } }, app.text(siteOf(mod.page))),
+        h("button", { type: "button", class: "link", on: { click: () => void openAtArchive(app, mod.page) } }, `${app.text(siteOf(mod.page))} ↗`),
     );
 
   /** What helps when something is wrong with it. */

@@ -39,26 +39,10 @@ pub struct ExpertFile {
 pub fn files(catalog: &Catalog, data_dir: &Path, game: &str) -> Vec<ExpertFile> {
     let mut paths: Vec<PathBuf> = Vec::new();
     if let Some(installed) = play::find(catalog, game) {
-        if let Some(settings) = installed
-            .place
-            .settings
-            .clone()
-            .filter(|file| file.is_file())
-        {
-            // The player's own keys and name are beside it in User.ini.
-            if let Some(folder) = settings.parent() {
-                let user = fs::read_dir(folder)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|entry| entry.path())
-                    .find(|path| {
-                        path.file_name()
-                            .is_some_and(|name| name.eq_ignore_ascii_case("User.ini"))
-                    });
-                paths.push(settings);
-                paths.extend(user);
-            }
+        if let Some(settings) = &installed.place.settings {
+            // Each way of playing has a pair of its own.
+            paths.extend(pair(settings));
+            paths.extend(pair(&crate::style::marked(settings)));
         }
         // The newer games have several, in the user's documents.
         let names: &[&str] = match game {
@@ -87,6 +71,33 @@ pub fn files(catalog: &Catalog, data_dir: &Path, game: &str) -> Vec<ExpertFile> 
             path,
         })
         .collect()
+}
+
+/// A settings file and the one with the player's own keys and name beside
+/// it, as far as they are there.
+fn pair(settings: &Path) -> Vec<PathBuf> {
+    let Some(folder) = settings.parent() else {
+        return Vec::new();
+    };
+    let marked = settings
+        .file_stem()
+        .is_some_and(|stem| stem.to_string_lossy().ends_with(crate::style::MARK));
+    let user = Path::new("User.ini");
+    let user = match marked {
+        true => crate::style::marked(user),
+        false => user.to_owned(),
+    };
+    let user = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&user))
+        });
+    let own = settings.is_file().then(|| settings.to_owned());
+    own.into_iter().chain(user).collect()
 }
 
 fn refused() -> io::Error {
@@ -138,9 +149,10 @@ pub fn usual(
     let Some(defaults) = screen::defaults(&place, settings) else {
         return Ok(None);
     };
-    let file = match name.eq_ignore_ascii_case("User.ini") {
+    let plain = name.replace(crate::style::MARK, "");
+    let file = match plain.eq_ignore_ascii_case("User.ini") {
         true => defaults.with_file_name("DefUser.ini"),
-        false if path == settings => defaults,
+        false if path == settings || path == crate::style::marked(settings) => defaults,
         false => return Ok(None),
     };
     Ok(screen::read(&file).ok().map(|(text, _)| text))
@@ -339,6 +351,25 @@ mod tests {
         let kept = keep_hand_made(&file, wanted);
         assert!(kept.contains("RenderDevice=OpenGL"), "{kept}");
         assert!(kept.contains("StartupFullscreen=False"), "{kept}");
+    }
+
+    #[test]
+    fn both_ways_of_playing_have_their_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("UT2004.ini");
+        for name in ["UT2004-Remastered.ini", "User-Remastered.ini", "user.ini"] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        let names = |all: Vec<PathBuf>| -> Vec<String> {
+            all.iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(pair(&settings)), ["user.ini"]);
+        assert_eq!(
+            names(pair(&crate::style::marked(&settings))),
+            ["UT2004-Remastered.ini", "User-Remastered.ini"]
+        );
     }
 
     #[test]

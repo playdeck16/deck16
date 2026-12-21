@@ -31,6 +31,16 @@ const block = (title: string, ...content: (HTMLElement | null | false)[]) =>
 const row = (title: string, text: string, control?: HTMLElement | null) =>
   h("div", { class: "row" }, h("div", {}, h("b", {}, title), text && h("span", {}, text)), control);
 
+/** The part with the settings files, for the ways that lead there. */
+const FILES = "settings-files";
+
+/** Goes to the settings files of the game that is chosen. */
+export function showFiles(app: App): void {
+  app.go("settings");
+  // The page is built first, and its rows a little later.
+  setTimeout(() => document.getElementById(FILES)?.scrollIntoView({ block: "start" }), 250);
+}
+
 /** Whether the part for experts is open: it stays so from game to game. */
 let exactOpen = false;
 
@@ -178,19 +188,25 @@ export function gameSettingsView(app: App): View {
         && block(app.text("measure.title"), h("p", { class: "note" }, app.text("measure.lead")), measureRows(app, game.id)),
       installed && DEMO_GAMES.includes(game.id)
         && block(app.text("demos.title"), h("p", { class: "note" }, app.text("demos.lead")), demoRows(app, game.id)),
-      block(app.text("expert.files"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id)),
     ) as HTMLDetailsElement;
+    const files = playable &&
+      block(app.text("expert.files"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id));
+    if (files) files.id = FILES;
 
     own.replaceChildren(
       h("p", { class: "room" }, app.text("nav.settings")),
       h("h2", {}, game.name),
       h("p", { class: "lead" }, [systemOf(game), look.year].filter(Boolean).join(" · ")),
+      playable
+        ? h("div", { class: "actions" }, button({ label: app.text("expert.files"), icon: "tune", small: true, onClick: () => showFiles(app) }))
+        : "",
       fine ? h("p", { class: "note" }, app.text("gameSettings.lead")) : "",
       block(app.text("gameSettings.picture"), h("div", { class: "glass rows" }, ...start)),
       ...(fine?.blocks ?? []),
       app.state.consoles[game.id] || LOOK_SPEED_GAMES.includes(game.id)
         ? block(app.text("pad.title"), controllerRows(app, game.id))
         : "",
+      files || "",
       playable ? experts : "",
       here ?? "",
       box ? block(app.text("settings.boxArt"), box) : "",

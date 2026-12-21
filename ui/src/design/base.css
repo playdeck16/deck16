@@ -234,3 +234,19 @@ svg {
     transition-property: opacity !important;
   }
 }
+
+/* No word left alone in the last line. */
+p,
+small,
+li,
+dd,
+.row span {
+  text-wrap: pretty;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}

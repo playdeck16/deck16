@@ -27,7 +27,7 @@ export const KINDS: Record<ModKind, { one: TextKey; many: TextKey }> = {
 
 /** What the way to the page of a mod is called. */
 export const siteOf = (page: string): TextKey =>
-  page.startsWith("cc/") ? "mods.atUtcc" : page.startsWith("gh/") ? "mods.atMakers" : "mods.atArchive";
+  page.startsWith("gb/") ? "mods.atGameBanana" : page.startsWith("md/") ? "mods.atModdb" : page.startsWith("cc/") ? "mods.atUtcc" : page.startsWith("gh/") ? "mods.atMakers" : "mods.atArchive";
 
 /** `2002-09-01` and `09-2002` are both found in the archive. */
 export const yearOf = ({ date }: ModEntry): string => /(?:19|20)\d\d/.exec(date)?.[0] ?? "";

@@ -1147,3 +1147,77 @@
   border-color: var(--accent);
   outline: none;
 }
+
+/* Which of several is on the stage: small and quiet. */
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.dots[hidden] {
+  display: none;
+}
+
+.dots button {
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 20px;
+}
+
+.dots button::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.28);
+  transition: width 0.3s ease, background 0.3s;
+}
+
+.dots button:hover::before {
+  background: rgb(255 255 255 / 0.55);
+}
+
+.dots button[aria-pressed="true"]::before {
+  width: 16px;
+  background: rgb(255 255 255 / 0.85);
+}
+
+/* A sentence that does not fit any more goes to the next line as a whole. */
+.sentence {
+  display: inline-block;
+}
+
+/* What is chosen for a match: how it looks, and the way in. */
+.where-chosen {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: center;
+  margin-top: 16px;
+  padding: 12px 14px 12px 12px;
+  background: rgb(255 255 255 / 0.05);
+}
+
+.where-chosen > .mod-frame,
+.where-chosen > .mod-plate {
+  width: 200px;
+  margin: 0;
+}
+
+.where-chosen b {
+  display: block;
+  font: 600 20px/1.2 var(--display);
+}
+
+.where-chosen span.note {
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.where-grid .btn[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}

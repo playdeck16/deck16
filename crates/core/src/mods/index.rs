@@ -121,6 +121,38 @@ pub fn bringing(game: &str, packages: &[String]) -> Vec<Bringer> {
     bringing_in(&connection, game, packages).unwrap_or_default()
 }
 
+/// The map of this name that most people like, with its download.
+pub fn map_named(game: &str, name: &str) -> Option<Bringer> {
+    let connection = INDEX.get()?.lock().unwrap_or_else(|e| e.into_inner());
+    map_in(&connection, game, name).ok().flatten()
+}
+
+fn map_in(connection: &Connection, game: &str, name: &str) -> rusqlite::Result<Option<Bringer>> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {COLUMNS}, e.sha1, e.size FROM entries e \
+         WHERE e.game = ?1 AND e.kind = 'map' AND e.name = ?2 COLLATE NOCASE AND e.sha1 <> '' \
+         ORDER BY e.score DESC LIMIT 1"
+    ))?;
+    let found = statement
+        .query_map(params![game, name], |row| {
+            Ok((
+                entry(row)?,
+                row.get::<_, String>(10)?,
+                row.get::<_, i64>(11)?.unsigned_abs(),
+            ))
+        })?
+        .next()
+        .transpose()?;
+    Ok(found.and_then(|(entry, sha1, size)| {
+        Some(Bringer {
+            entry: entry?,
+            sha1,
+            size,
+            packages: vec![name.to_owned()],
+        })
+    }))
+}
+
 fn bringing_in(
     connection: &Connection,
     game: &str,
@@ -136,8 +168,8 @@ fn bringing_in(
             .query_map(params![game, package.to_lowercase()], |row| {
                 Ok((
                     entry(row)?,
-                    row.get::<_, String>(11)?,
-                    row.get::<_, i64>(12)?.unsigned_abs(),
+                    row.get::<_, String>(10)?,
+                    row.get::<_, i64>(11)?.unsigned_abs(),
                 ))
             })?
             .next()
@@ -166,7 +198,8 @@ fn by_sum_in(connection: &Connection, sha1: &str) -> rusqlite::Result<Option<Ent
     Ok(found.flatten())
 }
 
-const COLUMNS: &str = "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source, e.adult";
+const COLUMNS: &str =
+    "e.game, e.kind, e.name, e.author, e.date, e.description, e.page, e.link, e.picture, e.source";
 
 /// A row with these columns.
 fn entry(row: &rusqlite::Row) -> rusqlite::Result<Option<Entry>> {
@@ -186,7 +219,6 @@ fn entry(row: &rusqlite::Row) -> rusqlite::Result<Option<Entry>> {
         link: Some(row.get(7)?),
         picture: row.get(8)?,
         source: Some(row.get(9)?),
-        adult: row.get(10)?,
     }))
 }
 
@@ -194,45 +226,38 @@ pub(super) fn search_in(connection: &Connection, wish: &Wish) -> rusqlite::Resul
     let kind = wish.kind.map(kind_name).unwrap_or("");
     let limit = wish.limit.clamp(1, MOST);
     let question = question(&wish.words);
-    // What is for grown-ups shows, marked, unless the user hides it.
-    let adult = if wish.hide_adult {
-        " AND e.adult = 0"
-    } else {
-        ""
-    };
+    let also = wish.also.map(kind_name).unwrap_or(kind);
     let (total, entries) = if question.is_empty() {
         let total: u32 = connection.query_row(
-            &format!("SELECT COUNT(*) FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult}"),
-            params![wish.game, kind],
+            "SELECT COUNT(*) FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind IN (?2, ?3))",
+            params![wish.game, kind, also],
             |row| row.get(0),
         )?;
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult} \
+            "SELECT {COLUMNS} FROM entries e WHERE (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind IN (?2, ?5)) \
              ORDER BY e.score DESC LIMIT ?3 OFFSET ?4"
         ))?;
         let entries = statement
-            .query_map(params![wish.game, kind, limit, wish.offset], entry)?
+            .query_map(params![wish.game, kind, limit, wish.offset, also], entry)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         (total, entries)
     } else {
         let total: u32 = connection.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM search JOIN entries e ON e.id = search.rowid \
-                 WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult}"
-            ),
-            params![wish.game, kind, question],
+            "SELECT COUNT(*) FROM search JOIN entries e ON e.id = search.rowid \
+             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind IN (?2, ?4))",
+            params![wish.game, kind, question, also],
             |row| row.get(0),
         )?;
         // What fits best comes first; among about as good, what more people like.
         let mut statement = connection.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM search JOIN entries e ON e.id = search.rowid \
-             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind = ?2){adult} \
+             WHERE search MATCH ?3 AND (?1 = '' OR e.game = ?1) AND (?2 = '' OR e.kind IN (?2, ?6)) \
              ORDER BY bm25(search, 10.0, 3.0, 4.0, 1.0) - min(e.score, 40.0) * 0.08 \
              LIMIT ?4 OFFSET ?5"
         ))?;
         let entries = statement
             .query_map(
-                params![wish.game, kind, question, limit, wish.offset],
+                params![wish.game, kind, question, limit, wish.offset, also],
                 entry,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -276,7 +301,7 @@ mod tests {
             words: words.to_owned(),
             offset: 0,
             limit: 60,
-            hide_adult: false,
+            also: None,
         }
     }
 
@@ -294,6 +319,20 @@ mod tests {
         assert!(bringing_in(&connection, "ut99", &packages)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn a_map_is_found_by_the_name_a_server_gives() {
+        let connection = small();
+        connection
+            .execute("UPDATE entries SET sha1 = 'def', size = 9 WHERE id = 1", [])
+            .unwrap();
+        let map = map_in(&connection, "ut99", "dm-deck16][").unwrap().unwrap();
+        assert_eq!((map.sha1.as_str(), map.size), ("def", 9));
+        assert!(map_in(&connection, "ut2004", "dm-deck16][")
+            .unwrap()
+            .is_none());
+        assert!(map_in(&connection, "ut99", "Kaboom").unwrap().is_none());
     }
 
     #[test]
@@ -315,18 +354,15 @@ mod tests {
         // Nothing typed: the most liked first.
         let found = search_in(&connection, &wish("ut2004", "")).unwrap();
         assert_eq!(found.entries[0].name, "Décker Skin");
-        // What is for grown-ups shows, marked, and goes only when asked.
-        assert!(found.entries[0].adult);
-        let hidden = search_in(
-            &connection,
-            &Wish {
-                hide_adult: true,
-                ..wish("ut2004", "")
-            },
-        )
-        .unwrap();
-        assert_eq!(hidden.total, 1);
-        assert_eq!(hidden.entries[0].name, "Kaboom");
+        // Two kinds at once.
+        let both = Wish {
+            kind: Some(Kind::Mutator),
+            also: Some(Kind::Skin),
+            ..wish("ut2004", "")
+        };
+        assert_eq!(search_in(&connection, &both).unwrap().total, 2);
+        let one = Wish { also: None, ..both };
+        assert_eq!(search_in(&connection, &one).unwrap().total, 1);
         // Signs mean nothing to the search.
         assert_eq!(
             search_in(&connection, &wish("", "\"*)( -")).unwrap().total,

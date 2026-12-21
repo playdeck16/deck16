@@ -3,10 +3,12 @@
 // Straight into a mission or onto a map, without the films and menus before.
 
 import type { App } from "../app.ts";
-import { quickStart } from "../core/commands.ts";
+import { modsSearch, quickStart } from "../core/commands.ts";
+import type { ModEntry } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import { button } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
+import { modPicture } from "./mod-card.ts";
 
 interface Story {
   /** Its own name, where a game has more than one. */
@@ -199,16 +201,63 @@ function askMap(app: App, game: string): void {
     };
     const draw = () => {
       list.replaceChildren(
-        ...shown().map((map) =>
-          button({ label: map.slice(map.indexOf("-") + 1), small: true, onClick: () => begin(map) }),
-        ),
+        ...shown().map((map) => {
+          const one = button({ label: titleOf(map), small: true, onClick: () => pick(map) });
+          one.setAttribute("aria-pressed", String(map === chosen));
+          one.addEventListener("dblclick", () => begin(map));
+          return one;
+        }),
       );
     };
+    let chosen = "";
+    const titleOf = (map: string) => map.slice(map.indexOf("-") + 1);
+    const chosenRow = h("div", { class: "where-chosen" });
+    /** How it is played, as chosen above. */
+    const told = () =>
+      [
+        mode.name,
+        app.text("missions.withBots", { count: bots.selectedOptions[0]?.textContent ?? "" }),
+        skill.selectedOptions[0]?.textContent,
+      ].filter(Boolean).join(" · ");
+    const drawChosen = (picture: HTMLElement) =>
+      chosenRow.replaceChildren(
+        picture,
+        h("div", {}, h("b", {}, titleOf(chosen)), h("span", { class: "note" }, told())),
+        button({
+          label: app.text("missions.start"),
+          icon: "play",
+          kind: "primary",
+          disabled: !app.canPlay(game),
+          onClick: () => begin(chosen),
+        }),
+      );
+    /** Marks a map and shows it. Only the button starts it, or a double click. */
+    const pick = (map: string) => {
+      if (map !== chosen) {
+        chosen = map;
+        const entry: ModEntry = { name: titleOf(map), kind: "map", game, author: "", date: "", description: "", page: "" };
+        drawChosen(modPicture(app, entry));
+        // The archive has seen most maps, those of the game among them.
+        void modsSearch({ game, kind: "map", words: map, offset: 0, limit: 10 }).then(
+          ({ entries }) => {
+            const seen = entries.find(({ name, picture }) => picture && name.toLowerCase() === map.toLowerCase());
+            if (seen && chosen === map) drawChosen(modPicture(app, seen));
+          },
+          () => {},
+        );
+      }
+      [...list.children].forEach((one, i) => one.setAttribute("aria-pressed", String(shown()[i] === map)));
+    };
+    body.addEventListener("change", () => {
+      const said = chosenRow.querySelector(".note");
+      if (said) said.textContent = told();
+    });
     const take = () => {
       mode = quick.modes.find((one) => one.id === modes.value) ?? mode;
       goal.value = String(mode.goal ?? "");
       time.value = String(mode.time ?? "");
       for (const one of ends) one.hidden = !mode.ends;
+      if (!mode.maps.includes(chosen) && mode.maps[0]) pick(mode.maps[0]);
       draw();
     };
     modes.addEventListener("change", take);
@@ -216,6 +265,8 @@ function askMap(app: App, game: string): void {
     const count = (input: HTMLInputElement) =>
       input.value.trim() === "" ? null : Math.min(999, Math.max(0, Math.round(Number(input.value)) || 0));
     const begin = (map: string) => {
+      // One at a time: while a game starts or runs, there is no other.
+      if (!map || !app.canPlay(game)) return;
       const rules = {
         bots: bots.value === "" ? null : Number(bots.value),
         skill: Number(skill.value),
@@ -247,16 +298,18 @@ function askMap(app: App, game: string): void {
         search,
         button({
           label: app.text("missions.any"),
-          icon: "play",
-          kind: "primary",
+          icon: "quick",
           onClick: () => {
             const from = shown();
             const map = from[Math.floor(Math.random() * from.length)];
-            if (map) begin(map);
+            if (!map) return;
+            pick(map);
+            [...list.children][from.indexOf(map)]?.scrollIntoView({ block: "nearest" });
           },
         }),
       ),
       list,
+      chosenRow,
       // The later two keep their own settings where nobody else can read them.
       note(app.text(game === "ut3" || game === "ut4" ? "missions.keptNote" : "missions.mapsNote")),
     );

@@ -102,7 +102,6 @@ impl Thing {
             picture: self.image.as_deref().and_then(picture),
             game: Some(super::later::UT4.to_owned()),
             source: Some("utcc".to_owned()),
-            adult: false,
         })
     }
 }

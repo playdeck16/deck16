@@ -57,13 +57,6 @@
   z-index: 4;
 }
 
-.box-systems {
-  position: relative;
-  z-index: 4;
-  min-height: 38px;
-  margin-top: 20px;
-}
-
 /* ---------------------------------------------------------------- facts */
 
 .info {
@@ -360,31 +353,44 @@
   margin: 0 10px 2px 2px;
 }
 
-/* The same game for other systems: there, but never louder than the card. */
+/* The versions of the game below its box: the one that runs best on the left,
+   the others beside it. */
 
-.info .ways {
+.stage .ways {
+  position: relative;
+  z-index: 4;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(var(--ways), minmax(118px, 176px));
+  justify-content: center;
   gap: 8px;
-  max-width: 520px;
+  max-width: 100%;
+  margin-top: 20px;
 }
 
-.info .ways p {
-  grid-column: 1 / -1;
-  margin: 0 0 2px;
-  font: 600 12px/1 var(--display);
+.stage .ways p {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  min-height: 14px;
+  font: 600 12px/1.2 var(--display);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--mute);
 }
 
-/* One card for each system: its name, how it stands, and the way there. */
+.stage .ways p:first-child {
+  color: var(--accent);
+}
+
+.stage .ways .others {
+  grid-column: 2 / -1;
+}
+
 .way {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  gap: 3px 12px;
-  align-items: center;
+  align-content: start;
+  gap: 3px;
   padding: 11px 12px 12px 14px;
   text-align: left;
   color: var(--soft);
@@ -394,7 +400,7 @@
 }
 
 .way.there {
-  border-left-color: var(--accent);
+  border-left-color: rgb(255 255 255 / 0.4);
 }
 
 .way b {
@@ -403,26 +409,24 @@
   color: #eef3f5;
 }
 
-.way span {
-  grid-row: 2;
+.way span,
+.way small {
   font-size: 12.5px;
+  line-height: 1.35;
   color: var(--mute);
 }
 
-.way .i {
-  grid-row: 1 / 3;
-  grid-column: 2;
-  color: var(--dim);
-  transition: transform 0.25s ease, color 0.2s;
+.way small {
+  font-size: 11.5px;
 }
 
 .way:hover {
   background: rgb(255 255 255 / 0.09);
 }
 
-.way:hover .i {
-  color: var(--accent);
-  transform: translateX(3px);
+.way[aria-pressed="true"] {
+  background: rgb(255 255 255 / 0.12);
+  border-left-color: var(--accent);
 }
 
 .edition {

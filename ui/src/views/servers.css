@@ -517,3 +517,74 @@
     display: none;
   }
 }
+
+/* Two kinds of place: straight into play, and hubs to meet in. */
+.server-kind {
+  padding: 14px 16px 8px;
+}
+
+.server-kind:not(:first-child) {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.server-kind h3 {
+  margin: 0;
+  font: 600 16px/1.2 var(--display);
+}
+
+.server-kind p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+/* What a server plays with, each with a tick once it is there. */
+.server-needs {
+  display: grid;
+  gap: 9px;
+  justify-items: start;
+  font-size: 13px;
+}
+
+.server-needs ul {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.server-needs li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.server-needs li > i {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  border: 1px solid var(--line);
+}
+
+.server-needs li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.server-needs small {
+  color: var(--mute);
+}
+
+.server-ready {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}

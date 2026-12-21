@@ -455,6 +455,16 @@ pub fn bringing(game: &str, packages: &[String]) -> Vec<index::Bringer> {
     all
 }
 
+/// Something a server plays with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ForServer {
+    pub name: String,
+    pub map: bool,
+    pub there: bool,
+    /// Where it can be had, if it is not there.
+    pub from: Option<index::Bringer>,
+}
+
 /// The library.
 #[derive(Debug)]
 pub struct Mods {
@@ -508,6 +518,62 @@ impl Mods {
         for download in &mut details.downloads {
             download.needs.retain(|package| !there.has(package));
         }
+    }
+
+    /// What a server plays with, and whether the game has it: its map, and
+    /// those of its mutators that go by the name of a package. A server
+    /// tells no more than names, so what it sends itself on joining counts.
+    pub fn for_server(
+        &self,
+        installed: &Installed,
+        map: &str,
+        mutators: &[String],
+    ) -> Vec<ForServer> {
+        let there = Contents::of(&installed.game, &installed.place, &self.load().mods);
+        let map = map.rsplit_once('.').map_or(map, |(stem, ending)| {
+            let known = ["unr", "ut2", "ut3"];
+            if known.iter().any(|one| ending.eq_ignore_ascii_case(one)) {
+                stem
+            } else {
+                map
+            }
+        });
+        let mut all = Vec::new();
+        if !map.is_empty() {
+            let has = there.has(map);
+            let lookup = || {
+                index::map_named(&installed.game, map).or_else(|| {
+                    index::bringing(&installed.game, &[map.to_owned()])
+                        .into_iter()
+                        .next()
+                })
+            };
+            all.push(ForServer {
+                name: map.to_owned(),
+                map: true,
+                there: has,
+                from: if has { None } else { lookup() },
+            });
+        }
+        for mutator in mutators.iter().take(24) {
+            let package = mutator.split_once('.').map_or(&**mutator, |(own, _)| own);
+            let package = package.replace(' ', "");
+            let has = there.has(&package);
+            let from = match has {
+                true => None,
+                false => bringing(&installed.game, &[package]).into_iter().next(),
+            };
+            // One that is only called differently is no gap to speak of.
+            if has || from.is_some() {
+                all.push(ForServer {
+                    name: mutator.clone(),
+                    map: false,
+                    there: has,
+                    from,
+                });
+            }
+        }
+        all
     }
 
     /// Everything in the library. `games` are the ones on this machine.
@@ -839,7 +905,6 @@ impl Mods {
             game: Some(game.clone()),
             link: None,
             source: None,
-            adult: false,
         });
         let download = archive::Download {
             title: entry.name.clone(),

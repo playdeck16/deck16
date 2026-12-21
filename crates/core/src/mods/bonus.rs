@@ -168,7 +168,6 @@ pub(super) fn bringing(game: &str, packages: &[String]) -> Vec<Bringer> {
                 game: None,
                 link: None,
                 source: None,
-                adult: false,
             },
             sha1: pack.sha1.to_owned(),
             size: pack.size,

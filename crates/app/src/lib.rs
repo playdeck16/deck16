@@ -519,6 +519,17 @@ fn mods_bringing(game: String, packages: Vec<String>) -> Vec<mods::index::Bringe
     mods::bringing(&game, &packages)
 }
 
+/// What a server plays with, and what of it the game has.
+#[tauri::command(async)]
+fn server_needs(
+    shell: State<'_, Shell>,
+    game: String,
+    map: String,
+    mutators: Vec<String>,
+) -> Result<Vec<mods::ForServer>, ErrorInfo> {
+    shell.server_needs(&game, &map, &mutators)
+}
+
 #[tauri::command(async)]
 fn mod_details(
     shell: State<'_, Shell>,
@@ -1475,6 +1486,7 @@ pub fn run() {
             mods_news,
             mod_details,
             mods_bringing,
+            server_needs,
             mods_library,
             mods_refresh,
             mod_fetch,

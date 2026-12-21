@@ -18,7 +18,6 @@ import {
 import { createPad, light } from "../components/pad.ts";
 import { ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
 import { statusText } from "../components/status.ts";
-import { systems } from "../components/systems.ts";
 import { storedServers } from "../core/commands.ts";
 import type { ConsoleTitle, SystemFile } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
@@ -67,7 +66,7 @@ function needs(app: App, title: ConsoleTitle): HTMLElement {
 }
 
 /** How a console title runs on each system today. */
-function ways(app: App, coming: Coming): HTMLElement {
+function waysHere(app: App, coming: Coming): HTMLElement {
   return h(
     "ul",
     { class: "ways-here" },
@@ -87,12 +86,12 @@ function ways(app: App, coming: Coming): HTMLElement {
 
 export function gameView(app: App): View {
   const scene = h("div", { class: "scene" });
-  const marks = h("div", { class: "box-systems" });
+  const ways = h("div", { class: "ways" });
   const info = h("div", { class: "info" });
   const element = h(
     "section",
     { class: "game", "aria-label": app.text("nav.play") },
-    h("div", { class: "stage" }, scene, marks),
+    h("div", { class: "stage" }, scene, ways),
     info,
   );
   const online = h("p", { class: "online", hidden: true });
@@ -108,8 +107,43 @@ export function gameView(app: App): View {
     const most = clamp(innerWidth * 0.3, 240, 620);
     return Math.round(clamp(innerHeight * (innerHeight > 900 ? 0.53 : 0.46), 240, most));
   };
-  const putMarks = () =>
-    marks.replaceChildren(systems(app, app.title, app.game, ({ id }) => app.choose(id, "play")));
+  /** The versions of the game below its box: the one that runs best on the
+   *  left, then the others, down to what hardly runs. Each one opens. */
+  const putWays = () => {
+    const versions = app.byRating(app.title);
+    const [best, ...others] = versions;
+    const os = app.start.build.os;
+    const how = (version: Game): string => {
+      const rated = ratingOf(app, version);
+      if (rated) return ratingText(app, rated);
+      const way = os === "unknown" ? undefined : COMING[version.id]?.ways[os];
+      return way ? app.text(LEVELS[way.level]) : "";
+    };
+    const first = ratingOf(app, best)?.recommended
+      ? [icon("star", 12), app.text("rating.recommended")]
+      : others.length > 0 ? [app.text("ways.best")] : [];
+    ways.style.setProperty("--ways", String(versions.length));
+    ways.replaceChildren(
+      h("p", {}, ...first),
+      ...(others.length > 0 ? [h("p", { class: "others" }, app.text("ways.also"))] : []),
+      ...versions.map((version) => {
+        const rated = ratingOf(app, version);
+        return h(
+          "button",
+          {
+            type: "button",
+            class: `way${app.has(version.id) ? " there" : ""}`,
+            "aria-pressed": String(version === app.game),
+            tip: app.text("ways.tip", { system: systemOf(version) }),
+            on: { click: () => app.choose(version.id, "play") },
+          },
+          h("b", {}, rated && ratingSign(rated), systemOf(version)),
+          h("span", {}, how(version)),
+          h("small", {}, app.text(app.has(version.id) ? "systems.there" : "systems.missing")),
+        );
+      }),
+    );
+  };
 
   let lightTimer = 0;
   let stopLight = () => {};
@@ -352,7 +386,7 @@ export function gameView(app: App): View {
           }),
         );
       }
-      parts.push(ways(app, coming));
+      parts.push(waysHere(app, coming));
       const emulator = coming.ways.windows.with;
       notes.push(
         h(
@@ -541,46 +575,9 @@ export function gameView(app: App): View {
             ),
           )
         : "",
-      otherVersions(game) ?? "",
       h("p", { class: "disclaimer" }, app.text("about.text")),
     );
     if (logo) info.querySelector(".logo")?.setAttribute("alt", game.name);
-  };
-
-  /** The same game for other systems, quietly: the one that runs best is
-   *  where a game opens, the others are there to be tried. */
-  const otherVersions = (game: Game): HTMLElement | null => {
-    const { versions } = app.title;
-    const [best] = versions;
-    const others = versions.filter((version) => version !== game);
-    if (others.length === 0) return null;
-    const os = app.start.build.os;
-    const how = (version: Game): string => {
-      const rated = ratingOf(app, version);
-      if (rated) return ratingText(app, rated);
-      if (version === best && !app.start.ratings.length) return app.text("ways.best");
-      const way = os === "unknown" ? undefined : COMING[version.id]?.ways[os];
-      return way ? app.text(LEVELS[way.level]) : "";
-    };
-    return h(
-      "div",
-      { class: "ways" },
-      h("p", {}, app.text(game === best ? "ways.also" : "ways.others")),
-      ...others.map((version) =>
-        h(
-          "button",
-          {
-            type: "button",
-            class: `way${app.has(version.id) ? " there" : ""}`,
-            tip: app.text("ways.tip", { system: systemOf(version) }),
-            on: { click: () => app.choose(version.id) },
-          },
-          h("b", {}, ratingOf(app, version) && ratingSign(ratingOf(app, version)!), systemOf(version)),
-          h("span", {}, [how(version), statusText(app, version)].filter(Boolean).join(" · ")),
-          icon("right", 14),
-        ),
-      ),
-    );
   };
 
   /** Wherever there is a list of servers, right beside the way to play. */
@@ -671,7 +668,7 @@ export function gameView(app: App): View {
     () => body,
     () => motion?.resting === true && !document.querySelector("dialog[open]"),
   );
-  putMarks();
+  putWays();
   putInfo();
   void putOnline();
 
@@ -686,7 +683,7 @@ export function gameView(app: App): View {
       }
     },
     update: (_, changed) => {
-      if (["game", "installed", "consoles", "i18n"].some((part) => changed.has(part as "game"))) putMarks();
+      if (["game", "installed", "consoles", "playing", "installing"].some((part) => changed.has(part as "game"))) putWays();
       if (changed.has("game") || changed.has("boxes")) {
         swapBox();
         putInfo();

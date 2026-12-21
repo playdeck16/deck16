@@ -1853,6 +1853,18 @@ impl Shell {
         Ok(details)
     }
 
+    pub fn server_needs(
+        &self,
+        game: &str,
+        map: &str,
+        mutators: &[String],
+    ) -> Result<Vec<mods::ForServer>, ErrorInfo> {
+        let Some(installed) = play::find(self.catalog()?, game) else {
+            return Ok(Vec::new());
+        };
+        Ok(self.mods.for_server(&installed, map, mutators))
+    }
+
     pub fn mods_library(&self) -> Result<mods::View, ErrorInfo> {
         Ok(self.mods.view(&play::find_all(self.catalog()?)))
     }

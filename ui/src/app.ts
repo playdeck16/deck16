@@ -10,7 +10,7 @@ import { type Preferences, readPreferences, SETTING } from "./core/preferences.t
 import { type Finished, type Install, type Installs, inLine, nextInLine, toFront, without } from "./core/queue.ts";
 import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
-import type { BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
+import type { BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { isPort, listTitles, type Title } from "./data/titles.ts";
@@ -20,7 +20,9 @@ import { lowerCurtain } from "./components/curtain.ts";
 import { showFinds } from "./components/finds.ts";
 import { refreshMods } from "./components/mod-work.ts";
 import { RENDERERS } from "./components/remastered.ts";
+import { hasHint, tellBefore } from "./components/before.ts";
 import { askKey } from "./components/key.ts";
+import { ratingOf } from "./components/rating.ts";
 import { askScreen } from "./components/screen.ts";
 import { offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
@@ -69,6 +71,9 @@ const TOO_SHORT = 15;
 const MAX_FRIENDS = 100;
 
 const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "music", "vault", "settings"];
+
+/** From the best to the worst; what nobody has tried is before the worst. */
+const RATINGS: readonly (Rated["rating"] | undefined)[] = ["perfect", "great", "playable", undefined, "not-recommended"];
 
 export class App {
   readonly start: Start;
@@ -162,11 +167,22 @@ export class App {
     return Boolean(this.state.installed[game]) || isComplete(this.state.consoles[game]);
   }
 
-  /** The version of a game that runs best on this computer. Every game
-   *  opens with it; the others are one click away, below the box. */
-  best(title: Title): Game {
-    const recommended = ({ id }: Game) => this.start.ratings.some((rated) => rated.title === id && rated.recommended);
-    return title.versions.find(recommended) ?? title.versions[0];
+  /** The versions of a game, the one that runs best on this computer first
+   *  and then down to those that hardly run. */
+  byRating(title: Title): readonly [Game, ...Game[]] {
+    const place = (game: Game) => {
+      const rated = ratingOf(this, game);
+      return rated?.recommended ? -1 : RATINGS.indexOf(rated?.rating);
+    };
+    const [first, ...rest] = [...title.versions].sort((a, b) => place(a) - place(b));
+    return [first!, ...rest];
+  }
+
+  /** The version a game opens with: the best of those that are here, and
+   *  without any the best there is. */
+  entrance(title: Title): Game {
+    const versions = this.byRating(title);
+    return versions.find(({ id }) => this.has(id)) ?? versions[0];
   }
 
   nameOf(id: string): string {
@@ -207,12 +223,6 @@ export class App {
   setEffects(effects: State["effects"]): void {
     this.store.set({ effects });
     void this.#save(SETTING.effects, effects);
-  }
-
-  /** Whether mods for grown-ups only are left out of searches. */
-  setHideAdult(hideAdult: boolean): void {
-    this.store.set({ hideAdult });
-    void this.#save(SETTING.hideAdult, hideAdult ? "true" : null);
   }
 
   setStartScreen(startScreen: State["startScreen"]): void {
@@ -330,8 +340,19 @@ export class App {
     game: string, server: string | null = null, watch = false, extra: Extra | null = null,
     first: commands.First = {}, called?: string,
   ): Promise<void> {
-    if (!this.canPlay(game)) return;
-    if (this.state.installed[game]?.needs_key && !(await askKey(this, game))) return;
+    // A second click while the first is still at its questions starts nothing.
+    if (!this.canPlay(game) || this.#asking) return;
+    this.#asking = true;
+    try {
+      if (this.state.installed[game]?.needs_key && !(await askKey(this, game))) return;
+      if (hasHint(game) && !this.#hinted.has(game) && !this.start.settings.interface[`hint-${game}`]) {
+        if (!(await tellBefore(this, game))) return;
+        this.#hinted.add(game);
+        void this.#save(SETTING.hint(game), "true");
+      }
+    } finally {
+      this.#asking = false;
+    }
     const name = called ?? (extra ? EXTRAS[extra] : this.nameOf(game));
     // From a full screen straight to a full screen.
     const screen = this.state.fullscreen
@@ -376,6 +397,12 @@ export class App {
     this.store.set({ playing: null });
     await this.refreshInstalled();
   }
+
+  /** A question before a start is open. */
+  #asking = false;
+
+  /** The games whose hint was told in this run. */
+  readonly #hinted = new Set<string>();
 
   /** How to get out of a game again, told at the first three starts. */
   #wayOut(): string | undefined {

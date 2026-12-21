@@ -14,6 +14,7 @@ import { askToRemove, textures } from "./brought.ts";
 import { button, type Choice, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
 import { askForTextures } from "./hd.ts";
+import { showFiles } from "../views/game-settings.ts";
 
 export const RENDERERS: Record<Renderer, string> = {
   metal: "Metal",
@@ -201,13 +202,20 @@ export function openRemastered(app: App, game: Game): void {
   };
   draw();
 
-  openDialog(
+  const close = openDialog(
     app,
     app.text("style.title", { game: game.name }),
     h("p", { class: "lead" }, app.text("style.lead")),
     rows,
     expert,
     player(app),
+    h("div", { class: "actions" }, button({
+      label: app.text("expert.files"), small: true,
+      onClick: () => {
+        close();
+        showFiles(app);
+      },
+    })),
   );
 }
 

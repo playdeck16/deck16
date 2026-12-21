@@ -223,6 +223,14 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return wishes.has("setup") as T;
     case "show_setup":
       return true as T;
+    case "server_needs":
+      return [
+        { name: args?.["map"], map: true, there: false, from: {
+          entry: recordedMods[0], sha1: "x", size: 12_582_912, packages: [args?.["map"]] } },
+        { name: "InstaGib", map: false, there: true, from: null },
+      ] as T;
+    case "takes_key":
+      return (args?.["game"] === "ut2003") as T;
     case "set_key":
       keyed = /^(\w{5}-){3}\w{5}$/.test((args["key"] as string).trim());
       return keyed as T;

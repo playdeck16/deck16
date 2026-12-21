@@ -39,13 +39,13 @@ export function railLayout(app: App): Layout {
   const covers = h("nav", { class: "covers", "aria-label": app.text("nav.games") });
   // A box always leads to its game, and there to its first page. The pages
   // along the top are all about the game chosen here.
-  const pick = (title: Title) => app.choose(app.best(title).id, "play");
+  const pick = (title: Title) => app.choose(app.entrance(title).id, "play");
   const drawCovers = () => {
     covers.style.setProperty("--count", String(app.titles.length));
     covers.replaceChildren(
       ...app.titles.map((title) => {
-        // One box per game: that of the version that runs best.
-        const game = app.best(title);
+        // One box per game: that of the version it opens with.
+        const game = app.entrance(title);
         const picture = app.picture(app.edition(game).front);
         const { availability } = game;
         const off = availability.kind === "unavailable";
@@ -237,7 +237,7 @@ export function railLayout(app: App): Layout {
       showChosen();
     },
     update: (_, changed) => {
-      if (changed.has("game") || changed.has("boxes") || changed.has("consoles")) {
+      if (changed.has("game") || changed.has("boxes") || changed.has("consoles") || changed.has("installed")) {
         drawCovers();
         showChosen();
       }

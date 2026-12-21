@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The start: one box per game, in the version that runs best, and below it
+// The start: one box per game, in the best version that is here, and below it
 // the systems the game came out for. The title of Unreal Tournament plays,
 // the same piece whichever box is in front.
 
@@ -18,35 +18,33 @@ export function carousel(app: App): View {
   const marks = h("div", { class: "carousel-systems" });
   const putMeta = () => {
     const { title } = app;
-    const first = app.best(title);
-    meta.textContent = [first.look.year, statusText(app, first)].filter(Boolean).join(" · ");
+    const first = app.entrance(title);
+    // Only what goes on just now. What is there, the marks above tell.
+    const busy = app.state.playing === first.id || Boolean(app.state.installing[first.id]);
+    meta.textContent = busy ? statusText(app, first) : "";
+    meta.hidden = !busy;
     marks.replaceChildren(systems(app, title, first, ({ id }) => app.choose(id, "play")));
   };
   // The box and the button open the best version, the marks any other.
-  const enter = () => app.choose(app.best(app.title).id, "play");
-  // The box of a game is that of its best version, whichever was looked at.
+  const enter = () => app.choose(app.entrance(app.title).id, "play");
   const sound = soundControl(app);
-  const fronts = app.titles.map((title) => app.best(title));
+  const fronts = app.titles.map((title) => app.entrance(title));
   const row = shelf(app, {
     label: app.text("common.allGames"),
     games: fronts,
-    first: app.best(app.title),
+    first: app.entrance(app.title),
     info: h(
       "div",
       { class: "carousel-info" },
       marks,
-      h(
-        "div",
-        { class: "carousel-row" },
-        meta,
-        button({
-          label: app.text("carousel.enter"),
-          icon: "play",
-          kind: "primary",
-          tip: app.text("carousel.enterTip"),
-          onClick: enter,
-        }),
-      ),
+      button({
+        label: app.text("carousel.enter"),
+        icon: "play",
+        kind: "primary",
+        tip: app.text("carousel.enterTip"),
+        onClick: enter,
+      }),
+      meta,
       h("small", {}, app.text("carousel.browse")),
     ),
     extras: [sound.element],

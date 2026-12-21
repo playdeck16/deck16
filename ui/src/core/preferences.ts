@@ -28,8 +28,6 @@ export interface Preferences {
   friends: readonly string[];
   /** The games that were in line when Deck16 was closed. */
   interrupted: readonly string[];
-  /** Mods marked for grown-ups only stay out of search. Off unless chosen. */
-  hideAdult: boolean;
 }
 
 const names = (value: unknown): string[] =>
@@ -72,7 +70,6 @@ export function readPreferences(settings: Settings, os: Start["build"]["os"]): P
     voiceChat: byGame(stored, VOICE, (value) => (value === true || value === "true" ? true : undefined)),
     friends: names(stored["friends"]),
     interrupted: names(stored["line"]),
-    hideAdult: stored["hide-adult"] === true || stored["hide-adult"] === "true",
   };
 }
 
@@ -80,12 +77,12 @@ export const SETTING = {
   language: "language",
   screen: "screen",
   effects: "interface.effects",
-  hideAdult: "interface.hide-adult",
   startScreen: "interface.start-screen",
   lastGame: "interface.last-game",
   firstStart: "interface.first-start",
   /** How often the way out of a game has been told. */
   wayOut: "interface.way-out",
+  hint: (game: string) => `interface.hint-${game}`,
   friends: "interface.friends",
   line: "interface.line",
   box: (game: string) => `interface.${BOX}${game}`,

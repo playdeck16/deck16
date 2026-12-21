@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import type { App } from "../app.ts";
-import { h } from "../design/dom.ts";
+import { h, sentences } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 
 /** A window inside the window that can be set aside and brought back. */
@@ -79,6 +79,9 @@ export function openWorkDialog(app: App, title: string, ways: Ways, ...content: 
   dialog.addEventListener("close", () => {
     if (!hidden && !dialog.open) end();
   });
+  for (const lead of dialog.querySelectorAll<HTMLElement>("p.lead")) {
+    if (lead.childElementCount === 0) lead.replaceChildren(...sentences(lead.textContent).filter((part) => part !== false && part != null));
+  }
   document.body.append(dialog);
   dialog.showModal();
   return {

@@ -402,7 +402,7 @@ pub struct Wish<'a> {
     pub size: Option<(u32, u32)>,
 }
 
-const MARK: &str = "-Remastered";
+pub const MARK: &str = "-Remastered";
 
 /// Gets the second pair of settings files ready and returns the arguments
 /// that make the game use them. Not to be called while the game is running.

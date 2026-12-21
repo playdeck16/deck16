@@ -59,12 +59,19 @@
   grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
   gap: 0 30px;
   align-items: center;
+  /* The same for every one, so that nothing below it moves. */
+  height: clamp(380px, 54vh, 560px);
   padding: 18px;
 }
 
 .pick-hero > .mod-image {
   justify-self: center;
-  max-height: 62vh;
+  height: 100%;
+}
+
+.pick-text {
+  max-height: 100%;
+  overflow: auto;
 }
 
 .pick-hero > .mod-image img {
@@ -153,11 +160,6 @@
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 18px 14px;
   margin-top: 18px;
-}
-
-.pick-tile[aria-pressed="true"] > .mod-frame,
-.pick-tile[aria-pressed="true"] > .mod-plate {
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05), 0 0 0 2px var(--accent);
 }
 
 .pick-tile[aria-pressed="true"] > b {
@@ -1065,36 +1067,18 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .pick-hero {
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: clamp(560px, 78vh, 760px);
+  }
+
   .pick-text {
     padding: 16px 4px 4px;
   }
 }
 
-.mod-scope {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-left: auto;
-  font-size: 13px;
-  color: var(--mute);
-}
 
-.mod-scope[hidden],
 .chip[hidden] {
   display: none;
 }
 
-/* Quiet: a small mark in the corner of the picture, nothing more. */
-.mod-adult {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: rgb(255 255 255 / 0.85);
-  background: rgb(0 0 0 / 0.45);
-  pointer-events: none;
-}

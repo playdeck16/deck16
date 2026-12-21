@@ -34,6 +34,8 @@ function ask(game: string, page: string): Promise<ModDetails> {
 export interface Extras {
   /** What Deck16 says about it, instead of the archive's own words. */
   text?: string;
+  /** Only its own site has it. */
+  elsewhere?: boolean;
   /** Another one by chance. */
   again?: () => void;
 }
@@ -124,6 +126,10 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
   };
 
   const drawFacts = () => {
+    if (extras.elsewhere) {
+      facts.replaceChildren(h("p", { class: "note" }, app.text("mods.onlyThere")));
+      return;
+    }
     if (!details) {
       facts.replaceChildren(
         h("p", { class: "note", role: "status" }, problem || app.text("mods.asking")),
@@ -175,7 +181,10 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
     const coming = app.state.fetching[page];
     const mod = ownedFrom(app, page);
     const installed = app.state.installed[game] !== undefined;
-    const way = button({ label: app.text(siteOf(page)), small: true, onClick: () => void openAtArchive(app, page) });
+    const way = button({
+      label: `${app.text(siteOf(page))} ↗`, small: !extras.elsewhere, kind: extras.elsewhere ? "primary" : "secondary",
+      tip: app.text("mods.leaves"), onClick: () => void openAtArchive(app, page),
+    });
     const again = extras.again &&
       button({
         label: app.text("mods.surpriseAgain"), small: true,
@@ -185,6 +194,10 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
         },
       });
     const others = h("div", { class: "mod-more" }, again ?? null, way);
+    if (extras.elsewhere) {
+      work.replaceChildren(others);
+      return;
+    }
     if (coming) {
       const percent = percentOf(coming);
       const fill = h("div", {});
@@ -260,6 +273,7 @@ export function openMod(app: App, game: string, entry: ModEntry, extras: Extras 
   void drawPictures();
   drawFacts();
   drawWork();
+  if (extras.elsewhere) return;
   ask(game, page).then(
     (answer) => {
       details = answer;

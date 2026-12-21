@@ -150,6 +150,20 @@ export function underHubs(chosen: readonly Entry[], all: ReadonlyMap<string, Ent
   return [...groups.values()].flat();
 }
 
+/** What the core calls the mode of a hub. */
+export const HUB = "Hub";
+
+export const isHub = ({ server }: Entry) => server.mode === HUB;
+
+/**
+ * Two kinds of place: servers that lead straight into play, and hubs, where
+ * people meet first and choose a match. A match in a hub goes with its hub.
+ */
+export function byKind(shown: readonly Entry[], all: ReadonlyMap<string, Entry>): { direct: Entry[]; hubs: Entry[] } {
+  const ofHub = (entry: Entry) => isHub(entry) || (entry.server.hosted !== undefined && all.has(entry.server.hosted.hub));
+  return { direct: shown.filter((entry) => !ofHub(entry)), hubs: shown.filter(ofHub) };
+}
+
 /** From here on a search can mean a player. */
 export const NAME_LENGTH = 3;
 

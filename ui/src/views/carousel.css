@@ -96,12 +96,6 @@
   padding: 6px 0 max(26px, 4.2vh);
 }
 
-.carousel-row {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-
 .carousel-meta {
   margin: 0;
   font-size: 14px;

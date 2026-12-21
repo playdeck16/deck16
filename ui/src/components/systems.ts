@@ -14,10 +14,10 @@ export function systems(app: App, title: Title, shown: Game, open: (game: Game) 
   return h(
     "ul",
     { class: "system-marks", "aria-label": app.text("game.systems") },
-    ...title.versions.map((game) => {
+    ...app.byRating(title).map((game, place) => {
       const there = app.has(game.id);
       const system = systemOf(game);
-      const best = title.versions.length > 1 && game === app.best(title);
+      const best = title.versions.length > 1 && place === 0;
       const state = [best && app.text("systems.best"), app.text(there ? "systems.there" : "systems.missing")];
       return h(
         "li",

@@ -6,12 +6,13 @@
 import type { App } from "../app.ts";
 import { copyText } from "../components/clipboard.ts";
 import { button, segment } from "../components/controls.ts";
+import { fetchMissing, fetchMod, ownedFrom } from "../components/mod-work.ts";
 import { watchPlace } from "../components/place.ts";
 import { toast } from "../components/toast.ts";
 import * as commands from "../core/commands.ts";
-import type { ErrorInfo, Hosted, Piece, SavedServers, ServerList, Visit } from "../core/types.ts";
+import type { ErrorInfo, ForServer, Hosted, Piece, SavedServers, ServerList, Visit } from "../core/types.ts";
 import {
-  choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, isSilent, mapOf, modeOf, modesOf, nameOf,
+  byKind, choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, HUB, isHub, isSilent, mapOf, modeOf, modesOf, nameOf,
   NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, underHubs, type Wishes,
 } from "../data/servers.ts";
 import type { Game } from "../data/games.ts";
@@ -37,6 +38,8 @@ const wishes = new Map<string, Wishes>();
 
 /** Changes that matter for the details of a server. */
 const REACT = ["installed", "playing", "wanted", "friends"] as const;
+/** The games for which Deck16 can say what a server plays with. */
+const NEEDS_LOOKED_UP: readonly string[] = ["unreal", "ut99", "ut2003", "ut2004", "ut3"];
 
 const COLUMNS: [Order, TextKey][] = [
   ["name", "servers.server"],
@@ -49,9 +52,6 @@ const COLUMNS: [Order, TextKey][] = [
 const STATES = {
   waiting: "servers.stateWaiting", running: "servers.stateRunning", over: "servers.stateOver",
 } as const satisfies Record<string, TextKey>;
-
-/** What the core calls the mode of a hub. */
-const HUB = "Hub";
 
 interface Row {
   element: HTMLElement;
@@ -107,7 +107,7 @@ export function serversView(app: App): View {
       if (changed.has("game")) open();
       else if (REACT.some((key) => changed.has(key))) {
         element.dispatchEvent(new Event("games"));
-      }
+      } else if (changed.has("fetching")) element.dispatchEvent(new Event("fetching"));
     },
     destroy: () => stop(),
   };
@@ -324,7 +324,14 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
 
   function draw(): void {
     shown = underHubs(choose(entries.values(), wish, favourites), entries);
+    const { direct, hubs } = byKind(shown, entries);
+    // Only where there are hubs do the two kinds need telling apart.
+    if (hubs.length > 0) shown = [...direct, ...hubs];
     const elements = shown.slice(0, limit).map((entry) => rowOf(entry).element);
+    if (hubs.length > 0) {
+      if (direct.length < elements.length) elements.splice(direct.length, 0, kindHead("servers.hubs", "servers.hubsLead"));
+      if (direct.length > 0) elements.unshift(kindHead("servers.direct", "servers.directLead"));
+    }
     if (elements.length > 0) {
       const { scrollTop } = body;
       const focused = document.activeElement;
@@ -338,6 +345,9 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     drawSummary();
     drawFriends();
   }
+
+  const kindHead = (name: TextKey, lead: TextKey) =>
+    h("div", { class: "server-kind" }, h("h3", {}, app.text(name)), h("p", {}, app.text(lead)));
 
   /** Who of the friends is playing, and where. */
   function drawFriends(): void {
@@ -625,6 +635,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       const entry = changed && entries.get(changed);
       if (entry) rows.get(changed)?.update(entry);
     }
+    needs = null;
     drawDetails();
     void look();
   }
@@ -642,6 +653,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
         learn(entry, now);
         rows.get(address)?.update(entry);
       }
+      if (preparing !== address) void lookForNeeds(address);
     } catch (thrown) {
       if (!alive() || chosen !== address) return;
       visitProblem = commands.asErrorInfo(thrown);
@@ -699,10 +711,10 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
         "div",
         { class: "actions" },
         button({
-          label: app.text("servers.join"),
+          label: app.text(entry && isHub(entry) ? "servers.enterHub" : "servers.join"),
           icon: "play",
           kind: "primary",
-          disabled: !ready,
+          disabled: !ready || preparing !== null,
           onClick: () => void join(address),
         }),
         button({
@@ -732,6 +744,8 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
                 ? app.text("game.incomplete")
                 : app.text("servers.notInstalled", { game: gameName }),
           ),
+      entry && isHub(entry) ? h("p", { class: "note" }, app.text("servers.hubsLead")) : null,
+      needsList(address),
       hosted?.netcode_plus ? netcodeNote() : null,
       openMatches(address),
       facts?.password ? h("p", { class: "note" }, icon("lock", 13), app.text("servers.password")) : null,
@@ -836,6 +850,123 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     }
   }
 
+  // ------------------------------------------- what the server plays with
+
+  /** What the chosen server needs, once that is known. */
+  let needs: { of: string; all: ForServer[] } | null = null;
+  /** The server the missing things are fetched for. */
+  let preparing: string | null = null;
+  /** When the first bytes came, to tell how long the rest takes. */
+  let began = 0;
+
+  const missingFor = (address: string): ForServer[] =>
+    needs?.of === address ? needs.all.filter(({ there, from }) => !there && from) : [];
+
+  async function lookForNeeds(address: string): Promise<void> {
+    if (!NEEDS_LOOKED_UP.includes(game) || !app.state.installed[game]) return;
+    const entry = entries.get(address);
+    const map = visit?.facts.map || entry?.server.map || "";
+    const all = await commands.serverNeeds(game, map, visit?.mutators ?? []).catch(() => []);
+    if (!alive() || chosen !== address) return;
+    const before = JSON.stringify(needs);
+    needs = { of: address, all };
+    if (JSON.stringify(needs) !== before) drawDetails();
+  }
+
+  /** How far the missing things are, all together. */
+  function progressNow(address: string): { part: number; seconds: number | null } {
+    const all = missingFor(address);
+    const total = all.reduce((sum, { from }) => sum + from!.size, 0);
+    let done = 0;
+    for (const { from } of all) {
+      const coming = app.state.fetching[from!.entry.page];
+      // Unpacking and laying it down count as loaded.
+      if (coming) done += coming.step === "load" ? Math.min(coming.done, from!.size) : coming.step === "ask" ? 0 : from!.size;
+      else if (ownedFrom(app, from!.entry.page)) done += from!.size;
+    }
+    if (done > 0 && began === 0) began = Date.now();
+    const took = began ? (Date.now() - began) / 1000 : 0;
+    const part = total > 0 ? done / total : 0;
+    return { part, seconds: took > 1 && part > 0.02 ? Math.ceil((took / part) * (1 - part)) : null };
+  }
+
+  const readyBar = h("div", {});
+  const readyText = h("span", { role: "status" });
+  function drawProgress(): void {
+    if (!preparing) return;
+    const { part, seconds } = progressNow(preparing);
+    const percent = Math.min(99, Math.floor(part * 100));
+    css(readyBar, { transform: `scaleX(${part})` });
+    readyText.textContent = [
+      `${percent} %`,
+      seconds !== null &&
+        (seconds < 60
+          ? app.text("servers.secondsLeft", { count: Math.max(1, seconds) })
+          : app.text("servers.minutesLeft", { count: Math.ceil(seconds / 60) })),
+    ].filter(Boolean).join(" · ");
+  }
+
+  /** Fetches what is missing. Answers whether everything it knew came. */
+  async function prepare(address: string): Promise<boolean> {
+    if (preparing) return false;
+    preparing = address;
+    began = 0;
+    drawDetails();
+    let all = true;
+    try {
+      for (const { from } of missingFor(address)) {
+        const { entry, sha1 } = from!;
+        if (!(await fetchMod(app, game, entry, sha1))) {
+          all = false;
+          continue;
+        }
+        const mod = ownedFrom(app, entry.page);
+        if (mod) await fetchMissing(app, mod);
+      }
+    } finally {
+      preparing = null;
+    }
+    if (!alive()) return false;
+    await lookForNeeds(address);
+    drawDetails();
+    return all;
+  }
+
+  /** What the server plays with, each with a tick once it is there. */
+  function needsList(address: string): HTMLElement | null {
+    if (needs?.of !== address || needs.all.length === 0) return null;
+    const size = missingFor(address).reduce((sum, { from }) => sum + from!.size, 0);
+    const unknown = needs.all.some(({ there, from }) => !there && !from);
+    if (preparing === address) drawProgress();
+    return h(
+      "div",
+      { class: "server-needs" },
+      h("b", {}, app.text("servers.needs")),
+      h(
+        "ul",
+        {},
+        ...needs.all.map(({ name, there, from }) =>
+          h(
+            "li",
+            { class: there ? "there" : "" },
+            h("i", { "aria-hidden": "true" }, there ? icon("ok", 12) : null),
+            h("span", {}, name),
+            h("small", {}, there ? app.text("servers.isThere") : from ? i18n.size(from.size) : app.text("servers.fromServer")),
+          ),
+        ),
+      ),
+      preparing === address
+        ? h("div", { class: "server-ready" }, readyText, h("div", { class: "install-bar" }, readyBar))
+        : size > 0
+          ? button({
+              label: app.text("servers.getReady", { size: i18n.size(size) }), icon: "download", small: true,
+              disabled: !app.canPlay(game) || preparing !== null, onClick: () => void prepare(address),
+            })
+          : null,
+      unknown ? h("p", { class: "note" }, app.text("servers.fromServerNote")) : null,
+    );
+  }
+
   // --------------------------------------------------------------- actions
 
   async function toggleFavourite(address: string): Promise<void> {
@@ -848,7 +979,11 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
   }
 
   async function join(address: string, watch = false): Promise<void> {
-    if (!app.canPlay(game)) return;
+    if (!app.canPlay(game) || preparing) return;
+    // Loading first is quicker than what the server sends, and shows how far
+    // it is. Without it the game fetches everything itself, as ever.
+    if (chosen === address && missingFor(address).length > 0) await prepare(address);
+    if (!alive() || !app.canPlay(game)) return;
     await app.play(game, address, watch);
     if (!alive()) return;
     takeSaved(await commands.savedServers(game));
@@ -902,6 +1037,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
       },
       on,
     );
+    body.closest(".servers")?.addEventListener("fetching", drawProgress, on);
     drawDetails();
     markOrder();
     draw();

@@ -497,13 +497,26 @@ fn lay_menus_2004(place: &Place, height: u32) -> io::Result<()> {
             continue;
         };
         let new = menus_2004(&text, height);
+        // What Deck16 wrote is noted beside it. Anything else there is the
+        // user's, and stays.
+        let note = own.with_extension("deck16");
+        let now = fs::read(&own).ok();
+        let ours = |bytes: &Vec<u8>| {
+            fs::read_to_string(&note).is_ok_and(|noted| noted == crate::online::hash(bytes))
+        };
+        if now.as_ref().is_some_and(|bytes| !ours(bytes)) {
+            continue;
+        }
         if new == text {
-            // The game's own do; what lies there is ours alone.
-            if own.is_file() {
+            // The game's own do.
+            if now.is_some() {
                 fs::remove_file(own)?;
+                fs::remove_file(note)?;
             }
         } else if screen::read(&own).map_or(true, |(now, _)| now != new) {
             fs::create_dir_all(own.parent().unwrap_or(&own))?;
+            // The note first: a file without one would count as the user's.
+            fs::write(note, crate::online::hash(&screen::encode(&new, encoding)))?;
             screen::write_as_is(&own, &new, encoding)?;
         }
     }
@@ -971,6 +984,36 @@ mod tests {
         let large = menus_2004(text, 2160);
         assert!(large.contains("[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.Verdana24\")\r\n"));
         assert!(large.contains("(\"2K4Fonts.Verdana14\")") && large.contains("FontEurostile17"));
+    }
+
+    #[test]
+    fn menus_the_user_translated_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place {
+            install_dir: dir.path().join("UT2004.app"),
+            data_dir: dir.path().join("data"),
+            ..place(dir.path(), "UT2004")
+        };
+        let inside = place
+            .install_dir
+            .join("Contents/Resources/SystemLocalized/int");
+        fs::create_dir_all(&inside).unwrap();
+        let text = "[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.FontSmallText\",\"2K4Fonts.Verdana14\")\r\n";
+        fs::write(inside.join("GUI2K4.int"), text).unwrap();
+        let own = place.data_dir.join("SystemLocalized/int/GUI2K4.int");
+        // Ours comes and goes with the screen.
+        lay_menus_2004(&place, 2160).unwrap();
+        assert!(fs::read_to_string(&own).unwrap().contains("Verdana2"));
+        lay_menus_2004(&place, 1440).unwrap();
+        lay_menus_2004(&place, 0).unwrap();
+        assert!(!own.exists());
+        assert_eq!(fs::read_dir(own.parent().unwrap()).unwrap().count(), 0);
+        // Theirs stays, whatever the screen.
+        fs::write(&own, "[Mine]\r\n").unwrap();
+        for height in [2160, 0] {
+            lay_menus_2004(&place, height).unwrap();
+            assert_eq!(fs::read_to_string(&own).unwrap(), "[Mine]\r\n");
+        }
     }
 
     #[test]

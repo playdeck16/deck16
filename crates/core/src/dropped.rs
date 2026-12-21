@@ -1398,7 +1398,8 @@ pub fn bring(
     let total: u64 = chosen.iter().filter(slow).map(|find| find.size).sum();
     let mut before = 0;
     let mut brought = Brought::default();
-    let mut consoles = Consoles::load(&context.data_dir);
+    let before_all = Consoles::load(&context.data_dir);
+    let mut consoles = before_all.clone();
     let in_view = context.in_view.as_deref();
     for find in &chosen {
         cancel.check()?;
@@ -1534,9 +1535,11 @@ pub fn bring(
     }
     brought.titles.dedup();
     if !brought.titles.is_empty() {
-        consoles
-            .save(&context.data_dir)
-            .map_err(write_error(&context.data_dir))?;
+        // Copying takes minutes, and the user may have changed something.
+        Consoles::change(&context.data_dir, |now| {
+            now.take_over(&consoles, &before_all);
+        })
+        .map_err(write_error(&context.data_dir))?;
     }
     Ok(brought)
 }

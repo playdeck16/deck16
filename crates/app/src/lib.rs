@@ -984,7 +984,10 @@ fn bring_when_open(session: &crate::session::Session, deck16: &WebviewWindow) {
 #[cfg(target_os = "macos")]
 fn listen_while_ahead(session: &crate::session::Session, ahead: &AtomicBool, app: &AppHandle) {
     while let Some(process) = session.process() {
-        let now = matches!(game_window::place_of(process), game_window::Place::InFront);
+        // What the system hands out is given back each time, not at the end.
+        let now = objc2::rc::autoreleasepool(|_| {
+            matches!(game_window::place_of(process), game_window::Place::InFront)
+        });
         if ahead.swap(now, Ordering::Relaxed) != now {
             listen_for_keys(app, now);
             window_mode::cover_menu_bar(app, now);

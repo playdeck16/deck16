@@ -971,8 +971,8 @@ impl Shell {
     /// not starting any more. Looked for once per run and per lost file.
     fn find_moved(&self) {
         let mut looked = self.moved.lock().unwrap_or_else(|e| e.into_inner());
-        let mut consoles = Consoles::load(&self.data_dir);
-        let lost: BTreeSet<PathBuf> = consoles
+        let before = Consoles::load(&self.data_dir);
+        let lost: BTreeSet<PathBuf> = before
             .places()
             .filter(|place| !place.exists())
             .map(Path::to_owned)
@@ -981,8 +981,10 @@ impl Shell {
             return;
         }
         looked.extend(lost);
-        if consoles.find_moved() {
-            let kept = consoles.save(&self.data_dir);
+        let mut found = before.clone();
+        if found.find_moved() {
+            // Somebody may have changed the list during the search.
+            let kept = Consoles::change(&self.data_dir, |now| now.follow(&found, &before));
             self.write(
                 Level::Info,
                 "discs-found-again",
@@ -1002,9 +1004,7 @@ impl Shell {
     }
 
     fn change_consoles(&self, change: impl FnOnce(&mut Consoles)) -> Result<(), ErrorInfo> {
-        let mut consoles = Consoles::load(&self.data_dir);
-        change(&mut consoles);
-        consoles.save(&self.data_dir).map_err(|error| ErrorInfo {
+        Consoles::change(&self.data_dir, change).map_err(|error| ErrorInfo {
             code: "io-error",
             message: format!("the choice cannot be kept: {error}"),
             details: Vec::new(),
@@ -2041,7 +2041,7 @@ impl Shell {
 
     /// The keys for leaving a game are taken by another program.
     pub(crate) fn note_missing_keys(&self) {
-        self.write(Level::Warning, "keys-not-free", "Shift+Escape");
+        self.write(Level::Warning, "keys-not-free", crate::game_window::KEYS);
     }
 
     /// Waits for the end of the game Deck16 started. `None`: there is none.

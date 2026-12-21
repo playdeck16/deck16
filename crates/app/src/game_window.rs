@@ -9,18 +9,112 @@ use std::cell::RefCell;
 /// What ends every program of the system: on a Mac Command and Q. Wine and
 /// the emulators would end a game at once with it; Deck16 asks before.
 /// Elsewhere Shift and Escape, as Escape alone belongs to the games' menus.
+#[cfg(not(target_os = "macos"))]
 fn keys() -> HotKey {
-    if cfg!(target_os = "macos") {
-        HotKey::new(Some(Modifiers::META), Code::KeyQ)
-    } else {
-        HotKey::new(Some(Modifiers::SHIFT), Code::Escape)
+    HotKey::new(Some(Modifiers::SHIFT), Code::Escape)
+}
+
+#[cfg(target_os = "macos")]
+fn keys() -> HotKey {
+    let q = layout::q();
+    Q.store(q, std::sync::atomic::Ordering::Relaxed);
+    let code = match q {
+        0 => Code::KeyA,
+        7 => Code::KeyX,
+        _ => Code::KeyQ,
+    };
+    HotKey::new(Some(Modifiers::META), code)
+}
+
+/// The keys of [`keys`] for the log.
+pub const KEYS: &str = if cfg!(target_os = "macos") {
+    "Command+Q"
+} else {
+    "Shift+Escape"
+};
+
+/// The number of the key that writes a Q, as [`keys`] found it last.
+#[cfg(target_os = "macos")]
+static Q: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(12);
+
+/// Where the letters are. The system numbers keys by their place, and in
+/// France the Q is where others have the A.
+#[cfg(target_os = "macos")]
+mod layout {
+    use std::ffi::c_void;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        static kTISPropertyUnicodeKeyLayoutData: *const c_void;
+        fn TISCopyCurrentKeyboardLayoutInputSource() -> *mut c_void;
+        fn TISGetInputSourceProperty(source: *mut c_void, key: *const c_void) -> *const c_void;
+        fn LMGetKbdType() -> u8;
+        fn UCKeyTranslate(
+            layout: *const c_void,
+            key: u16,
+            action: u16,
+            modifiers: u32,
+            keyboard: u32,
+            options: u32,
+            dead: *mut u32,
+            most: usize,
+            length: *mut usize,
+            text: *mut u16,
+        ) -> i32;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFDataGetBytePtr(data: *const c_void) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// The key that means Q together with Command: the usual one, the one of
+    /// the French keyboard or the one of Dvorak's. Only on the main thread.
+    pub fn q() -> u16 {
+        const USUAL: u16 = 12;
+        const DOWN: u16 = 0;
+        const COMMAND: u32 = 1;
+        const NO_DEAD_KEYS: u32 = 1;
+        // SAFETY: the source is asked for, used and given back here; its
+        // layout belongs to it and is only read before that. The text has
+        // the room that is named.
+        unsafe {
+            let source = TISCopyCurrentKeyboardLayoutInputSource();
+            if source.is_null() {
+                return USUAL;
+            }
+            let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+            let found = if data.is_null() {
+                None
+            } else {
+                let layout = CFDataGetBytePtr(data);
+                [USUAL, 0, 7].into_iter().find(|&key| {
+                    let (mut dead, mut length, mut text) = (0, 0, [0_u16; 4]);
+                    let answer = UCKeyTranslate(
+                        layout,
+                        key,
+                        DOWN,
+                        COMMAND,
+                        LMGetKbdType().into(),
+                        NO_DEAD_KEYS,
+                        &mut dead,
+                        text.len(),
+                        &mut length,
+                        text.as_mut_ptr(),
+                    );
+                    answer == 0 && length == 1 && text[0] | 0x20 == u16::from(b'q')
+                })
+            };
+            CFRelease(source);
+            found.unwrap_or(USUAL)
+        }
     }
 }
 
 thread_local! {
     /// Lives on the main thread, and only while a game is running: at other
     /// times the keys belong to whoever else wants them.
-    static MANAGER: RefCell<Option<GlobalHotKeyManager>> = const { RefCell::new(None) };
+    static MANAGER: RefCell<Option<(GlobalHotKeyManager, HotKey)>> = const { RefCell::new(None) };
 }
 
 /// Looks at the keyboard itself while `running` says so, and calls `pressed`.
@@ -31,14 +125,11 @@ thread_local! {
 #[cfg(target_os = "macos")]
 pub fn watch_keys(running: impl Fn() -> bool, in_front: impl Fn() -> bool, pressed: impl Fn()) {
     use objc2_core_graphics::{CGEventFlags, CGEventSource, CGEventSourceStateID};
-    /// The key that carries Q on most keyboards. On others the system's own
-    /// way, [`listen`], knows better.
-    const Q: u16 = 12;
     let state = CGEventSourceStateID::CombinedSessionState;
     let mut before = false;
     while running() {
         std::thread::sleep(std::time::Duration::from_millis(40));
-        let now = CGEventSource::key_state(state, Q)
+        let now = CGEventSource::key_state(state, Q.load(std::sync::atomic::Ordering::Relaxed))
             && CGEventSource::flags_state(state).contains(CGEventFlags::MaskCommand);
         // Whoever ends another program meanwhile does not mean the game.
         if now && !before && in_front() {
@@ -61,8 +152,8 @@ pub fn on_keys(pressed: impl Fn() + Send + Sync + 'static) {
 /// Returns whether the keys work; without them the game has its own way out.
 pub fn listen(on: bool) -> bool {
     MANAGER.with_borrow_mut(|manager| {
-        if let Some(old) = manager.take() {
-            let _ = old.unregister(keys());
+        if let Some((old, keys)) = manager.take() {
+            let _ = old.unregister(keys);
         }
         if !on {
             return true;
@@ -70,8 +161,9 @@ pub fn listen(on: bool) -> bool {
         let Ok(new) = GlobalHotKeyManager::new() else {
             return false;
         };
-        let works = new.register(keys()).is_ok();
-        *manager = Some(new);
+        let keys = keys();
+        let works = new.register(keys).is_ok();
+        *manager = Some((new, keys));
         works
     })
 }
@@ -85,6 +177,7 @@ mod system {
         NSRunningApplication,
     };
     use objc2_foundation::NSObjectProtocol;
+    use std::sync::{Mutex, PoisonError};
 
     fn by_number(process: u32) -> Option<Retained<NSRunningApplication>> {
         NSRunningApplication::runningApplicationWithProcessIdentifier(process.try_into().ok()?)
@@ -100,19 +193,34 @@ mod system {
     /// `process`. Wine is only asked to start a game and hands it to a
     /// process of its own, in the same group.
     fn app(process: u32) -> Option<Retained<NSRunningApplication>> {
+        /// Whom it was found to be last. Asking the system for a group of
+        /// processes starts one more, several times a second.
+        static LAST: Mutex<(u32, u32)> = Mutex::new((0, 0));
         let started = by_number(process);
         if started.as_deref().is_some_and(is_game) {
             return started;
+        }
+        let (of, last) = *LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if of == process {
+            if let Some(app) = by_number(last).filter(|app| is_game(app) && !app.isTerminated()) {
+                return Some(app);
+            }
         }
         let group = std::process::Command::new("/usr/bin/pgrep")
             .args(["-g", &process.to_string()])
             .output()
             .ok()?;
-        String::from_utf8_lossy(&group.stdout)
+        let game = String::from_utf8_lossy(&group.stdout)
             .lines()
             .filter_map(|line| by_number(line.trim().parse().ok()?))
-            .find(|app| is_game(app))
-            .or(started)
+            .find(|app| is_game(app));
+        if let Some(number) = game
+            .as_ref()
+            .and_then(|app| app.processIdentifier().try_into().ok())
+        {
+            *LAST.lock().unwrap_or_else(PoisonError::into_inner) = (process, number);
+        }
+        game.or(started)
     }
 
     /// Where the game is, seen from the user.

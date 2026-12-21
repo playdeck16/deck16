@@ -71,6 +71,8 @@ impl Job {
                 }
             }
             programs.sort();
+            // The copy that Deck16 starts in its place.
+            programs.push(crate::early_pads::copy_of(&emulator.id, data_dir));
             saves = Some(data).filter(|data| data.is_dir());
         }
         // A port is built for this title alone.
@@ -85,7 +87,7 @@ impl Job {
             emulator,
             port_saves,
             copies: copies.into_iter().filter(|path| path.exists()).collect(),
-            programs,
+            programs: programs.into_iter().filter(|path| path.exists()).collect(),
             saves,
             stays,
         };
@@ -184,7 +186,7 @@ pub fn plan(title: &str, data_dir: &Path) -> Result<Plan, RemoveError> {
 /// of its emulator stay for the next time. Answers with the bytes that
 /// became free.
 pub fn remove(title: &str, data_dir: &Path, keep_saves: bool) -> Result<u64, RemoveError> {
-    let mut consoles = Consoles::load(data_dir);
+    let consoles = Consoles::load(data_dir);
     let job = Job::new(&consoles, title, data_dir)?;
     let running = job
         .emulator
@@ -198,8 +200,7 @@ pub fn remove(title: &str, data_dir: &Path, keep_saves: bool) -> Result<u64, Rem
         move |source| RemoveError::Failed { path, source }
     };
     // First it is forgotten: half a game is none.
-    consoles.forget(title);
-    consoles.save(data_dir).map_err(failed(data_dir))?;
+    Consoles::change(data_dir, |consoles| consoles.forget(title)).map_err(failed(data_dir))?;
     let mut freed = 0;
     for place in job.places(keep_saves) {
         let bytes = weight(std::slice::from_ref(&place));

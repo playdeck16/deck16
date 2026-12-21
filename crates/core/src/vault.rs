@@ -267,19 +267,29 @@ impl Vault {
             return Ok(art);
         }
         let original = self.picture_with(large, fetch)?;
-        // What cannot be read here the page may still be able to show.
-        let Some(bytes) = smaller(&original.bytes) else {
+        // One after the other: a large one takes much memory while it is read.
+        static READING: Mutex<()> = Mutex::new(());
+        let reading = READING.lock().unwrap_or_else(PoisonError::into_inner);
+        let made = smaller(&original.bytes);
+        drop(reading);
+        // Small already, and kept so that it is not looked at each time. What
+        // cannot be read here the page may still be able to show.
+        let kept_as_is = made.is_none();
+        if kept_as_is && original.bytes.len() > 1024 * 1024 {
             return Ok(original);
-        };
+        }
+        let bytes = made.unwrap_or(original.bytes);
         let half = file.with_extension("half");
         let _ = fs::create_dir_all(&folder)
             .and_then(|()| fs::write(&half, &bytes))
             .and_then(|()| fs::rename(&half, &file));
         keep_newest(&folder, SMALL_KEPT);
-        Ok(Art {
-            bytes,
-            media_type: "image/jpeg",
-        })
+        let media_type = if kept_as_is {
+            original.media_type
+        } else {
+            "image/jpeg"
+        };
+        Ok(Art { bytes, media_type })
     }
 
     /// Where a picture is kept.

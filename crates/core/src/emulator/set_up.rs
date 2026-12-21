@@ -65,9 +65,18 @@ pub struct Consoles {
 }
 
 /// The endings of discs and system files that are looked for when they moved.
-const MOVABLE: [&str; 9] = [
-    "iso", "xiso", "chd", "cue", "gdi", "img", "bin", "rom", "mdf",
+const MOVABLE: [&str; 12] = [
+    "iso", "xiso", "chd", "cue", "gdi", "cdi", "img", "raw", "bin", "rom", "mdf", "sfo",
 ];
+/// Folders in which programs are built. They are full of files, and none is
+/// a disc.
+const NO_DISCS: [&str; 2] = ["target", "node_modules"];
+/// How long the search may take: somebody waits for the page meanwhile.
+const LONGEST_SEARCH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Held while the list is read, changed and written, so that no change is
+/// written over by another.
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The nearest folder above a file that is still there. `None`: that is the
 /// home itself or something above it, too much to look through.
@@ -200,7 +209,51 @@ impl Consoles {
             .unwrap_or_default()
     }
 
-    pub fn save(&self, data_dir: &Path) -> io::Result<()> {
+    /// Changes what is remembered. The only way to do so: several may want
+    /// to at the same time.
+    pub fn change(data_dir: &Path, change: impl FnOnce(&mut Self)) -> io::Result<()> {
+        let _alone = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut consoles = Self::load(data_dir);
+        change(&mut consoles);
+        consoles.save(data_dir)
+    }
+
+    /// Takes over the games and system files that `other` found since it
+    /// was the same as `before`.
+    pub fn take_over(&mut self, other: &Self, before: &Self) {
+        for (title, game) in &other.games {
+            if before.games.get(title) != Some(game) {
+                self.games.insert(title.clone(), game.clone());
+            }
+        }
+        for (file, place) in &other.files {
+            if before.files.get(file) != Some(place) {
+                self.files.insert(*file, place.clone());
+            }
+        }
+    }
+
+    /// The same for what was only somewhere else: what was changed or
+    /// removed meanwhile stays as it is now.
+    pub fn follow(&mut self, found: &Self, before: &Self) {
+        for (title, game) in &mut self.games {
+            if let (Some(new), true) = (
+                found.games.get(title),
+                before.games.get(title) == Some(game),
+            ) {
+                *game = new.clone();
+            }
+        }
+        for (file, place) in &mut self.files {
+            if let (Some(new), true) =
+                (found.files.get(file), before.files.get(file) == Some(place))
+            {
+                *place = new.clone();
+            }
+        }
+    }
+
+    fn save(&self, data_dir: &Path) -> io::Result<()> {
         fs::create_dir_all(data_dir)?;
         let temporary = data_dir.join("consoles.json.tmp");
         fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
@@ -277,7 +330,11 @@ impl Consoles {
                 .any(|other| other != room && room.starts_with(other))
         });
         let mut again = false;
-        for file in with_folders(&rooms) {
+        let until = std::time::Instant::now() + LONGEST_SEARCH;
+        for file in nearest_first(rooms, until) {
+            if std::time::Instant::now() > until {
+                break;
+            }
             let ending = file.extension().map(|end| end.to_ascii_lowercase());
             if !ending.is_some_and(|end| MOVABLE.iter().any(|known| end == *known)) {
                 continue;
@@ -1194,7 +1251,8 @@ fn rpcs3_controller(home: &Path, pad: Option<&str>) -> io::Result<()> {
         .join("global")
         .join("Default.yml");
     match fs::read_to_string(&file) {
-        Ok(now) if !now.starts_with(RPCS3_OURS) => return Ok(()),
+        // An empty one is nobody's choice, but was never written to its end.
+        Ok(now) if !now.trim().is_empty() && !now.starts_with(RPCS3_OURS) => return Ok(()),
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
@@ -1253,10 +1311,7 @@ fn rpcs3_controller(home: &Path, pad: Option<&str>) -> io::Result<()> {
             text
         }
     };
-    if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    fs::write(file, text)
+    crate::screen::replace(&file, text.as_bytes())
 }
 
 fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
@@ -2099,7 +2154,40 @@ fn make_executable(program: &Path) -> io::Result<()> {
     fs::metadata(program).map(drop)
 }
 
-/// The files, and instead of a folder the ones in it, three levels deep.
+/// The files in folders and those below, the nearest first: whoever renames
+/// a folder rarely puts it far away.
+fn nearest_first(rooms: Vec<PathBuf>, until: std::time::Instant) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut open = rooms;
+    for _ in 0..=MOST_FOLDERS {
+        let mut below = Vec::new();
+        for folder in open {
+            if files.len() >= MOST_FILES || std::time::Instant::now() > until {
+                return files;
+            }
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_file() {
+                    files.push(entry.path());
+                } else if kind.is_dir()
+                    && !name.starts_with('.')
+                    && !name.ends_with(".app")
+                    && !NO_DISCS.contains(&name.as_str())
+                {
+                    below.push(entry.path());
+                }
+            }
+        }
+        below.sort_unstable();
+        open = below;
+    }
+    files
+}
+
+/// The files, and instead of a folder the ones in it, some levels deep.
 pub(crate) fn with_folders(files: &[PathBuf]) -> Vec<PathBuf> {
     let mut all = Vec::new();
     let mut open: Vec<(PathBuf, u8)> = files.iter().rev().map(|file| (file.clone(), 0)).collect();
@@ -2318,6 +2406,75 @@ mod tests {
         fs::remove_file(folder.join("Boot ROM.bin")).unwrap();
         assert!(!consoles.find_moved());
         assert_eq!(consoles.places().count(), 1);
+    }
+
+    #[test]
+    fn what_changed_during_a_search_or_a_copy_is_not_written_over() {
+        let game = |path: &str| Game {
+            path: path.into(),
+            begins: None,
+        };
+        let mut before = Consoles::default();
+        for title in ["uc", "uc2", "dc"] {
+            before.games.insert(title.into(), game("old"));
+        }
+        let mut found = before.clone();
+        for title in ["uc", "uc2", "dc"] {
+            found.games.insert(title.into(), game("found"));
+        }
+        // Meanwhile one was removed, one brought anew and one drawn sharper.
+        let mut now = before.clone();
+        now.games.remove("uc");
+        now.games.insert("uc2".into(), game("new"));
+        now.plain.insert("dc".into());
+        let mut followed = now.clone();
+        followed.follow(&found, &before);
+        assert_eq!(followed.games.get("uc"), None);
+        assert_eq!(followed.games["uc2"], game("new"));
+        assert_eq!(followed.games["dc"], game("found"));
+        assert!(followed.plain.contains("dc"));
+        // What was dropped counts in any case, and nothing else changes.
+        let mut brought = before.clone();
+        brought.games.insert("ps2".into(), game("brought"));
+        now.take_over(&brought, &before);
+        assert_eq!(now.games["ps2"], game("brought"));
+        assert_eq!(now.games["uc2"], game("new"));
+        assert_eq!(now.games.get("uc"), None);
+    }
+
+    #[test]
+    fn the_search_takes_the_nearest_first_and_leaves_what_is_built() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in [
+            "a/b/c/far.iso",
+            "z/near.iso",
+            "target/no.bin",
+            "X.app/no.bin",
+            ".git/no.bin",
+        ] {
+            let file = dir.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        let until = std::time::Instant::now() + LONGEST_SEARCH;
+        let names: Vec<_> = nearest_first(vec![dir.path().to_owned()], until)
+            .iter()
+            .map(|file| file.file_name().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["near.iso", "far.iso"]);
+    }
+
+    #[test]
+    fn a_controller_file_of_rpcs3_cut_short_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("input_configs/global/Default.yml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "").unwrap();
+        rpcs3_controller(dir.path(), None).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().starts_with(RPCS3_OURS));
+        fs::write(&file, "Player 1 Input:\n  Handler: Keyboard\n").unwrap();
+        rpcs3_controller(dir.path(), None).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().starts_with(RPCS3_OURS));
     }
 
     #[test]

@@ -699,13 +699,18 @@ pub(crate) fn write(target: &Path, text: &str, encoding: Encoding) -> io::Result
 
 /// The same, for what the user wrote.
 pub(crate) fn write_as_is(target: &Path, text: &str, encoding: Encoding) -> io::Result<()> {
+    replace(target, &encode(text, encoding))
+}
+
+/// Writes a file so that it is never there by half.
+pub(crate) fn replace(target: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(directory) = target.parent() {
         fs::create_dir_all(directory)?;
     }
     let mut name = target.file_name().unwrap_or_default().to_owned();
     name.push(".deck16-tmp");
     let temporary = target.with_file_name(name);
-    let written = fs::write(&temporary, encode(text, encoding)).and_then(|()| {
+    let written = fs::write(&temporary, bytes).and_then(|()| {
         if let Ok(old) = fs::metadata(target) {
             fs::set_permissions(&temporary, old.permissions())?;
         }
@@ -758,7 +763,7 @@ fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     ))
 }
 
-fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
+pub(crate) fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     match encoding {
         // Only what `decode` made from bytes and plain ASCII gets here.
         Encoding::Bytes => text.chars().map(|c| c as u8).collect(),

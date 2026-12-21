@@ -207,6 +207,8 @@ const WRAP_OAL: (u64, &str) = (
     418_480,
     "f09de0f22f66ad53c94ae9c94ef39d82a2116d882a4f14d92f06e63b18a40d71",
 );
+/// The same as an earlier Deck16 left it: it still opened every device.
+const WRAP_OAL_BEFORE: &str = "0a5297f77ed14c8612d747923154ddafad9e9cca695ac66e3efd254a7c65913c";
 /// The same, asking for buffers that Wine gives.
 const WRAP_OAL_FOR_WINE: &str = "5991174ee8b9f93efee2ea05f9379da34e6bcc9efca13486c0db45f5e98a922c";
 /// Where it asks for sound buffers on the sound card: flags 0x180B4, of
@@ -240,12 +242,16 @@ fn mixed_by_wine(place: &Place) -> bool {
         return false;
     };
     let mut changed = false;
-    if hash(&bytes) != WRAP_OAL_FOR_WINE {
+    let now = hash(&bytes);
+    if now != WRAP_OAL_FOR_WINE {
         let before = binaries.join("wrap_oal_backup.dll");
-        // An earlier Deck16 may have changed less of it.
-        let Some(for_wine) =
-            without_hardware(&bytes).or_else(|| without_hardware(&fs::read(&before).ok()?))
-        else {
+        // Any other one the user put there, and it stays.
+        let known = if now == WRAP_OAL_BEFORE {
+            fs::read(&before).unwrap_or_default()
+        } else {
+            bytes
+        };
+        let Some(for_wine) = without_hardware(&known) else {
             return false;
         };
         bytes = for_wine;
@@ -286,9 +292,9 @@ pub fn xmp_list(place: &Place) -> bool {
     };
     let user = file.with_file_name("User.ini");
     let nameless = fs::read(&user).is_ok_and(|bytes| {
-        String::from_utf8_lossy(&bytes)
-            .lines()
-            .any(|line| line.trim_end().eq_ignore_ascii_case("Name=Player"))
+        let text = String::from_utf8_lossy(&bytes);
+        crate::screen::value_of(&text, "DefaultPlayer", "Name")
+            .is_some_and(|name| name.eq_ignore_ascii_case("Player"))
     });
     if nameless {
         with_setting(&user, "DefaultPlayer", "Name", "XMPPlayer");
@@ -380,10 +386,10 @@ fn with_setting(file: &Path, section: &str, key: &str, value: &str) -> bool {
         return false;
     }
     let bytes: Vec<u8> = new.chars().map(|c| c as u32 as u8).collect();
-    fs::write(file, bytes).is_ok()
+    crate::screen::replace(file, &bytes).is_ok()
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(crate) fn hash(bytes: &[u8]) -> String {
     use sha2::Digest;
     crate::extract::hex(&sha2::Sha256::digest(bytes))
 }

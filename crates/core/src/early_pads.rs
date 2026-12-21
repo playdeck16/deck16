@@ -181,6 +181,11 @@ pub fn plain_copy(game: &str, place: &Place, data_dir: &Path) -> io::Result<Path
     copy(place, &data_dir.join(FOLDER).join(game))
 }
 
+/// Where the copy of a game or an emulator lies, if there is one.
+pub(crate) fn copy_of(name: &str, data_dir: &Path) -> PathBuf {
+    data_dir.join(FOLDER).join(name)
+}
+
 /// The game is being removed, and its copy goes with it.
 pub(crate) fn forget(game: &str, data_dir: &Path) {
     let _ = fs::remove_dir_all(data_dir.join(FOLDER).join(game));

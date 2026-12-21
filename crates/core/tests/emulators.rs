@@ -22,7 +22,7 @@ fn each_emulator_is_fetched_and_starts() {
         std::env::split_paths(&std::env::var_os("DECK16_FILES").unwrap_or_default()).collect();
     let mut consoles = Consoles::load(&data);
     println!("taken: {:?}", consoles.take(&files, None));
-    consoles.save(&data).unwrap();
+    Consoles::change(&data, |now| *now = consoles.clone()).unwrap();
     for state in consoles.titles(&data) {
         println!("{state:?}");
         if !state.complete() {

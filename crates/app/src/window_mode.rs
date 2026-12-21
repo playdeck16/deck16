@@ -136,6 +136,7 @@ pub fn set_up<R: Runtime>(window: &WebviewWindow<R>) {
 /// of that screen, the height of the strip and the size of the whole screen,
 /// in the system's points.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct Camera {
     pub left: f64,
     pub top: f64,

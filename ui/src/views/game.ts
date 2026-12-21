@@ -350,6 +350,8 @@ export function gameView(app: App): View {
       }
       if (title?.port && !running) notes.push(app.text("console.portKeys"));
       // What the game was made for, and nothing else.
+      // Who starts it should know, without having to ask the rating for it.
+      if (!running && ratingOf(app, game)?.note === "falls-over") notes.push(app.text("rating.note.falls-over"));
       if (!running && (title?.emulator === "xemu" || game.id === "ut3x360")) notes.push(app.text("console.padOnly"));
       if (wine && !running) notes.push(app.text("wine.text"));
       // Rosetta is slow with the old arithmetic of this game; UT2004 runs

@@ -7,7 +7,7 @@
 //! a click lands in another program, which takes the keyboard as well. Not
 //! every game holds the pointer, and with Wine not even those that ask for
 //! it always get it. So Deck16 looks after it for all of them: whenever it
-//! has left, it is put back. That needs no permission. A click that is
+//! moves out, it is put back. That needs no permission. A click that is
 //! faster lands on a pane nobody sees, which lies over the other screens and
 //! takes nothing from the game.
 //!
@@ -16,8 +16,14 @@
 //! as well, until the next click into the game or until it comes to the front
 //! again.
 
+use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_app_kit::{NSEvent, NSEventMask};
 
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -27,14 +33,10 @@ use objc2_core_graphics::{
     CGGetActiveDisplayList, CGMouseButton, CGRectMakeWithDictionaryRepresentation,
     CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
-use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 
 use crate::game_window::{number_of, place_of, Place};
 use crate::session::Session;
 
-/// How often the pointer is looked at, and how often near the edge.
-const EVERY: Duration = Duration::from_millis(4);
-const NEAR: Duration = Duration::from_millis(1);
 /// How often the window of the game is.
 const LOOK: Duration = Duration::from_millis(150);
 /// Smaller windows only say that the game is loading.
@@ -42,8 +44,6 @@ const SMALLEST: (f64, f64) = (640.0, 360.0);
 /// So much of a screen a window covers that fills it: macOS keeps the strip
 /// beside the camera for itself.
 const FILLS: (f64, f64) = (0.98, 0.93);
-/// So near is a pointer that a quick hand has it outside within `EVERY`.
-const SOON: f64 = 200.0;
 /// How far inside a pointer comes back that has left. Were it right at the
 /// edge, whoever leans the mouse against it would be out most of the time.
 const INSIDE: f64 = 8.0;
@@ -196,82 +196,113 @@ fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// What the pointer is held to just now.
+#[derive(Clone, Copy, Default)]
+struct Fence {
+    /// `None`: nothing, the game is not in front or fills no screen.
+    area: Option<CGRect>,
+    /// Control and Option were pressed.
+    let_go: bool,
+    only_moves: bool,
+}
+
+/// Puts the pointer back if it has left, and minds the keys that let it go.
+fn guard(fence: &Mutex<Fence>) {
+    let Fence {
+        area,
+        let_go,
+        only_moves,
+    } = *lock(fence);
+    let Some(area) = area else {
+        return;
+    };
+    let Some(at) = CGEvent::new(None).map(|event| CGEvent::location(Some(&event))) else {
+        return;
+    };
+    let state = CGEventSourceStateID::CombinedSessionState;
+    let both = CGEventFlags::MaskControl | CGEventFlags::MaskAlternate;
+    if CGEventSource::flags_state(state).contains(both) {
+        lock(fence).let_go = true;
+        return;
+    }
+    if let_go {
+        // A click into the game takes the pointer again.
+        if holds(area, at) && CGEventSource::button_state(state, CGMouseButton::Left) {
+            lock(fence).let_go = false;
+        }
+        return;
+    }
+    if let Some(to) = back(area, at, only_moves) {
+        put_back(to);
+    }
+}
+
+/// What macOS is asked to tell, taken back when the game has ended.
+struct Monitor(Retained<AnyObject>);
+
+// SAFETY: it is only handed from one closure on the main thread to the next.
+unsafe impl Send for Monitor {}
+
 /// Looks after the pointer until the game has ended.
+///
+/// macOS tells Deck16 whenever the mouse moves, also behind the game, and
+/// that is when the pointer is looked at. Behind a game that macOS knows as
+/// one, Deck16 hears of it up to a tenth of a second late, and a thread that
+/// asked to wake after 4 ms slept 100 as well; the panes catch the clicks of
+/// that time. Measured with UT2004 on a Mac with two screens.
 pub fn watch(
     session: &Arc<Session>,
     game: &str,
     on_main: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
 ) {
-    // Deck16 is behind the game, where macOS lets a program doze.
-    let awake = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-        NSActivityOptions::UserInteractive,
-        &NSString::from_str("The pointer stays in a game"),
-    );
-    // Asking for the windows takes macOS a while now and then, and the
-    // pointer must not wait for that.
-    let area = Arc::new(Mutex::new(None));
-    let looks = {
-        let (session, area, only_moves) = (session.clone(), area.clone(), only_moves(game));
-        std::thread::spawn(move || {
-            while let Some(process) = session.process() {
-                // What the system hands out is given back each time.
-                let now = objc2::rc::autoreleasepool(|_| area_now(process, only_moves));
-                *lock(&area) = now;
-                std::thread::sleep(LOOK);
-            }
-            *lock(&area) = None;
-        })
-    };
+    let fence = Arc::new(Mutex::new(Fence {
+        only_moves: only_moves(game),
+        ..Fence::default()
+    }));
+    let monitor = Arc::new(Mutex::new(None));
+    {
+        let (fence, monitor) = (fence.clone(), monitor.clone());
+        on_main(Box::new(move || {
+            // Asks nothing that could keep the main thread waiting.
+            let moved = RcBlock::new(move |_: NonNull<NSEvent>| guard(&fence));
+            let mask = NSEventMask::MouseMoved
+                | NSEventMask::LeftMouseDragged
+                | NSEventMask::RightMouseDragged
+                | NSEventMask::OtherMouseDragged;
+            *lock(&monitor) =
+                NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &moved).map(Monitor);
+        }));
+    }
     let mut covered = None;
-    let mut cover = |now: Option<CGRect>| {
+    while let Some(process) = session.process() {
+        // Asking for the windows takes a while now and then; the pointer
+        // does not wait for it, as it is looked after on the main thread.
+        let area = objc2::rc::autoreleasepool(|_| area_now(process, only_moves(game)));
+        let let_go = {
+            let mut fence = lock(&fence);
+            fence.area = area;
+            if area.is_none() {
+                fence.let_go = false;
+            }
+            fence.let_go
+        };
+        // Also in case a move was not told.
+        guard(&fence);
+        let now = area.filter(|_| !let_go);
         if now != covered {
             covered = now;
             on_main(Box::new(move || panes::lay(now)));
         }
-    };
-    let state = CGEventSourceStateID::CombinedSessionState;
-    let mut let_go = false;
-    while let Some(process) = session.process() {
-        let now = *lock(&area);
-        let pause = objc2::rc::autoreleasepool(|_| {
-            let Some(area) = now else {
-                let_go = false;
-                return LOOK;
-            };
-            let Some(at) = CGEvent::new(None).map(|event| CGEvent::location(Some(&event))) else {
-                return EVERY;
-            };
-            let both = CGEventFlags::MaskControl | CGEventFlags::MaskAlternate;
-            if CGEventSource::flags_state(state).contains(both) {
-                let_go = true;
-            } else if let_go
-                && holds(area, at)
-                && CGEventSource::button_state(state, CGMouseButton::Left)
-            {
-                let_go = false;
-            }
-            if let_go {
-                return EVERY;
-            }
-            if let Some(to) = back(area, at, only_moves(game)) {
-                // Whoever went elsewhere in this very moment is left alone.
-                if matches!(place_of(process), Place::InFront) {
-                    put_back(to);
-                }
-            }
-            if holds(within(area, SOON), at) {
-                EVERY
-            } else {
-                NEAR
-            }
-        });
-        cover(now.filter(|_| !let_go));
-        std::thread::sleep(pause);
+        std::thread::sleep(LOOK);
     }
-    cover(None);
-    let _ = looks.join();
-    // SAFETY: it is what was begun above, and ends here.
-    unsafe { NSProcessInfo::processInfo().endActivity(awake.as_ref()) };
+    lock(&fence).area = None;
+    on_main(Box::new(move || {
+        panes::lay(None);
+        if let Some(Monitor(monitor)) = lock(&monitor).take() {
+            // SAFETY: it is what macOS gave above, and is given up here.
+            unsafe { NSEvent::removeMonitor(&monitor) };
+        }
+    }));
 }
 
 /// Panes over the screens beside the game. They take a click without

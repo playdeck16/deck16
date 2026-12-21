@@ -120,6 +120,10 @@ pub static PORTS: &[Port] = &[Port {
         ("RECOMP_PB_WALK", "dma"),
         ("RECOMP_GUEST_CPUS", "2"),
         ("RECOMP_HEAP_RECLAIM", "1"),
+        // As on the Xbox, only one part of the game at a time may set up the
+        // sound chip. Without this two of them mix up each other's voices: one
+        // plays at full volume, another whatever lies in memory.
+        ("RECOMP_DISPATCH_GATE", "1"),
         ("RECOMP_FB_WINDOW", "1"),
         ("RECOMP_USB", "1"),
         ("RECOMP_KEYBOARD", "1"),
@@ -615,8 +619,6 @@ impl Port {
             for (name, value) in self.in_wine {
                 command.env(name, value);
             }
-        } else {
-            command.env("RECOMP_DISPATCH_GATE", "1");
         }
         // The second one has this in its code. Here it is asked for with every
         // start, until the player chooses another in the port's panel.
@@ -1050,6 +1052,14 @@ mod tests {
                 windows_path(path),
                 r"Z:\Users\someone\Library\Application Support\Deck16\ports\uc"
             );
+        }
+    }
+
+    /// Without it two threads of the game write to the sound chip at once.
+    #[test]
+    fn every_port_lets_one_thread_at_a_time_to_the_devices() {
+        for port in PORTS {
+            assert!(port.switches.contains(&("RECOMP_DISPATCH_GATE", "1")));
         }
     }
 

@@ -133,12 +133,15 @@ pub fn set_up<R: Runtime>(window: &WebviewWindow<R>) {
 }
 
 /// The strip beside the camera at the top of a screen: the upper left corner
-/// of that screen and the height of the strip, in the system's points.
+/// of that screen, the height of the strip and the size of the whole screen,
+/// in the system's points.
 #[derive(Debug, Clone, Copy)]
 pub struct Camera {
     pub left: f64,
     pub top: f64,
     pub height: f64,
+    pub width: f64,
+    pub screen: f64,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -158,6 +161,31 @@ pub fn cameras<R: Runtime>(window: &WebviewWindow<R>) -> Vec<Camera> {
         .ok()
         .and_then(|()| told.recv_timeout(long).ok())
         .unwrap_or_default()
+}
+
+/// The middle of the game's own window on the main screen's scale, while a
+/// game is laid below the camera of a MacBook.
+#[cfg(target_os = "macos")]
+static LAID: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+/// Remembers where the game started next is laid: left, top, width, height.
+/// `None`: it takes care of the whole screen itself, or is in a window.
+#[cfg(target_os = "macos")]
+pub fn laid_at(frame: Option<(i32, i32, u32, u32)>) {
+    if let Ok(mut laid) = LAID.lock() {
+        *laid = frame.map(|(left, top, width, height)| {
+            let middle = |from: i32, long: u32| f64::from(from) + f64::from(long) / 2.0;
+            (middle(left, width), middle(top, height))
+        });
+    }
+}
+
+/// While such a game is in front, the menu bar beside the camera is covered
+/// in black: it is a full screen, and nothing should shine above it.
+#[cfg(target_os = "macos")]
+pub fn cover_menu_bar(app: &tauri::AppHandle, on: bool) {
+    let laid = LAID.lock().ok().and_then(|laid| *laid).filter(|_| on);
+    let _ = app.run_on_main_thread(move || mac::cover_menu_bar(laid));
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -184,7 +212,12 @@ mod mac {
     use super::*;
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::sel;
-    use objc2_app_kit::{NSScreen, NSWindow};
+    use objc2::MainThreadOnly;
+    use objc2_app_kit::{
+        NSBackingStoreType, NSColor, NSScreen, NSStatusWindowLevel, NSWindow,
+        NSWindowCollectionBehavior, NSWindowStyleMask,
+    };
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
     use std::sync::OnceLock;
 
     /// The window buttons and the menu both end up here.
@@ -237,9 +270,70 @@ mod mac {
                     // The menu bar beside it ends a point lower, and so does
                     // the room macOS gives a full screen.
                     height: height + 1.0,
+                    width: frame.size.width,
+                    screen: frame.size.height,
                 })
             })
             .collect()
+    }
+
+    thread_local! {
+        static COVER: std::cell::RefCell<Option<objc2::rc::Retained<NSWindow>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Lays a black strip over the menu bar of the screen with this place on
+    /// it, if a camera is in that. `None` takes it away.
+    pub fn cover_menu_bar(place: Option<(f64, f64)>) {
+        let Some(main) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        COVER.with_borrow_mut(|cover| {
+            if let Some(old) = cover.take() {
+                old.orderOut(None);
+            }
+            let Some((x, y)) = place else {
+                return;
+            };
+            let Some(camera) = cameras().into_iter().find(|camera| {
+                (camera.left..camera.left + camera.width).contains(&x)
+                    && (camera.top..camera.top + camera.screen).contains(&y)
+            }) else {
+                return;
+            };
+            let zero = NSScreen::screens(main)
+                .firstObject()
+                .map_or(0.0, |first| first.frame().size.height);
+            let strip = NSRect::new(
+                NSPoint::new(camera.left, zero - camera.top - camera.height),
+                NSSize::new(camera.width, camera.height),
+            );
+            // SAFETY: a plain window of this thread, which AppKit must not
+            // release by itself as it is held here.
+            let window = unsafe {
+                let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(main),
+                    strip,
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    false,
+                );
+                window.setReleasedWhenClosed(false);
+                window
+            };
+            window.setBackgroundColor(Some(&NSColor::blackColor()));
+            window.setIgnoresMouseEvents(true);
+            // One above the menu bar and what stands in it.
+            window.setLevel(NSStatusWindowLevel + 1);
+            window.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
+            );
+            window.orderFrontRegardless();
+            *cover = Some(window);
+        });
     }
 
     /// Whatever asks the window for the system's fullscreen gets ours.

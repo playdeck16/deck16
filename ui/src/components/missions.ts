@@ -216,7 +216,8 @@ function askMap(app: App, game: string): void {
     const told = () =>
       [
         mode.name,
-        app.text("missions.withBots", { count: bots.selectedOptions[0]?.textContent ?? "" }),
+        // "4 bots", but "Bots: as many as fit the map".
+        /^\d+$/.test(bots.value) ? app.text("missions.withBots", { count: bots.value }) : `Bots: ${bots.selectedOptions[0]?.textContent ?? ""}`,
         skill.selectedOptions[0]?.textContent,
       ].filter(Boolean).join(" · ");
     const drawChosen = (picture: HTMLElement) =>

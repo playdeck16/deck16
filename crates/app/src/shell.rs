@@ -1410,6 +1410,8 @@ impl Shell {
             });
             let frame =
                 screen::frame(screen, display).filter(|_| away && cfg!(target_os = "macos"));
+            #[cfg(target_os = "macos")]
+            crate::window_mode::laid_at(frame.filter(|_| port.is_some()));
             if let (Some(port), Some(frame)) = (port, frame) {
                 port.lay_over(&self.data_dir, frame);
             }
@@ -1431,6 +1433,8 @@ impl Shell {
         let mut installed = play::find(self.catalog()?, game)
             .ok_or_else(|| refused(PlayError::NotInstalled(game.to_owned())))?;
         let mut first = Vec::new();
+        let is_xmp = extra == Some(Extra::Xmp);
+        let xmp_is_ours = is_xmp && remove::is_ours(&installed, &self.data_dir);
         if let Some(extra) = extra {
             (installed, first) = installed.with_extra(extra).map_err(refused)?;
         }
@@ -1461,7 +1465,7 @@ impl Shell {
         let ready = installed.complete && !installed.running;
         let mut styles = Styles::load(&self.data_dir);
         // With settings that are not those of the main game.
-        let apart = extra == Some(Extra::Xmp) || own.is_some();
+        let apart = is_xmp || own.is_some();
         let style = if apart {
             Style::Original
         } else {
@@ -1524,7 +1528,7 @@ impl Shell {
             },
             None => installed.place.clone(),
         };
-        if ready && extra != Some(Extra::Xmp) {
+        if ready && !is_xmp {
             let index = screens.and_then(|screens| screens.here_index);
             let choice = style::choices(game, Os::current()).filter(|_| remastered);
             let raw_input = match choice {
@@ -1626,7 +1630,11 @@ impl Shell {
             }
         }
         let frame = screen.and_then(|screen| screen::frame(screen, display));
-        if let (Some((_, _, width, height)), true) = (frame, ready && !apart) {
+        if ready && xmp_is_ours {
+            online::xmp_list(&installed.place);
+        }
+        // XMP is laid over the screen as the main game is.
+        if let (Some((_, _, width, height)), true) = (frame, ready && (!apart || is_xmp)) {
             if let Err(error) = screen::lay_window(game, &installed.place, (width, height)) {
                 self.write(
                     Level::Warning,
@@ -1693,6 +1701,8 @@ impl Shell {
         measure::forget();
         let child = child.map_err(refused)?;
         wine::look_after(&installed.place.executable, frame);
+        #[cfg(target_os = "macos")]
+        crate::window_mode::laid_at(frame);
         if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }

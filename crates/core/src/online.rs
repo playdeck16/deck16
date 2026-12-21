@@ -245,6 +245,43 @@ fn mixed_by_wine(place: &Place) -> bool {
     changed
 }
 
+/// Where Unreal II XMP finds servers today: the list of its community. The
+/// four its makers wrote into the settings are gone.
+const XMP_MASTER: &str = "ms.aybab2u.com";
+const XMP_GONE: [&str; 2] = ["u2xmp.com", "legendent.com"];
+
+/// Tells XMP where its server list is. One the player entered stays.
+///
+/// Whoever is still called "Player" is asked for a name before the list
+/// comes, in a dialog that does not open: nothing happens at all. So they
+/// get another name, until they choose one.
+pub fn xmp_list(place: &Place) -> bool {
+    let Some(file) = place.settings.as_deref() else {
+        return false;
+    };
+    let user = file.with_file_name("User.ini");
+    let nameless = fs::read(&user).is_ok_and(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .any(|line| line.trim_end().eq_ignore_ascii_case("Name=Player"))
+    });
+    if nameless {
+        with_setting(&user, "DefaultPlayer", "Name", "XMPPlayer");
+    }
+    let gone = fs::read(file).is_ok_and(|bytes| {
+        String::from_utf8_lossy(&bytes).lines().any(|line| {
+            line.strip_prefix("MasterServerAddress[0]=")
+                .is_some_and(|host| XMP_GONE.iter().any(|gone| host.trim().ends_with(gone)))
+        })
+    });
+    gone && with_setting(
+        file,
+        "IpDrv.MasterServerLink",
+        "MasterServerAddress[0]",
+        XMP_MASTER,
+    )
+}
+
 /// UT3 with or without its voice chat. With it, the game opens the microphone
 /// as soon as it starts, whether anybody talks or not. On a Mac wireless
 /// headphones then change to the sound of a telephone for everything, the
@@ -511,6 +548,31 @@ mod tests {
         assert!(!other.contains("BotFill"));
         assert!(!beginning(&other, None, "").contains("GameDefaultMap"));
         assert_eq!(beginning(text, None, ""), text);
+    }
+
+    #[test]
+    fn xmp_asks_the_list_that_is_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("U2XMP.ini");
+        let own = "[IpDrv.MasterServerLink]\r\nMasterServerPort[0]=27900\r\n\
+                   MasterServerAddress[0]=master1.u2xmp.com\r\n";
+        fs::write(&file, own).unwrap();
+        let place = Place {
+            install_dir: folder.path().to_owned(),
+            data_dir: folder.path().to_owned(),
+            executable: folder.path().join("U2XMP.exe"),
+            settings: Some(file.clone()),
+        };
+        let user = folder.path().join("User.ini");
+        fs::write(&user, "[DefaultPlayer]\r\nName=Player\r\nTeam=0\r\n").unwrap();
+        assert!(xmp_list(&place));
+        let named = fs::read_to_string(&user).unwrap();
+        assert_eq!(named, "[DefaultPlayer]\r\nName=XMPPlayer\r\nTeam=0\r\n");
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text, own.replace("master1.u2xmp.com", XMP_MASTER));
+        // A list of the player's own choice stays.
+        fs::write(&file, own.replace("master1.u2xmp.com", "example.org")).unwrap();
+        assert!(!xmp_list(&place));
     }
 
     #[test]

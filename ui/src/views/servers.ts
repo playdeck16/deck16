@@ -84,7 +84,8 @@ export function serversView(app: App): View {
     const listed = [app.game, ...app.title.versions].filter(({ id }) => app.start.server_games.includes(id));
     const game = listed.find(({ id }) => app.has(id)) ?? listed[0];
     if (!game) {
-      const text = app.text("servers.notForGame", { game: app.game.name });
+      // The list of XMP is for the game itself only, so it shows it.
+      const text = app.title.id === "unreal2" ? app.text("servers.xmp") : app.text("servers.notForGame", { game: app.game.name });
       element.replaceChildren(
         h(
           "header",
@@ -873,16 +874,25 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     if (JSON.stringify(needs) !== before) drawDetails();
   }
 
+  /** The archive does not know how large its maps are; until the first byte
+   *  comes, such a one counts as much as a usual map. */
+  const USUAL_MAP = 8e6;
+  const sizeOf = ({ from }: ForServer): number => {
+    const coming = app.state.fetching[from!.entry.page];
+    return from!.size || (coming?.step === "load" && coming.total) || USUAL_MAP;
+  };
+
   /** How far the missing things are, all together. */
   function progressNow(address: string): { part: number; seconds: number | null } {
     const all = missingFor(address);
-    const total = all.reduce((sum, { from }) => sum + from!.size, 0);
+    const total = all.reduce((sum, one) => sum + sizeOf(one), 0);
     let done = 0;
-    for (const { from } of all) {
+    for (const one of all) {
+      const { from } = one;
       const coming = app.state.fetching[from!.entry.page];
       // Unpacking and laying it down count as loaded.
-      if (coming) done += coming.step === "load" ? Math.min(coming.done, from!.size) : coming.step === "ask" ? 0 : from!.size;
-      else if (ownedFrom(app, from!.entry.page)) done += from!.size;
+      if (coming) done += coming.step === "load" ? Math.min(coming.done, sizeOf(one)) : coming.step === "ask" ? 0 : sizeOf(one);
+      else if (ownedFrom(app, from!.entry.page)) done += sizeOf(one);
     }
     if (done > 0 && began === 0) began = Date.now();
     const took = began ? (Date.now() - began) / 1000 : 0;
@@ -935,7 +945,9 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
   /** What the server plays with, each with a tick once it is there. */
   function needsList(address: string): HTMLElement | null {
     if (needs?.of !== address || needs.all.length === 0) return null;
-    const size = missingFor(address).reduce((sum, { from }) => sum + from!.size, 0);
+    const missing = missingFor(address);
+    const known = missing.every(({ from }) => from!.size > 0);
+    const size = missing.reduce((sum, { from }) => sum + from!.size, 0);
     const unknown = needs.all.some(({ there, from }) => !there && !from);
     if (preparing === address) drawProgress();
     return h(
@@ -951,15 +963,15 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
             { class: there ? "there" : "" },
             h("i", { "aria-hidden": "true" }, there ? icon("ok", 12) : null),
             h("span", {}, name),
-            h("small", {}, there ? app.text("servers.isThere") : from ? i18n.size(from.size) : app.text("servers.fromServer")),
+            h("small", {}, there ? app.text("servers.isThere") : from ? from.size > 0 && i18n.size(from.size) : app.text("servers.fromServer")),
           ),
         ),
       ),
       preparing === address
         ? h("div", { class: "server-ready" }, readyText, h("div", { class: "install-bar" }, readyBar))
-        : size > 0
+        : missing.length > 0
           ? button({
-              label: app.text("servers.getReady", { size: i18n.size(size) }), icon: "download", small: true,
+              label: known ? app.text("servers.getReady", { size: i18n.size(size) }) : app.text("servers.getReadyPlain"), icon: "download", small: true,
               disabled: !app.canPlay(game) || preparing !== null, onClick: () => void prepare(address),
             })
           : null,

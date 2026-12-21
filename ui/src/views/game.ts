@@ -19,7 +19,7 @@ import { createPad, light } from "../components/pad.ts";
 import { ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
-import type { ConsoleTitle, SystemFile } from "../core/types.ts";
+import type { ConsoleTitle, Rated, SystemFile } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
 import { COMING, type Coming, type Level } from "../data/coming.ts";
@@ -84,6 +84,16 @@ function waysHere(app: App, coming: Coming): HTMLElement {
   );
 }
 
+/** One way to play the game, below its box. */
+interface Card {
+  version: Game;
+  /** Where it is here as a port and in the emulator: which of them. */
+  port?: boolean;
+  name: string;
+  rated: Rated | undefined;
+  chosen: boolean;
+}
+
 export function gameView(app: App): View {
   const scene = h("div", { class: "scene" });
   const ways = h("div", { class: "ways" });
@@ -111,34 +121,55 @@ export function gameView(app: App): View {
    *  left, then the others, down to what hardly runs. Each one opens. */
   const putWays = () => {
     const versions = app.byRating(app.title);
-    const [best, ...others] = versions;
     const os = app.start.build.os;
-    const how = (version: Game): string => {
-      const rated = ratingOf(app, version);
+    // A game that is here in two ways, as a port and in the emulator, has a
+    // card for each: then it is plain which of them starts.
+    const cards = versions.flatMap((version): Card[] => {
+      const console = app.state.consoles[version.id];
+      const system = systemOf(version);
+      if (!console?.also) {
+        return [{ version, name: system, rated: ratingOf(app, version), chosen: version === app.game }];
+      }
+      const rated = app.start.ratings.filter(({ title }) => title === version.id);
+      return [true, false].map((port) => ({
+        version, port,
+        name: app.text(port ? "ways.port" : "ways.emulated", { system }),
+        rated: rated.find((one) => (one.port ?? false) === port),
+        chosen: version === app.game && (console.port ?? false) === port,
+      }));
+    });
+    const [best, ...others] = cards;
+    if (!best) return;
+    const how = ({ version, rated }: Card): string => {
       if (rated) return ratingText(app, rated);
       const way = os === "unknown" ? undefined : COMING[version.id]?.ways[os];
       return way ? app.text(LEVELS[way.level]) : "";
     };
-    const first = ratingOf(app, best)?.recommended
+    const first = best.rated?.recommended
       ? [icon("star", 12), app.text("rating.recommended")]
       : others.length > 0 ? [app.text("ways.best")] : [];
-    ways.style.setProperty("--ways", String(versions.length));
+    ways.style.setProperty("--ways", String(cards.length));
     ways.replaceChildren(
       h("p", {}, ...first),
       ...(others.length > 0 ? [h("p", { class: "others" }, app.text("ways.also"))] : []),
-      ...versions.map((version) => {
-        const rated = ratingOf(app, version);
+      ...cards.map((card) => {
+        const { version, port, name, rated, chosen } = card;
         return h(
           "button",
           {
             type: "button",
             class: `way${app.has(version.id) ? " there" : ""}`,
-            "aria-pressed": String(version === app.game),
-            tip: app.text("ways.tip", { system: systemOf(version) }),
-            on: { click: () => app.choose(version.id, "play") },
+            "aria-pressed": String(chosen),
+            tip: app.text("ways.tip", { system: name }),
+            on: {
+              click: () => {
+                app.choose(version.id, "play");
+                if (port !== undefined && !chosen) void app.chooseConsoleWay(version.id, port);
+              },
+            },
           },
-          h("b", {}, rated && ratingSign(rated), systemOf(version)),
-          h("span", {}, how(version)),
+          h("b", {}, rated && ratingSign(rated), name),
+          h("span", {}, how(card)),
           h("small", {}, app.text(app.has(version.id) ? "systems.there" : "systems.missing")),
         );
       }),
@@ -508,23 +539,6 @@ export function gameView(app: App): View {
         ),
       );
     }
-    // A port is the way it runs best; its emulator is there to be tried.
-    if (title?.also && !installing && !running) {
-      const port = !title.port;
-      notes.push(
-        h(
-          "span",
-          {},
-          `${app.text(port ? "console.backToPort" : "console.alsoEmulator")} `,
-          h(
-            "button",
-            { type: "button", class: "link", on: { click: () => void app.chooseConsoleWay(game.id, port) } },
-            app.text("console.otherWay", { name: title.also }),
-          ),
-        ),
-      );
-    }
-
     info.replaceChildren(
       h(
         "div",

@@ -987,11 +987,13 @@ fn listen_while_ahead(session: &crate::session::Session, ahead: &AtomicBool, app
         let now = matches!(game_window::place_of(process), game_window::Place::InFront);
         if ahead.swap(now, Ordering::Relaxed) != now {
             listen_for_keys(app, now);
+            window_mode::cover_menu_bar(app, now);
         }
         std::thread::sleep(Duration::from_millis(400));
     }
     ahead.store(false, Ordering::Relaxed);
     listen_for_keys(app, false);
+    window_mode::cover_menu_bar(app, false);
 }
 
 /// The keys for leaving a game work only while one is running.

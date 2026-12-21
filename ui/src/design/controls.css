@@ -1218,6 +1218,16 @@
 }
 
 .where-grid .btn[aria-pressed="true"] {
-  color: var(--accent-ink);
+  color: #fff;
   background: var(--accent);
+}
+
+.where-grid .btn[aria-pressed="true"]::before {
+  background: #0d3a45;
+}
+
+/* A lone sentence in a slanted box stays clear of its corners. */
+.rows > .note:only-child {
+  margin: 0;
+  padding: 16px 20px;
 }

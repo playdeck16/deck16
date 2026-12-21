@@ -492,6 +492,25 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
     } else {
         display
     };
+    // UT2004 warns in its settings of every size the system does not list;
+    // below the camera that is one in the shape of 16 by 10.
+    let display = if game == "ut2004" && screen == Some(Screen::Fullscreen) {
+        let (width, height) = display.size;
+        let camera = screens.here.camera > 0;
+        Display {
+            size: (
+                width,
+                if camera {
+                    height.min(width / 16 * 10)
+                } else {
+                    height
+                },
+            ),
+            ..display
+        }
+    } else {
+        display
+    };
     if COARSE.contains(&game) {
         display.coarse()
     } else {
@@ -1070,7 +1089,7 @@ mod tests {
             here_index: Some(0),
         };
         let full = Some(Screen::Fullscreen);
-        assert_eq!(display_for("ut2004", full, &screens).size, (3456, 2168));
+        assert_eq!(display_for("ut2004", full, &screens).size, (3456, 2160));
         // This one is told the size of the desktop itself.
         assert_eq!(display_for("ut99", full, &screens).size, (3456, 2234));
         // Halved after that, so that both ends still meet the edges.

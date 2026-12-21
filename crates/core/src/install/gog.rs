@@ -284,11 +284,17 @@ impl Setup {
         let mut setup = File::open(&self.file).map_err(|_| damaged())?;
         let mut done = 0;
         for file in &self.files {
+            // The settings that a player changes, such as the keys, come from
+            // a folder beside the game. XMP hears no key without them.
+            let path = file
+                .path
+                .strip_prefix("__support/app/")
+                .unwrap_or(&file.path);
             // What GOG's own programs need beside the game.
-            if file.path.starts_with("__") {
+            if path.starts_with("__") {
                 continue;
             }
-            let (path, _) = safe_relative_path(&file.path).map_err(|_| damaged())?;
+            let (path, _) = safe_relative_path(path).map_err(|_| damaged())?;
             let target = into.join(path);
             if let Some(folder) = target.parent() {
                 fs::create_dir_all(folder).map_err(write_error(folder))?;

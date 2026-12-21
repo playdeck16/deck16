@@ -82,6 +82,15 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     if matches!(wish.game, "ut99" | "ut2004") && wish.large {
         lay_size(&mut game, &mut user, wish);
     }
+    if wish.game == "ut2004" {
+        let height = match (wish.large, wish.display, wish.screen) {
+            (true, Some(display), Some(Screen::Window)) => display.size.1 / 4 * 3,
+            (true, Some(display), _) => display.size.1,
+            _ => 0,
+        };
+        // Better with small texts than not at all.
+        let _ = lay_menus_2004(place, height);
+    }
     let alone = (mac && wish.game == "ut99" && wish.screen == Some(Screen::Fullscreen))
         .then(|| wish.display.map(points))
         .flatten();
@@ -462,6 +471,85 @@ fn team_mod(place: &Place) -> Option<String> {
                 .then(|| name[..name.len() - 2].to_owned())
         })
         .max()
+}
+
+/// The menus of Unreal Tournament 2004 as its translations describe them.
+/// Those lie in the program, which on a Mac is sealed; but the game reads
+/// one from the folder with its data first. Their fonts, one for each screen
+/// up to 1600 wide, are named anew for larger ones. No server asks for them.
+fn lay_menus_2004(place: &Place, height: u32) -> io::Result<()> {
+    const TRANSLATIONS: &str = "SystemLocalized";
+    const MENUS: &str = "GUI2K4";
+    let from = place
+        .install_dir
+        .join("Contents/Resources")
+        .join(TRANSLATIONS);
+    if !from.is_dir() {
+        return Ok(());
+    }
+    for language in fs::read_dir(from)?.flatten() {
+        let name = language.file_name();
+        let file = Path::new(&name).join(MENUS).with_extension(&name);
+        let own = place.data_dir.join(TRANSLATIONS).join(&file);
+        let Ok((text, encoding)) =
+            screen::read(&language.path().join(file.file_name().unwrap_or_default()))
+        else {
+            continue;
+        };
+        let new = menus_2004(&text, height);
+        if new == text {
+            // The game's own do; what lies there is ours alone.
+            if own.is_file() {
+                fs::remove_file(own)?;
+            }
+        } else if screen::read(&own).map_or(true, |(now, _)| now != new) {
+            fs::create_dir_all(own.parent().unwrap_or(&own))?;
+            screen::write_as_is(&own, &new, encoding)?;
+        }
+    }
+    Ok(())
+}
+
+/// The same text with the fonts for a screen this high.
+fn menus_2004(text: &str, height: u32) -> String {
+    /// The height the largest of the usual fonts were chosen for.
+    const MADE_FOR: u32 = 1200;
+    /// The sizes there are: every even one.
+    const SIZES: std::ops::RangeInclusive<u32> = 8..=34;
+    const FAMILY: &str = "2K4Fonts.Verdana";
+    if height <= MADE_FOR {
+        return text.to_owned();
+    }
+    let mut section = "";
+    let mut new = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let said = line.trim_end();
+        if let Some(name) = said.strip_prefix('[') {
+            section = name.trim_end_matches(']');
+        }
+        let largest = said
+            .strip_prefix("FontArrayNames=(")
+            .and_then(|list| list.trim_end_matches(')').rsplit(',').next())
+            .and_then(|name| name.trim_matches('"').strip_prefix(FAMILY))
+            .and_then(|size| size.parse::<u32>().ok())
+            .filter(|_| section.starts_with("fntUT2"));
+        match largest {
+            Some(usual) => {
+                // The bar of a window has a fixed height.
+                let most = if section.eq_ignore_ascii_case("fntUT2k4Default") {
+                    14
+                } else {
+                    *SIZES.end()
+                };
+                let size =
+                    (usual * height / MADE_FOR / 2 * 2).clamp(*SIZES.start(), most.max(usual));
+                new.push_str(&format!("FontArrayNames=(\"{FAMILY}{size}\")"));
+                new.push_str(&line[said.len()..]);
+            }
+            None => new.push_str(line),
+        }
+    }
+    new
 }
 
 /// Names the fonts for a screen this wide, or the game's own for one it
@@ -872,6 +960,17 @@ mod tests {
         let path = place.settings.as_ref().unwrap().with_file_name(file);
         let text = fs::read_to_string(path).unwrap();
         value_of(&text, section, key).unwrap_or("-").to_owned()
+    }
+
+    #[test]
+    fn the_menus_of_2004_grow_with_the_screen() {
+        let text = "[fntUT2k4Default]\r\nFontArrayNames=(\"2K4Fonts.Verdana10\")\r\n\
+            [fntUT2k4MidGame]\r\nFontArrayNames=(\"UT2003Fonts.FontEurostile17\")\r\n\
+            [fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.FontSmallText\",\"2K4Fonts.Verdana14\")\r\n";
+        assert_eq!(menus_2004(text, 1080), text);
+        let large = menus_2004(text, 2160);
+        assert!(large.contains("[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.Verdana24\")\r\n"));
+        assert!(large.contains("(\"2K4Fonts.Verdana14\")") && large.contains("FontEurostile17"));
     }
 
     #[test]

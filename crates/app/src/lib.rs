@@ -12,6 +12,8 @@
 //! may call only the commands below (`capabilities/main.json`) and opens
 //! other websites only in the user's browser and only from a fixed list.
 
+#[cfg(target_os = "macos")]
+mod fence;
 mod frame_rate;
 mod game_window;
 mod graphics;
@@ -896,6 +898,15 @@ fn play(
         {
             let (game, deck16) = (session.clone(), window.clone());
             std::thread::spawn(move || bring_when_open(&game, &deck16));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (session, game, app) = (session.clone(), game.clone(), app.clone());
+            std::thread::spawn(move || {
+                fence::watch(&session, &game, move |work| {
+                    let _ = app.run_on_main_thread(work);
+                });
+            });
         }
         // Keys or controller: either way the same question.
         let leave = {

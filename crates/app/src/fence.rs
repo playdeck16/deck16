@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Keeps the pointer in the game.
+//!
+//! With two screens the pointer of a game that fills one of them can slip
+//! onto the other. What the mouse does there the game does not hear of, and
+//! a click lands in another program, which takes the keyboard as well. Not
+//! every game holds the pointer, and with Wine not even those that ask for
+//! it always get it. So Deck16 looks after it for all of them: whenever it
+//! has left, it is put back. That needs no permission. A click that is
+//! faster lands on a pane nobody sees, which lies over the other screens and
+//! takes nothing from the game.
+//!
+//! Only while the game is in front: Command and Tab, Command and Q, or the
+//! controller lead out of it as ever. Control and Option let the pointer go
+//! as well, until the next click into the game or until it comes to the front
+//! again.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+    kCGWindowBounds, kCGWindowOwnerPID, CGAssociateMouseAndMouseCursorPosition, CGDirectDisplayID,
+    CGDisplayBounds, CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID,
+    CGGetActiveDisplayList, CGMouseButton, CGRectMakeWithDictionaryRepresentation,
+    CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
+};
+use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+
+use crate::game_window::{number_of, place_of, Place};
+use crate::session::Session;
+
+/// How often the pointer is looked at, and how often near the edge.
+const EVERY: Duration = Duration::from_millis(4);
+const NEAR: Duration = Duration::from_millis(1);
+/// How often the window of the game is.
+const LOOK: Duration = Duration::from_millis(150);
+/// Smaller windows only say that the game is loading.
+const SMALLEST: (f64, f64) = (640.0, 360.0);
+/// So much of a screen a window covers that fills it: macOS keeps the strip
+/// beside the camera for itself.
+const FILLS: (f64, f64) = (0.98, 0.93);
+/// So near is a pointer that a quick hand has it outside within `EVERY`.
+const SOON: f64 = 200.0;
+/// How far inside a pointer comes back that has left. Were it right at the
+/// edge, whoever leans the mouse against it would be out most of the time.
+const INSIDE: f64 = 8.0;
+/// How far from the edge a pointer nobody sees is put back to the middle.
+const EDGE: f64 = 80.0;
+
+/// Games that only look at how the mouse moves. At the edge of a screen
+/// that would come to an end, so their pointer is kept away from it.
+fn only_moves(game: &str) -> bool {
+    matches!(game, "uc" | "uc2")
+}
+
+fn right(area: CGRect) -> f64 {
+    area.origin.x + area.size.width
+}
+
+fn bottom(area: CGRect) -> f64 {
+    area.origin.y + area.size.height
+}
+
+fn middle(area: CGRect) -> CGPoint {
+    CGPoint {
+        x: area.origin.x + area.size.width / 2.0,
+        y: area.origin.y + area.size.height / 2.0,
+    }
+}
+
+fn holds(area: CGRect, at: CGPoint) -> bool {
+    (area.origin.x..right(area)).contains(&at.x) && (area.origin.y..bottom(area)).contains(&at.y)
+}
+
+/// The screen a window fills. `None`: it is one among others.
+fn screen_of(window: CGRect, screens: &[CGRect]) -> Option<CGRect> {
+    screens.iter().copied().find(|screen| {
+        holds(*screen, middle(window))
+            && window.size.width >= screen.size.width * FILLS.0
+            && window.size.height >= screen.size.height * FILLS.1
+    })
+}
+
+/// Where the pointer has to go. `None`: it is fine where it is.
+fn back(area: CGRect, at: CGPoint, only_moves: bool) -> Option<CGPoint> {
+    if only_moves {
+        return (!holds(within(area, EDGE), at)).then(|| middle(area));
+    }
+    let inner = within(area, INSIDE);
+    let side = |at: f64, from: f64, to: f64, low: f64, high: f64| {
+        if at < from {
+            low
+        } else if at >= to {
+            high
+        } else {
+            at
+        }
+    };
+    (!holds(area, at)).then(|| CGPoint {
+        x: side(
+            at.x,
+            area.origin.x,
+            right(area),
+            inner.origin.x,
+            right(inner),
+        ),
+        y: side(
+            at.y,
+            area.origin.y,
+            bottom(area),
+            inner.origin.y,
+            bottom(inner),
+        ),
+    })
+}
+
+/// What is left of an area without a strip at every edge.
+fn within(area: CGRect, strip: f64) -> CGRect {
+    CGRect {
+        origin: CGPoint {
+            x: area.origin.x + strip,
+            y: area.origin.y + strip,
+        },
+        size: CGSize {
+            width: area.size.width - 2.0 * strip,
+            height: area.size.height - 2.0 * strip,
+        },
+    }
+}
+
+fn screens() -> Vec<CGRect> {
+    let mut ids: [CGDirectDisplayID; 16] = [0; 16];
+    let mut count = 0;
+    // SAFETY: there is room for as many as are asked for.
+    unsafe { CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut count) };
+    let ids = &ids[..(count as usize).min(16)];
+    ids.iter().map(|id| CGDisplayBounds(*id)).collect()
+}
+
+/// The largest window of a program that can be seen. Asking where windows
+/// are needs no permission, only their names and pictures do.
+fn window_of(process: u32) -> Option<CGRect> {
+    let shown = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    let all = CGWindowListCopyWindowInfo(shown, 0)?;
+    // SAFETY: macOS documents a list of dictionaries with names as keys.
+    let all: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
+        unsafe { CFRetained::cast_unchecked(all) };
+    // SAFETY: names that macOS itself holds for good.
+    let (owner, bounds) = unsafe { (kCGWindowOwnerPID, kCGWindowBounds) };
+    all.iter()
+        .filter(|window| {
+            let of = window.get(owner);
+            let of = of.and_then(|of| of.downcast_ref::<CFNumber>()?.as_i64());
+            of == Some(i64::from(process))
+        })
+        .filter_map(|window| {
+            let at = window.get(bounds)?;
+            let mut area = CGRect::ZERO;
+            // SAFETY: it is a dictionary, and `area` is there for writing.
+            unsafe { CGRectMakeWithDictionaryRepresentation(at.downcast_ref(), &mut area) }
+                .then_some(area)
+        })
+        .filter(|area| area.size.width >= SMALLEST.0 && area.size.height >= SMALLEST.1)
+        .max_by(|a, b| {
+            let size = |area: &CGRect| area.size.width * area.size.height;
+            size(a).total_cmp(&size(b))
+        })
+}
+
+fn put_back(to: CGPoint) {
+    CGWarpMouseCursorPosition(to);
+    // Else macOS holds the pointer for a moment after each such jump.
+    CGAssociateMouseAndMouseCursorPosition(true);
+}
+
+/// Where the pointer belongs right now. In a window that is only up to the
+/// game: many let the pointer out there on purpose, to reach what is beside
+/// them. Those that take the mouse for themselves keep it there as well.
+fn area_now(process: u32, only_moves: bool) -> Option<CGRect> {
+    if !matches!(place_of(process), Place::InFront) {
+        return None;
+    }
+    let screens = screens();
+    // On the only screen there is nowhere to go but out of a window.
+    if screens.len() < 2 && !only_moves {
+        return None;
+    }
+    let window = window_of(number_of(process)?)?;
+    screen_of(window, &screens).or(only_moves.then_some(window))
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Looks after the pointer until the game has ended.
+pub fn watch(
+    session: &Arc<Session>,
+    game: &str,
+    on_main: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
+) {
+    // Deck16 is behind the game, where macOS lets a program doze.
+    let awake = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInteractive,
+        &NSString::from_str("The pointer stays in a game"),
+    );
+    // Asking for the windows takes macOS a while now and then, and the
+    // pointer must not wait for that.
+    let area = Arc::new(Mutex::new(None));
+    let looks = {
+        let (session, area, only_moves) = (session.clone(), area.clone(), only_moves(game));
+        std::thread::spawn(move || {
+            while let Some(process) = session.process() {
+                // What the system hands out is given back each time.
+                let now = objc2::rc::autoreleasepool(|_| area_now(process, only_moves));
+                *lock(&area) = now;
+                std::thread::sleep(LOOK);
+            }
+            *lock(&area) = None;
+        })
+    };
+    let mut covered = None;
+    let mut cover = |now: Option<CGRect>| {
+        if now != covered {
+            covered = now;
+            on_main(Box::new(move || panes::lay(now)));
+        }
+    };
+    let state = CGEventSourceStateID::CombinedSessionState;
+    let mut let_go = false;
+    while let Some(process) = session.process() {
+        let now = *lock(&area);
+        let pause = objc2::rc::autoreleasepool(|_| {
+            let Some(area) = now else {
+                let_go = false;
+                return LOOK;
+            };
+            let Some(at) = CGEvent::new(None).map(|event| CGEvent::location(Some(&event))) else {
+                return EVERY;
+            };
+            let both = CGEventFlags::MaskControl | CGEventFlags::MaskAlternate;
+            if CGEventSource::flags_state(state).contains(both) {
+                let_go = true;
+            } else if let_go
+                && holds(area, at)
+                && CGEventSource::button_state(state, CGMouseButton::Left)
+            {
+                let_go = false;
+            }
+            if let_go {
+                return EVERY;
+            }
+            if let Some(to) = back(area, at, only_moves(game)) {
+                // Whoever went elsewhere in this very moment is left alone.
+                if matches!(place_of(process), Place::InFront) {
+                    put_back(to);
+                }
+            }
+            if holds(within(area, SOON), at) {
+                EVERY
+            } else {
+                NEAR
+            }
+        });
+        cover(now.filter(|_| !let_go));
+        std::thread::sleep(pause);
+    }
+    cover(None);
+    let _ = looks.join();
+    // SAFETY: it is what was begun above, and ends here.
+    unsafe { NSProcessInfo::processInfo().endActivity(awake.as_ref()) };
+}
+
+/// Panes over the screens beside the game. They take a click without
+/// bringing Deck16 to the front, so the game keeps the keyboard.
+mod panes {
+    use super::{holds, middle};
+    use objc2::rc::Retained;
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSBackingStoreType, NSColor, NSPanel, NSScreen, NSStatusWindowLevel,
+        NSWindowCollectionBehavior, NSWindowStyleMask,
+    };
+    use objc2_core_foundation::{CGPoint, CGRect};
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PANES: RefCell<Vec<Retained<NSPanel>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Lays them for a game in `area`, or takes them away. On the main
+    /// thread.
+    pub fn lay(area: Option<CGRect>) {
+        let Some(main) = MainThreadMarker::new() else {
+            return;
+        };
+        PANES.with_borrow_mut(|panes| {
+            for pane in panes.drain(..) {
+                pane.orderOut(None);
+            }
+            let Some(area) = area else {
+                return;
+            };
+            let screens = NSScreen::screens(main);
+            // macOS counts upwards from the lower edge of the first screen.
+            let zero = screens
+                .firstObject()
+                .map_or(0.0, |first| first.frame().size.height);
+            let game = middle(area);
+            let game = CGPoint {
+                x: game.x,
+                y: zero - game.y,
+            };
+            for screen in screens.iter().filter(|screen| !holds(screen.frame(), game)) {
+                // SAFETY: a plain panel of this thread, which AppKit must not
+                // release by itself as it is held here.
+                let pane = unsafe {
+                    let pane = NSPanel::initWithContentRect_styleMask_backing_defer(
+                        NSPanel::alloc(main),
+                        screen.frame(),
+                        NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+                        NSBackingStoreType::Buffered,
+                        false,
+                    );
+                    pane.setReleasedWhenClosed(false);
+                    pane
+                };
+                pane.setOpaque(false);
+                pane.setHasShadow(false);
+                pane.setBackgroundColor(Some(&NSColor::clearColor()));
+                // Said outright: a window without a picture lets clicks
+                // through otherwise.
+                pane.setIgnoresMouseEvents(false);
+                pane.setHidesOnDeactivate(false);
+                pane.setLevel(NSStatusWindowLevel + 1);
+                pane.setCollectionBehavior(
+                    NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | NSWindowCollectionBehavior::Stationary
+                        | NSWindowCollectionBehavior::IgnoresCycle
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                );
+                pane.orderFrontRegardless();
+                panes.push(pane);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn area(x: f64, y: f64, width: f64, height: f64) -> CGRect {
+        CGRect {
+            origin: CGPoint { x, y },
+            size: CGSize { width, height },
+        }
+    }
+    const fn at(x: f64, y: f64) -> CGPoint {
+        CGPoint { x, y }
+    }
+    const BOOK: CGRect = area(0.0, 0.0, 1728.0, 1117.0);
+    const DESK: CGRect = area(1728.0, 0.0, 1920.0, 1080.0);
+
+    #[test]
+    fn a_game_that_fills_a_screen_is_known() {
+        let screens = [BOOK, DESK];
+        assert_eq!(screen_of(DESK, &screens), Some(DESK));
+        // Below the camera.
+        let below = area(0.0, 33.0, 1728.0, 1084.0);
+        assert_eq!(screen_of(below, &screens), Some(BOOK));
+        let window = area(300.0, 100.0, 1280.0, 748.0);
+        assert_eq!(screen_of(window, &screens), None);
+    }
+
+    #[test]
+    fn the_pointer_comes_back_where_it_left() {
+        assert_eq!(back(DESK, at(1728.0, 500.0), false), None);
+        assert_eq!(back(DESK, at(3647.9, 500.0), false), None);
+        let left = back(DESK, at(1700.0, 500.0), false);
+        assert_eq!(left, Some(at(1736.0, 500.0)));
+        let book = back(BOOK, at(1900.0, 20.0), false);
+        assert_eq!(book, Some(at(1720.0, 20.0)));
+    }
+
+    #[test]
+    fn a_pointer_nobody_sees_stays_away_from_the_edge() {
+        assert_eq!(back(DESK, at(2000.0, 500.0), true), None);
+        let home = Some(at(2688.0, 540.0));
+        assert_eq!(back(DESK, at(1760.0, 500.0), true), home);
+        assert_eq!(back(DESK, at(1600.0, 500.0), true), home);
+    }
+}

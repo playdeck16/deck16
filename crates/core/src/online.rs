@@ -65,7 +65,8 @@ pub fn set_up(
             | set_up_ut3(place, data_directory, cancel)?
             | unsmoothed(place)
             | fully_drawn(place, is_strong())
-            | mixed_by_wine(place)),
+            | mixed_by_wine(place)
+            | seen_when_hit(place)),
         // Its servers are still found. What it needs is Epic's last patch.
         "ut2003" => crate::patch::apply(place, data_directory, cancel),
         "ut4" => {
@@ -186,16 +187,37 @@ fn lifted(mut settings: String, levels: &str) -> Option<String> {
     Some(settings)
 }
 
+/// On a Mac the game's motion blur draws nothing but black, and it draws
+/// whenever a hit colours the picture, and for as long as the player is
+/// dead. Without it the picture turns red, as it is meant to. So it stays
+/// off there, at every start.
+fn seen_when_hit(place: &Place) -> bool {
+    if !cfg!(target_os = "macos") || wine::prefix(&place.executable).is_none() {
+        return false;
+    }
+    let mut changed = false;
+    for file in ut3_settings(place) {
+        changed |= with_setting(&file, "SystemSettings", "MotionBlur", "False");
+    }
+    changed
+}
+
 /// Creative's `wrap_oal.dll` of 2007, as the discs and the patches bring it.
 const WRAP_OAL: (u64, &str) = (
     418_480,
     "f09de0f22f66ad53c94ae9c94ef39d82a2116d882a4f14d92f06e63b18a40d71",
 );
 /// The same, asking for buffers that Wine gives.
-const WRAP_OAL_FOR_WINE: &str = "0a5297f77ed14c8612d747923154ddafad9e9cca695ac66e3efd254a7c65913c";
+const WRAP_OAL_FOR_WINE: &str = "5991174ee8b9f93efee2ea05f9379da34e6bcc9efca13486c0db45f5e98a922c";
 /// Where it asks for sound buffers on the sound card: flags 0x180B4, of
 /// which 0x4 is DSBCAPS_LOCHARDWARE.
 const WRAP_OAL_HARDWARE: [usize; 4] = [0x1B2D1, 0x303C5, 0x3054E, 0x340E4];
+/// Where it takes down the devices for sound, one call for each: the system's
+/// own choice, which has no name, is to be followed by the first with a name,
+/// and after that one it says that it has seen enough. It would open all of
+/// them, and among them may be one with a microphone too, such as that of
+/// Teams or Zoom: macOS then holds the game to ask about the microphone.
+const WRAP_OAL_DEVICES: [(usize, u8, u8); 2] = [(0x308C9, 0xA9, 0x98), (0x30977, 0x01, 0x00)];
 
 /// UT3's sound goes through Creative's OpenAL for DirectSound. Its "Generic
 /// Software" device mixes every sound itself, with the floating point
@@ -219,11 +241,14 @@ fn mixed_by_wine(place: &Place) -> bool {
     };
     let mut changed = false;
     if hash(&bytes) != WRAP_OAL_FOR_WINE {
-        let Some(for_wine) = without_hardware(&bytes) else {
+        let before = binaries.join("wrap_oal_backup.dll");
+        // An earlier Deck16 may have changed less of it.
+        let Some(for_wine) =
+            without_hardware(&bytes).or_else(|| without_hardware(&fs::read(&before).ok()?))
+        else {
             return false;
         };
         bytes = for_wine;
-        let before = binaries.join("wrap_oal_backup.dll");
         if !before.exists() && fs::copy(&file, &before).is_err() {
             return false;
         }
@@ -296,7 +321,8 @@ pub fn voice_chat(place: &Place, on: bool) -> bool {
     changed
 }
 
-/// The known `wrap_oal.dll` without its wish for the sound card's buffers.
+/// The known `wrap_oal.dll` without its wish for the sound card's buffers,
+/// and content with the first device.
 fn without_hardware(bytes: &[u8]) -> Option<Vec<u8>> {
     let (size, sha256) = WRAP_OAL;
     if bytes.len() as u64 != size || hash(bytes) != sha256 {
@@ -306,6 +332,10 @@ fn without_hardware(bytes: &[u8]) -> Option<Vec<u8>> {
     for at in WRAP_OAL_HARDWARE {
         (bytes[at] == 0xB4).then_some(())?;
         bytes[at] = 0xB0;
+    }
+    for (at, was, will) in WRAP_OAL_DEVICES {
+        (bytes[at] == was).then_some(())?;
+        bytes[at] = will;
     }
     (hash(&bytes) == WRAP_OAL_FOR_WINE).then_some(bytes)
 }
@@ -719,6 +749,6 @@ mod tests {
         let new = without_hardware(&bytes).unwrap();
         assert_eq!(hash(&new), WRAP_OAL_FOR_WINE);
         let differ = bytes.iter().zip(&new).filter(|(a, b)| a != b).count();
-        assert_eq!(differ, 4);
+        assert_eq!(differ, 6);
     }
 }

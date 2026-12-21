@@ -33,7 +33,7 @@ const STAMP: &str = "made-from.txt";
 static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
 /// The one for Flycast, see `packaging/mac/catch.m`.
 static CATCH: OnceLock<PathBuf> = OnceLock::new();
-/// The one for RPCS3, see `packaging/mac/centre.m`.
+/// The one for RPCS3 and PCSX2, see `packaging/mac/centre.m`.
 static CENTRE: OnceLock<PathBuf> = OnceLock::new();
 /// Two buttons that change places in the game started next.
 static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
@@ -74,8 +74,8 @@ pub fn set_catch(library: PathBuf) {
     }
 }
 
-/// Tells where the one is with which RPCS3 can put the pointer back into the
-/// middle of its window.
+/// Tells where the one is with which RPCS3 and PCSX2 can put the pointer
+/// back into the middle of their window.
 pub fn set_centre(library: PathBuf) {
     if library.is_file() {
         let _ = CENTRE.set(library);
@@ -151,6 +151,28 @@ pub(crate) fn elsewhere(
         ("DECK16_NO_PAD", "1".into()),
     ];
     Some((copy, environment))
+}
+
+/// The emulator to start in place of its own program, where the library for
+/// its mouse does not get into that one because of its seal: a copy with a
+/// plain one, and what it needs in its surroundings.
+pub(crate) fn with_mouse(
+    emulator: &str,
+    program: &Path,
+    data_dir: &Path,
+) -> Option<(PathBuf, Vec<(&'static str, OsString)>)> {
+    if !cfg!(target_os = "macos") || emulator != "pcsx2" {
+        return None;
+    }
+    let library = CENTRE.get().filter(|file| file.is_file())?;
+    let place = Place {
+        executable: program.to_owned(),
+        install_dir: program.parent()?.to_owned(),
+        data_dir: data_dir.to_owned(),
+        settings: None,
+    };
+    let copy = copy(&place, &data_dir.join(FOLDER).join(emulator)).ok()?;
+    Some((copy, vec![("DYLD_INSERT_LIBRARIES", library.into())]))
 }
 
 /// The copy of a game alone, for what else Deck16 loads into it, see

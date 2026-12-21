@@ -371,6 +371,7 @@
   "console.thanks": "Rendu possible par {name}, un projet libre porté par de nombreux bénévoles.",
   "console.mouse": "Souris et clavier marchent aussi : WASD pour avancer, la barre d’espace pour sauter.",
   "console.mouseClick": "Un clic dans l’image capture la souris, Contrôle+Option la libère.",
+  "console.mouseMenus": "Dans les menus, Retour sélectionne, Échap revient en arrière, Tab est la touche Start.",
   "console.padOnly": "Se joue à la manette, comme sur la console.",
   "console.mouseKeys": "Ctrl+Alt capture la souris et la libère.",
   "console.menuKey": "Aucune barre de menus ne gêne pendant le jeu. La touche {key} ouvre le menu de {name} avec tous ses réglages.",

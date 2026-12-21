@@ -344,9 +344,9 @@ export function gameView(app: App): View {
         const key = title.port ? "console.portMenuKey" : "console.menuKey";
         notes.push(app.text(key, { name: title.emulator, key: title.menu_key }));
       }
-      if (!running && (game.id === "ps2" || game.id === "dc")) {
+      if (!running && (game.id === "ps2" || game.id === "dc" || game.id === "ut3ps3")) {
         const held = app.start.build.os === "macos" ? "console.mouseClick" : "console.mouseKeys";
-        notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held)].filter(Boolean).join(" "));
+        notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held), game.id === "ut3ps3" && app.text("console.mouseMenus")].filter(Boolean).join(" "));
       }
       // What the game was made for, and nothing else.
       if (!running && (title?.emulator === "xemu" || game.id === "ut3x360")) notes.push(app.text("console.padOnly"));

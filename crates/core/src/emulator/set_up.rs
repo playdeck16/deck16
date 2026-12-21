@@ -492,7 +492,10 @@ impl Consoles {
         let other = on.filter(|on| (on.area.left, on.area.top) != (0, 0));
         let elsewhere =
             |on: OnScreen| crate::early_pads::elsewhere(&emulator.id, &program, data_dir, on.area);
-        if let Some((copy, with)) = other.and_then(elsewhere) {
+        let instead = other
+            .and_then(elsewhere)
+            .or_else(|| crate::early_pads::with_mouse(&emulator.id, &program, data_dir));
+        if let Some((copy, with)) = instead {
             program = copy;
             surroundings = with;
         }

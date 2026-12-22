@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 # Fixes to the pinned libarchive
 
 Files under `libarchive/` take the place of the file of the same path in

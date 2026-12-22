@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 # Games for Windows on a Mac
 
 Unreal II, its multiplayer part XMP and Unreal Tournament 2003 exist only

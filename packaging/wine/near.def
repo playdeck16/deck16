@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-only
 LIBRARY d3d9
 EXPORTS
     D3DPERF_BeginEvent

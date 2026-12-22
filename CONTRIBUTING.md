@@ -60,6 +60,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 (cd ui && npm test && npm run check)
+cargo xtask headers --check
 ```
 
 If you changed dependencies, run `cargo xtask licenses` as well.

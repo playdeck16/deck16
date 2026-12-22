@@ -708,6 +708,12 @@ const NOT_OUR_SOURCES: &[&str] = &[
     "third_party",
     // Generated license list.
     "licenses",
+    // Files of libarchive with fixes, under libarchive's own license.
+    "crates/archive-sys/fixed/libarchive",
+    "crates/archive-sys/fixed/rar4-fix.patch",
+    "crates/archive-sys/fixed/zip64-fix.patch",
+    // Game patches by others, who are named in them.
+    "crates/core/src/emulator/patches",
     // Private material of the maintainer, never committed.
     "assets",
     "local",
@@ -741,11 +747,13 @@ fn header_rule(relative: &str) -> HeaderRule {
         ".gitignore" | ".gitattributes" | ".gitmodules" => return HeaderRule::Required,
         // The license itself, and files cargo writes.
         "LICENSE" | "Cargo.lock" | ".DS_Store" => return HeaderRule::Exempt,
+        // macOS has refused entitlements with comments in them.
+        "entitlements.plist" => return HeaderRule::Exempt,
         _ => {}
     }
     match extension {
         "rs" | "py" | "sh" | "toml" | "yml" | "yaml" | "md" | "h" | "c" | "ts" | "css" | "html"
-        | "swift" | "patch" => HeaderRule::Required,
+        | "swift" | "patch" | "m" | "def" | "nsh" | "plist" => HeaderRule::Required,
         // JSON has no comments; the test key file is read as raw hex, and the
         // test key backup is JSON that must stay byte for byte what it is.
         "json" | "key" | "backup" => HeaderRule::Exempt,
@@ -753,6 +761,10 @@ fn header_rule(relative: &str) -> HeaderRule {
         "png" | "ico" | "icns" => HeaderRule::Exempt,
         // The pictures of the README.
         "jpg" | "webp" => HeaderRule::Exempt,
+        // The pictures of the Windows installer, drawn by packaging/windows.
+        "bmp" => HeaderRule::Exempt,
+        // Chakra Petch, under the SIL Open Font License, which it names itself.
+        "ttf" => HeaderRule::Exempt,
         _ => HeaderRule::Unknown,
     }
 }
@@ -839,10 +851,17 @@ mod tests {
             "ui/src/design/tokens.css",
             "ui/index.html",
             "scripts/make-icons.swift",
+            "packaging/mac/pads.m",
+            "crates/app/Info.plist",
         ] {
             assert_eq!(header_rule(name), HeaderRule::Required, "{name}");
         }
-        for name in ["catalog/catalog.json", "Cargo.lock", "LICENSE"] {
+        for name in [
+            "catalog/catalog.json",
+            "Cargo.lock",
+            "LICENSE",
+            "crates/app/entitlements.plist",
+        ] {
             assert_eq!(header_rule(name), HeaderRule::Exempt, "{name}");
         }
         assert_eq!(header_rule("tool.exe"), HeaderRule::Unknown);

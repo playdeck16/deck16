@@ -6,25 +6,21 @@
 # hoc, so macOS asks once before it opens it.
 #
 #   scripts/build-dmg.sh
-#   scripts/build-dmg.sh --with-local-art
 #
-# The pictures lie in assets/app-art, which is not part of the repository.
-# The first form puts the boxes and The Vault into the app, so that it loads
-# none of them later; without the folder the app is built without pictures.
-# The second form puts all of them in. Not all of those are free to pass
-# on: such an image is for the maintainer's own Mac only, and its name says
-# so.
+# The pictures and the index of mods lie in assets/app-art, which is not
+# part of the repository. All of it goes into the app, so that it looks the
+# same on every Mac and loads none of it later; without the folder the app
+# is built without pictures.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# What every image brings along, out of assets/app-art.
-along="box vault"
-art=""
+art="assets/app-art"
 case "${1:-}" in
     "") ;;
-    --with-local-art) art="assets/app-art" ;;
-    *) echo "usage: scripts/build-dmg.sh [--with-local-art]" >&2; exit 2 ;;
+    # Once the only form with all the pictures. Every image has them now.
+    --with-local-art) echo "--with-local-art is no longer needed: every image brings all pictures" >&2 ;;
+    *) echo "usage: scripts/build-dmg.sh" >&2; exit 2 ;;
 esac
 
 # The oldest macOS the app runs on, also for the C libraries inside.
@@ -46,17 +42,10 @@ rm -rf "$built"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
     -u "$PWD/$built" >/dev/null 2>&1 || true
 name="Deck16-$version-macOS"
-if [ -n "$art" ]; then
+if [ -d "$art" ]; then
     ditto "$art" "$work/image/Deck16.app/Contents/Resources/art"
-    name="$name-PRIVATE"
 else
-    for part in $along; do
-        if [ -d "assets/app-art/$part" ]; then
-            ditto "assets/app-art/$part" "$work/image/Deck16.app/Contents/Resources/art/$part"
-        else
-            echo "no assets/app-art/$part: building without these pictures" >&2
-        fi
-    done
+    echo "no $art: building without pictures and without the index of mods" >&2
 fi
 find "$work/image/Deck16.app" -name .DS_Store -delete
 # The helper that lays a game of Windows on the right screen. Without the

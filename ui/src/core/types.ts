@@ -364,6 +364,8 @@ export interface ConsoleTitle {
   also?: string;
   /** Drawn sharper than on the console, where that can be chosen. */
   sharp?: boolean;
+  /** The way it is played here takes a controller and nothing else. */
+  needs_pad?: boolean;
 }
 
 export type Extra = "napali" | "xmp";

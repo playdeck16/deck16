@@ -22,6 +22,7 @@ import { refreshMods } from "./components/mod-work.ts";
 import { RENDERERS } from "./components/remastered.ts";
 import { hasHint, tellBefore } from "./components/before.ts";
 import { askKey } from "./components/key.ts";
+import { askForPad, lacksPad } from "./components/pad-on.ts";
 import { ratingOf } from "./components/rating.ts";
 import { askScreen } from "./components/screen.ts";
 import { offerWayBack } from "./components/versions.ts";
@@ -378,6 +379,8 @@ export class App {
         this.#hinted.add(game);
         void this.#save(SETTING.hint(game), "true");
       }
+      // Without it nothing in such a game can be pressed.
+      if ((await lacksPad(this, game)) && !(await askForPad(this, called ?? this.nameOf(game)))) return;
     } finally {
       this.#asking = false;
     }

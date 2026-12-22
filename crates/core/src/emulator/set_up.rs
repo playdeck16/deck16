@@ -108,6 +108,10 @@ const SHARPER: [&str; 3] = ["xemu", "pcsx2", "flycast"];
 /// others the picture of the console until the user wants more.
 const COSTLY: [&str; 2] = ["rpcs3", "xenia"];
 
+/// The emulators whose games know a controller and nothing else, and that
+/// lay no key onto its buttons, see [`keyboard_stands_in`].
+const ONLY_PADS: [&str; 2] = ["xemu", "xenia"];
+
 fn costly(title: &str) -> bool {
     Emulator::for_title(title).is_some_and(|emulator| COSTLY.contains(&emulator.id.as_str()))
 }
@@ -191,6 +195,9 @@ pub struct TitleState {
     /// chosen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sharp: Option<bool>,
+    /// The way it is played here takes a controller and nothing else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_pad: bool,
 }
 
 impl TitleState {
@@ -479,6 +486,8 @@ impl Consoles {
                             .chain(&COSTLY)
                             .any(|id| *id == emulator.id)
                             .then(|| self.sharp(title)),
+                        needs_pad: ONLY_PADS.contains(&emulator.id.as_str())
+                            && !keyboard_stands_in(),
                     };
                     match used {
                         Some(port) => TitleState {
@@ -491,6 +500,8 @@ impl Consoles {
                             port: true,
                             also: Some(&emulator.name),
                             sharp: None,
+                            // The ports take mouse and keyboard as well.
+                            needs_pad: false,
                             ..state
                         },
                         None => state,
@@ -2678,6 +2689,35 @@ mod tests {
         // The controller xemu has taken stays.
         fs::write(&file, "[input.bindings]\nport1 = '0300'\n").unwrap();
         assert_eq!(port(true).as_deref(), Some("'0300'"));
+    }
+
+    #[test]
+    fn the_consoles_that_know_only_a_controller_say_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let titles = Consoles::default().titles(dir.path());
+        let needs = |title: &str| {
+            let state = titles.iter().find(|state| state.title == title);
+            state.map(|state| state.needs_pad)
+        };
+        // Where an emulator runs here at all. The ports take the keyboard.
+        for (title, pad) in [
+            ("u2x", true),
+            ("ut3x360", true),
+            ("dc", false),
+            ("ps2", false),
+            ("ut3ps3", false),
+        ] {
+            assert!(needs(title).is_none_or(|needs| needs == pad), "{title}");
+        }
+        for title in ["uc", "uc2"] {
+            let played = titles.iter().find(|state| state.title == title);
+            assert!(played.is_none_or(|state| state.needs_pad != state.port));
+        }
+        let mut consoles = Consoles::default();
+        consoles.choose_port("uc2", false);
+        let titles = consoles.titles(dir.path());
+        let uc2 = titles.iter().find(|state| state.title == "uc2");
+        assert!(uc2.is_none_or(|state| state.needs_pad && !state.port));
     }
 
     #[test]

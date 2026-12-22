@@ -209,6 +209,10 @@ pub fn kind(game: &str, unpacked: &Path) -> Kind {
         Kind::Pack
     } else if maps == 1 {
         Kind::Map
+    } else if says("player=(") {
+        // Figures to choose in the game, also where code of theirs comes
+        // along that calls itself a mutator.
+        Kind::Model
     } else if says("mutator") {
         Kind::Mutator
     } else if says("voicepack") {
@@ -417,6 +421,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn figures_stay_figures_beside_code_that_calls_itself_a_mutator() {
+        let dir = unpacked(&[
+            (
+                "System/Aida.upl",
+                "[Public]\nPlayer=(DefaultName=\"Aida\",Mesh=Aida.Mesh)\n",
+            ),
+            ("System/Aida.u", "u"),
+            ("System/Runtime.u", "u"),
+            (
+                "System/Runtime.ucl",
+                "Mutator=(ClassName=Runtime.MutRuntime,FallbackName=\"Runtime\")\n",
+            ),
+            ("Textures/Shared.utx", "t"),
+        ]);
+        assert_eq!(kind("ut2004", dir.path()), Kind::Model);
+        let dir = unpacked(&[
+            ("System/Quad.u", "u"),
+            ("System/Quad.ucl", "Mutator=(ClassName=Quad.MutQuad)\n"),
+        ]);
+        assert_eq!(kind("ut2004", dir.path()), Kind::Mutator);
     }
 
     #[test]

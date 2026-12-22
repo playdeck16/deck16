@@ -704,8 +704,13 @@ pub(crate) fn can_place() -> bool {
 /// `frame` says so: left, top, width and height. Also puts right what UT3
 /// gets wrong on a Mac, see packaging/wine/place.c, and lets a controller
 /// into the menus of UT4. All of it goes on beside the game and ends by
-/// itself.
-pub fn look_after(game: &Path, frame: Option<(i32, i32, u32, u32)>) {
+/// itself. `window_on` is the screen a game that opens in a window is moved
+/// to the middle of: Wine opens every window on the main screen.
+pub fn look_after(
+    game: &Path,
+    frame: Option<(i32, i32, u32, u32)>,
+    window_on: Option<(i32, i32, u32, u32)>,
+) {
     let (Some(prefix), Some(name)) = (prefix_of(game), game.file_name()) else {
         return;
     };
@@ -715,31 +720,39 @@ pub fn look_after(game: &Path, frame: Option<(i32, i32, u32, u32)>) {
     let Some(placer) = PLACER.get() else {
         return;
     };
+    let moved = frame.is_none() && window_on.is_some();
+    let frame = frame.or(window_on);
     if frame.is_none() && !name.eq_ignore_ascii_case("UT3.exe") {
         return;
     }
-    beside(
-        name,
-        wine(prefix)
-            .arg(placer)
-            .arg(name)
-            .args(frame.into_iter().flat_map(|(left, top, width, height)| {
-                [
-                    left.to_string(),
-                    top.to_string(),
-                    width.to_string(),
-                    height.to_string(),
-                ]
-            })),
-    );
+    let mut command = wine(prefix);
+    command.arg(placer).arg(name).args(frame_words(frame));
+    if moved {
+        command.arg("moved");
+    }
+    beside(name, &mut command);
+}
+
+/// A frame as the helper takes it: four words, or none.
+fn frame_words(frame: Option<(i32, i32, u32, u32)>) -> Vec<String> {
+    frame.map_or_else(Vec::new, |(left, top, width, height)| {
+        vec![
+            left.to_string(),
+            top.to_string(),
+            width.to_string(),
+            height.to_string(),
+        ]
+    })
 }
 
 /// The same for the game of a port, which goes to the main screen by itself
-/// and starts itself anew for every map.
+/// and starts itself anew for every map. `moved`: its window is only put on
+/// that screen, not laid over it.
 pub(crate) fn look_after_port(
     title: &str,
     program: &Path,
-    (left, top, width, height): (i32, i32, u32, u32),
+    frame: (i32, i32, u32, u32),
+    moved: bool,
 ) {
     let prefix = root(&play::environment).map(|root| root.join(title));
     let (Some(prefix), Some(placer), Some(name)) = (prefix, PLACER.get(), program.file_name())
@@ -747,10 +760,12 @@ pub(crate) fn look_after_port(
         return;
     };
     let mut command = wine(&prefix);
-    command.arg(placer).arg(name);
-    command.args([left.to_string(), top.to_string()]);
-    command.args([width.to_string(), height.to_string()]);
-    beside(name, command.arg("again"));
+    command.arg(placer).arg(name).args(frame_words(Some(frame)));
+    command.arg("again");
+    if moved {
+        command.arg("moved");
+    }
+    beside(name, &mut command);
 }
 
 /// How long a helper lets a game that runs go ahead. The first program in a

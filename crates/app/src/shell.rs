@@ -78,6 +78,17 @@ const AT_ITS_START: u64 = 20;
 const PATIENCE: Duration = Duration::from_secs(5);
 /// The same for an emulator, which may have to write the saves of a console.
 const PATIENCE_EMULATOR: Duration = Duration::from_secs(20);
+/// For an emulator that does not end when asked: RPCS3 plays on behind
+/// Deck16 as if nothing had been said. Long enough for a save it is in the
+/// middle of; its games write theirs while they run, not at the end.
+const PATIENCE_DEAF: Duration = Duration::from_secs(2);
+
+/// The screen a window is to open on, as the helper of Wine counts: left,
+/// top, width and height. `None` where the game cannot be sent anywhere.
+fn window_screen(display: screen::Display) -> Option<(i32, i32, u32, u32)> {
+    let (left, top) = display.origin?;
+    Some((left, top, display.size.0, display.size.1))
+}
 
 /// What the interface needs to draw its first screen, in one answer.
 #[derive(Debug, Serialize)]
@@ -1427,12 +1438,23 @@ impl Shell {
             if let (Some(port), Some(frame)) = (port, frame) {
                 port.lay_over(&self.data_dir, frame);
             }
+            // A window of it opens on the main screen as well.
+            let on = display
+                .filter(|_| screen == screen::Screen::Window && away && cfg!(target_os = "macos"))
+                .and_then(window_screen);
+            if let (Some(port), Some(on)) = (port, on) {
+                port.move_to(&self.data_dir, on);
+            }
             let message = match port {
                 Some(port) => format!("{game} with {} {}", port.name, port.version),
                 None => format!("{game} with {} {}", emulator.name, emulator.version_here()),
             };
             self.write(Level::Info, "game-started", &message);
-            self.follow(game, child, PATIENCE_EMULATOR, None);
+            let patience = match emulator.id.as_str() {
+                "rpcs3" if port.is_none() => PATIENCE_DEAF,
+                _ => PATIENCE_EMULATOR,
+            };
+            self.follow(game, child, patience, None);
             self.session.may_pause();
             if let Some(port) = consoles.port_of(game).filter(|_| cfg!(target_os = "macos")) {
                 self.session.goes_on_anew(|| port.process());
@@ -1712,7 +1734,13 @@ impl Shell {
         let child = play::start(&started, visitor, &first);
         measure::forget();
         let child = child.map_err(refused)?;
-        wine::look_after(&installed.place.executable, frame);
+        // A window opens on the main screen whatever Wine is told, and that
+        // of some games in its corner: it is put into the middle of the
+        // screen Deck16 is on.
+        let on = display
+            .filter(|_| screen == Some(screen::Screen::Window) && cfg!(target_os = "macos"))
+            .and_then(window_screen);
+        wine::look_after(&installed.place.executable, frame, on);
         #[cfg(target_os = "macos")]
         {
             // In the points of the system; some games count pixels.

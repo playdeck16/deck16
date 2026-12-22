@@ -10,6 +10,10 @@
  * With the word "again" after the numbers it goes on for as long as the game
  * is there, and waits for it when it ends to start itself anew.
  *
+ * With the word "moved" the window keeps its frame and its size and is only
+ * put into the middle of that screen, once: a game started in a window opens
+ * on the main screen of the Mac whatever it is told, and some in its corner.
+ *
  * And puts right what UT3 gets wrong on a Mac, in its memory only; its file
  * stays as it is. Without the four numbers that is all it does:
  *
@@ -156,7 +160,16 @@ int main(int count, char **words)
     const LONG frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     DWORD began = GetTickCount(), first = 0, seen = 0, last = 0;
     int left, top, width, height;
-    BOOL again = count == 7 && !lstrcmpA(words[6], "again");
+    BOOL again = FALSE, moved = FALSE;
+    int word;
+    for (word = 6; word < count; word++) {
+        if (!lstrcmpA(words[word], "again"))
+            again = TRUE;
+        else if (!lstrcmpA(words[word], "moved"))
+            moved = TRUE;
+        else
+            return 2;
+    }
     if (count == 2) {
         for (; GetTickCount() - began < WAIT_FOR_IT; Sleep(100))
             if ((process = running(words[1]))) {
@@ -167,7 +180,7 @@ int main(int count, char **words)
             }
         return 1;
     }
-    if (count != 6 && !again)
+    if (count < 6)
         return 2;
     left = atoi(words[2]);
     top = atoi(words[3]);
@@ -193,7 +206,7 @@ int main(int count, char **words)
             if (first && now - first > KEEP_IT)
                 continue;
         }
-        mend(words[1], TRUE);
+        mend(words[1], !moved);
         window = NULL;
         /* Smaller ones only say that the game is loading. */
         largest = 640 * 360;
@@ -203,6 +216,16 @@ int main(int count, char **words)
         if (!first)
             first = now;
         GetWindowRect(window, &at);
+        if (moved) {
+            /* Each window once: where the player puts it afterwards it stays. */
+            static HWND put;
+            LONG wide = at.right - at.left, high = at.bottom - at.top;
+            if (window != put)
+                SetWindowPos(window, HWND_TOP, left + (width - wide) / 2,
+                             top + (height - high) / 2, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+            put = window;
+            continue;
+        }
         style = GetWindowLongA(window, GWL_STYLE);
         if (!(style & WS_CAPTION) && at.left == left && at.top == top &&
             at.right - at.left == width && at.bottom - at.top == height)

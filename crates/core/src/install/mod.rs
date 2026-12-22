@@ -295,7 +295,7 @@ fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
         &play::environment,
     )
     .into_iter()
-    .find(|place| can_write_in(around(place)))
+    .find(free)
     .ok_or(InstallError::NoPlace)?;
     let data = game
         .data
@@ -321,6 +321,13 @@ fn job<'a>(catalog: &'a Catalog, id: &str) -> Result<Job<'a>, InstallError> {
         }),
         place,
     })
+}
+
+/// Whether a game can be put in this place. A program that is there already
+/// and did not count as installed is another account's, or somebody put it
+/// there alone: it stays as it is, and the game goes to the next place.
+fn free(place: &Place) -> bool {
+    !place.executable.exists() && can_write_in(around(place))
 }
 
 /// The directory a game is put into. On Windows `install_dir` is the game's
@@ -649,6 +656,30 @@ pub(crate) fn free_space(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_is_there_already_is_left_and_the_next_place_taken() {
+        let disk = tempfile::tempdir().unwrap();
+        let place = |folder: &str| Place {
+            install_dir: disk.path().join(folder),
+            data_dir: disk.path().join("data"),
+            executable: disk
+                .path()
+                .join(folder)
+                .join("Game.app/Contents/MacOS/Game"),
+            settings: None,
+        };
+        let (for_all, own) = (place("Applications"), place("home/Applications"));
+        assert!(free(&for_all));
+        // Another account of the Mac has installed the game.
+        fs::create_dir_all(for_all.executable.parent().unwrap()).unwrap();
+        fs::write(&for_all.executable, "theirs").unwrap();
+        assert!(!free(&for_all));
+        assert!(free(&own));
+        let taken = [for_all.clone(), own.clone()].into_iter().find(free);
+        assert_eq!(taken, Some(own));
+        assert_eq!(fs::read_to_string(&for_all.executable).unwrap(), "theirs");
+    }
 
     #[test]
     fn progress_never_goes_back() {

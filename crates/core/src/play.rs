@@ -450,9 +450,17 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
     if candidates.is_empty() {
         candidates = places_beyond_the_catalog(game, os, env);
     }
-    let place = candidates
+    let mut there: Vec<Place> = candidates
         .into_iter()
-        .find(|place| place.executable.is_file())?;
+        .filter(|place| place.executable.is_file())
+        .collect();
+    if shared_with_other_accounts(game, os) {
+        // Without the data of this account it is another account's game, or
+        // a program somebody put there alone. Neither is installed here.
+        there.retain(has_maps);
+        there = own_first(there, |place| is_this_accounts(&place.executable, env));
+    }
+    let place = there.into_iter().next()?;
     let mut extras = Vec::new();
     let mut running = is_running(&place.executable);
     if game == "unreal" && has_na_pali(&place) {
@@ -477,6 +485,38 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
         extras,
         place,
     })
+}
+
+/// Whether the program of a game lies where every account of the machine
+/// sees it, and its data in the account's own folders. So it is with the
+/// programs for the Mac, which go to `/Applications`.
+pub(crate) fn shared_with_other_accounts(game: &str, os: Os) -> bool {
+    os == Os::Macos && own_program(game).is_none()
+}
+
+/// The places with the account's own program before those with another
+/// account's, otherwise in the order they came in.
+fn own_first(mut places: Vec<Place>, own: impl Fn(&Place) -> bool) -> Vec<Place> {
+    places.sort_by_key(|place| !own(place));
+    places
+}
+
+/// Whether a file belongs to the account whose home directory this is.
+#[cfg(unix)]
+fn is_this_accounts(file: &Path, env: Env) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let owner = |path: &Path| fs::metadata(path).ok().map(|there| there.uid());
+    let home = env("HOME").map(PathBuf::from);
+    match (owner(file), home.as_deref().and_then(owner)) {
+        (Some(files), Some(homes)) => files == homes,
+        // Nothing to tell them apart by: the order stays as it is.
+        _ => true,
+    }
+}
+
+#[cfg(not(unix))]
+fn is_this_accounts(_file: &Path, _env: Env) -> bool {
+    true
 }
 
 /// Whether the place has the maps, which only come with the game's data.
@@ -768,6 +808,60 @@ mod tests {
         assert_eq!(fill("/Applications"), Some("/Applications".into()));
         assert_eq!(fill("{local_app_data}/x"), None);
         assert_eq!(fill("{something}/x"), None);
+    }
+
+    #[test]
+    fn a_program_without_this_accounts_data_is_not_installed_here() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().to_owned();
+        // The programs of the machine running this test stay out of it.
+        let env = move |name: &str| match name {
+            "HOME" | "DECK16_ONLY_HOME" => Some(folder.clone().into_os_string()),
+            _ => None,
+        };
+        let catalog = catalog();
+        let find = || find_on(&catalog, "ut99", MAC.0, MAC.1, &env);
+        let place = places(catalog.game("ut99").unwrap(), MAC.0, MAC.1, &env).remove(0);
+        assert!(place.executable.starts_with(home.path()));
+        assert_eq!(find(), None);
+        // As another account of the Mac leaves it for this one: the program
+        // for all, and none of its data here.
+        put(&place.executable, "program");
+        assert_eq!(find(), None);
+        for map in ["a.unr", "b.unr", "c.unr", "d.unr", "e.unr"] {
+            put(&place.data_dir.join("Maps").join(map), "");
+        }
+        let found = find().unwrap();
+        assert!(found.complete);
+        assert_eq!(found.place, place);
+        // The games Deck16 keeps in folders of its own are told as before.
+        assert!(!shared_with_other_accounts("ut2003", MAC.0));
+        assert!(!shared_with_other_accounts("ut99", Os::Windows));
+    }
+
+    #[test]
+    fn the_accounts_own_program_comes_before_another_accounts() {
+        let place = |folder: &str| Place {
+            install_dir: PathBuf::from(folder),
+            data_dir: PathBuf::from("/data"),
+            executable: Path::new(folder).join("Game.app/Contents/MacOS/Game"),
+            settings: None,
+        };
+        let both = || vec![place("/Applications"), place("/Users/xan/Applications")];
+        let folders = |places: Vec<Place>| -> Vec<PathBuf> {
+            places.into_iter().map(|place| place.install_dir).collect()
+        };
+        let mine = |place: &Place| place.install_dir.starts_with("/Users/xan");
+        assert_eq!(
+            folders(own_first(both(), mine)),
+            [
+                Path::new("/Users/xan/Applications"),
+                Path::new("/Applications")
+            ]
+        );
+        // Both this account's, or nothing to tell by: the order stays.
+        assert_eq!(folders(own_first(both(), |_| true)), folders(both()));
+        assert_eq!(folders(own_first(both(), |_| false)), folders(both()));
     }
 
     #[test]

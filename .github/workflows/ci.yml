@@ -1,20 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# NOT YET RUN. This file was written while the repository had no GitHub
-# remote. Treat the first run as a test of this file, not of the code.
-#
 # What runs when:
-#   Linux x64, Linux arm64, Windows x64   on every push to main and every pull request
-#   macOS arm64                           every night (only if something changed),
-#                                         on a pull request that carries the label
-#                                         "macos-ci", and by hand
+#   macOS arm64                           on every push to main and every pull request
+#   Linux x64, Linux arm64, Windows x64   only by hand, with "others" ticked
 #
-# Before a merge: put the label "macos-ci" on the pull request. That is the
-# "macOS before every merge" rule; it is a label and not the merge queue,
-# because the merge queue is not available to every kind of repository.
+# Deck16 comes out for the Mac first. What it can do on Linux and Windows
+# stays in the code and rests; it is built here only when somebody asks.
 #
-# macOS runners cost ten times the minutes of Linux runners in a private
-# repository, which is why macOS is not built on every push.
+# Nothing runs by the clock. A macOS runner costs ten times the minutes of a
+# Linux runner in a private repository, so pushes are worth collecting.
 
 name: CI
 
@@ -22,10 +16,12 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
-  schedule:
-    - cron: "17 3 * * *"
+    inputs:
+      others:
+        description: "Linux and Windows too"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,54 +42,22 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      any: ${{ steps.plan.outputs.any }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 50
-          persist-credentials: false
       - id: plan
         shell: bash
         env:
-          EVENT: ${{ github.event_name }}
-          MACOS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos-ci') }}
+          OTHERS: ${{ github.event_name == 'workflow_dispatch' && inputs.others }}
         run: |
           others='{"name":"Linux x64","runner":"ubuntu-24.04"},{"name":"Linux arm64","runner":"ubuntu-24.04-arm"},{"name":"Windows x64","runner":"windows-2022"}'
-          macos='{"name":"macOS arm64","runner":"macos-15"}'
-          case "$EVENT" in
-            schedule)
-              # Nightly: macOS only, and only if something changed since last night.
-              if [ -n "$(git log --since='25 hours ago' --format=%H -1)" ]; then
-                include="$macos"
-              else
-                include=""
-              fi
-              ;;
-            workflow_dispatch)
-              include="$others,$macos"
-              ;;
-            pull_request)
-              if [ "$MACOS_LABEL" = "true" ]; then
-                include="$others,$macos"
-              else
-                include="$others"
-              fi
-              ;;
-            *)
-              include="$others"
-              ;;
-          esac
-          echo "matrix={\"include\":[$include]}" >> "$GITHUB_OUTPUT"
-          if [ -n "$include" ]; then
-            echo "any=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "any=false" >> "$GITHUB_OUTPUT"
+          include='{"name":"macOS arm64","runner":"macos-15"}'
+          if [ "$OTHERS" = "true" ]; then
+            include="$include,$others"
           fi
+          echo "matrix={\"include\":[$include]}" >> "$GITHUB_OUTPUT"
 
   test:
     name: ${{ matrix.name }}
     needs: plan
-    if: needs.plan.outputs.any == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:

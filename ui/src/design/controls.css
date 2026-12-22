@@ -721,6 +721,30 @@
   animation: appear 0.25s ease;
 }
 
+/* Not one button but a sign with two on it. */
+.disc-chip {
+  cursor: default;
+}
+
+.work-chip.disc-chip:hover {
+  border-color: var(--line);
+  border-left-color: var(--accent);
+}
+
+.disc-away {
+  display: grid;
+  padding: 4px;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  opacity: 0.7;
+}
+
+.disc-away:hover {
+  opacity: 1;
+}
+
 .work-chip[hidden] {
   display: none;
 }

@@ -10,6 +10,7 @@
 //! key is asked for by Deck16 as well, see [`crate::cdkey`]; without one the
 //! game does not start. DirectX stays out: Wine has its own.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,8 @@ struct Item {
     from: Option<String>,
     size: Option<u64>,
     packed: bool,
+    /// Which disc it is on.
+    disc: Option<u32>,
 }
 
 /// Everything there is to do, and where each file was found.
@@ -62,6 +65,27 @@ pub fn open(discs: &Path) -> Option<Discs> {
         files,
         manifest,
     })
+}
+
+/// The numbers of the discs something is still missing from, with these
+/// folders holding one disc each. `None`: the first one, with the list, is
+/// not among them. The last disc of three has nothing but other languages,
+/// DirectX and extras: Deck16 does without it. The game's own setup, which
+/// does the work on Windows, may ask for it; `every` counts all of them.
+pub(crate) fn missing(discs: &[PathBuf], every: bool) -> Option<BTreeSet<u32>> {
+    let manifest = discs
+        .iter()
+        .find_map(|disc| patch::read_text(&within(disc, "System/Manifest.ini")))?;
+    if every {
+        let number = |pair: &str| pair.trim().strip_prefix("CD=")?.parse().ok();
+        let pairs = manifest
+            .lines()
+            .flat_map(|line| line.trim().trim_end_matches(')').split(','));
+        return Some(pairs.filter_map(number).collect());
+    }
+    let there = |item: &Item| discs.iter().any(|disc| find(disc, item).is_some());
+    let missing = items(&manifest).into_iter().filter(|item| !there(item));
+    Some(missing.filter_map(|item| item.disc).collect())
 }
 
 fn find(discs: &Path, item: &Item) -> Option<PathBuf> {
@@ -102,6 +126,7 @@ fn items(manifest: &str) -> Vec<Item> {
             to: to.replace('\\', "/"),
             from: value("Master").map(|name| name.replace('\\', "/")),
             size: value("Size").and_then(|size| size.parse().ok()),
+            disc: value("CD").and_then(|disc| disc.parse().ok()),
             packed: value("Compressed").is_some_and(|yes| yes.eq_ignore_ascii_case("true")),
         });
     }

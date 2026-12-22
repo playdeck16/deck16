@@ -43,6 +43,8 @@ const wait = (time: number) => new Promise((done) => setTimeout(done, time));
 const stopped = new Set<string>();
 const added: string[] = [];
 let keyed = false;
+let inDrive = 0;
+let nextDisc: () => unknown = () => undefined;
 let running: Promise<GameEnd> | null = null;
 
 /** ?brought=uc,ps2 for titles whose files are all there. */
@@ -227,6 +229,8 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         needs_key: id === "ut2003" && wishes.has("key") && !keyed,
         extras: id === "unreal" ? ["napali"] : id === "unreal2" && wishes.has("xmp") ? ["xmp"] : [],
       })) as T;
+    case "inserted_disc":
+      return (inDrive ? { game: wishes.get("disc"), number: inDrive, way: "files", read: inDrive - 1 } : null) as T;
     // ?setup: the game's own setup opens and waits.
     case "setup_open":
       return wishes.has("setup") as T;
@@ -537,8 +541,22 @@ export async function callAndFollow<T, P>(
     const [notch, title] = [Number(wishes.get("notch") ?? 0), Number(wishes.get("title") ?? 0)];
     onProgress({ kind: "window", fullscreen: wishes.has("full"), notch, title } as P);
     if (wishes.has("leave")) setTimeout(() => onProgress({ kind: "ask-to-leave" } as P), 2500);
+    // ?disc=ut2003 as if its first disc went in, then the second, once asked for.
+    if (wishes.has("disc")) setTimeout(() => ((inDrive = 1), onProgress({ kind: "disc" } as P)), 1000);
+    nextDisc = () => setTimeout(() => ((inDrive = 2), onProgress({ kind: "disc" } as P)), 4000);
     if (wishes.has("drop")) setTimeout(() => onProgress({ kind: "files-dropped" } as P), 1500);
     return undefined as T;
+  }
+  if (command === "read_disc") {
+    for (let part = 1; part <= 20; part += 1) {
+      await wait(120);
+      onProgress({ step: "unpack", total: 0, done: 0, overall: part * 50 } as P);
+    }
+    const last = inDrive === 2;
+    inDrive = 0;
+    if (!last) nextDisc();
+    const all = { mods: [], games: [args["game"]], titles: [], added: [], kept: 0, nothing: [], remembered: 0 };
+    return (last ? { brought: all } : { next: 2 }) as T;
   }
   if (command === "look_dropped") {
     const names = ["Unreal II CD1.iso", "PS2 Sammlung.7z", "scph39001.bin", "CTF-BT-Pack.zip", "UT2004 DVD.iso", "Urlaub 2019.jpg"];

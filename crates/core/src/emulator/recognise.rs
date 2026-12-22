@@ -246,10 +246,7 @@ fn look_in(file: &mut dyn Source, size: u64, path: &Path) -> io::Result<Option<F
         return Ok(Some(named(Console::Dreamcast, title.then_some("dc"), name)));
     }
     if let Some((program, volume)) = playstation2_names(file)? {
-        let title = matches!(
-            program.replace(['_', '.', '-'], "").as_str(),
-            "SLUS20034" | "SLES50074"
-        ) || volume.to_ascii_uppercase().contains("UNREAL");
+        let title = is_playstation2_title(&program, &volume);
         let name = if volume.is_empty() { program } else { volume };
         if name.is_empty() {
             return Ok(None);
@@ -580,6 +577,30 @@ pub fn tracks(list: &Path) -> io::Result<Vec<PathBuf>> {
 
 // ------------------------------------------------------------ PlayStation 2
 
+/// The program a disc starts, from its file `SYSTEM.CNF`.
+fn playstation2_program(start: &str) -> Option<String> {
+    start.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "BOOT2").then(|| {
+            let name = value.rsplit(['\\', '/', ':']).next().unwrap_or(value);
+            name.split(';').next().unwrap_or(name).trim().to_owned()
+        })
+    })
+}
+
+fn is_playstation2_title(program: &str, volume: &str) -> bool {
+    matches!(
+        program.replace(['_', '.', '-'], "").as_str(),
+        "SLUS20034" | "SLES50074"
+    ) || volume.to_ascii_uppercase().contains("UNREAL")
+}
+
+/// The title on a disc in a drive, from its `SYSTEM.CNF` and its name.
+pub(crate) fn playstation2_title(start: &str, volume: &str) -> Option<&'static str> {
+    let program = playstation2_program(start)?;
+    is_playstation2_title(&program, volume).then_some("ps2")
+}
+
 /// The name of the program the disc starts, and the name of the disc.
 fn playstation2_names(file: &mut dyn Source) -> io::Result<Option<(String, String)>> {
     // ISO 9660, with plain sectors or whole ones as on a CD.
@@ -606,13 +627,7 @@ fn playstation2_names(file: &mut dyn Source) -> io::Result<Option<(String, Strin
                 }
                 let start = sector(file, number(entry, 2).unwrap_or(0))?;
                 let start = String::from_utf8_lossy(&start);
-                let program = start.lines().find_map(|line| {
-                    let (key, value) = line.split_once('=')?;
-                    (key.trim() == "BOOT2").then(|| {
-                        let name = value.rsplit(['\\', '/', ':']).next().unwrap_or(value);
-                        name.split(';').next().unwrap_or(name).trim().to_owned()
-                    })
-                });
+                let program = playstation2_program(&start);
                 // Of a file that is still packed only the beginning is there,
                 // and the program may lie behind it. The disc is known then.
                 let volume = text(&volume[40..72]);

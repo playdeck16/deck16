@@ -71,6 +71,8 @@ const ICONS = {
   sound: [area("M3 7.5h3.2L10.5 4v12l-4.3-3.5H3z"), line("M13 7.2a4 4 0 0 1 0 5.6M15.2 5a7 7 0 0 1 0 10", 1.5)],
   muted: [area("M3 7.5h3.2L10.5 4v12l-4.3-3.5H3z"), line("M13 7.5l4.5 5M17.5 7.5l-4.5 5", 1.6)],
   music: [area("M8 14.5a2.5 2.2 0 1 1-1.6-2.05V4.6L16.5 3v9.5a2.5 2.2 0 1 1-1.6-2.05V6.2L8 7.3z")],
+  // A disc from above.
+  disc: [line("M10 2.6a7.4 7.4 0 1 1 0 14.8 7.4 7.4 0 0 1 0-14.8z", 1.5), line("M10 7.9a2.1 2.1 0 1 1 0 4.2 2.1 2.1 0 0 1 0-4.2z", 1.5)],
 } satisfies Record<string, Shape[]>;
 
 export type IconName = keyof typeof ICONS;

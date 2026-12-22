@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
-  Answer, Brought, ComponentState, ConsoleTitle, ErrorInfo, GameEnd, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerFiles, ServerFilesProgress, ServerList, Storage,
+  Answer, Brought, ComponentState, ConsoleTitle, DiscRead, ErrorInfo, GameEnd, InsertedDisc, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerFiles, ServerFilesProgress, ServerList, Storage,
   Extra, Find, Looking, ForServer, ModBringer, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
   Settings, Soundtrack, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
@@ -113,6 +113,19 @@ export const bringDropped = (chosen: number[], copy: boolean, onProgress: (progr
 
 /** Ends the look at dropped files, or the work with them. */
 export const cancelDropped = () => call<void>("cancel_dropped");
+
+/** The disc in the drive, if it has a game that can be brought here. */
+export const insertedDisc = () => call<InsertedDisc | null>("inserted_disc");
+
+/** Reads the disc of a game that is in the drive. */
+export const readDisc = (game: string, onProgress: (progress: InstallProgress) => void) =>
+  callAndFollow<DiscRead, InstallProgress>("read_disc", { game }, onProgress);
+
+/** There is no further disc. */
+export const finishDiscs = (game: string) => call<Brought>("finish_discs", { game });
+
+/** Stops the reading of discs and takes away what was read. */
+export const dropDiscs = (game: string) => call<void>("drop_discs", { game });
 
 /** The titles for consoles that can be played here. */
 export const consoles = () => call<ConsoleTitle[]>("consoles");

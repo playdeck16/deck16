@@ -14,6 +14,7 @@ use deck16_core::classic;
 use deck16_core::demos;
 use deck16_core::diagnostics::{diagnostics, CatalogStatus, Diagnostics};
 use deck16_core::disc;
+use deck16_core::drive::{self, Inserted, Missing, Mounted, Way};
 use deck16_core::dropped::{self, Find};
 use deck16_core::early_pads;
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
@@ -58,7 +59,8 @@ use crate::session::{GameEnd, Session};
 const LINKS: &str = include_str!("../links.json");
 
 /// Codes of the errors that come from this shell and not from the core.
-pub const ERROR_CODES: [&str; 6] = [
+pub const ERROR_CODES: [&str; 7] = [
+    "disc-not-read",
     "own-files-missing",
     "install-running",
     "link-not-opened",
@@ -113,7 +115,7 @@ pub struct Start {
 }
 
 /// What became of the dropped things the user chose.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct BroughtView {
     /// Games that are now to be installed from them.
     pub games: Vec<String>,
@@ -129,6 +131,30 @@ pub struct BroughtView {
     pub remembered: u32,
     /// What went into the library of mods.
     pub mods: Vec<BroughtMod>,
+}
+
+/// The disc in the drive, if it has a game that can be brought here.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct InsertedView {
+    pub game: String,
+    /// Which one of several, if it says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    pub way: Way,
+    /// Discs of this game that are read already.
+    pub read: usize,
+}
+
+/// What reading a disc came to.
+#[derive(Debug, Default, Serialize)]
+pub struct ReadView {
+    /// All that is needed is there, and this is to be set up now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brought: Option<BroughtView>,
+    /// The disc that is wanted next, where that is known. Without it and
+    /// without `brought`, only the user knows whether there is another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<u32>,
 }
 
 /// A mod of the user's own that is in the library now.
@@ -234,6 +260,10 @@ pub struct Shell {
     found: Mutex<(dropped::Context, Vec<Find>)>,
     /// Stops the look at dropped files or the work with them.
     looking: Mutex<Option<Cancel>>,
+    /// The games on the discs in the drives.
+    inserted: Mutex<Vec<Inserted>>,
+    /// Stops the reading of a disc.
+    reading: Mutex<Option<Cancel>>,
     /// What the user has of a game nobody may offer, until it is installed.
     own: Mutex<BTreeMap<String, Vec<PathBuf>>>,
     /// The same for a second try, until the game is there. Also on the disk:
@@ -327,6 +357,8 @@ impl Shell {
             styles: Mutex::default(),
             found: Mutex::default(),
             looking: Mutex::default(),
+            inserted: Mutex::default(),
+            reading: Mutex::default(),
             own: Mutex::default(),
             again: Mutex::new(
                 std::fs::read(data_dir.join(AGAIN))
@@ -629,7 +661,8 @@ impl Shell {
     /// then. Not while a game is being installed: it may be using it.
     pub fn clear_storage(&self) -> Result<deck16_core::tidy::Storage, ErrorInfo> {
         let installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
-        if !installing.is_empty() {
+        let reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        if !installing.is_empty() || reading.is_some() {
             return Err(ErrorInfo {
                 code: "storage-in-use",
                 message: "something is being installed and may use these files".to_owned(),
@@ -651,7 +684,18 @@ impl Shell {
 
     fn set_aside_in(&self, env: play::Env) -> Vec<PathBuf> {
         match (&self.alone, self.catalog()) {
-            (Some(_), Ok(catalog)) => deck16_core::tidy::set_aside(&self.data_dir, catalog, env),
+            (Some(_), Ok(catalog)) => {
+                let mut left = deck16_core::tidy::set_aside(&self.data_dir, catalog, env);
+                let again = self.again.lock().unwrap_or_else(|e| e.into_inner());
+                let keep: Vec<String> = again.keys().cloned().collect();
+                drop(again);
+                let keep: Vec<String> = keep
+                    .into_iter()
+                    .filter(|game| play::find(catalog, game).is_none())
+                    .collect();
+                left.extend(deck16_core::tidy::set_aside_discs(&self.data_dir, &keep));
+                left
+            }
             _ => Vec::new(),
         }
     }
@@ -803,7 +847,11 @@ impl Shell {
         let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
         let before = match files {
             Some(files) => again.insert(game.to_owned(), files.clone()) == Some(files),
-            None => again.remove(game).is_none(),
+            None => {
+                // What was read from discs was only for this.
+                let _ = std::fs::remove_dir_all(drive::folder_for(&self.data_dir, game));
+                again.remove(game).is_none()
+            }
         };
         if before {
             return;
@@ -1021,6 +1069,228 @@ impl Shell {
             message: format!("the choice cannot be kept: {error}"),
             details: Vec::new(),
         })
+    }
+
+    /// Notes which discs are in the drives. Answers with whether that is news
+    /// for the interface: discs without a game Deck16 knows are not.
+    pub fn note_discs(&self, discs: &[Mounted]) -> bool {
+        let now: Vec<Inserted> = discs.iter().filter_map(drive::recognise).collect();
+        for found in &now {
+            let number = found.number.map(|n| format!(", disc {n}"));
+            let text = format!("{}{}", found.game, number.unwrap_or_default());
+            self.write(Level::Info, "disc-inserted", &text);
+        }
+        let mut before = self.inserted.lock().unwrap_or_else(|e| e.into_inner());
+        let news = *before != now;
+        *before = now;
+        news
+    }
+
+    /// The disc in the drive the user can do something with now: with a game
+    /// that is not here yet and can be brought here, and that was not read
+    /// already.
+    pub fn inserted_disc(&self) -> Option<InsertedView> {
+        let found = self.next_disc(None)?;
+        Some(InsertedView {
+            game: found.game.to_owned(),
+            number: found.number,
+            way: found.way,
+            read: drive::already_read(&self.data_dir, found.game).len(),
+        })
+    }
+
+    fn next_disc(&self, game: Option<&str>) -> Option<Inserted> {
+        let all = self.inserted.lock().unwrap_or_else(|e| e.into_inner());
+        let all = all.clone();
+        all.into_iter().find(|found| {
+            game.is_none_or(|game| game == found.game)
+                && !(found.way == Way::Files && drive::place_for(&self.data_dir, found).is_dir())
+                && self.can_bring(found)
+        })
+    }
+
+    fn can_bring(&self, found: &Inserted) -> bool {
+        let installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        if installing.contains_key(found.game) {
+            return false;
+        }
+        drop(installing);
+        match found.way {
+            Way::Files => (cfg!(windows) || wine::runs(found.game)) && !self.is_there(found.game),
+            Way::Image => Consoles::load(&self.data_dir)
+                .titles(&self.data_dir)
+                .iter()
+                .any(|title| title.title == found.game && title.game.is_none()),
+            Way::Catalog => self
+                .catalog()
+                .is_ok_and(|catalog| install::plan(catalog, found.game, &self.data_dir).is_ok()),
+        }
+    }
+
+    /// Reads the disc of this game that is in the drive, and says what comes
+    /// next: another disc, or the game is to be set up.
+    pub fn read_disc(
+        &self,
+        game: &str,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<ReadView, ErrorInfo> {
+        let Some(found) = self.next_disc(Some(game)) else {
+            return Err(self.logged(
+                "disc-gone",
+                ErrorInfo {
+                    code: "disc-not-read",
+                    message: format!("no disc of {game} is in the drive"),
+                    details: Vec::new(),
+                },
+            ));
+        };
+        let cancel = Cancel::default();
+        {
+            let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+            if reading.is_some() {
+                return Err(ErrorInfo {
+                    code: "install-running",
+                    message: "a disc is being read already".to_owned(),
+                    details: Vec::new(),
+                });
+            }
+            *reading = Some(cancel.clone());
+        }
+        let read = match found.way {
+            Way::Files => self.read_disc_files(&found, &cancel, tell),
+            Way::Image => self.read_disc_image(&found, &cancel, tell),
+            Way::Catalog => self.read_known_disc(&found, &cancel, tell),
+        };
+        *self.reading.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        read
+    }
+
+    fn disc_error(&self, error: &InstallError) -> ErrorInfo {
+        let mut info = ErrorInfo::from(error);
+        match error {
+            InstallError::Cancelled => return info,
+            // Scratched, taken out, or the system does not let Deck16 at it.
+            InstallError::Read { .. } => info.code = "disc-not-read",
+            _ => {}
+        }
+        self.logged("disc-not-read", info)
+    }
+
+    fn read_disc_files(
+        &self,
+        found: &Inserted,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<ReadView, ErrorInfo> {
+        drive::read_files(found, &self.data_dir, cancel, tell)
+            .map_err(|error| self.disc_error(&error))?;
+        if cancel.is_set() {
+            let _ = std::fs::remove_dir_all(drive::folder_for(&self.data_dir, found.game));
+            return Err(ErrorInfo::from(&InstallError::Cancelled));
+        }
+        self.write(Level::Info, "disc-read", found.game);
+        let read = drive::already_read(&self.data_dir, found.game);
+        let next = match drive::missing(found.game, &read) {
+            Missing::Nothing => {
+                return Ok(ReadView {
+                    brought: Some(self.finish_discs(found.game)),
+                    next: None,
+                })
+            }
+            Missing::Disc(number) => Some(number),
+            Missing::Perhaps => None,
+        };
+        // The drive is needed for the next one.
+        drive::eject(&found.disc);
+        Ok(ReadView {
+            brought: None,
+            next,
+        })
+    }
+
+    /// All discs of a game are read, as far as anyone knows: they are kept
+    /// for `install`.
+    pub fn finish_discs(&self, game: &str) -> BroughtView {
+        self.keep_own(game, drive::already_read(&self.data_dir, game));
+        BroughtView {
+            games: vec![game.to_owned()],
+            ..BroughtView::default()
+        }
+    }
+
+    /// Reads a disc for a console, and takes the image like a dropped one.
+    fn read_disc_image(
+        &self,
+        found: &Inserted,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<ReadView, ErrorInfo> {
+        let image = self
+            .data_dir
+            .join(dropped::OPENED_DIR_NAME)
+            .join(format!("{}-disc", found.game))
+            .join(format!("{}.iso", found.game));
+        drive::read_image(&found.disc, &image, None, cancel, tell)
+            .map_err(|error| self.disc_error(&error))?;
+        self.write(Level::Info, "disc-read", found.game);
+        self.note_dropped(vec![image]);
+        let finds = self.look_dropped(None, &mut |_| ());
+        let all: Vec<u32> = finds.iter().map(|find| find.id).collect();
+        Ok(ReadView {
+            brought: Some(self.bring_dropped(&all, false, &mut |_| ())?),
+            next: None,
+        })
+    }
+
+    /// The disc of a game Deck16 may fetch: if it is the very one, it is read
+    /// and nothing of it is fetched. Any other edition only says which game
+    /// is wanted.
+    fn read_known_disc(
+        &self,
+        found: &Inserted,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<ReadView, ErrorInfo> {
+        let wanted = self.catalog()?.game(found.game).and_then(|game| {
+            game.data
+                .iter()
+                .map(|data| &data.file)
+                .find(|file| drive::can_be(&found.disc, file.size))
+        });
+        if let Some(file) = wanted {
+            let downloads = self.data_dir.join(install::DOWNLOADS_DIR_NAME);
+            let half = downloads.join(format!("{}.disc", file.sha256));
+            match drive::read_image(&found.disc, &half, Some(file.size), cancel, tell) {
+                Ok(sum) if sum == file.sha256 => {
+                    // Where the installation looks for it first. It checks
+                    // the file once more and removes it afterwards.
+                    let _ = std::fs::rename(&half, downloads.join(&file.sha256));
+                    self.write(Level::Info, "disc-read", found.game);
+                }
+                Ok(_) => self.write(Level::Info, "disc-other-edition", found.game),
+                Err(InstallError::Cancelled) => {
+                    return Err(ErrorInfo::from(&InstallError::Cancelled))
+                }
+                // It can be fetched as well.
+                Err(error) => drop(self.disc_error(&error)),
+            }
+            let _ = std::fs::remove_file(&half);
+        }
+        Ok(ReadView {
+            brought: Some(BroughtView {
+                games: vec![found.game.to_owned()],
+                ..BroughtView::default()
+            }),
+            next: None,
+        })
+    }
+
+    /// Stops the reading of discs of a game and takes away what was read.
+    pub fn drop_discs(&self, game: &str) {
+        if let Some(cancel) = &*self.reading.lock().unwrap_or_else(|e| e.into_inner()) {
+            cancel.now();
+        }
+        let _ = std::fs::remove_dir_all(drive::folder_for(&self.data_dir, game));
     }
 
     pub(crate) fn note_dropped(&self, files: Vec<PathBuf>) {
@@ -2626,6 +2896,65 @@ mod tests {
             let error = shell.install("unreal2", &mut |_| ()).unwrap_err();
             assert_eq!(error.code, "catalog-has-no-game");
         }
+    }
+
+    #[test]
+    fn a_disc_is_offered_only_with_a_game_and_read_until_all_are_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = shell(&dir);
+        let disc = |label: &str, files: &[(&str, &str)]| {
+            let place = dir.path().join(label);
+            for (name, text) in files {
+                let file = place.join(name);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+            Mounted {
+                label: label.to_owned(),
+                device: "no-such-drive".to_owned(),
+                place,
+            }
+        };
+        // No disc, and one that is none of Deck16's business.
+        assert!(!shell.note_discs(&[]));
+        let photos = disc("HOLIDAYS", &[("beach.jpg", "")]);
+        assert!(!shell.note_discs(std::slice::from_ref(&photos)));
+        assert_eq!(shell.inserted_disc(), None);
+
+        let list = "Product=UT2003\n[GameGroup]\n\
+            File=(Src=System\\UT2003.exe,Size=1,CD=1)\n\
+            File=(Src=Maps\\A.ut2,Size=1,CD=2)\n";
+        let first = disc(
+            "UT2003_CD1",
+            &[("System/Manifest.ini", list), ("System/UT2003.exe", "1")],
+        );
+        let second = disc("UT2003_CD2", &[("autorun.inf", ""), ("Maps/A.ut2", "2")]);
+        assert!(shell.note_discs(&[photos, first]));
+        let wrong = shell.read_disc("ut3", &mut |_| ()).unwrap_err();
+        assert_eq!(wrong.code, "disc-not-read");
+        if shell.is_there("ut2003") || cfg!(target_os = "linux") {
+            // Nothing is offered for a game that is here already.
+            assert_eq!(shell.inserted_disc(), None);
+            return;
+        }
+        let offered = shell.inserted_disc().unwrap();
+        assert_eq!((offered.game.as_str(), offered.number), ("ut2003", Some(1)));
+        let read = shell.read_disc("ut2003", &mut |_| ()).unwrap();
+        assert!(read.brought.is_none());
+        assert_eq!(read.next, Some(2));
+        // It is still in the drive, but there is nothing more to do with it.
+        assert_eq!(shell.inserted_disc(), None);
+        assert!(shell.note_discs(&[second]));
+        assert_eq!(shell.inserted_disc().unwrap().read, 1);
+        let read = shell.read_disc("ut2003", &mut |_| ()).unwrap();
+        assert_eq!(read.brought.unwrap().games, ["ut2003"]);
+        let kept = shell.own.lock().unwrap().get("ut2003").cloned().unwrap();
+        assert_eq!(kept.len(), 2);
+
+        // They stay for another try, and go when nothing needs them.
+        assert!(shell.set_aside_in(&|_: &str| None).is_empty());
+        shell.drop_discs("ut2003");
+        assert!(kept.iter().all(|disc| !disc.exists()));
     }
 
     #[test]

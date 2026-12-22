@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows_sys::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+};
+use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -218,6 +221,45 @@ pub fn insert_disc(image: &Path) -> Option<PathBuf> {
     let letter = char::from(*output.stdout.first()?);
     (output.status.success() && letter.is_ascii_alphabetic())
         .then(|| PathBuf::from(format!("{letter}:\\")))
+}
+
+/// What Windows calls a drive for discs, `DRIVE_CDROM`.
+const DISC_DRIVE: u32 = 5;
+
+/// The discs in the drives: letter and name.
+pub fn discs() -> Vec<(char, String)> {
+    // SAFETY: only sets how this thread hears of an empty drive: quietly.
+    unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, std::ptr::null_mut()) };
+    // SAFETY: asks for nothing but a number.
+    let drives = unsafe { GetLogicalDrives() };
+    ('A'..='Z')
+        .enumerate()
+        .filter(|(at, _)| drives & (1 << at) != 0)
+        .filter_map(|(_, letter)| {
+            let root = wide(Path::new(&format!("{letter}:\\")));
+            // SAFETY: the text ends with a zero.
+            if unsafe { GetDriveTypeW(root.as_ptr()) } != DISC_DRIVE {
+                return None;
+            }
+            let mut name = [0u16; 64];
+            // SAFETY: the text ends with a zero, the length is that of the
+            // room for the name, and everything else may be left out.
+            let there = unsafe {
+                GetVolumeInformationW(
+                    root.as_ptr(),
+                    name.as_mut_ptr(),
+                    name.len() as u32,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } != 0;
+            let length = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+            there.then(|| (letter, String::from_utf16_lossy(&name[..length])))
+        })
+        .collect()
 }
 
 /// Opens a program as a double click would, so that Windows asks for the

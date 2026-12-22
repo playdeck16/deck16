@@ -333,6 +333,25 @@ export interface Brought {
   mods: BroughtMod[];
 }
 
+/** The disc in the drive, with a game that can be brought here. */
+export interface InsertedDisc {
+  game: string;
+  /** Which one of several, if it says so. */
+  number?: number;
+  way: "files" | "image" | "catalog";
+  /** Discs of this game that are read already. */
+  read: number;
+}
+
+/** What reading a disc came to. */
+export interface DiscRead {
+  /** Everything is there: this is to be set up now. */
+  brought?: Brought;
+  /** The disc that is wanted next. Without it and without `brought`, only
+   *  the user knows whether there is another. */
+  next?: number;
+}
+
 /** A mod of the user's own that is in the library now. */
 export interface BroughtMod {
   game: string;
@@ -382,7 +401,7 @@ export interface WindowState {
 /** A button of the controller, as Deck16's own questions use it. */
 export type PadButton = "up" | "down" | "left" | "right" | "confirm" | "back";
 
-export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "pad"; button: PadButton } | { kind: "sound" } | { kind: "files-over" } | { kind: "files-gone" } | { kind: "files-dropped" };
+export type News = ({ kind: "window" } & WindowState) | { kind: "ask-to-leave" } | { kind: "pad"; button: PadButton } | { kind: "sound" } | { kind: "files-over" } | { kind: "files-gone" } | { kind: "files-dropped" } | { kind: "disc" };
 
 export interface GameEnd {
   game: string;

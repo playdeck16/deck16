@@ -1322,7 +1322,7 @@ fn belong_together(one: &Find, other: &Find) -> bool {
 }
 
 /// Which disc a file is, by its name or that of its folder: "CD2", "Disc 1".
-fn disc_number(file: &Path) -> Option<u32> {
+pub(crate) fn disc_number(file: &Path) -> Option<u32> {
     let number = |name: &str| {
         let name = name.to_ascii_lowercase();
         ["disc", "disk", "cd", "dvd"].iter().find_map(|word| {

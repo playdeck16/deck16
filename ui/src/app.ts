@@ -10,7 +10,7 @@ import { type Preferences, readPreferences, SETTING } from "./core/preferences.t
 import { type Finished, type Install, type Installs, inLine, nextInLine, toFront, without } from "./core/queue.ts";
 import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
-import type { BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
+import type { Brought, BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { isPort, listTitles, type Title } from "./data/titles.ts";
@@ -512,9 +512,13 @@ export class App {
 
   /** Something was dropped onto the window, wherever the user is in it. */
   async dropped(): Promise<void> {
-    const { state } = this;
     const brought = await showFinds(this, this.game.id);
-    if (!brought) return;
+    if (brought) await this.took(brought);
+  }
+
+  /** Says what came of dropped files or a disc, and sets the games up. */
+  async took(brought: Brought): Promise<void> {
+    const { state } = this;
     const list = new Intl.ListFormat(state.i18n.language, { type: "conjunction" });
     for (const [game, count] of brought.added) {
       toast(this.text("finds.added", { count, game: this.nameOf(game) }));

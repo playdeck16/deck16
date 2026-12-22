@@ -9,6 +9,10 @@
 	<false/>
 	<key>GCSupportsGameMode</key>
 	<false/>
+	<!-- macOS asks before an app may read a disc. Deck16 only does so when the
+	     name of the disc sounds like one of the games. -->
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>To install the game from the disc you inserted. Deck16 only reads it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>For the voice chat of a game you start. Deck16 itself never listens.</string>
 </dict>

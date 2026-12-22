@@ -498,7 +498,7 @@ fn unpack(
 ) -> Result<Unpacked, InstallError> {
     let todo: Vec<PathBuf> = files
         .iter()
-        .filter(|file| is_archive(file) || has_ending(file, IMAGES))
+        .filter(|file| file.is_dir() || is_archive(file) || has_ending(file, IMAGES))
         .cloned()
         .collect();
     if todo.is_empty() {
@@ -538,7 +538,14 @@ fn unpack_into(
     let mut unread = Vec::new();
     for round in 0..ROUNDS {
         let mut next = Vec::new();
-        let size = |path: &PathBuf| size_of(path);
+        let size = |path: &PathBuf| match path.is_dir() {
+            true => {
+                let mut size = 0;
+                all_sizes(path, &mut size);
+                size
+            }
+            false => size_of(path),
+        };
         let total: u64 = todo.iter().map(|(file, _)| size(file)).sum();
         enough_space(work, total)?;
         let mut before = 0;
@@ -555,6 +562,15 @@ fn unpack_into(
                 });
                 cancel.check().is_ok()
             };
+            // A disc Deck16 read from the drive. It stays for another try.
+            if file.is_dir() {
+                copy_folder(file, &folder, &mut 0, &mut watch)?;
+                cancel.check()?;
+                before += size(file);
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                discs.push(Disc::new(&[&name], folder));
+                continue;
+            }
             let image = has_ending(file, IMAGES);
             let plain = if is_raw(file) {
                 let plain = folder.with_extension("iso");
@@ -642,6 +658,29 @@ fn unpack_into(
         return Err(DiscError::WithoutSetup(asked).into());
     }
     Ok(Unpacked::Discs { setup, unread })
+}
+
+/// Copies what Deck16 itself read from a disc. Where the disk can do that,
+/// the copy takes neither time nor room.
+fn copy_folder(
+    from: &Path,
+    to: &Path,
+    done: &mut u64,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<(), InstallError> {
+    fs::create_dir_all(to).map_err(write_error(to))?;
+    for entry in fs::read_dir(from).map_err(write_error(from))?.flatten() {
+        let (path, target) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copy_folder(&path, &target, done, watch)?;
+        } else {
+            *done += fs::copy(&path, &target).map_err(write_error(&target))?;
+        }
+        if !watch(*done) {
+            return Err(InstallError::Cancelled);
+        }
+    }
+    Ok(())
 }
 
 fn enough_space(folder: &Path, total: u64) -> Result<(), InstallError> {

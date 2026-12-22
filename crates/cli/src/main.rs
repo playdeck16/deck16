@@ -25,6 +25,7 @@ use deck16_core::catalog::{
     VerifyPolicy,
 };
 use deck16_core::diagnostics::{diagnostics, Diagnostics, Part};
+use deck16_core::drive;
 use deck16_core::dropped;
 use deck16_core::emulator::{self, Emulator};
 use deck16_core::extract::{
@@ -205,6 +206,19 @@ enum Command {
         /// Print the result as JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Show the disc with a game that is in the drive, and read it into a
+    /// folder
+    Disc {
+        /// Read it into this folder, as Deck16 does before it sets a game up
+        #[arg(long, value_name = "FOLDER")]
+        read: Option<PathBuf>,
+        /// Set the game up once all its discs are read
+        #[arg(long, requires = "read")]
+        install: bool,
+        /// Take images that were opened for discs, to try this without a drive
+        #[arg(long)]
+        images: bool,
     },
     /// Start a game that is installed
     Play {
@@ -499,6 +513,11 @@ fn main() -> ExitCode {
             copy,
             json,
         } => drop_command(&app, &files, for_game, take, copy, json),
+        Command::Disc {
+            read,
+            install,
+            images,
+        } => disc_command(read.as_deref(), install, images),
         Command::Servers { command } => servers_command(&app, command),
         Command::Settings { command } => settings_command(&app, command),
         Command::Log { command } => log_command(&app, command),
@@ -1288,6 +1307,62 @@ fn report_extraction(result: Result<ExtractReport, ExtractError>, json: bool) ->
 }
 
 // ------------------------------------------------- servers, installed games
+
+/// The disc in the drive, and reading it.
+fn disc_command(read: Option<&Path>, set_up: bool, images: bool) -> u8 {
+    let discs = drive::Watcher::new(images).look().unwrap_or_default();
+    let found: Vec<_> = discs.iter().filter_map(drive::recognise).collect();
+    if found.is_empty() {
+        println!("no disc with a game Deck16 knows");
+    }
+    for inserted in &found {
+        let number = inserted.number.map(|n| format!(", disc {n}"));
+        println!(
+            "{} ({}{}): {:?}",
+            inserted.disc.label,
+            inserted.game,
+            number.unwrap_or_default(),
+            inserted.way,
+        );
+        let Some(folder) = read else { continue };
+        let mut last = 0;
+        let mut tell = |now: install::Progress| {
+            if now.overall / 100 != last {
+                last = now.overall / 100;
+                eprintln!("{:>3} %", now.overall / 10);
+            }
+        };
+        let cancel = Cancel::default();
+        let done = match inserted.way {
+            drive::Way::Files => {
+                drive::read_files(inserted, folder, &cancel, &mut tell).map(|place| {
+                    let discs = drive::already_read(folder, inserted.game);
+                    let missing = drive::missing(inserted.game, &discs);
+                    format!("{}, still missing: {missing:?}", place.display())
+                })
+            }
+            _ => {
+                let image = folder.join(format!("{}.iso", inserted.game));
+                drive::read_image(&inserted.disc, &image, None, &cancel, &mut tell)
+                    .map(|sum| format!("{}, SHA-256 {sum}", image.display()))
+            }
+        };
+        match done {
+            Ok(text) => println!("read: {text}"),
+            Err(error) => return fail(ErrorInfo::from(&error), false, EXIT_FAILURE),
+        }
+        let discs = drive::already_read(folder, inserted.game);
+        let complete = drive::missing(inserted.game, &discs) == drive::Missing::Nothing;
+        if set_up && inserted.way == drive::Way::Files && complete {
+            match install::own::bring(inserted.game, &discs, &cancel, &mut tell) {
+                Ok(brought) => println!("set up: {} ({brought:?})", inserted.game),
+                Err(error) => return fail(ErrorInfo::from(&error), false, EXIT_FAILURE),
+            }
+            break;
+        }
+    }
+    0
+}
 
 /// Prints what worked with `print`, or the error.
 fn report<T: Serialize>(result: Result<T, ErrorInfo>, json: bool, print: impl FnOnce(&T)) -> u8 {

@@ -17,6 +17,7 @@ import "./views/servers.css";
 
 import { App, type Page, type State } from "./app.ts";
 import { showActivity } from "./components/activity.ts";
+import { lookAtDisc } from "./components/inserted.ts";
 import { backdrop } from "./components/backdrop.ts";
 import { preparePictures } from "./components/pictures.ts";
 import { installTips } from "./components/tips.ts";
@@ -246,6 +247,10 @@ function followWindow(app: App): Promise<void> {
         void app.dropped();
         return;
       }
+      if (news.kind === "disc") {
+        lookAtDisc(app);
+        return;
+      }
       css(root, { "--notch": `${news.notch}px`, "--title": `${news.title}px` });
       if (news.fullscreen !== app.state.fullscreen) app.store.set({ fullscreen: news.fullscreen });
       measured();
@@ -348,6 +353,8 @@ async function main(): Promise<void> {
   new Window(app);
   document.body.append(windowControls(app));
   showActivity(app);
+  // One that was in the drive before Deck16 was opened.
+  lookAtDisc(app);
   // The pictures of The Vault and of the picks come from far away; a little
   // after the window they are fetched ahead, so they are there when looked at.
   setTimeout(() => {

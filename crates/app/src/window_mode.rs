@@ -44,6 +44,8 @@ pub enum News {
     FilesGone,
     /// The user dropped files onto the window.
     FilesDropped,
+    /// A disc with a game went into the drive, or came out of it.
+    Disc,
 }
 
 #[derive(Default)]

@@ -11,6 +11,7 @@
 //! * [`extract`]: unpacking archives with libarchive and InstallShield
 //!   cabinets with unshield.
 //! * [`disc`]: games that the setup on their own disc installs.
+//! * [`drive`]: the real disc in the drive, and reading it.
 //! * [`emulator`]: console titles, and what the files the user brings are.
 //! * [`wine`]: games for Windows on a Mac.
 //! * [`mods`]: maps, mutators and whole mods from the Unreal Archive, in a
@@ -59,6 +60,7 @@ pub mod controls;
 pub mod demos;
 pub mod diagnostics;
 pub mod disc;
+pub mod drive;
 pub mod dropped;
 pub mod early_pads;
 pub mod emulator;

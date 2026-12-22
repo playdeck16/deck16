@@ -78,10 +78,11 @@ pub struct Storage {
 }
 
 /// The folders in Deck16's own that are free to go.
-const SPARE: [&str; 3] = [
+const SPARE: [&str; 4] = [
     DOWNLOADS_DIR_NAME,
     vault::DIR_NAME,
     crate::dropped::OPENED_DIR_NAME,
+    crate::drive::READ_DIR_NAME,
 ];
 
 /// Looks how much there is. Takes a moment with many files.
@@ -167,6 +168,18 @@ pub fn set_aside(data_dir: &Path, catalog: &Catalog, env: Env) -> Vec<PathBuf> {
     left.sort();
     left.dedup();
     left.iter().filter_map(|path| aside(path)).collect()
+}
+
+/// Like [`set_aside`], for what was read from discs in the drive. `keep`
+/// names the games that are still to be set up from them.
+pub fn set_aside_discs(data_dir: &Path, keep: &[String]) -> Vec<PathBuf> {
+    fs::read_dir(data_dir.join(crate::drive::READ_DIR_NAME))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| !keep.iter().any(|game| entry.file_name() == game.as_str()))
+        .filter_map(|entry| aside(&entry.path()))
+        .collect()
 }
 
 /// The slow half of a sweep: removes what [`set_aside`] gave back.

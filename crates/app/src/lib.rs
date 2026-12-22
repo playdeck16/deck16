@@ -401,6 +401,50 @@ fn cancel_dropped(shell: State<'_, Shell>) {
     shell.cancel_dropped();
 }
 
+/// The disc in the drive, if it has a game that can be brought here.
+#[tauri::command(async)]
+fn inserted_disc(shell: State<'_, Shell>) -> Option<shell::InsertedView> {
+    shell.inserted_disc()
+}
+
+/// Reads the disc of a game; `progress` hears how far that is. Answers with
+/// what comes next.
+#[tauri::command]
+async fn read_disc(
+    app: tauri::AppHandle,
+    game: String,
+    progress: Channel<Progress>,
+) -> Result<shell::ReadView, ErrorInfo> {
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let mut last = None::<Instant>;
+        app.state::<Shell>().read_disc(&game, &mut |now| {
+            if last.is_none_or(|told| told.elapsed() >= Duration::from_millis(100)) {
+                let _ = progress.send(now);
+                last = Some(Instant::now());
+            }
+        })
+    });
+    work.await.unwrap_or_else(|error| {
+        Err(ErrorInfo {
+            code: "io-error",
+            message: format!("the work ended unexpectedly: {error}"),
+            details: Vec::new(),
+        })
+    })
+}
+
+/// The user says that there is no further disc.
+#[tauri::command(async)]
+fn finish_discs(shell: State<'_, Shell>, game: String) -> BroughtView {
+    shell.finish_discs(&game)
+}
+
+/// Stops the reading of discs and takes away what was read.
+#[tauri::command(async)]
+fn drop_discs(shell: State<'_, Shell>, game: String) {
+    shell.drop_discs(&game);
+}
+
 /// The titles for consoles that can be played here, and what they need.
 #[tauri::command(async)]
 fn consoles(shell: State<'_, Shell>) -> Vec<TitleState> {
@@ -1441,6 +1485,20 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     let asked = window.clone();
     game_window::on_keys(move || ask_to_leave(&asked));
     pad::prepare();
+    // A disc somebody puts into the drive. Development only: an image that
+    // was opened counts too.
+    let images = cfg!(debug_assertions) && std::env::var_os("DECK16_DISC_IMAGES").is_some();
+    std::thread::spawn(move || {
+        let mut watcher = deck16_core::drive::Watcher::new(images);
+        loop {
+            if let Some(discs) = watcher.look() {
+                if window.state::<Shell>().note_discs(&discs) {
+                    window.state::<Mode>().send(News::Disc);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
     Ok(())
 }
 
@@ -1509,6 +1567,10 @@ pub fn run() {
             look_dropped,
             bring_dropped,
             cancel_dropped,
+            inserted_disc,
+            read_disc,
+            finish_discs,
+            drop_discs,
             consoles,
             choose_console,
             choose_console_way,

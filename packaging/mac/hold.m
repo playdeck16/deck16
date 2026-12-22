@@ -24,6 +24,10 @@
 // Two that put it back would not let anybody through. Control and Option
 // let it go until the next click into the game, as they do in Deck16.
 //
+// With one screen none of this is needed, and none of it is done: behind
+// every edge there is nothing, and there Wine tells the game by itself how
+// far the mouse went.
+//
 // Wine's driver for the Mac is made to load this beside itself, see
 // crates/core/src/wine.rs. It asks the driver for a few things by name, and
 // does nothing at all if the driver does not know them.
@@ -134,6 +138,19 @@ static void release(void) {
     note("free", told);
 }
 
+/// Whether there is only one screen. Looked up twice a second at most.
+static BOOL alone(void) {
+    static NSTimeInterval asked;
+    static BOOL one = YES;
+    NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+    if (!asked || now - asked > 0.5) {
+        uint32_t count = 0;
+        one = CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count < 2;
+        asked = now;
+    }
+    return one;
+}
+
 /// The same event at another place.
 static NSEvent *at_place(NSEvent *event, CGPoint place) {
     CGEventRef first = [event CGEvent];
@@ -158,7 +175,7 @@ static NSEvent *look(NSEvent *event, BOOL moves) {
             window = nil;
         }
     }
-    if (!window) {
+    if (!window || alone()) {
         release();
         return event;
     }

@@ -40,6 +40,7 @@ const SYSTEM: Record<string, TextKey> = {
 
 /** What a find is, in the words of the user. */
 function whatText(app: App, { what, note }: Find): string {
+  if (note?.kind === "closed") return app.text("finds.closed");
   if (what.kind === "unknown" && note) return app.text("finds.notThis");
   switch (what.kind) {
     case "game":
@@ -105,6 +106,8 @@ function noteText(app: App, { note, copy }: Find): string {
       return app.text("finds.fromJapan");
     case "crack":
       return app.text("finds.crack");
+    case "closed":
+      return app.text("finds.closedText");
     default:
       return "";
   }

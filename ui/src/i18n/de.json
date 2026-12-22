@@ -307,6 +307,8 @@
   "finds.otherSystem": "Für {systems}. Auf diesem Rechner braucht Deck16 sie nicht.",
   "finds.fromJapan": "Ein BIOS aus Japan. Es geht, aber die Menüs der Konsole sind japanisch. Besser ist eines aus Europa oder den USA.",
   "finds.crack": "Ein Crack. So etwas benutzt Deck16 nicht, auch nicht, wenn es auf deiner Disc mit drauf ist.",
+  "finds.closed": "Gesperrt: Deck16 darf das nicht lesen",
+  "finds.closedText": "Deck16 konnte nicht hineinsehen, weil die Zugriffsrechte es nicht erlauben. Das passiert bei Ordnern eines anderen Benutzers oder von einer fremden Festplatte. Gib dir das Leserecht darauf und zieh es dann noch einmal hinein.",
   "finds.copy": "Noch eine Fassung desselben Spiels. Eine davon reicht.",
   "finds.unknownMore": "und {count} weitere Dateien, mit denen Deck16 nichts anfangen kann",
   "finds.remembered": "{count} Dateien nimmt Deck16 ab jetzt von dir und lädt sie nicht neu.",

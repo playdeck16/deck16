@@ -307,6 +307,8 @@
   "finds.otherSystem": "Para {systems}. En este equipo Deck16 no lo necesita.",
   "finds.fromJapan": "Una BIOS de Japón. Funciona, pero los menús de la consola están en japonés. Es mejor una de Europa o de EE. UU.",
   "finds.crack": "Un crack. Deck16 no usa estas cosas, ni siquiera cuando vienen en tu disco.",
+  "finds.closed": "Bloqueado: Deck16 no tiene permiso para leerlo",
+  "finds.closedText": "Deck16 no pudo mirar dentro porque los permisos de acceso no lo permiten. Pasa con carpetas de otro usuario o de un disco ajeno. Date permiso de lectura y vuelve a arrastrarlo.",
   "finds.copy": "Otra copia del mismo juego. Basta con una.",
   "finds.unknownMore": "y {count} archivos más que Deck16 no puede usar",
   "finds.remembered": "A partir de ahora Deck16 usa {count} archivos tuyos y no los descarga de nuevo.",

@@ -2243,7 +2243,14 @@ fn nearest_first(rooms: Vec<PathBuf>, until: std::time::Instant) -> Vec<PathBuf>
 
 /// The files, and instead of a folder the ones in it, some levels deep.
 pub(crate) fn with_folders(files: &[PathBuf]) -> Vec<PathBuf> {
+    with_folders_and_closed(files).0
+}
+
+/// The same, and the folders among them that this account may not look
+/// into: of another account, or kept from Deck16 by the system.
+pub(crate) fn with_folders_and_closed(files: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut all = Vec::new();
+    let mut closed = Vec::new();
     let mut open: Vec<(PathBuf, u8)> = files.iter().rev().map(|file| (file.clone(), 0)).collect();
     while let Some((path, depth)) = open.pop() {
         if all.len() >= MOST_FILES {
@@ -2257,17 +2264,21 @@ pub(crate) fn with_folders(files: &[PathBuf]) -> Vec<PathBuf> {
         if path.is_file() {
             all.push(path);
         } else if depth < MOST_FOLDERS {
-            let mut below: Vec<PathBuf> = fs::read_dir(&path)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.path())
-                .collect();
+            let inside = match fs::read_dir(&path) {
+                Ok(inside) => inside,
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::PermissionDenied {
+                        closed.push(path);
+                    }
+                    continue;
+                }
+            };
+            let mut below: Vec<PathBuf> = inside.flatten().map(|entry| entry.path()).collect();
             below.sort_unstable_by(|a, b| b.cmp(a));
             open.extend(below.into_iter().map(|path| (path, depth + 1)));
         }
     }
-    all
+    (all, closed)
 }
 
 #[cfg(test)]

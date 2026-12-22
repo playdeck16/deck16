@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use crate::disc;
 use crate::emulator::port::Port;
 use crate::emulator::recognise::{self, Console, Found, SystemFile};
-use crate::emulator::set_up::with_folders;
 use crate::emulator::set_up::GAMES_DIR_NAME;
+use crate::emulator::set_up::{with_folders, with_folders_and_closed};
 use crate::emulator::{Consoles, Taken, DIR_NAME};
 use crate::extract::{extract_some, is_later_volume, list_archive, volumes, ExtractLimits, Listed};
 use crate::install::common::write_error;
@@ -138,6 +138,9 @@ pub enum Note {
     FromJapan,
     /// Made to get round the copy protection of a game. Deck16 leaves it.
     Crack,
+    /// A folder or a file this account may not read: Deck16 could not look
+    /// at it, and says so instead of passing it over.
+    Closed,
 }
 
 /// One thing among the dropped ones.
@@ -377,7 +380,7 @@ fn look_files(
         what,
         source,
     };
-    let all = with_folders(files);
+    let (all, closed) = with_folders_and_closed(files);
     // The tracks of a disc for a console are that disc, not things of their own.
     let mut tracks: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
     for list in all
@@ -437,6 +440,12 @@ fn look_files(
         }
         let name = file_name(&file);
         let size = size_of(std::slice::from_ref(&file));
+        if is_closed(&file) {
+            let mut found = find(name, size, What::Unknown, Source::Files(vec![file]));
+            found.note = Some(Note::Closed);
+            finds.push(found);
+            continue;
+        }
         if own::is_crack(&file.to_string_lossy()) {
             let mut found = find(name, size, What::Unknown, Source::Files(vec![file]));
             found.note = Some(Note::Crack);
@@ -624,7 +633,23 @@ fn look_files(
         found.source = Source::Files(loose_parts);
         finds.push(found);
     }
+    // What could not be looked into is said, with its name.
+    for folder in closed {
+        let mut found = find(
+            file_name(&folder),
+            0,
+            What::Unknown,
+            Source::Files(Vec::new()),
+        );
+        found.note = Some(Note::Closed);
+        finds.push(found);
+    }
     finds
+}
+
+/// Whether a file is kept from this account.
+fn is_closed(file: &Path) -> bool {
+    fs::File::open(file).is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 /// The game a disc or a setup is for, by the names around it.
@@ -2485,6 +2510,57 @@ mod tests {
 
     fn context_without(dir: &Path) -> Context {
         context(dir, None, &[])
+    }
+
+    // Rights as a Mac and Linux have them.
+    #[cfg(unix)]
+    #[test]
+    fn what_may_not_be_read_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let brought = dir.path().join("brought");
+        let folder = brought.join("Xbox/Of another account");
+        let file = brought.join("kept.iso");
+        put(&folder.join("game.iso"), b"a disc");
+        put(&file, b"a disc");
+        put(&brought.join("open.txt"), b"a note");
+        let rights = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        rights(&folder, 0o700);
+        rights(&file, 0o600);
+        let context = context_without(dir.path());
+        let names = |finds: &[Find]| -> Vec<(String, Option<Note>)> {
+            let named = finds
+                .iter()
+                .map(|find| (find.name.clone(), find.note.clone()));
+            named.collect()
+        };
+        let open = look(std::slice::from_ref(&brought), &context, &mut || true);
+        assert!(open.iter().all(|find| find.note.is_none()), "{open:?}");
+        rights(&folder, 0o000);
+        rights(&file, 0o000);
+        let finds = look(std::slice::from_ref(&brought), &context, &mut || true);
+        // So that the folder of the test can go again.
+        rights(&folder, 0o700);
+        rights(&file, 0o600);
+        // Who may read everything anyway cannot be shown this.
+        if fs::read_dir(&folder).is_ok() && open.len() == finds.len() {
+            return;
+        }
+        let closed: Vec<_> = names(&finds)
+            .into_iter()
+            .filter(|(_, note)| note.is_some())
+            .collect();
+        assert_eq!(
+            closed,
+            [
+                ("kept.iso".to_owned(), Some(Note::Closed)),
+                ("Of another account".to_owned(), Some(Note::Closed)),
+            ],
+            "{finds:?}"
+        );
+        assert!(finds.iter().all(|find| find.note.is_none() || !find.usable));
     }
 
     #[test]

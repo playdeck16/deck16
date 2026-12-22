@@ -307,6 +307,8 @@
   "finds.otherSystem": "Dla systemu: {systems}. Na tym komputerze Deck16 go nie potrzebuje.",
   "finds.fromJapan": "BIOS z Japonii. Działa, ale menu konsoli jest po japońsku. Lepszy będzie z Europy albo USA.",
   "finds.crack": "Crack. Deck16 nie używa takich plików, nawet jeśli są na twojej płycie.",
+  "finds.closed": "Zablokowane: Deck16 nie ma prawa tego odczytać",
+  "finds.closedText": "Deck16 nie mógł zajrzeć do środka, bo nie pozwalają na to prawa dostępu. Zdarza się to przy folderach innego użytkownika albo z cudzego dysku. Nadaj sobie prawo odczytu i przeciągnij to jeszcze raz.",
   "finds.copy": "Kolejna kopia tej samej gry. Wystarczy jedna.",
   "finds.unknownMore": "i jeszcze {count} plików, z którymi Deck16 nic nie zrobi",
   "finds.remembered": "Od teraz Deck16 używa {count} twoich plików i nie pobiera ich ponownie.",

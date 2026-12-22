@@ -446,6 +446,13 @@ pub fn lay_window(game: &str, place: &Place, size: (u32, u32)) -> io::Result<()>
     let mut after = with_value(&text, section, "StartupFullscreen", "False");
     after = with_value(&after, section, "WindowedViewportX", &size.0.to_string());
     after = with_value(&after, section, "WindowedViewportY", &size.1.to_string());
+    // So that it is not taken for the size somebody wants a window in.
+    after = with_value(
+        &after,
+        section,
+        WINDOW_MARK,
+        &format!("{}x{}", size.0, size.1),
+    );
     if after == text {
         return Ok(());
     }
@@ -470,6 +477,14 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
         PLACED.contains(&game) && (screen != Some(Screen::Fullscreen) || wine::can_place());
     let display = if placed {
         screens.here
+    } else if SDL_PLACED.contains(&game) && screen == Some(Screen::Window) {
+        // Their driver takes only a full screen to another screen. A window
+        // opens on the main one whatever it is told, and has to be sized
+        // and paced for that one.
+        Display {
+            origin: None,
+            ..screens.main
+        }
     } else if (SDL_PLACED.contains(&game) && screens.here_index.is_some())
         || crate::early_pads::can_move(game)
     {
@@ -621,11 +636,16 @@ fn yes(it: bool) -> &'static str {
 
 /// What Deck16 keeps in the settings of a game to know a size of its own.
 const SIZE_MARK: &str = "Deck16FullscreenSize";
+/// The same for the size of its window.
+const WINDOW_MARK: &str = "Deck16WindowSize";
 
 /// The full screen in the size of the screen the game opens on, until
 /// somebody chooses another one. One that came from Deck16, that the screen
 /// has no room for or that the game comes with is nobody's choice. Neither is
 /// that of its window, which the games put there when they lose the screen.
+/// The window goes along the same way, at three quarters of the screen: these
+/// games count in pixels, and the window they come with is a quarter of a
+/// sharp screen, too small to read its menu.
 fn with_size_of_screen(text: &str, section: &str, (width, height): (u32, u32)) -> String {
     let number = |key: &str| value_of(text, section, key)?.parse::<u32>().ok();
     let there = number("FullscreenViewportX").zip(number("FullscreenViewportY"));
@@ -644,11 +664,23 @@ fn with_size_of_screen(text: &str, section: &str, (width, height): (u32, u32)) -
         lay("FullscreenViewportY", height.to_string());
         lay(SIZE_MARK, format!("{width}x{height}"));
     }
-    // A window larger than the screen slides over to the next one.
-    if number("WindowedViewportX").is_some_and(|x| x > width) {
-        let window = width / 4 * 3;
-        lay("WindowedViewportX", window.to_string());
-        lay("WindowedViewportY", (window / 16 * 9).to_string());
+    // A window larger than the screen slides over to the next one. Before
+    // Deck16 kept a mark for the window it gave it three quarters of some
+    // screen in the shape of today's: without a mark, such a one is its own.
+    let mark = value_of(text, section, WINDOW_MARK);
+    let nobodys = window.is_none_or(|(x, y)| {
+        x <= OLD_WIDTH
+            || x > width
+            || there == window
+            || (mark.is_none() && y == x / 16 * 9)
+            || mark == Some(&*format!("{x}x{y}"))
+    });
+    if nobodys {
+        let wide = width / 4 * 3;
+        let high = wide / 16 * 9;
+        lay("WindowedViewportX", wide.to_string());
+        lay("WindowedViewportY", high.to_string());
+        lay(WINDOW_MARK, format!("{wide}x{high}"));
     }
     after
 }
@@ -670,7 +702,16 @@ pub(crate) fn with_size(text: &str, section: &str, (width, height): (u32, u32)) 
         // The size of a fresh settings file is Deck16's, not a choice.
         let ours =
             name == "WindowedViewport" && value_of(&text, section, &key) == Some(WINDOW[0].1);
-        if ours || old.is_none_or(|old: u32| old < OLD_WIDTH) {
+        // Neither is the one of a full screen that was a window laid over
+        // the screen, see [`lay_window`]: as large as the screen, with a
+        // frame around it, it would reach beyond it.
+        let high = value_of(&text, section, &format!("{name}Y"));
+        let laid = name == "WindowedViewport"
+            && old.zip(high).is_some_and(|(wide, high): (u32, &str)| {
+                value_of(&text, section, WINDOW_MARK) == Some(&*format!("{wide}x{high}"))
+                    || (wide >= width && high.parse().is_ok_and(|high: u32| high + 120 >= height))
+            });
+        if ours || laid || old.is_none_or(|old: u32| old < OLD_WIDTH) {
             text = with_value(&text, section, &key, &x.to_string());
             text = with_value(&text, section, &format!("{name}Y"), &y.to_string());
         }
@@ -931,6 +972,36 @@ mod tests {
     }
 
     #[test]
+    fn the_window_goes_along_with_the_screen_until_somebody_chooses() {
+        let window = |text: &str| {
+            let of = |key| value_of(text, "A", key).unwrap().to_owned();
+            (of("WindowedViewportX"), of("WindowedViewportY"))
+        };
+        let pair = |x: &str, y: &str| (x.to_owned(), y.to_owned());
+        // What the game comes with is a quarter of a sharp screen.
+        let text = "[A]\nWindowedViewportX=1280\nWindowedViewportY=720\nFullscreenViewportX=3456\nFullscreenViewportY=2234\n";
+        let sharp = with_size_of_screen(text, "A", (3456, 2234));
+        assert_eq!(window(&sharp), pair("2592", "1458"));
+        // On the next screen Deck16's own size is nobody's choice.
+        let second = with_size_of_screen(&sharp, "A", (1920, 1080));
+        assert_eq!(window(&second), pair("1440", "810"));
+        let back = with_size_of_screen(&second, "A", (3456, 2234));
+        assert_eq!(window(&back), pair("2592", "1458"));
+        // A size somebody pulled the window to stays.
+        let chosen = with_value(&back, "A", "WindowedViewportX", "2000");
+        let chosen = with_value(&chosen, "A", "WindowedViewportY", "1200");
+        let kept = with_size_of_screen(&chosen, "A", (3456, 2234));
+        assert_eq!(window(&kept), pair("2000", "1200"));
+        // Until the screen has no room for it.
+        let small = with_size_of_screen(&kept, "A", (1920, 1080));
+        assert_eq!(window(&small), pair("1440", "810"));
+        // From before Deck16 kept a mark: three quarters of the other screen.
+        let before = "[A]\nWindowedViewportX=1440\nWindowedViewportY=810\nFullscreenViewportX=3456\nFullscreenViewportY=2160\n";
+        let moved = with_size_of_screen(before, "A", (3456, 2234));
+        assert_eq!(window(&moved), pair("2592", "1458"));
+    }
+
+    #[test]
     fn the_first_full_screen_is_as_large_as_the_screen() {
         let text = "[WinDrv.WindowsClient]\nWindowedViewportX=1600\nFullscreenViewportX=1024\nFullscreenViewportY=768\n";
         assert_eq!(
@@ -1162,8 +1233,11 @@ mod tests {
         if cfg!(target_os = "macos") {
             // Sent to where the launcher is, and counted as that screen counts.
             assert_eq!(placed, SECOND);
-            // Finds its way by itself, and needs the size from there.
-            assert_eq!(stays.size, SECOND.size);
+            // Its window opens on the main screen whatever it is told; only
+            // its full screen finds the way, and needs the size from there.
+            assert_eq!(stays.size, BUILT_IN.size);
+            let full = display_for("ut2004", Some(Screen::Fullscreen), &screens);
+            assert_eq!(full.size, SECOND.size);
             // These open on the main screen whatever they are told.
             let old = display_for("ut99", window, &screens);
             assert_eq!((old.size, old.origin), (BUILT_IN.size, None));
@@ -1314,6 +1388,17 @@ mod tests {
         // Deck16's own window of a fresh file gives way to the screen's.
         let fresh = "[A]\nWindowedViewportX=1600\nWindowedViewportY=900\n";
         assert!(with_size(fresh, "A", (3456, 2234)).contains("WindowedViewportX=2592\n"));
+        // After a full screen that was a window over the whole screen, a
+        // window is a window again: on the same screen and on a larger one.
+        let laid = "[A]\nWindowedViewportX=1728\nWindowedViewportY=1084\n";
+        assert!(with_size(laid, "A", (1728, 1117)).contains("WindowedViewportX=1296\n"));
+        let marked =
+            "[A]\nDeck16WindowSize=1728x1084\nWindowedViewportX=1728\nWindowedViewportY=1084\n";
+        assert!(with_size(marked, "A", (1920, 1080)).contains("WindowedViewportX=1440\n"));
+        // What somebody chose on the larger screen stays.
+        let chosen =
+            "[A]\nDeck16WindowSize=1728x1084\nWindowedViewportX=1500\nWindowedViewportY=900\n";
+        assert!(with_size(chosen, "A", (1920, 1080)).contains("WindowedViewportX=1500\n"));
     }
 
     #[test]

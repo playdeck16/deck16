@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Something is broken
+description: A game does not start, a file is not recognised, a button does nothing
+labels: [bug]
+body:
+  - type: input
+    id: game
+    attributes:
+      label: Which game, and which version of it?
+      placeholder: Unreal Tournament 2004, PC
+  - type: input
+    id: computer
+    attributes:
+      label: Your computer and its system
+      placeholder: MacBook Pro M1 Pro, macOS 26.5
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings, "Copy diagnostics", paste it here. Have a quick look at it first. Please no CD keys and no game files.
+      render: text

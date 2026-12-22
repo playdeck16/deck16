@@ -751,6 +751,8 @@ fn header_rule(relative: &str) -> HeaderRule {
         "json" | "key" | "backup" => HeaderRule::Exempt,
         // The app's icons, drawn by scripts/make-icons.swift.
         "png" | "ico" | "icns" => HeaderRule::Exempt,
+        // The pictures of the README.
+        "jpg" | "webp" => HeaderRule::Exempt,
         _ => HeaderRule::Unknown,
     }
 }

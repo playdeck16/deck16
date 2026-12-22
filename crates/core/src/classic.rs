@@ -1135,7 +1135,10 @@ mod tests {
             prepare(&place, &wish(game, &profile, None)).unwrap();
             for file in [&user, &crate::style::marked(&user)] {
                 let text = fs::read_to_string(file).unwrap();
-                assert!(text.starts_with(player) && !text.contains("Spectator"), "{text}");
+                assert!(
+                    text.starts_with(player) && !text.contains("Spectator"),
+                    "{text}"
+                );
             }
         }
         // Another class of the user's is none to watch with.

@@ -41,7 +41,9 @@ mod mac {
             return;
         };
         let known = class.class_method(sel!(_features)).is_some()
-            && class.instance_method(sel!(_setEnabled:forFeature:)).is_some();
+            && class
+                .instance_method(sel!(_setEnabled:forFeature:))
+                .is_some();
         let Some(view) = (unsafe { view.as_ref() }) else {
             return;
         };

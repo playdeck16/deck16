@@ -7,7 +7,10 @@
 use std::path::PathBuf;
 
 fn main() {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/signed");
+    // Asked while it runs: a copy of the sources elsewhere that shares the
+    // folder of what was built would look where this was compiled.
+    let here = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo names the folder");
+    let directory = PathBuf::from(here).join("../../catalog/signed");
     println!("cargo:rerun-if-changed={}", directory.display());
 
     let mut newest: Option<(u64, PathBuf)> = None;

@@ -715,13 +715,19 @@ impl ServerBook {
     /// an answer holds for a while, and no answer does too. `None` for games
     /// whose servers cannot be asked, and for servers that do not say.
     pub fn needs(&self, game: &str, address: &str, map: &str) -> Option<Arc<join::Needs>> {
-        let listed = listed(game).ok().filter(|listed| join::can_ask(listed.game))?;
+        let listed = listed(game)
+            .ok()
+            .filter(|listed| join::can_ask(listed.game))?;
         self.known(listed.game, address)?;
         let door = address.parse().ok()?;
         {
             let mut needs = lock(&self.needs);
             needs.retain(|_, (when, _, said)| {
-                let holds = if said.is_some() { SAID_HOLDS } else { SILENCE_HOLDS };
+                let holds = if said.is_some() {
+                    SAID_HOLDS
+                } else {
+                    SILENCE_HOLDS
+                };
                 when.elapsed() < holds
             });
             if let Some((_, of, said)) = needs.get(address) {

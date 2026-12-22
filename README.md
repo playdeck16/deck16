@@ -104,9 +104,8 @@ on maximum. You can spin the box, too. Spin it too fast and it gets drunk and fa
 
 ## Where it stands
 
-It's early, and the Mac comes first. There is **no download yet**. Windows is written but
-untested on a real PC, Linux can't install games yet, and installing from a real CD drive
-still needs someone who owns one.
+It's early. There is **no download yet**, and installing from a real CD drive still needs
+someone who owns one.
 
 [What runs, and how well](docs/what-runs.md) ·
 [Installing](docs/installing.md) ·

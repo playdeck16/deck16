@@ -40,8 +40,6 @@ yourself, and Deck16 tells you which ones are missing.
 * The app itself starts with macOS 13. Unreal Gold's patch wants 15.7.
 * Installing from a real disc in a real drive is built, but so far I've only tested it
   with disc images. If you still own a drive, you're my hero, tell me how it went.
-* **Windows** is written, but nobody has used it on a real PC yet. **Linux** can't
-  install games yet. Both come after the Mac.
 
 Unreal II XMP, the free multiplayer part, comes from its community. Once it is installed,
 Deck16 starts it from the page of Unreal II.

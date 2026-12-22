@@ -25,7 +25,7 @@ Please don't attach games, console system files or CD keys. I can't take them.
 | `crates/sign` | The tool that signs catalogs. Not shipped. |
 | `crates/archive-sys` | Builds libarchive and unshield from source. |
 | `catalog/` | The game catalog, its schema and every signed release. |
-| `packaging/` | Small helpers for the Mac and for Wine, the disk image, the Windows installer. |
+| `packaging/` | Small helpers for the Mac and for Wine, the disk image. |
 | `testdata/` | Artificial test archives. No game data. |
 | `docs/` | What runs, installing, building, architecture, signing, emulators, Windows games on a Mac. |
 

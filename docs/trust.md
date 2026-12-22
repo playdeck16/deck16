@@ -26,7 +26,7 @@ the code, or build it yourself.
 | Unreal Archive, UTCC, GameBanana | mods and their pictures |
 | ModDB | the finest HD textures, through your browser |
 | Sony | the PlayStation 3 system software, only if you play UT3 for the PS3 |
-| Microsoft | libraries some games need, only on Windows |
+| Microsoft | a graphics library some games need |
 
 Nobody on this list gets anything about you from Deck16 beyond what any download
 gives away, such as your IP address. The games themselves go online on their own terms.

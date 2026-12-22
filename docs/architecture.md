@@ -214,7 +214,6 @@ installation leaves nothing behind but the downloads, which are continued
 next time. This follows OldUnreal's own instructions: on macOS the program
 must carry their signature, and of the disc only maps, music, sounds and
 textures are used; on Windows the patch is laid over the disc's folders.
-Linux is still missing.
 
 Unreal II and UT2003 may not be offered by anyone, so they are never fetched.
 On Windows `install/own.rs` unpacks what the user has of them: images of the

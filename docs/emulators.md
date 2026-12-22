@@ -11,13 +11,13 @@ starts the game, in fullscreen or in a window like all others.
 
 | Title | Console | Emulator | State on 16 December 2026 |
 | --- | --- | --- | --- |
-| Unreal Championship | Xbox | xemu | playable with faults (Windows report) |
-| Unreal II | Xbox | xemu | starts, clear faults (Linux report) |
-| Unreal Championship 2 | Xbox | xemu | playable with faults (Windows report) |
+| Unreal Championship | Xbox | xemu | playable with faults (community report) |
+| Unreal II | Xbox | xemu | starts, clear faults (community report) |
+| Unreal Championship 2 | Xbox | xemu | playable with faults (community report) |
 | Unreal Tournament | PlayStation 2 | PCSX2 | listed as playable |
 | Unreal Tournament | Dreamcast | Flycast | no report found |
 | Unreal Tournament 3 | PlayStation 3 | RPCS3 | listed as playable, not online; started from Deck16 on an Apple Silicon Mac up to its title screen |
-| Unreal Tournament 3 | Xbox 360 | Xenia | started from Deck16 on an Apple Silicon Mac with XeniOS: title screen after a minute, a match at 30 pictures a second; Xenia Canary on Windows and Linux written but not started yet |
+| Unreal Tournament 3 | Xbox 360 | Xenia | started from Deck16 on an Apple Silicon Mac with XeniOS: title screen after a minute, a match at 30 pictures a second |
 
 ## Rules
 
@@ -145,8 +145,8 @@ program and needs Rosetta.
 
 1. xemu: three titles that exist nowhere else in this form, on all systems
 2. PCSX2 and Flycast
-3. RPCS3 (done on macOS; Windows and Linux are written but not started yet)
-4. Xenia (done on macOS with XeniOS; Windows and Linux are written but not started yet)
+3. RPCS3 (done)
+4. Xenia (done, with XeniOS)
 
 Each step is done when the game has been started from Deck16 and played on
 every system that the interface then shows as working.

@@ -541,6 +541,26 @@ pub fn frame(screen: Screen, display: Option<Display>) -> Option<(i32, i32, u32,
     (screen == Screen::Fullscreen).then_some((left, top, size.0, size.1))
 }
 
+/// The size of the picture of a game that is told on the command line how
+/// to open, on this screen.
+fn picture(screen: Screen, display: Display) -> (u32, u32) {
+    let (all, high) = display.size;
+    match screen {
+        Screen::Fullscreen => (all, high),
+        // Three quarters of the screen, in the shape of today's.
+        Screen::Window => (all / 4 * 3, all / 4 * 3 / 16 * 9),
+    }
+}
+
+/// The size of the window such a game opens in, if it opens in one: also
+/// where its full screen is a window laid over the screen. `None` where it
+/// takes the screen for itself, or for another game.
+pub fn window_of(game: &str, screen: Screen, display: Option<Display>) -> Option<(u32, u32)> {
+    let display = display?;
+    let window = screen == Screen::Window || frame(screen, Some(display)).is_some();
+    (matches!(game, "ut3" | "ut4") && window).then(|| picture(screen, display))
+}
+
 /// The same for the games that are told on the command line how to open:
 /// those of the third and fourth engine. `None` for all others.
 pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option<Vec<String>> {
@@ -554,11 +574,7 @@ pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option
     }];
     if let Some(display) = display {
         let (all, high) = display.size;
-        let (width, height) = match screen {
-            Screen::Fullscreen => (all, high),
-            // Three quarters of the screen, in the shape of today's.
-            Screen::Window => (all / 4 * 3, all / 4 * 3 / 16 * 9),
-        };
+        let (width, height) = picture(screen, display);
         arguments.push(format!("-ResX={width}"));
         arguments.push(format!("-ResY={height}"));
         if let Some((left, top)) = display.origin {

@@ -487,6 +487,59 @@ fn beginning(text: &str, map: Option<&str>, options: &str) -> String {
     after
 }
 
+/// Where the game of 2014 keeps how its user wants the picture.
+const UT4_PICTURE: &str = "UnrealTournament/Saved/Config/WindowsNoEditor/GameUserSettings.ini";
+const UT4_USER: &str = "/Script/UnrealTournament.UTGameUserSettings";
+/// A window, as the game counts the ways to fill a screen.
+const UT4_IN_A_WINDOW: &str = "2";
+/// The number the last edition of the game gives its settings.
+const UT4_SETTINGS_OF: (&str, &str) = ("UTVersion", "1");
+
+/// Tells the game of 2014 in its own settings what it is started with: a
+/// window of this size. It is started in one where its full screen is a
+/// window laid over the screen, and what it keeps there by itself is a full
+/// screen in the size it took for the main screen: "apply" in its own
+/// settings then takes that screen for itself.
+///
+/// A file without the number of its settings the game does not believe: it
+/// starts with its own values and writes them over everything, the picture
+/// rate and the beat of the screen that Deck16 put there included. So that
+/// number goes into a file the game has not written yet. The file is made if
+/// the game has not run; everything else in it stays.
+pub fn ut4_in_a_window(place: &Place, (width, height): (u32, u32)) -> io::Result<bool> {
+    let mut changed = false;
+    for documents in documents(place) {
+        let file = documents.join(UT4_PICTURE);
+        let (text, encoding) = match file.is_file() {
+            true => screen::read(&file)?,
+            false => (String::new(), screen::Encoding::Bytes),
+        };
+        let (width, height) = (width.to_string(), height.to_string());
+        let values = [
+            ("ResolutionSizeX", width.as_str()),
+            ("ResolutionSizeY", height.as_str()),
+            ("LastUserConfirmedResolutionSizeX", width.as_str()),
+            ("LastUserConfirmedResolutionSizeY", height.as_str()),
+            ("FullscreenMode", UT4_IN_A_WINDOW),
+            ("LastConfirmedFullscreenMode", UT4_IN_A_WINDOW),
+            ("PreferredFullscreenMode", UT4_IN_A_WINDOW),
+        ];
+        let mut after = text.clone();
+        for (key, value) in values {
+            after = with_added(&after, UT4_USER, key, value);
+        }
+        let (key, value) = UT4_SETTINGS_OF;
+        if value_of(&after, UT4_USER, key).is_none() {
+            after = with_added(&after, UT4_USER, key, value);
+        }
+        if after != text {
+            screen::write(&file, &after, encoding)?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 /// What keeps the game from drawing its world twice, in its settings.
 const UT4_DRAWN_ONCE: [(&str, &str); 2] = [("r.EarlyZPass", "0"), ("r.DBuffer", "0")];
 const UT4_DRAWING: &str = "SystemSettings";
@@ -662,6 +715,52 @@ mod tests {
         // One line alone is not ours to take.
         fs::write(&file, "[SystemSettings]\nr.DBuffer=0\n").unwrap();
         assert!(!drawn_once(&file, false).unwrap());
+    }
+
+    #[test]
+    fn ut4_is_told_the_window_it_is_started_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let game = folder.path().join("windows/ut4/drive_c/Games/UT4");
+        let place = Place {
+            install_dir: game.clone(),
+            data_dir: game.clone(),
+            executable: game.join("Engine/Binaries/Win64/UE4-Win64-Shipping.exe"),
+            settings: None,
+        };
+        let documents = folder
+            .path()
+            .join("windows/ut4/drive_c/users/somebody/Documents");
+        let file = documents.join(UT4_PICTURE);
+        if !cfg!(target_os = "macos") {
+            // Only Wine on a Mac keeps the documents there.
+            assert!(!ut4_in_a_window(&place, (1920, 1080)).unwrap());
+            return;
+        }
+        fs::create_dir_all(&documents).unwrap();
+        // Before its first start there is no such file.
+        assert!(ut4_in_a_window(&place, (1920, 1080)).unwrap());
+        let fresh = fs::read_to_string(&file).unwrap();
+        assert!(fresh.contains("[/Script/UnrealTournament.UTGameUserSettings]\n"));
+        assert!(fresh.contains("ResolutionSizeX=1920\n"));
+        assert!(fresh.contains("PreferredFullscreenMode=2\n"));
+        assert!(fresh.contains("UTVersion=1\n"));
+        assert!(!ut4_in_a_window(&place, (1920, 1080)).unwrap());
+        // What the game wrote after it had tried the Mac.
+        let own = "[/Script/UnrealTournament.UTGameUserSettings]\r\nAAMode=2\r\nResolutionSizeX=1440\r\nResolutionSizeY=1080\r\nLastUserConfirmedResolutionSizeX=1440\r\nLastUserConfirmedResolutionSizeY=1080\r\nLastConfirmedFullscreenMode=0\r\nPreferredFullscreenMode=0\r\nFrameRateLimit=82.000000\r\n\r\n[ScalabilityGroups]\r\nsg.ShadowQuality=2\r\n";
+        fs::write(&file, own).unwrap();
+        assert!(ut4_in_a_window(&place, (1920, 1080)).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("ResolutionSizeX=1920\r\nResolutionSizeY=1080\r\n"));
+        assert!(text.contains("LastUserConfirmedResolutionSizeX=1920\r\n"));
+        assert!(text.contains("LastConfirmedFullscreenMode=2\r\nPreferredFullscreenMode=2\r\n"));
+        assert!(text.contains("FullscreenMode=2\r\n"));
+        assert!(text.contains("AAMode=2\r\n") && text.contains("FrameRateLimit=82.000000\r\n"));
+        // The game's own number stays the game's.
+        fs::write(&file, own.replace("AAMode=2", "UTVersion=7")).unwrap();
+        assert!(ut4_in_a_window(&place, (1920, 1080)).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("UTVersion=7\r\n") && !text.contains("UTVersion=1"));
+        assert!(text.ends_with("[ScalabilityGroups]\r\nsg.ShadowQuality=2\r\n"));
     }
 
     #[test]

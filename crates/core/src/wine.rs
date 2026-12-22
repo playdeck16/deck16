@@ -543,7 +543,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     set_pads(prefix);
     set_films(prefix);
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
-    let _ = clear_every_screen(&folder);
+    let _ = mend_driver(&folder);
     let _ = draw_in_windows(&folder);
     let mut command = wine(prefix);
     command.arg(program);
@@ -729,6 +729,9 @@ pub fn look_after(
     command.arg(placer).arg(name).args(frame_words(frame));
     if moved {
         command.arg("moved");
+    } else if frame.is_some() && prefix.ends_with("ut4") {
+        // It sizes its window anew with the first match of all.
+        command.arg("always");
     }
     beside(name, &mut command);
 }
@@ -1039,7 +1042,7 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
     steady(&folder.join(name));
     set_pads(&prefix);
     set_sharp(&prefix, !COARSE.load(Ordering::Relaxed));
-    let _ = clear_every_screen(&folder);
+    let _ = mend_driver(&folder);
     let mut command = wine(&prefix);
     command
         .env("WINEDLLOVERRIDES", format!("{QUIET};d3dcompiler_47=n,b"))
@@ -1304,11 +1307,61 @@ const FIRST_SCREEN: [(usize, [u8; 4], [u8; 4]); 2] = [
     (0x15ec8, [0xa6, 0x95, 0, 0x94], [0xe0, 0x03, 0x14, 0xaa]),
 ];
 
-/// Lets a game on any screen hide the menu bar. `None`: nothing to do, or
-/// it did not work, and then the driver stays as it was.
-fn clear_every_screen(wine: &Path) -> Option<()> {
-    let driver = libraries_of(wine, QUICK.program)?.join("aarch64-unix/winemac.so");
-    let changed = for_every_screen(fs::read(&driver).ok()?)?;
+/// One library of ours (packaging/mac/hold.m) keeps the pointer in a game
+/// that hides it. It has to be in the game itself, and Wine takes nothing
+/// along that it is only told of, so its driver for the Mac is made to load
+/// the library that lies beside it.
+static HOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tells where that one is. Left out, the pointer is only put back from
+/// outside.
+pub fn set_holder(library: PathBuf) {
+    if library.is_file() {
+        let _ = HOLDER.set(library);
+    }
+}
+
+/// How the driver asks for it: beside itself.
+const HOLDER_ASKED: &str = "@loader_path/hold.dylib";
+
+/// Lays that library beside the driver. `false` if it is not there then.
+fn lay_holder(beside: &Path) -> bool {
+    let Some(ours) = HOLDER.get().and_then(|ours| fs::read(ours).ok()) else {
+        return false;
+    };
+    let there = beside.join("hold.dylib");
+    if fs::read(&there).is_ok_and(|theirs| theirs == ours) {
+        return true;
+    }
+    // A new file in its place: a game that runs keeps the old one.
+    let new = there.with_extension("new");
+    let done = fs::write(&new, ours).is_ok() && fs::rename(&new, &there).is_ok();
+    if !done {
+        let _ = fs::remove_file(&new);
+    }
+    done
+}
+
+/// Lets a game on any screen hide the menu bar, and has the driver load the
+/// library that keeps the pointer. `None`: nothing to do, or it did not
+/// work, and then the driver stays as it was.
+fn mend_driver(wine: &Path) -> Option<()> {
+    let folder = libraries_of(wine, QUICK.program)?.join("aarch64-unix");
+    let driver = folder.join("winemac.so");
+    let mut changed = fs::read(&driver).ok()?;
+    let mut any = false;
+    if let Some(cleared) = for_every_screen(changed.clone()) {
+        (changed, any) = (cleared, true);
+    }
+    // Only the driver that is known, and only with the library beside it.
+    if on_every_screen(&changed) && lay_holder(&folder) {
+        if let Some(asks) = with_library(changed.clone(), HOLDER_ASKED) {
+            (changed, any) = (asks, true);
+        }
+    }
+    if !any {
+        return None;
+    }
     let new = driver.with_extension("new");
     let done = fs::write(&new, changed).is_ok()
         // A Mac runs nothing whose signature does not fit.
@@ -1326,6 +1379,85 @@ fn clear_every_screen(wine: &Path) -> Option<()> {
         let _ = fs::remove_file(&new);
     }
     done.then_some(())
+}
+
+/// Whether a driver has those instructions.
+fn on_every_screen(driver: &[u8]) -> bool {
+    FIRST_SCREEN
+        .iter()
+        .all(|(at, _, will)| driver.get(*at..*at + 4) == Some(&will[..]))
+}
+
+/// How a program of the Mac with 64 bits begins, and how long that
+/// beginning is. Behind it come the things the system is told to do.
+const MACH_O_64: [u8; 4] = [0xcf, 0xfa, 0xed, 0xfe];
+const MACH_O_HEAD: usize = 32;
+/// Load a library; load it if it is there; a part of the file.
+const LOAD_LIBRARY: u32 = 0xc;
+const LOAD_IF_THERE: u32 = 0x8000_0018;
+const SEGMENT_64: u32 = 0x19;
+
+/// A program of the Mac that also loads a library, if that one is there.
+/// The request goes into the room that is left behind the others. `None`
+/// if it is no such program, has no room, or asks for the library already.
+fn with_library(mut program: Vec<u8>, asked: &str) -> Option<Vec<u8>> {
+    let number = |program: &[u8], at: usize| {
+        let four = program.get(at..at + 4)?;
+        Some(u32::from_le_bytes(four.try_into().ok()?))
+    };
+    if program.get(..4) != Some(&MACH_O_64[..]) {
+        return None;
+    }
+    let (count, size) = (number(&program, 16)?, number(&program, 20)? as usize);
+    let end = MACH_O_HEAD + size;
+    // The first thing that lies in the file behind the requests.
+    let mut first = program.len();
+    let mut at = MACH_O_HEAD;
+    for _ in 0..count {
+        let (kind, length) = (number(&program, at)?, number(&program, at + 4)? as usize);
+        if length < 8 || at + length > end {
+            return None;
+        }
+        if kind == LOAD_LIBRARY || kind == LOAD_IF_THERE {
+            let name = at + number(&program, at + 8)? as usize;
+            let name = program.get(name..at + length)?;
+            let name = name.split(|byte| *byte == 0).next()?;
+            if name == asked.as_bytes() {
+                return None;
+            }
+        }
+        if kind == SEGMENT_64 {
+            for section in 0..number(&program, at + 64)? as usize {
+                let place = number(&program, at + 72 + section * 80 + 48)? as usize;
+                if place > 0 {
+                    first = first.min(place);
+                }
+            }
+        }
+        at += length;
+    }
+    if at != end {
+        return None;
+    }
+    // The name behind six numbers, closed by a zero, in steps of eight.
+    let length = (24 + asked.len() + 1).div_ceil(8) * 8;
+    let room = program.get(end..first)?;
+    if room.len() < length || room[..length].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let mut request = Vec::with_capacity(length);
+    request.extend(LOAD_IF_THERE.to_le_bytes());
+    request.extend((length as u32).to_le_bytes());
+    // Where the name begins, a time, and the versions of the library.
+    for number in [24u32, 2, 0x1_0000, 0x1_0000] {
+        request.extend(number.to_le_bytes());
+    }
+    request.extend(asked.as_bytes());
+    request.resize(length, 0);
+    program[end..end + length].copy_from_slice(&request);
+    program[16..20].copy_from_slice(&(count + 1).to_le_bytes());
+    program[20..24].copy_from_slice(&((size + length) as u32).to_le_bytes());
+    Some(program)
 }
 
 /// The driver with those instructions. `None` if it is not the one they
@@ -2190,6 +2322,64 @@ mod tests {
         let changed = with_windows(library).unwrap();
         assert_eq!(changed[at..at + will.len()], will);
         assert_eq!(with_windows(changed), None);
+    }
+
+    /// A program of the Mac as small as it gets: one part with one piece
+    /// that begins at `first`, and nothing but zeros up to there.
+    fn small_program(first: u32) -> Vec<u8> {
+        let mut program = vec![0; first as usize + 16];
+        program[..4].copy_from_slice(&MACH_O_64);
+        program[16..20].copy_from_slice(&1u32.to_le_bytes());
+        program[20..24].copy_from_slice(&152u32.to_le_bytes());
+        program[32..36].copy_from_slice(&SEGMENT_64.to_le_bytes());
+        program[36..40].copy_from_slice(&152u32.to_le_bytes());
+        program[96..100].copy_from_slice(&1u32.to_le_bytes());
+        program[104 + 48..104 + 52].copy_from_slice(&first.to_le_bytes());
+        program
+    }
+
+    #[test]
+    fn a_program_of_the_mac_is_made_to_load_another_library() {
+        let asked = "@loader_path/hold.dylib";
+        let changed = with_library(small_program(256), asked).unwrap();
+        assert_eq!(changed[16..20], 2u32.to_le_bytes());
+        assert_eq!(changed[20..24], 200u32.to_le_bytes());
+        assert_eq!(changed[184..188], LOAD_IF_THERE.to_le_bytes());
+        assert_eq!(changed[188..192], 48u32.to_le_bytes());
+        assert_eq!(changed[192..196], 24u32.to_le_bytes());
+        assert_eq!(&changed[208..208 + asked.len()], asked.as_bytes());
+        assert_eq!(changed[208 + asked.len()], 0);
+        // What follows stays where it was, and so does its length.
+        assert_eq!(changed.len(), small_program(256).len());
+        // Once is enough.
+        assert_eq!(with_library(changed.clone(), asked), None);
+        assert!(with_library(changed, "@loader_path/other.dylib").is_none());
+    }
+
+    #[test]
+    fn a_program_without_room_stays_as_it_is() {
+        let asked = "@loader_path/hold.dylib";
+        // 184 bytes are taken, 47 are left, 48 are needed.
+        assert_eq!(with_library(small_program(231), asked), None);
+        assert!(with_library(small_program(232), asked).is_some());
+        // Something lies in the room already.
+        let mut full = small_program(256);
+        full[190] = 1;
+        assert_eq!(with_library(full, asked), None);
+        // Not a program of the Mac at all.
+        assert_eq!(with_library(vec![0; 400], asked), None);
+        assert_eq!(with_library(Vec::new(), asked), None);
+    }
+
+    #[test]
+    fn only_a_driver_with_the_instructions_counts_as_known() {
+        let mut driver = vec![0; 0x16000];
+        assert!(!on_every_screen(&driver));
+        for (at, _, will) in FIRST_SCREEN {
+            driver[at..at + 4].copy_from_slice(&will);
+        }
+        assert!(on_every_screen(&driver));
+        assert!(!on_every_screen(&[]));
     }
 
     #[test]

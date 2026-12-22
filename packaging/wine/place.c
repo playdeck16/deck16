@@ -10,6 +10,12 @@
  * With the word "again" after the numbers it goes on for as long as the game
  * is there, and waits for it when it ends to start itself anew.
  *
+ * With the word "always" it goes on for as long as the game is there as
+ * well, and ends with it: for a game that sizes its window anew long after
+ * its start. UT4 does with every map it loads: 1920 by 1080 is wider than
+ * the main screen of a MacBook, and it takes the largest size that would fit
+ * there, wherever its window is.
+ *
  * With the word "moved" the window keeps its frame and its size and is only
  * put into the middle of that screen, once: a game started in a window opens
  * on the main screen of the Mac whatever it is told, and some in its corner.
@@ -34,6 +40,11 @@
 #define KEEP_IT 60000
 /* How long a game that starts itself anew may be gone. */
 #define GONE 4000
+/* UT4 is not done when its window has changed: it sizes what it draws a
+ * moment later. Laid in between, its world stayed drawn for the smaller
+ * window, in three of four tries. So a window that was laid once is laid
+ * again only when it has stood as the game left it for this long. */
+#define LET_IT 600
 
 /* A few bytes of a game that are changed once it is loaded, found by what
  * stands around them, so that another edition is left alone. */
@@ -158,13 +169,16 @@ static void mend(const char *program, BOOL laid)
 int main(int count, char **words)
 {
     const LONG frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
-    DWORD began = GetTickCount(), first = 0, seen = 0, last = 0;
+    DWORD began = GetTickCount(), first = 0, seen = 0, last = 0, since = 0;
     int left, top, width, height;
-    BOOL again = FALSE, moved = FALSE;
+    BOOL again = FALSE, moved = FALSE, always = FALSE, laid = FALSE;
+    RECT was = {0, 0, 0, 0};
     int word;
     for (word = 6; word < count; word++) {
         if (!lstrcmpA(words[word], "again"))
             again = TRUE;
+        else if (!lstrcmpA(words[word], "always"))
+            always = TRUE;
         else if (!lstrcmpA(words[word], "moved"))
             moved = TRUE;
         else
@@ -190,8 +204,11 @@ int main(int count, char **words)
         DWORD now = GetTickCount();
         RECT at;
         LONG style;
-        if (!again && (first ? now - first > KEEP_IT : now - began > WAIT_FOR_IT))
+        if (!again && (first ? !always && now - first > KEEP_IT : now - began > WAIT_FOR_IT))
             return first ? 0 : 1;
+        /* Once it has settled there is no hurry, unless it has just moved. */
+        if (always && first && now - first > KEEP_IT && !since)
+            Sleep(300);
         process = running(words[1]);
         if (!process) {
             if (again ? now - (seen ? seen : began) > (seen ? GONE : WAIT_FOR_IT) : first != 0)
@@ -211,7 +228,8 @@ int main(int count, char **words)
         /* Smaller ones only say that the game is loading. */
         largest = 640 * 360;
         EnumWindows(look, 0);
-        if (!window)
+        /* One the player has put away is left there. */
+        if (!window || IsIconic(window))
             continue;
         if (!first)
             first = now;
@@ -228,8 +246,22 @@ int main(int count, char **words)
         }
         style = GetWindowLongA(window, GWL_STYLE);
         if (!(style & WS_CAPTION) && at.left == left && at.top == top &&
-            at.right - at.left == width && at.bottom - at.top == height)
+            at.right - at.left == width && at.bottom - at.top == height) {
+            since = 0;
             continue;
+        }
+        if (always && laid) {
+            now = GetTickCount();
+            if (!since || memcmp(&at, &was, sizeof at)) {
+                was = at;
+                since = now ? now : 1;
+                continue;
+            }
+            if (now - since < LET_IT)
+                continue;
+        }
+        since = 0;
+        laid = TRUE;
         SetWindowLongA(window, GWL_STYLE, (style & ~frame) | WS_POPUP);
         SetWindowPos(window, HWND_TOP, left, top, width, height,
                      SWP_FRAMECHANGED | SWP_SHOWWINDOW);

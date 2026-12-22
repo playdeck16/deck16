@@ -193,8 +193,17 @@ pub fn can(game: &str) -> Can {
 /// How many pictures a second a game without a limit of its own keeps to on
 /// the Macs it was measured on, also in the middle of a fight. Many more now
 /// and then, and fewer a moment later, is what feels rough.
+///
+/// On a screen with 120 beats, Unreal II kept to 120. Unreal Tournament 2003
+/// showed 116 on a small map and 81 to 120 with eight bots on a large one,
+/// the Unreal Tournament of 2014 63 to 107.
 fn steady(game: &str) -> Option<u32> {
-    (matches!(game, "ut2003" | "unreal2" | "ut4") && crate::wine::is_quick_mac()).then_some(60)
+    let most = match game {
+        "unreal2" => 120,
+        "ut2003" | "ut4" => 60,
+        _ => return None,
+    };
+    crate::wine::is_quick_mac().then_some(most)
 }
 
 /// Whether the size of the picture can be chosen. On a Mac, Unreal Tournament

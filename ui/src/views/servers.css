@@ -217,6 +217,13 @@
   scrollbar-gutter: stable;
 }
 
+/* The row that is chosen shows where the keys are. A line around the whole
+   list would say nothing, and a click on a row would draw it too. */
+.server-rows:focus,
+.server-rows:focus-visible {
+  outline: none;
+}
+
 .server-row {
   position: relative;
   display: grid;

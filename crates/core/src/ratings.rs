@@ -35,6 +35,8 @@ pub enum Note {
     Sound,
     /// It ends by itself after a while.
     FallsOver,
+    /// Large maps run far slower than small ones.
+    LargeMaps,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

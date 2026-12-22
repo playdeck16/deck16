@@ -6,7 +6,7 @@ import type { App } from "../app.ts";
 import { modsSearch, quickStart } from "../core/commands.ts";
 import type { ModEntry } from "../core/types.ts";
 import { h } from "../design/dom.ts";
-import { button } from "./controls.ts";
+import { button, segment } from "./controls.ts";
 import { openDialog } from "./dialog.ts";
 import { modPicture } from "./mod-card.ts";
 
@@ -124,24 +124,33 @@ function askMission(app: App, game: string, stories: readonly Story[]): void {
     close();
     void app.play(game, null, false, null, { map: { map } });
   };
-  const groups = stories.map(({ title, missions }) =>
+  const groups = stories.map(({ missions }) =>
     h(
-      "section",
-      { class: "where-group" },
-      title ? h("h3", {}, title) : null,
-      h(
-        "div",
-        { class: "where-grid" },
-        ...missions.map(([map, name], at) =>
-          button({ label: `${at + 1}. ${name}`, small: true, onClick: () => begin(map) }),
-        ),
+      "div",
+      { class: "where-grid" },
+      ...missions.map(([map, name], at) =>
+        button({ label: `${at + 1}. ${name}`, small: true, onClick: () => begin(map) }),
       ),
     ),
   );
+  // One story at a time: the first is open, the others are a click away.
+  const show = (which: string) =>
+    groups.forEach((group, at) => (group.hidden = String(at) !== which));
+  show("0");
+  const tabs =
+    stories.length > 1
+      ? segment(
+          app.text("missions.title"),
+          stories.map(({ title }, at) => ({ value: String(at), label: title ?? String(at + 1) })),
+          "0",
+          show,
+        )
+      : null;
   const close = openDialog(
     app,
     app.text("missions.title"),
     h("p", { class: "lead" }, app.text("missions.lead")),
+    tabs,
     h("div", { class: "where-list" }, ...groups),
     note(app.text("missions.note")),
   );

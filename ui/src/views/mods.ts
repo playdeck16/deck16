@@ -15,6 +15,7 @@ import { openMod } from "../components/mod-details.ts";
 import { refreshMods } from "../components/mod-work.ts";
 import { slides } from "../components/slides.ts";
 import * as commands from "../core/commands.ts";
+import { named } from "../core/systems.ts";
 import type { ModEntry, ModKind } from "../core/types.ts";
 import { KINDS, MOD_GAMES, type ModGame, modGameOf, playedMaps } from "../data/mods.ts";
 import { ESSENTIALS } from "../data/essentials.ts";
@@ -145,7 +146,7 @@ export function modsView(app: App): View {
     const here = SYSTEMS.find(([os]) => os === app.start.build.os);
     return [
       h("ul", { class: "pick-ways", "aria-label": app.text("mods.systems") },
-        ...SYSTEMS.map(([os, name]) =>
+        ...SYSTEMS.filter(([os]) => named([os], app.start.build.os).length > 0).map(([os, name]) =>
           h("li", { class: pick.ways[os] }, h("i", { "aria-hidden": "true" }), h("b", {}, name), app.text(WAY_TEXT[pick.ways[os]])))),
       ...(here && pick.ways[here[0]] === "untested"
         ? [h("p", { class: "pick-hint" }, app.text("pickWay.hint", { system: here[1] }))]

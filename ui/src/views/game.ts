@@ -19,6 +19,7 @@ import { createPad, light } from "../components/pad.ts";
 import { ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
+import { named } from "../core/systems.ts";
 import type { ConsoleTitle, Rated, SystemFile } from "../core/types.ts";
 import { atWork } from "../core/queue.ts";
 import { h } from "../design/dom.ts";
@@ -70,7 +71,7 @@ function waysHere(app: App, coming: Coming): HTMLElement {
   return h(
     "ul",
     { class: "ways-here" },
-    ...(Object.keys(SYSTEMS) as (keyof typeof SYSTEMS)[]).map((os) => {
+    ...named(Object.keys(SYSTEMS) as (keyof typeof SYSTEMS)[], app.start.build.os).map((os) => {
       const way = coming.ways[os];
       const rated = os === app.start.build.os ? ratingOf(app, app.game) : undefined;
       return h(
@@ -633,7 +634,9 @@ export function gameView(app: App): View {
       actions.length > 0 && h("div", { class: "actions" }, ...actions),
       levels,
       ...notes.map((note) => h("p", { class: "note" }, note)),
+      // One system alone says nothing.
       entry &&
+        named(entry.systems.map(({ os }) => os), app.start.build.os).length > 1 &&
         h(
           "p",
           { class: "systems", "aria-label": app.text("game.systems") },

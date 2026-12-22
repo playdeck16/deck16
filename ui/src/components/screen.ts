@@ -10,7 +10,10 @@ import { openDialog } from "./dialog.ts";
 export function askScreen(app: App, game: string): Promise<Screen | null> {
   return new Promise((done) => {
     let answer: Screen | null = null;
-    const remember = h("input", { type: "checkbox" });
+    // Empty at first, and drawn by us: the one of the system looks filled
+    // on a dark page before it is ticked.
+    const remember = h("input", { type: "checkbox", class: "tick" });
+    remember.checked = false;
     const choose = (screen: Screen) => {
       answer = screen;
       if (remember.checked) app.setScreen(screen);

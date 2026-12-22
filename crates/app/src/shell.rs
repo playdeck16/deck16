@@ -1947,6 +1947,20 @@ impl Shell {
                 );
             }
         }
+        // After everything else that writes there: the game of 2014 has to
+        // find in its own settings the window it is started in.
+        let window = screen.and_then(|screen| screen::window_of(game, screen, display));
+        if let (Some(size), true) = (window, ready && game == "ut4") {
+            if cfg!(target_os = "macos") {
+                if let Err(error) = online::ut4_in_a_window(&installed.place, size) {
+                    self.write(
+                        Level::Warning,
+                        "screen-not-set",
+                        &format!("{game}: {error}"),
+                    );
+                }
+            }
+        }
         if let Some(display) = display {
             wine::screen_is_sharp(display.sharp);
         }
@@ -2541,18 +2555,19 @@ impl Shell {
     /// A picture of The Vault, which may have to come from far away first.
     ///
     /// `name/show` is one in the size of the showcase. Where it comes with
-    /// the app it is there at once, like the small ones and the first pages
-    /// of the books; else it is the scan itself.
+    /// the app it is there at once, like the small ones and the pages of the
+    /// books; else it is the scan itself.
     ///
     /// Pictures that only come with the app are also asked for by the name of
     /// their file, `case-x_show.webp`.
+    ///
+    /// What came with the app is never asked of the archive, in no size: a
+    /// scan wanted whole is the one of the showcase then, and a small page
+    /// the page itself.
     pub fn vault_picture(&self, name: &str) -> Result<Art, VaultError> {
         let name = name.strip_suffix(".webp").unwrap_or(name);
-        if !name.starts_with("mods/") {
-            let file = format!("vault/{}.webp", name.replace('/', "_"));
-            if let Some(art) = self.art.read(&file) {
-                return Ok(art);
-            }
+        if let Some(art) = self.came_along(name) {
+            return Ok(art);
         }
         let name = name.strip_suffix("/show").unwrap_or(name);
         self.vault.picture(name).inspect_err(|error| {
@@ -2560,10 +2575,30 @@ impl Shell {
         })
     }
 
+    /// The picture of The Vault with this name, if the app brought it along,
+    /// in the size asked for or else in the one it has.
+    fn came_along(&self, name: &str) -> Option<Art> {
+        if name.starts_with("mods/") {
+            return None;
+        }
+        let own = |name: &str| {
+            self.art
+                .read(&format!("vault/{}.webp", name.replace('/', "_")))
+        };
+        let whole = name
+            .strip_suffix("/small")
+            .or_else(|| name.strip_suffix("/show"))
+            .unwrap_or(name);
+        own(name)
+            .or_else(|| own(whole))
+            .or_else(|| own(&format!("{whole}/show")))
+    }
+
     /// Fetches pictures ahead, in the background, so that they are there
-    /// when looked at.
+    /// when looked at. Those the app brought along are there already.
     pub fn warm_pictures(&self, more: &[String]) {
-        self.vault.warm(more);
+        self.vault
+            .warm(more, |name| self.came_along(name).is_some());
     }
 
     pub fn report_problem(&self, message: &str) {
@@ -2733,6 +2768,31 @@ mod tests {
         }
         assert!(shell.vault_picture("case-y_show.webp").is_err());
         assert!(shell.vault_picture("../case-x_show.webp").is_err());
+    }
+
+    #[test]
+    fn what_came_with_the_app_is_not_asked_of_the_archive_in_another_size() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("art/vault")).unwrap();
+        fs::write(dir.path().join("art/vault/disc-te_show.webp"), b"show").unwrap();
+        fs::write(dir.path().join("art/vault/disc-te_small.webp"), b"small").unwrap();
+        fs::write(dir.path().join("art/vault/unreal-en_3.webp"), b"page").unwrap();
+        let shell = shell(&dir);
+        // The scan itself would be megabytes from the archive.
+        assert_eq!(shell.vault_picture("disc-te").unwrap().bytes, b"show");
+        assert_eq!(
+            shell.vault_picture("disc-te/small").unwrap().bytes,
+            b"small"
+        );
+        assert_eq!(shell.vault_picture("unreal-en/3").unwrap().bytes, b"page");
+        assert_eq!(
+            shell.vault_picture("unreal-en/3/small").unwrap().bytes,
+            b"page"
+        );
+        // Those of mods never come with the app.
+        assert!(shell.came_along("mods/disc-te").is_none());
+        // And nothing was kept as if it had been fetched.
+        assert!(!dir.path().join("data/vault").exists());
     }
 
     #[test]

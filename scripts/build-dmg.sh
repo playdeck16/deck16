@@ -8,13 +8,18 @@
 #   scripts/build-dmg.sh
 #   scripts/build-dmg.sh --with-local-art
 #
-# The second form puts the pictures from assets/app-art into the app. Those
-# belong to others and are not free to pass on: such an image is for the
-# maintainer's own Mac only, and its name says so.
+# The pictures lie in assets/app-art, which is not part of the repository.
+# The first form puts the boxes and The Vault into the app, so that it loads
+# none of them later; without the folder the app is built without pictures.
+# The second form puts all of them in. Not all of those are free to pass
+# on: such an image is for the maintainer's own Mac only, and its name says
+# so.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# What every image brings along, out of assets/app-art.
+along="box vault"
 art=""
 case "${1:-}" in
     "") ;;
@@ -43,9 +48,17 @@ rm -rf "$built"
 name="Deck16-$version-macOS"
 if [ -n "$art" ]; then
     ditto "$art" "$work/image/Deck16.app/Contents/Resources/art"
-    find "$work/image/Deck16.app" -name .DS_Store -delete
     name="$name-PRIVATE"
+else
+    for part in $along; do
+        if [ -d "assets/app-art/$part" ]; then
+            ditto "assets/app-art/$part" "$work/image/Deck16.app/Contents/Resources/art/$part"
+        else
+            echo "no assets/app-art/$part: building without these pictures" >&2
+        fi
+    done
 fi
+find "$work/image/Deck16.app" -name .DS_Store -delete
 # The helper that lays a game of Windows on the right screen. Without the
 # compiler for it (brew install mingw-w64) the app does without.
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then
@@ -90,6 +103,11 @@ clang -dynamiclib -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
     -mmacosx-version-min=13.0 -framework CoreGraphics \
     -o "$work/image/Deck16.app/Contents/Resources/centre.dylib" packaging/mac/centre.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/centre.dylib"
+# The one that keeps the pointer in a game that runs with Wine.
+clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
+    -mmacosx-version-min=13.0 -framework AppKit \
+    -o "$work/image/Deck16.app/Contents/Resources/hold.dylib" packaging/mac/hold.m
+codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/hold.dylib"
 # Seals everything, the pictures included.
 codesign --force --sign - --options runtime --entitlements crates/app/entitlements.plist \
     "$work/image/Deck16.app"

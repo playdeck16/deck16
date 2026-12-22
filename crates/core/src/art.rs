@@ -2,10 +2,11 @@
 
 //! Artwork for the interface: box scans, logos, backgrounds.
 //!
-//! Deck16 ships without any artwork, because the pictures belong to others.
-//! They are ordinary files in a folder next to the app's data. A front end
-//! asks which pictures exist and gets their bytes by name; it must look
-//! complete without any of them.
+//! The pictures belong to others, and none of them is part of the code.
+//! They are ordinary files in a folder next to the app's data or inside the
+//! app, which brings the boxes and The Vault along. A front end asks which
+//! pictures exist and gets their bytes by name; it must look complete
+//! without any of them.
 //!
 //! Names are relative paths such as `box/ut99-orig-f.jpg`. Only plain names
 //! with a known picture extension are accepted, and nothing outside the art

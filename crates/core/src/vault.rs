@@ -3,9 +3,9 @@
 //! The pictures of The Vault: scans of rare editions and whole manuals. And
 //! those of maps and mods, which come the same way from the Unreal Archive.
 //!
-//! They belong to others, so Deck16 does not bring them along. Each comes
-//! from the Internet Archive when somebody looks at it, and is kept for the
-//! next time. What can be fetched is in a list; nothing else is.
+//! They belong to others. Where the app does not bring them along, each
+//! comes from the Internet Archive when somebody looks at it, and is kept
+//! for the next time. What can be fetched is in a list; nothing else is.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -159,6 +159,17 @@ fn wanted(name: &str) -> Option<Wanted<'static>> {
     })
 }
 
+/// What [`Vault::warm`] goes through, in its order.
+fn ahead(more: &[String]) -> impl Iterator<Item = String> + '_ {
+    let list = &*LIST;
+    let small = list.pictures.keys().map(|name| format!("{name}/small"));
+    let large = list.pictures.keys().cloned();
+    let pages = list.books.iter().flat_map(|(book, Book { pages, .. })| {
+        (0..PAGES_AHEAD.min(*pages)).map(move |page| format!("{book}/{page}"))
+    });
+    small.chain(large).chain(pages).chain(more.iter().cloned())
+}
+
 /// The book and page number of `book/page`.
 fn page_of(name: &str) -> Option<(&'static Book, u32)> {
     let (book, page) = name.split_once('/')?;
@@ -203,14 +214,10 @@ impl Vault {
     /// Everything in the list, fetched ahead one by one, the buttons first,
     /// then the pictures and the first pages of the books, then `more`.
     /// What is kept already costs nothing; what fails is tried next time.
-    pub fn warm(&self, more: &[String]) {
-        let list = &*LIST;
-        let small = list.pictures.keys().map(|name| format!("{name}/small"));
-        let large = list.pictures.keys().cloned();
-        let pages = list.books.iter().flat_map(|(book, Book { pages, .. })| {
-            (0..PAGES_AHEAD.min(*pages)).map(move |page| format!("{book}/{page}"))
-        });
-        for name in small.chain(large).chain(pages).chain(more.iter().cloned()) {
+    /// What is `there` without the archive, because the app brought it
+    /// along, is left out.
+    pub fn warm(&self, more: &[String], there: impl Fn(&str) -> bool) {
+        for name in ahead(more).filter(|name| !there(name)) {
             let _ = self.picture(&name);
         }
     }

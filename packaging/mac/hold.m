@@ -18,10 +18,11 @@
 // where the pointer is all the same, so a pointer that exists only here is
 // moved by what the mouse does, kept in the area the game asked for, and
 // every event of the mouse is given that place before Wine reads it. Wine
-// then does what it would do with a pointer macOS had kept. While the
-// pointer is seen, in the menus, it is only kept on the screen the game
-// fills. Control and Option let it go until the next click into the game,
-// as they do in Deck16.
+// then does what it would do with a pointer macOS had kept. A pointer that
+// is seen, in the menus, is left alone here: Deck16 keeps it on the screen
+// of the game from outside, and lets it through to whoever goes on pushing.
+// Two that put it back would not let anybody through. Control and Option
+// let it go until the next click into the game, as they do in Deck16.
 //
 // Wine's driver for the Mac is made to load this beside itself, see
 // crates/core/src/wine.rs. It asks the driver for a few things by name, and
@@ -35,8 +36,6 @@
 
 /// Smaller windows only say that the game is loading.
 static const CGFloat SMALLEST[2] = {640, 360};
-/// So much of a screen a window covers that fills it.
-static const CGFloat FILLS[2] = {0.98, 0.93};
 
 static IMP sent, put;
 static Class game_window;
@@ -135,25 +134,6 @@ static void release(void) {
     note("free", told);
 }
 
-/// The screen an area fills, counted from the upper left as the pointer is.
-static BOOL filled(CGRect area, CGRect *screen) {
-    CGDirectDisplayID all[16];
-    uint32_t count = 0;
-    CGPoint middle = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area));
-    if (CGGetActiveDisplayList(16, all, &count) != kCGErrorSuccess || count < 2) {
-        return NO;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-        CGRect one = CGDisplayBounds(all[i]);
-        if (CGRectContainsPoint(one, middle) && area.size.width >= one.size.width * FILLS[0] &&
-            area.size.height >= one.size.height * FILLS[1]) {
-            *screen = one;
-            return YES;
-        }
-    }
-    return NO;
-}
-
 /// The same event at another place.
 static NSEvent *at_place(NSEvent *event, CGPoint place) {
     CGEventRef first = [event CGEvent];
@@ -231,17 +211,6 @@ static NSEvent *look(NSEvent *event, BOOL moves) {
         return at_place(event, told);
     }
     release();
-    CGRect screen;
-    CGPoint at = pointer();
-    if (!moves || !filled(area, &screen) || CGRectContainsPoint(screen, at)) {
-        return event;
-    }
-    CGPoint to = within(CGRectInset(screen, 1, 1), at);
-    CGWarpMouseCursorPosition(to);
-    // Otherwise the mouse would rest for a quarter of a second.
-    CGAssociateMouseAndMouseCursorPosition(true);
-    tell_where();
-    note("edge", at);
     return event;
 }
 

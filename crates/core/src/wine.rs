@@ -1313,6 +1313,17 @@ const FIRST_SCREEN: [(usize, [u8; 4], [u8; 4]); 2] = [
 /// the library that lies beside it.
 static HOLDER: OnceLock<PathBuf> = OnceLock::new();
 
+/// Whether the driver of the Wine that was last made ready loads it.
+static KEEPS_POINTER: AtomicBool = AtomicBool::new(false);
+
+/// Whether the pointer stands still while this game hides it, in a fight.
+/// A game made for the Mac and an emulator take the mouse from the pointer
+/// themselves. A game with Wine only does with the library above: without
+/// it the pointer goes on to the edge of the window and is kept there.
+pub fn pointer_rests(game: &str) -> bool {
+    play::own_program(game).is_none() || KEEPS_POINTER.load(Ordering::Relaxed)
+}
+
 /// Tells where that one is. Left out, the pointer is only put back from
 /// outside.
 pub fn set_holder(library: PathBuf) {
@@ -1354,12 +1365,16 @@ fn mend_driver(wine: &Path) -> Option<()> {
         (changed, any) = (cleared, true);
     }
     // Only the driver that is known, and only with the library beside it.
+    let mut keeps = false;
     if on_every_screen(&changed) && lay_holder(&folder) {
         if let Some(asks) = with_library(changed.clone(), HOLDER_ASKED) {
             (changed, any) = (asks, true);
         }
+        let asked = HOLDER_ASKED.as_bytes();
+        keeps = changed.windows(asked.len()).any(|part| part == asked);
     }
     if !any {
+        KEEPS_POINTER.store(keeps, Ordering::Relaxed);
         return None;
     }
     let new = driver.with_extension("new");
@@ -1378,6 +1393,7 @@ fn mend_driver(wine: &Path) -> Option<()> {
     if !done {
         let _ = fs::remove_file(&new);
     }
+    KEEPS_POINTER.store(keeps && done, Ordering::Relaxed);
     done.then_some(())
 }
 

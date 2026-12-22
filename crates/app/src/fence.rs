@@ -14,11 +14,12 @@
 //! Only while the game is in front: Command and Tab, Command and Q, or the
 //! controller lead out of it as ever. Control and Option let the pointer go
 //! as well, until the next click into the game or until it comes to the front
-//! again.
+//! again. And so does pushing on: a game may show nothing where its window
+//! is, and nobody should have to know two keys to get away from there.
 
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -49,6 +50,11 @@ const FILLS: (f64, f64) = (0.98, 0.93);
 const INSIDE: f64 = 8.0;
 /// How far from the edge a pointer nobody sees is put back to the middle.
 const EDGE: f64 = 80.0;
+
+/// Who pushes the pointer against the edge for this long is let through.
+const THROUGH: Duration = Duration::from_millis(1500);
+/// A push that rests for longer than this begins anew.
+const RESTS: Duration = Duration::from_millis(400);
 
 /// Games that only look at how the mouse moves. At the edge of a screen
 /// that would come to an end, so their pointer is kept away from it.
@@ -196,14 +202,47 @@ fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether somebody may push through the edge of this game. The pointer
+/// leaves a screen only while it is free, and that is in the menus: in a
+/// fight a game takes the mouse from it. Not so the games that only look at
+/// how the mouse moves, where every long turn is such a push, and a game
+/// with a Wine that keeps the pointer at the edge of its window by itself.
+fn lets_through(game: &str) -> bool {
+    !only_moves(game) && deck16_core::wine::pointer_rests(game)
+}
+
+/// How long the pointer has been pushed against the edge.
+#[derive(Clone, Copy, Default)]
+struct Push {
+    since: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Push {
+    /// The pointer was out once more. `true`: for long enough to get through.
+    fn again(&mut self, now: Instant) -> bool {
+        let goes_on = self
+            .last
+            .is_some_and(|last| now.saturating_duration_since(last) <= RESTS);
+        if !goes_on {
+            self.since = Some(now);
+        }
+        self.last = Some(now);
+        self.since
+            .is_some_and(|since| now.saturating_duration_since(since) >= THROUGH)
+    }
+}
+
 /// What the pointer is held to just now.
 #[derive(Clone, Copy, Default)]
 struct Fence {
     /// `None`: nothing, the game is not in front or fills no screen.
     area: Option<CGRect>,
-    /// Control and Option were pressed.
+    /// Control and Option were pressed, or somebody pushed through.
     let_go: bool,
     only_moves: bool,
+    lets_through: bool,
+    push: Push,
 }
 
 /// Puts the pointer back if it has left, and minds the keys that let it go.
@@ -212,6 +251,8 @@ fn guard(fence: &Mutex<Fence>) {
         area,
         let_go,
         only_moves,
+        lets_through,
+        ..
     } = *lock(fence);
     let Some(area) = area else {
         return;
@@ -233,6 +274,13 @@ fn guard(fence: &Mutex<Fence>) {
         return;
     }
     if let Some(to) = back(area, at, only_moves) {
+        let mut fence = lock(fence);
+        if lets_through && fence.push.again(Instant::now()) {
+            fence.let_go = true;
+            fence.push = Push::default();
+            return;
+        }
+        drop(fence);
         put_back(to);
     }
 }
@@ -257,6 +305,7 @@ pub fn watch(
 ) {
     let fence = Arc::new(Mutex::new(Fence {
         only_moves: only_moves(game),
+        lets_through: lets_through(game),
         ..Fence::default()
     }));
     let monitor = Arc::new(Mutex::new(None));
@@ -415,6 +464,39 @@ mod tests {
         assert_eq!(left, Some(at(1736.0, 500.0)));
         let book = back(BOOK, at(1900.0, 20.0), false);
         assert_eq!(book, Some(at(1720.0, 20.0)));
+    }
+
+    #[test]
+    fn who_goes_on_pushing_gets_through() {
+        let start = Instant::now();
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        let mut push = Push::default();
+        // Against the edge without a rest, as a mouse tells it.
+        let through: Vec<u64> = (0..=1600)
+            .step_by(100)
+            .filter(|ms| push.again(after(*ms)))
+            .collect();
+        assert_eq!(through, [1500, 1600]);
+        // Touching the edge now and then lets nobody through.
+        let mut push = Push::default();
+        assert!((0..=6000).step_by(500).all(|ms| !push.again(after(ms))));
+        // A rest, and it begins anew.
+        let mut push = Push::default();
+        assert!(!push.again(after(0)));
+        assert!(!push.again(after(300)));
+        assert!(!push.again(after(1200)));
+        assert!(!push.again(after(1500)));
+        assert!(!push.again(after(2700)));
+        assert!(!push.again(after(3000)));
+    }
+
+    #[test]
+    fn a_long_turn_is_no_push() {
+        assert!(!lets_through("uc"));
+        assert!(!lets_through("uc2"));
+        // Made for the Mac, or in an emulator: they take the mouse themselves.
+        assert!(lets_through("ut2004"));
+        assert!(lets_through("ut3ps3"));
     }
 
     #[test]

@@ -415,6 +415,25 @@ pub struct Screens {
     pub here_index: Option<u32>,
 }
 
+impl Screens {
+    /// The screens as they are for one game. The game of 2014 stays on the
+    /// main screen wherever the launcher is: its engine counts by that one,
+    /// and sizes its window for it with every map. Laid over another screen
+    /// at the first start of a new installation it left that screen black,
+    /// and the pointer was kept there.
+    pub fn for_game(self, game: &str) -> Screens {
+        if game == "ut4" && cfg!(target_os = "macos") {
+            Screens {
+                here: self.main,
+                here_index: Some(0),
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+}
+
 /// The games on a Mac that can be told where to open. They run with Wine,
 /// which opens everything on the main screen otherwise.
 const PLACED: [&str; 6] = ["ut4", "ut3", "ut2003", "unreal2", "uc", "uc2"];
@@ -1281,6 +1300,25 @@ mod tests {
         let full = display_for("ut4", Some(Screen::Fullscreen), &screens);
         if cfg!(target_os = "macos") {
             assert_eq!((full.size, full.origin), ((1728, 1117), None));
+        }
+    }
+
+    #[test]
+    fn the_game_of_2014_stays_on_the_main_screen() {
+        let screens = Screens {
+            main: BUILT_IN,
+            here: SECOND,
+            here_index: Some(1),
+        };
+        assert_eq!(screens.for_game("ut3"), screens);
+        let stays = screens.for_game("ut4");
+        if cfg!(target_os = "macos") {
+            assert_eq!((stays.here, stays.here_index), (BUILT_IN, Some(0)));
+            // Its window is put into the middle of that screen as well.
+            let window = display_for("ut4", Some(Screen::Window), &stays);
+            assert_eq!(window.origin, BUILT_IN.origin);
+        } else {
+            assert_eq!(stays, screens);
         }
     }
 

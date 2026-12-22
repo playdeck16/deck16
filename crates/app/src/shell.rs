@@ -1663,6 +1663,7 @@ impl Shell {
             raw_input,
             voice_chat,
         } = how;
+        let screens = screens.map(|screens| screens.for_game(game));
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
         if let Some(emulator) = Emulator::for_title(game) {
             let screen = screen
@@ -2086,6 +2087,7 @@ impl Shell {
     }
 
     pub fn fine(&self, game: Option<&str>, screens: Option<Screens>) -> FineView {
+        let screens = screens.map(|screens| screens.for_game(game.unwrap_or_default()));
         let hertz = screens.and_then(|screens| screens.here.hertz);
         let held = game.is_some_and(|game| {
             let styles = Styles::load(&self.data_dir);

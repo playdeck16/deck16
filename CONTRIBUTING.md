@@ -27,14 +27,14 @@ Please don't attach games, console system files or CD keys. I can't take them.
 | `catalog/` | The game catalog, its schema and every signed release. |
 | `packaging/` | Small helpers for the Mac and for Wine, the disk image, the Windows installer. |
 | `testdata/` | Artificial test archives. No game data. |
-| `docs/` | Architecture, signing, emulators, Windows games on a Mac. |
+| `docs/` | What runs, installing, building, architecture, signing, emulators, Windows games on a Mac. |
 
 One rule is worth knowing before you start: **the core decides what is true, the
 interface decides how it looks.** [docs/architecture.md](docs/architecture.md) explains why.
 
 ## Working on it
 
-The [README](README.md#building-it-yourself) lists what you need. If you cloned without
+[docs/building.md](docs/building.md) lists what you need. If you cloned without
 the submodules, run `git submodule update --init --recursive`.
 
 ```bash

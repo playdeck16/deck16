@@ -877,12 +877,9 @@ impl Consoles {
                 } else {
                     "HID.Key"
                 };
-                let more: &[_] = if cfg!(windows) || !keys {
-                    &XENIA_WINKEYS
-                } else {
-                    &[]
-                };
-                values.extend(XENIA_KEYS.iter().chain(more).map(|(key, codes)| {
+                // The sticks as well: a start without the keyboard empties
+                // them, and they have to come back with it.
+                values.extend(XENIA_KEYS.iter().chain(&XENIA_WINKEYS).map(|(key, codes)| {
                     let codes = if keys { codes } else { "" };
                     (part, *key, format!("\"{codes}\""))
                 }));
@@ -961,7 +958,7 @@ fn place_window(
                 ("UI", "DisplayWindowGeometry", place.clone()),
                 ("UI", "MainWindowGeometry", place),
             ];
-            change(&file, PCSX2_CONTROLS, &values)
+            lay(&file, PCSX2_CONTROLS, &values)
         }
         "flycast" => {
             let values = [
@@ -972,14 +969,14 @@ fn place_window(
                 ("window", "maximized", "no".to_owned()),
             ];
             let home = flycast_home(Os::current(), data, program);
-            change(&home.join("emu.cfg"), "", &values)
+            lay(&home.join("emu.cfg"), "", &values)
         }
         "rpcs3" => {
             // Its game window goes on the screen of this number, in the
             // middle; a full screen as well.
             let home = rpcs3_home(Os::current(), data);
             let values = [("GSFrame", "screen", index.to_string())];
-            change(
+            lay(
                 &home.join("GuiConfigs").join("CurrentSettings.ini"),
                 "",
                 &values,
@@ -1006,7 +1003,7 @@ fn place_window(
                     (area.top + aside(area.height, height)).to_string(),
                 ),
             ];
-            change(
+            lay(
                 &data.join("Library/Preferences/xenia_edge Preferences"),
                 "",
                 &values,
@@ -1458,6 +1455,51 @@ fn pcsx2_second(file: &Path, jump: String) -> io::Result<()> {
 /// wrote it stays as the user wants it: what Deck16 wrote is noted beside
 /// the file.
 fn change(file: &Path, fresh: &str, values: &[(&str, &str, String)]) -> io::Result<()> {
+    change_as(file, fresh, values, false)
+}
+
+/// The same for the place of a window, which is set whatever stands there:
+/// an emulator writes down where its window was whenever it ends, so what
+/// differs from Deck16's is no choice of anybody. A window that was dragged
+/// to another screen would otherwise open there for ever.
+fn lay(file: &Path, fresh: &str, values: &[(&str, &str, String)]) -> io::Result<()> {
+    change_as(file, fresh, values, true)
+}
+
+/// A value without the remark an emulator writes behind it. XeniOS writes
+/// its whole file anew with one behind every value; taken along, nothing
+/// there would ever look like what Deck16 wrote, and Deck16 could set
+/// nothing any more. Only in files that know such remarks.
+fn without_remark<'a>(file: &Path, value: &'a str) -> &'a str {
+    if file.extension().is_none_or(|kind| kind != "toml") {
+        return value;
+    }
+    let value = value.trim();
+    if let Some(inside) = value.strip_prefix('"') {
+        // Up to the mark that closes the text; one after a backslash is part of it.
+        let mut skip = false;
+        for (at, letter) in inside.char_indices() {
+            match letter {
+                _ if skip => skip = false,
+                '\\' => skip = true,
+                '"' => return &value[..at + 2],
+                _ => {}
+            }
+        }
+        return value;
+    }
+    match value.find('#') {
+        Some(at) => value[..at].trim_end(),
+        None => value,
+    }
+}
+
+fn change_as(
+    file: &Path,
+    fresh: &str,
+    values: &[(&str, &str, String)],
+    always: bool,
+) -> io::Result<()> {
     let before = match fs::read_to_string(file) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -1468,8 +1510,9 @@ fn change(file: &Path, fresh: &str, values: &[(&str, &str, String)]) -> io::Resu
     for (section, key, value) in values {
         let header = format!("[{section}]");
         let id = format!("{section}/{key}");
-        let now = crate::screen::value_of(&text, section, key).map(str::to_owned);
-        if !written.may_write(&id, now.as_deref()) {
+        let now = crate::screen::value_of(&text, section, key)
+            .map(|value| without_remark(file, value).to_owned());
+        if !always && !written.may_write(&id, now.as_deref()) {
             continue;
         }
         if !text.lines().any(|line| line.trim() == header) {
@@ -2670,6 +2713,50 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             "[general.updates]\ncheck=true\n"
         );
+    }
+
+    #[test]
+    fn a_remark_behind_a_value_is_not_a_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("xenia.toml");
+        change(&file, "", &[("HID.Key", "keybind_a", "\"\"".to_owned())]).unwrap();
+        // The emulator writes its file anew, with what each value is for.
+        fs::write(
+            &file,
+            "[HID.Key]\nkeybind_a = \"\"          \t# List of keys, \"quoted\" too\n",
+        )
+        .unwrap();
+        change(
+            &file,
+            "",
+            &[("HID.Key", "keybind_a", "\"0x20\"".to_owned())],
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "[HID.Key]\nkeybind_a=\"0x20\"\n"
+        );
+        // What somebody set there stays, remark or not.
+        fs::write(&file, "[HID.Key]\nkeybind_a = \"F # 1\"  # mine\n").unwrap();
+        change(&file, "", &[("HID.Key", "keybind_a", "\"\"".to_owned())]).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("\"F # 1\""));
+        assert_eq!(without_remark(&file, "true \t# on"), "true");
+        assert_eq!(without_remark(&file, "\"a\\\"b\" # c"), "\"a\\\"b\"");
+        // Other kinds of files have no remarks behind a value.
+        assert_eq!(without_remark(Path::new("a.ini"), "x # y"), "x # y");
+    }
+
+    #[test]
+    fn a_window_is_laid_whatever_the_emulator_noted() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("emu.cfg");
+        lay(&file, "", &[("window", "left", "100".to_owned())]).unwrap();
+        // The emulator ends and writes down where its window was dragged to.
+        fs::write(&file, "[window]\nleft = 2400\n").unwrap();
+        change(&file, "", &[("window", "left", "100".to_owned())]).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("2400"));
+        lay(&file, "", &[("window", "left", "100".to_owned())]).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[window]\nleft=100\n");
     }
 
     #[cfg(unix)]

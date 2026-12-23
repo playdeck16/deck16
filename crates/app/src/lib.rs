@@ -943,8 +943,10 @@ fn play(
             let (game, deck16) = (session.clone(), window.clone());
             std::thread::spawn(move || bring_when_open(&game, &deck16));
         }
+        // A game with Wine keeps its pointer itself, where nothing waits:
+        // from outside it would only be put back once it has been away.
         #[cfg(target_os = "macos")]
-        {
+        if !deck16_core::wine::keeps_pointer(&game) {
             let (session, game, app) = (session.clone(), game.clone(), app.clone());
             std::thread::spawn(move || {
                 fence::watch(&session, &game, move |work| {

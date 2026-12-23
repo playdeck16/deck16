@@ -1311,10 +1311,11 @@ const FIRST_SCREEN: [(usize, [u8; 4], [u8; 4]); 2] = [
     (0x15ec8, [0xa6, 0x95, 0, 0x94], [0xe0, 0x03, 0x14, 0xaa]),
 ];
 
-/// One library of ours (packaging/mac/hold.m) keeps the pointer in a game
-/// that hides it. It has to be in the game itself, and Wine takes nothing
-/// along that it is only told of, so its driver for the Mac is made to load
-/// the library that lies beside it.
+/// One library of ours (packaging/mac/hold.m) keeps the pointer of a game
+/// on the game's screen and puts right how Wine keeps it there. It has to
+/// be in the game itself, and Wine takes nothing along that it is only told
+/// of, so its driver for the Mac is made to load the library that lies
+/// beside it.
 static HOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 /// Whether the driver of the Wine that was last made ready loads it.
@@ -1322,10 +1323,15 @@ static KEEPS_POINTER: AtomicBool = AtomicBool::new(false);
 
 /// Whether the pointer stands still while this game hides it, in a fight.
 /// A game made for the Mac and an emulator take the mouse from the pointer
-/// themselves. A game with Wine only does with the library above: without
-/// it the pointer goes on to the edge of the window and is kept there.
+/// themselves. With Wine the pointer goes on, to the edge of the window.
 pub fn pointer_rests(game: &str) -> bool {
-    play::own_program(game).is_none() || KEEPS_POINTER.load(Ordering::Relaxed)
+    play::own_program(game).is_none()
+}
+
+/// Whether the pointer of this game is kept on its screen by that library,
+/// in the game itself. Then nobody has to look after it from outside.
+pub fn keeps_pointer(game: &str) -> bool {
+    runs(game) && KEEPS_POINTER.load(Ordering::Relaxed)
 }
 
 /// Tells where that one is. Left out, the pointer is only put back from

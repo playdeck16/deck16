@@ -1,32 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// The pointer of a game that runs with Wine, on a Mac.
+// The pointer of a game that runs with Wine, on a Mac with a second screen.
 //
-// In a fight such a game hides the pointer and asks Windows to keep it in
-// its window. Wine keeps macOS's pointer in that area and tells the game how
-// far the mouse went once the pointer stands at its edge, but only at an
-// edge behind which neither the area nor a screen goes on. A game asks for a
-// point or two more than its window, and beside a second screen that is a
-// place on that screen: there Wine told the game the same place again and
-// again, and the view stood still for as long as the mouse went that way.
-// Deck16 puts the pointer back from outside as well, but behind a game macOS
-// lets Deck16 wait a tenth of a second and more.
+// A game asks Windows to keep the pointer in an area, and Wine has macOS
+// keep it there: in the part of the area that lies in the game's window,
+// since macOS keeps a pointer only inside a window. But Wine remembers the
+// whole area the game named, and by that one it tells whether the pointer
+// stands at an edge, where it passes on how far the mouse went instead of
+// where the pointer is. A game asks for a point or two more than its window.
+// Beside a second screen that is a place on that screen, so at that edge
+// Wine told the game the same place again and again, and the view stood
+// still for as long as the mouse went that way.
 //
-// So this is done where nothing waits, in the game itself. While the game
-// hides the pointer, the mouse is taken from the pointer altogether, as the
-// games made for the Mac do: the pointer stands still. Wine wants to know
-// where the pointer is all the same, so a pointer that exists only here is
-// moved by what the mouse does, kept in the area the game asked for, and
-// every event of the mouse is given that place before Wine reads it. Wine
-// then does what it would do with a pointer macOS had kept. A pointer that
-// is seen, in the menus, is left alone here: Deck16 keeps it on the screen
-// of the game from outside, and lets it through to whoever goes on pushing.
-// Two that put it back would not let anybody through. Control and Option
-// let it go until the next click into the game, as they do in Deck16.
+// So Wine is given the area as macOS will keep it: what the game named, cut
+// to the window. Then both know the same edges, on every side.
 //
-// With one screen none of this is needed, and none of it is done: behind
-// every edge there is nothing, and there Wine tells the game by itself how
-// far the mouse went.
+// And a game that fills a screen keeps the pointer on it whether it asks or
+// not, as a game in full screen does on Windows. While the game does not
+// ask, in its menus, macOS alone keeps the pointer in the window: Wine is
+// told nothing and goes on telling the game where the pointer is. Were Wine
+// told the window then, it would pass on how far the mouse went at the
+// edges, while Windows knows of no edge there: its pointer would run on
+// over the other screen and jump back by that screen's width.
+//
+// Such a game also has the Dock and the menu bar hidden by Wine, as Wine
+// does by itself for a window over the whole screen: see covers_screen.
+//
+// macOS keeps a pointer only for the program in front and its window that
+// has the keyboard. With Command and Tab, or any other change of program,
+// the pointer is free at once, and nothing has to be done for it here.
+//
+// Nothing here changes what the mouse says or looks at the pointer again and
+// again. It only chooses the area, when the game or Wine changes something.
+// The pointer itself is moved in one case: the game comes to the front while
+// the pointer is on the other screen, where macOS would leave it until the
+// mouse is next moved. It is put into the window at once.
 //
 // Wine's driver for the Mac is made to load this beside itself, see
 // crates/core/src/wine.rs. It asks the driver for a few things by name, and
@@ -35,249 +43,201 @@
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
-/// Smaller windows only say that the game is loading.
-static const CGFloat SMALLEST[2] = {640, 360};
+/// How much of its screen a window has to cover to count as filling it: the
+/// strip beside the camera of a MacBook stays free above a game.
+static const CGFloat FILLS[2] = {0.98, 0.93};
 
-static IMP sent, put;
 static Class game_window;
 static id driver;
-static ptrdiff_t hidden_at = -1, absolute_at = -1;
-static Ivar keeper;
-/// How Wine is told to keep the pointer in an area, and to stop it.
-static SEL keep, give;
-static BOOL can_keep;
-/// The area Wine was told here without the game having asked for any.
-static CGRect ours;
-/// The last area Wine was told, and what it made of it.
-static CGRect wanted, got;
-/// The mouse is taken from the pointer.
-static BOOL held;
-/// Where Wine is told the pointer is, while the real one stands still.
-static CGPoint told;
-/// Control and Option were pressed.
-static BOOL let_go;
+/// What the driver did before for "keep the pointer in this area" and "stop
+/// keeping it".
+static IMP keeps, gives;
+static SEL keep, give, front;
+/// How the driver puts the pointer somewhere, if it can.
+static SEL put;
+/// What the driver did before for "does this window cover a whole screen",
+/// how it is asked whether a window has a shape of its own, and how it is
+/// told to look again at what has to be hidden.
+static IMP covers;
+static SEL shaped, presents;
+/// How macOS is asked to keep the pointer in a part of a window.
+static SEL confine;
+/// The game asked Windows to keep the pointer, and where.
+static BOOL asked;
+static CGRect named;
+/// For looking at what happened: every change, if a file is named for it.
 static FILE *notes;
+static const char *noted;
+static CGRect noted_area;
 
-static void note(const char *what, CGPoint at) {
-    if (!notes) {
+static void note(const char *what, CGRect area) {
+    if (!notes || (what == noted && CGRectEqualToRect(area, noted_area))) {
         return;
     }
-    fprintf(notes, "%.3f %s %.0f,%.0f\n", [[NSProcessInfo processInfo] systemUptime], what, at.x,
-            at.y);
+    noted = what;
+    noted_area = area;
+    fprintf(notes, "%.3f %d %s %.0f,%.0f %.0fx%.0f\n", [[NSProcessInfo processInfo] systemUptime],
+            (int)getpid(), what, area.origin.x, area.origin.y, area.size.width, area.size.height);
     fflush(notes);
 }
 
-/// Where one of the driver's own yes-or-no values is kept, -1 if it has none.
-static ptrdiff_t place_of(Class class, const char *name) {
-    Ivar value = class_getInstanceVariable(class, name);
-    const char *kind = value ? ivar_getTypeEncoding(value) : NULL;
-    BOOL plain = kind && (kind[0] == 'B' || kind[0] == 'c') && !kind[1];
-    return plain ? ivar_getOffset(value) : -1;
-}
+/// How far from the window's edges the pointer stays while the game asks for
+/// nothing. At the last row or column of all the screens together Wine
+/// takes a move for one against a wall and tells Windows how far the mouse
+/// went instead of where the pointer is. Windows, asked to keep nothing,
+/// then counts its own pointer on across the next screen while the real one
+/// stands still, and a menu loses it. One point inside no move is such.
+static const CGFloat WALL = 1;
 
-static BOOL hides_pointer(void) {
-    return *((BOOL *)((char *)(__bridge void *)driver + hidden_at));
-}
-
-/// Lets the game take where the pointer is from the next move, not how far
-/// it went: the two have gone apart.
-static void tell_where(void) {
-    if (absolute_at >= 0) {
-        *((BOOL *)((char *)(__bridge void *)driver + absolute_at)) = YES;
-    }
-}
-
-static CGPoint pointer(void) {
-    CGEventRef event = CGEventCreate(NULL);
-    CGPoint at = event ? CGEventGetLocation(event) : CGPointZero;
-    if (event) {
-        CFRelease(event);
-    }
-    return at;
-}
-
-/// The nearest place in an area. Its right and lower edges are no longer in
-/// it, as Wine counts.
-static CGPoint within(CGRect area, CGPoint at) {
-    return CGPointMake(fmax(CGRectGetMinX(area), fmin(at.x, CGRectGetMaxX(area) - 1)),
-                       fmax(CGRectGetMinY(area), fmin(at.y, CGRectGetMaxY(area) - 1)));
-}
-
-/// The area the game has asked Windows to keep the pointer in, if it has.
-static BOOL asked_for(CGRect *area) {
-    id keeps = keeper ? object_getIvar(driver, keeper) : nil;
-    @try {
-        if (![[keeps valueForKey:@"clippingCursor"] boolValue]) {
-            return NO;
-        }
-        *area = [[keeps valueForKey:@"cursorClipRect"] rectValue];
-        return area->size.width >= 1 && area->size.height >= 1;
-    } @catch (NSException *unknown) {
+/// Whether a window fills its screen the way a game in full screen does:
+/// without a title bar. A window made as large as it goes has one.
+static BOOL fills(NSWindow *window) {
+    NSScreen *screen = [window screen];
+    if (!screen || ![window isVisible] || ([window styleMask] & NSWindowStyleMaskTitled)) {
         return NO;
     }
+    NSSize has = [window frame].size, whole = [screen frame].size;
+    return has.width >= whole.width * FILLS[0] && has.height >= whole.height * FILLS[1];
 }
 
-static void release(void) {
-    if (!held) {
+/// Whether it keeps the pointer without being asked: beside another screen.
+static BOOL holds(NSWindow *window) {
+    return [[NSScreen screens] count] >= 2 && fills(window);
+}
+
+/// Where a window is, counted as the pointer is: downwards from the upper
+/// edge of the first screen. The system counts upwards from its lower edge.
+static CGRect place_of(NSWindow *window) {
+    NSRect frame = [window frame];
+    CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
+    return CGRectMake(frame.origin.x, top - NSMaxY(frame), frame.size.width, frame.size.height);
+}
+
+/// The window Wine keeps the pointer in: the one in front.
+static NSWindow *window_in_front(void) {
+    id window = ((id (*)(id, SEL))objc_msgSend)(driver, front);
+    return [window isKindOfClass:game_window] ? window : nil;
+}
+
+/// Wine hides the Dock and the menu bar while a window of the game covers a
+/// whole screen. Laid below the camera of a MacBook a game leaves the strip
+/// beside the camera free, so for Wine it covered nothing: a Dock that
+/// waits hidden at the edge of the screen came out over the game whenever
+/// the pointer touched that edge, also the pointer nobody sees in a fight,
+/// and took what the mouse did there. Such a window counts as well.
+static BOOL covers_screen(NSWindow *self, SEL _cmd) {
+    if (((BOOL (*)(id, SEL))covers)(self, _cmd)) {
+        return YES;
+    }
+    BOOL cut = [self respondsToSelector:shaped] && ((BOOL (*)(id, SEL))objc_msgSend)(self, shaped);
+    return !cut && fills(self);
+}
+
+/// macOS is asked to keep the pointer in a part of a window of the game, or
+/// in none of it. A window that fills its screen keeps it in all of itself
+/// instead of in nothing. Every such request of Wine comes through here, so
+/// there is no moment in which the pointer of such a window is free.
+static void confine_to(NSWindow *self, SEL _cmd, NSRect part) {
+    if (NSIsEmptyRect(part) && holds(self)) {
+        part = NSInsetRect([[self contentView] frame], WALL, WALL);
+    }
+    struct objc_super above = {self, class_getSuperclass(game_window)};
+    ((void (*)(struct objc_super *, SEL, NSRect))objc_msgSendSuper)(&above, _cmd, part);
+}
+
+/// Puts the pointer into a window that keeps it, if the game has just come
+/// to the front and the pointer is elsewhere. macOS keeps a pointer where it
+/// is until the mouse moves, and a click before that would go to whatever
+/// lies below it on the other screen.
+static void bring_in(NSWindow *window) {
+    if (!put || !holds(window) || ![NSApp isActive] || ![window isKeyWindow]) {
         return;
     }
-    // What the game never asked for ends with the fight.
-    CGRect asked;
-    if (can_keep && !CGRectIsEmpty(ours) && asked_for(&asked) && CGRectEqualToRect(asked, ours)) {
-        ((void (*)(id, SEL))objc_msgSend)(driver, give);
+    CGRect inside = CGRectInset(place_of(window), WALL, WALL);
+    CGEventRef now = CGEventCreate(NULL);
+    if (!now) {
+        return;
     }
-    ours = CGRectZero;
-    // The pointer comes back where the game thinks it is.
-    CGWarpMouseCursorPosition(told);
-    CGAssociateMouseAndMouseCursorPosition(true);
-    held = NO;
-    tell_where();
-    note("free", told);
+    CGPoint at = CGEventGetLocation(now);
+    CFRelease(now);
+    if (CGRectContainsPoint(inside, at)) {
+        return;
+    }
+    // The nearest place in the window; its far edges are not part of it.
+    at.x = fmax(CGRectGetMinX(inside), fmin(at.x, CGRectGetMaxX(inside) - 1));
+    at.y = fmax(CGRectGetMinY(inside), fmin(at.y, CGRectGetMaxY(inside) - 1));
+    note("brought in", CGRectMake(at.x, at.y, 0, 0));
+    ((BOOL (*)(id, SEL, CGPoint))objc_msgSend)(driver, put, at);
 }
 
-/// Whether there is only one screen. Looked up twice a second at most.
-static BOOL alone(void) {
-    static NSTimeInterval asked;
-    static BOOL one = YES;
-    NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
-    if (!asked || now - asked > 0.5) {
-        uint32_t count = 0;
-        one = CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count < 2;
-        asked = now;
+/// Chooses what Wine is told, from what the game asked for and what its
+/// window is like right now.
+static BOOL settle(void) {
+    NSWindow *window = window_in_front();
+    if (presents) {
+        // Wine looks at that only when a window begins or ends to cover a
+        // screen by its own count.
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(driver, presents, [NSApp isActive]);
     }
-    return one;
-}
-
-/// The same event at another place.
-static NSEvent *at_place(NSEvent *event, CGPoint place) {
-    CGEventRef first = [event CGEvent];
-    CGEventRef second = first ? CGEventCreateCopy(first) : NULL;
-    if (!second) {
-        return event;
-    }
-    CGEventSetLocation(second, place);
-    NSEvent *moved = [NSEvent eventWithCGEvent:second];
-    CFRelease(second);
-    return moved ? moved : event;
-}
-
-/// What Wine gets to see of an event of the mouse.
-static NSEvent *look(NSEvent *event, BOOL moves) {
-    NSWindow *window = [NSApp isActive] ? [NSApp keyWindow] : nil;
-    if (window) {
-        NSRect inner = [window contentRectForFrameRect:[window frame]];
-        BOOL game = [window isKindOfClass:game_window] && inner.size.width >= SMALLEST[0] &&
-                    inner.size.height >= SMALLEST[1];
-        if (!game || let_go) {
-            window = nil;
-        }
-    }
-    if (!window || alone()) {
-        release();
-        return event;
-    }
-    // The system counts upwards from the lower edge of the first screen, the
-    // pointer downwards from its upper edge.
-    NSRect inner = [window contentRectForFrameRect:[window frame]];
-    CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
-    CGRect area = CGRectMake(inner.origin.x, top - NSMaxY(inner), inner.size.width,
-                             inner.size.height);
-    if (hides_pointer()) {
-        CGRect asked;
-        if (asked_for(&asked)) {
-            // Only what lies in the window: Wine drops what is beside it.
-            CGRect both = CGRectIntersection(asked, area);
+    if (asked) {
+        CGRect area = named;
+        if (window) {
+            CGRect both = CGRectIntersection(named, place_of(window));
             if (!CGRectIsNull(both) && both.size.width >= 1 && both.size.height >= 1) {
                 area = both;
             }
         }
-        // Wine passes on how far the mouse went only at the edge of the area
-        // it knows, and where no other screen follows. A game asks for a
-        // point or two more than its window, and some ask for nothing: then
-        // a turn towards the other screen ended at the edge. So Wine is told
-        // the area that is kept here.
-        BOOL had = asked_for(&asked);
-        BOOL same = had && (CGRectEqualToRect(asked, area) ||
-                            (CGRectEqualToRect(area, wanted) && CGRectEqualToRect(asked, got)));
-        if (can_keep && !same) {
-            BOOL done = ((BOOL(*)(id, SEL, CGRect))objc_msgSend)(driver, keep, area);
-            // Wine may make something else of it; asking again changes nothing.
-            wanted = area;
-            got = asked_for(&asked) ? asked : CGRectZero;
-            if (done && !had) {
-                ours = got;
-            }
-            note(done ? "kept" : "not kept", area.origin);
-        }
-        if (asked_for(&asked) && CGRectContainsRect(area, asked)) {
-            area = asked;
-        }
-        if (!held) {
-            told = within(area, pointer());
-            CGWarpMouseCursorPosition(told);
-            CGAssociateMouseAndMouseCursorPosition(false);
-            held = YES;
-            note("held", told);
-        } else if (moves) {
-            told = CGPointMake(told.x + [event deltaX], told.y + [event deltaY]);
-        }
-        told = within(area, told);
-        return at_place(event, told);
+        note("asked", area);
+        return ((BOOL (*)(id, SEL, CGRect))keeps)(driver, keep, area);
     }
-    release();
-    return event;
-}
-
-static NSEvent *see(NSEvent *event) {
-    const NSEventModifierFlags both = NSEventModifierFlagControl | NSEventModifierFlagOption;
-    switch ([event type]) {
-    case NSEventTypeFlagsChanged:
-        if (([event modifierFlags] & both) == both && !let_go) {
-            let_go = YES;
-            release();
-        }
-        return event;
-    case NSEventTypeLeftMouseDown:
-        // A click into the game takes the pointer again.
-        if (let_go && [[event window] isKindOfClass:game_window]) {
-            let_go = NO;
-        }
-        return look(event, NO);
-    case NSEventTypeLeftMouseUp:
-    case NSEventTypeRightMouseDown:
-    case NSEventTypeRightMouseUp:
-    case NSEventTypeOtherMouseDown:
-    case NSEventTypeOtherMouseUp:
-    case NSEventTypeScrollWheel:
-        return look(event, NO);
-    case NSEventTypeMouseMoved:
-    case NSEventTypeLeftMouseDragged:
-    case NSEventTypeRightMouseDragged:
-    case NSEventTypeOtherMouseDragged:
-        return look(event, YES);
-    default:
-        return event;
-    }
-}
-
-static void pass(id self, SEL _cmd, NSEvent *event) {
-    ((void (*)(id, SEL, NSEvent *))sent)(self, _cmd, see(event));
-}
-
-/// The game says where the pointer should be. Wine puts it there and gives
-/// the mouse back to it, so it is taken again, and from there it goes on.
-static BOOL place(id self, SEL _cmd, CGPoint where) {
-    BOOL done = ((BOOL(*)(id, SEL, CGPoint))put)(self, _cmd, where);
-    if (held) {
-        if (done) {
-            told = pointer();
-        }
-        CGAssociateMouseAndMouseCursorPosition(false);
+    BOOL done = ((BOOL (*)(id, SEL))gives)(driver, give);
+    if (window) {
+        // Nothing for Wine; macOS keeps the pointer of a window that fills.
+        ((void (*)(id, SEL, NSRect))objc_msgSend)(window, confine, NSZeroRect);
+        note(holds(window) ? "window" : "free", place_of(window));
+        bring_in(window);
     }
     return done;
+}
+
+static BOOL keep_in(id self, SEL _cmd, CGRect area) {
+    (void)self;
+    (void)_cmd;
+    asked = YES;
+    named = area;
+    return settle();
+}
+
+static BOOL give_up(id self, SEL _cmd) {
+    (void)self;
+    (void)_cmd;
+    asked = NO;
+    return settle();
+}
+
+/// Puts `ours` in the place of what `class` does for `name`, if that takes
+/// and gives what is expected here. Hands back what it did before.
+static IMP in_place(Class class, SEL name, IMP ours, const char *gives_back, unsigned takes) {
+    Method method = class_getInstanceMethod(class, name);
+    if (!method || method_getNumberOfArguments(method) != takes) {
+        return NULL;
+    }
+    char *back = method_copyReturnType(method);
+    BOOL fits = back && strchr(gives_back, back[0]) && !back[1];
+    free(back);
+    if (!fits) {
+        return NULL;
+    }
+    IMP before = method_getImplementation(method);
+    if (!class_addMethod(class, name, ours, method_getTypeEncoding(method))) {
+        method_setImplementation(method, ours);
+    }
+    return before;
 }
 
 /// `NO` as long as Wine has not set itself up.
@@ -285,23 +245,22 @@ static BOOL begin(void) {
     Class knows = objc_getClass("WineApplicationController");
     game_window = objc_getClass("WineWindow");
     SEL shared = NSSelectorFromString(@"sharedController");
-    SEL places = NSSelectorFromString(@"setCursorPosition:");
     if (!NSApp) {
         return NO;
     }
     if (!knows || !game_window || ![knows respondsToSelector:shared]) {
         return YES;
     }
-    hidden_at = place_of(knows, "cursorHidden");
-    absolute_at = place_of(knows, "forceNextMouseMoveAbsolute");
-    keeper = class_getInstanceVariable(knows, "clipCursorHandler");
-    Method puts = class_getInstanceMethod(knows, places);
-    // What it takes and gives has to be what is expected here.
-    char *gives = puts ? method_copyReturnType(puts) : NULL;
-    BOOL fits = gives && (gives[0] == 'B' || gives[0] == 'c') && !gives[1] &&
-                method_getNumberOfArguments(puts) == 3;
-    free(gives);
-    if (hidden_at < 0 || !fits) {
+    keep = NSSelectorFromString(@"startClippingCursor:");
+    give = NSSelectorFromString(@"stopClippingCursor");
+    front = NSSelectorFromString(@"frontWineWindow");
+    confine = NSSelectorFromString(@"setMouseConfinementRect:");
+    Method confined = class_getInstanceMethod([NSWindow class], confine);
+    // All of it or nothing: half of it would keep a pointer nobody frees.
+    if (!class_getInstanceMethod(knows, keep) || !class_getInstanceMethod(knows, give) ||
+        !class_getInstanceMethod(knows, front) || !confined ||
+        method_getNumberOfArguments(confined) != 3 ||
+        class_getInstanceMethod(game_window, confine) != confined) {
         return YES;
     }
     driver = ((id (*)(id, SEL))objc_msgSend)(knows, shared);
@@ -312,37 +271,56 @@ static BOOL begin(void) {
     if (file && *file) {
         notes = fopen(file, "a");
     }
-    keep = NSSelectorFromString(@"startClippingCursor:");
-    give = NSSelectorFromString(@"stopClippingCursor");
-    Method keeps = class_getInstanceMethod(knows, keep);
-    can_keep = keeps && method_getNumberOfArguments(keeps) == 3 &&
-               class_getInstanceMethod(knows, give) && keeper;
-    put = method_getImplementation(puts);
-    if (!class_addMethod(knows, places, (IMP)place, method_getTypeEncoding(puts))) {
-        method_setImplementation(puts, (IMP)place);
+    SEL puts = NSSelectorFromString(@"setCursorPosition:");
+    Method putting = class_getInstanceMethod(knows, puts);
+    if (putting && method_getNumberOfArguments(putting) == 3) {
+        put = puts;
     }
-    Class app = [NSApp class];
-    Method way = class_getInstanceMethod(app, @selector(sendEvent:));
-    sent = method_getImplementation(way);
-    if (!class_addMethod(app, @selector(sendEvent:), (IMP)pass, method_getTypeEncoding(way))) {
-        method_setImplementation(way, (IMP)pass);
+    // The window first: from here on one that fills keeps its pointer.
+    if (!class_addMethod(game_window, confine, (IMP)confine_to, method_getTypeEncoding(confined))) {
+        return YES;
     }
+    keeps = in_place(knows, keep, (IMP)keep_in, "Bc", 3);
+    gives = in_place(knows, give, (IMP)give_up, "Bc", 2);
+    if (!keeps || !gives) {
+        // Not as expected: what was put in place is taken out again.
+        if (keeps) {
+            method_setImplementation(class_getInstanceMethod(knows, keep), keeps);
+        }
+        if (gives) {
+            method_setImplementation(class_getInstanceMethod(knows, give), gives);
+        }
+        keeps = gives = NULL;
+        note("driver not as expected", CGRectZero);
+        return YES;
+    }
+    SEL covering = NSSelectorFromString(@"coversMenuBarScreen");
+    SEL presenting = NSSelectorFromString(@"updateFullscreenPresentation:");
+    Method present = class_getInstanceMethod(knows, presenting);
+    if (present && method_getNumberOfArguments(present) == 3) {
+        shaped = NSSelectorFromString(@"isShaped");
+        covers = in_place(game_window, covering, (IMP)covers_screen, "Bc", 2);
+        presents = covers ? presenting : NULL;
+    }
+    // The window comes, goes, is laid elsewhere or made larger; the game
+    // comes to the front; a screen is plugged in or pulled out.
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    [center addObserverForName:NSApplicationDidResignActiveNotification
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification *unused) {
-                      (void)unused;
-                      release();
-                    }];
-    [center addObserverForName:NSApplicationDidBecomeActiveNotification
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification *unused) {
-                      (void)unused;
-                      let_go = NO;
-                    }];
-    note("begun", CGPointZero);
+    for (NSNotificationName change in @[
+             NSWindowDidBecomeKeyNotification, NSWindowDidResizeNotification,
+             NSWindowDidMoveNotification, NSWindowDidChangeScreenNotification,
+             NSApplicationDidBecomeActiveNotification,
+             NSApplicationDidChangeScreenParametersNotification
+         ]) {
+        [center addObserverForName:change
+                            object:nil
+                             queue:[NSOperationQueue mainQueue]
+                        usingBlock:^(NSNotification *unused) {
+                          (void)unused;
+                          settle();
+                        }];
+    }
+    note("begun", CGRectZero);
+    settle();
     return YES;
 }
 

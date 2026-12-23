@@ -509,13 +509,28 @@ fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<
     })
 }
 
+/// Whether a game takes a full screen of its own in this size.
+pub fn takes_full_screen(game: &str, size: (u32, u32)) -> bool {
+    game == "unreal2" && size == OF_ITS_DAYS
+}
+
+/// Where the second engine keeps how it draws with Direct3D.
+const DIRECT3D: &str = "D3DDrv.D3DRenderDevice";
+
 /// Writes that size into the settings of a game that takes a full screen of
 /// its own in it, whatever was there: the one the game comes with is larger
 /// than the screen, and the game then takes the screen's own, where nothing
-/// it writes can be read. Called after everything else has written the
-/// settings; does nothing for other games and other sizes.
-pub fn lay_full_screen(game: &str, place: &Place, size: (u32, u32)) -> io::Result<()> {
-    if game != "unreal2" || size != OF_ITS_DAYS {
+/// it writes can be read. And the beat of the screen, `hertz`: the game asks
+/// for 60 by itself, and of a screen with 120 it is then shown every second
+/// picture only. Called after everything else has written the settings; does
+/// nothing for other games and other sizes.
+pub fn lay_full_screen(
+    game: &str,
+    place: &Place,
+    size: (u32, u32),
+    hertz: Option<u32>,
+) -> io::Result<()> {
+    if !takes_full_screen(game, size) {
         return Ok(());
     }
     let Some(file) = place.settings.as_deref().filter(|file| file.exists()) else {
@@ -533,6 +548,9 @@ pub fn lay_full_screen(game: &str, place: &Place, size: (u32, u32)) -> io::Resul
         SIZE_MARK,
         &format!("{}x{}", size.0, size.1),
     );
+    if let Some(hertz) = hertz {
+        after = with_value(&after, DIRECT3D, "DesiredRefreshRate", &hertz.to_string());
+    }
     if after == text {
         return Ok(());
     }
@@ -1402,7 +1420,7 @@ mod tests {
         // has no room on the screen.
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Unreal2.ini");
-        let came = "[WinDrv.WindowsClient]\nStartupFullscreen=False\nFullscreenViewportX=1920\nFullscreenViewportY=1080\n";
+        let came = "[WinDrv.WindowsClient]\nStartupFullscreen=False\nFullscreenViewportX=1920\nFullscreenViewportY=1080\n[D3DDrv.D3DRenderDevice]\nUseVSync=True\nDesiredRefreshRate=60\n";
         fs::write(&file, came).unwrap();
         let place = Place {
             executable: dir.path().join("Unreal2.exe"),
@@ -1410,16 +1428,33 @@ mod tests {
             data_dir: dir.path().to_owned(),
             install_dir: dir.path().to_owned(),
         };
-        lay_full_screen("unreal2", &place, own.size).unwrap();
+        assert!(takes_full_screen("unreal2", own.size));
+        lay_full_screen("unreal2", &place, own.size, Some(120)).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         let value = |key| value_of(&text, "WinDrv.WindowsClient", key);
         assert_eq!(value("StartupFullscreen"), Some("True"));
         assert_eq!(value("FullscreenViewportX"), Some("1280"));
         assert_eq!(value("FullscreenViewportY"), Some("800"));
+        // At the beat of the screen: with the 60 the game comes with, a
+        // screen with 120 would show every second picture only.
+        assert_eq!(
+            value_of(&text, "D3DDrv.D3DRenderDevice", "DesiredRefreshRate"),
+            Some("120")
+        );
+        // A screen that does not say its beat leaves the game's own.
+        fs::write(&file, came).unwrap();
+        lay_full_screen("unreal2", &place, own.size, None).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            value_of(&text, "D3DDrv.D3DRenderDevice", "DesiredRefreshRate"),
+            Some("60")
+        );
         // Not for another size, and not for another game.
         fs::write(&file, came).unwrap();
-        lay_full_screen("unreal2", &place, (1728, 1084)).unwrap();
-        lay_full_screen("ut2003", &place, own.size).unwrap();
+        assert!(!takes_full_screen("unreal2", (1728, 1084)));
+        assert!(!takes_full_screen("ut2003", own.size));
+        lay_full_screen("unreal2", &place, (1728, 1084), Some(120)).unwrap();
+        lay_full_screen("ut2003", &place, own.size, Some(120)).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), came);
         // XMP, a window, the launcher on another screen and a main screen
         // that is not sharp: a window as before.

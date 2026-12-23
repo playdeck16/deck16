@@ -1954,15 +1954,18 @@ impl Shell {
         }
         // The same for a game that takes a full screen of its own in a size
         // of Deck16's choice.
-        if let (None, Some(size), true) = (frame, size, ready && !apart) {
-            if screen == Some(Screen::Fullscreen) {
-                if let Err(error) = screen::lay_full_screen(game, &place, size) {
-                    self.write(
-                        Level::Warning,
-                        "screen-not-set",
-                        &format!("{game}: {error}"),
-                    );
-                }
+        let alone = frame.is_none()
+            && !apart
+            && screen == Some(Screen::Fullscreen)
+            && size.is_some_and(|size| screen::takes_full_screen(game, size));
+        if let (Some(size), true) = (size, ready && alone) {
+            let beat = display.and_then(|display| display.hertz);
+            if let Err(error) = screen::lay_full_screen(game, &place, size, beat) {
+                self.write(
+                    Level::Warning,
+                    "screen-not-set",
+                    &format!("{game}: {error}"),
+                );
             }
         }
         // After everything else that writes there: the game of 2014 has to
@@ -1996,7 +1999,8 @@ impl Shell {
             true => None,
             false => fine::at_most(&counted, game, hertz, held),
         };
-        wine::show_at_most(most, fine::each_beat(&counted, game, hertz, most));
+        let each_beat = fine::each_beat(&counted, game, hertz, most, alone);
+        wine::show_at_most(most, each_beat);
         let mut started = installed.clone();
         if measured && !installed.running {
             let ready = measure::prepare(game, &self.data_dir, remastered).and_then(|scene| {

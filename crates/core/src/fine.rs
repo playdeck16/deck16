@@ -289,10 +289,20 @@ pub fn at_most(fine: &Fine, game: &str, hertz: Option<u32>, held: bool) -> Optio
 }
 
 /// Whether a game is to be shown a picture for every beat of the screen by
-/// what draws it, when it may show `most`.
-pub fn each_beat(fine: &Fine, game: &str, hertz: Option<u32>, most: Option<u32>) -> bool {
+/// what draws it, when it may show `most`. `alone`: the game has a full
+/// screen of its own. There a limit of 120 held Unreal II to 113 pictures
+/// while the view turned and to 120 only while it stood; in a window the
+/// limit keeps all 120, and so it stays there.
+pub fn each_beat(
+    fine: &Fine,
+    game: &str,
+    hertz: Option<u32>,
+    most: Option<u32>,
+    alone: bool,
+) -> bool {
     let sync = fine.games.get(game).and_then(|choice| choice.sync);
-    game == "ut3" && sync != Some(false) && most.is_some() && most == hertz
+    let by_beat = game == "ut3" || (game == "unreal2" && alone);
+    by_beat && sync != Some(false) && most.is_some() && most == hertz
 }
 
 /// No more than about `steady`, and so that every picture stays equally long
@@ -1674,6 +1684,25 @@ mod tests {
         }
         // A game with a good limit of its own gets none from outside.
         assert_eq!(at_most(&Fine::default(), "ut99", Some(120), true), None);
+    }
+
+    #[test]
+    fn a_full_screen_of_its_own_is_held_by_the_beat() {
+        let fine = Fine::default();
+        let beat = Some(120);
+        // Unreal II alone on the screen, as Unreal Tournament 3 everywhere.
+        assert!(each_beat(&fine, "unreal2", beat, beat, true));
+        assert!(each_beat(&fine, "ut3", beat, beat, false));
+        // In a window the limit keeps every picture.
+        assert!(!each_beat(&fine, "unreal2", beat, beat, false));
+        // Not without a limit, not with one that is not the screen's, not
+        // for other games, and not for who wants no whole pictures.
+        assert!(!each_beat(&fine, "unreal2", beat, None, true));
+        assert!(!each_beat(&fine, "unreal2", beat, Some(60), true));
+        assert!(!each_beat(&fine, "ut2003", beat, beat, true));
+        let mut torn = Fine::default();
+        torn.games.entry("unreal2".into()).or_default().sync = Some(false);
+        assert!(!each_beat(&torn, "unreal2", beat, beat, true));
     }
 
     #[test]

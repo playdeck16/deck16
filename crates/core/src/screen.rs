@@ -442,7 +442,8 @@ const PLACED: [&str; 6] = ["ut4", "ut3", "ut2003", "unreal2", "uc", "uc2"];
 /// M1 Pro UT3 shows 4 pictures a second with 3456 x 2234 and 18 with
 /// half of that in each direction, and UT4 17 and more than 60. Unreal II is
 /// fast enough, but what it writes on the screen keeps its size in pixels
-/// and could not be read.
+/// and could not be read; this is for its window and for XMP, see
+/// [`of_its_days`] for its full screen.
 const COARSE: [&str; 3] = ["ut3", "ut4", "unreal2"];
 
 /// Those of them that read from their settings file how to open.
@@ -478,10 +479,47 @@ pub fn lay_window(game: &str, place: &Place, size: (u32, u32)) -> io::Result<()>
     write(&source, &after, encoding)
 }
 
+/// The size Unreal II takes its full screen in on the sharp screen of a
+/// MacBook. What it writes keeps its size in pixels: in a window as wide as
+/// that screen is in points, its menu stood 8 points high and the words
+/// below its numbers 5. So it gets the full screen it was made for, in a
+/// size of its days, and Wine stretches the picture over the screen without
+/// setting any screen to it (see `wine::set_modes`).
+const OF_ITS_DAYS: (u32, u32) = (1280, 800);
+
+/// The screen for that: `None` where the game opens like the others. A full
+/// screen of Wine is always on the main screen, so the launcher has to be
+/// there too.
+fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<Display> {
+    let main = screens.main;
+    let points = (main.size.0 / 2, main.size.1 / 2);
+    let larger = main.sharp && points.0 > OF_ITS_DAYS.0 && points.1 > OF_ITS_DAYS.1;
+    let there = screens.here.origin == main.origin;
+    let own = cfg!(target_os = "macos")
+        && game == "unreal2"
+        && screen == Some(Screen::Fullscreen)
+        && larger
+        && there;
+    own.then_some(Display {
+        size: OF_ITS_DAYS,
+        origin: None,
+        sharp: false,
+        camera: 0,
+        ..main
+    })
+}
+
 /// The screen `game` will open on: the one the launcher is on where the game
 /// can be sent there, otherwise the one it goes to by itself. Its size and
 /// its sharpness are what the game has to be started with.
 pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Display {
+    of_its_days(game, screen, screens).unwrap_or_else(|| laid_display(game, screen, screens))
+}
+
+/// The same for a game whose full screen is a window laid over the screen,
+/// if it is one of those. XMP stays with this: it has not been seen in a
+/// full screen of its own.
+pub fn laid_display(game: &str, screen: Option<Screen>, screens: &Screens) -> Display {
     if !cfg!(target_os = "macos") {
         // As it always was there: nothing is sent anywhere.
         return Display {
@@ -1310,6 +1348,58 @@ mod tests {
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.contains("FullscreenViewportX=1920\n"));
         assert!(text.contains("FullscreenViewportY=1200\n"));
+    }
+
+    #[test]
+    fn unreal_ii_takes_a_full_screen_of_its_days_on_a_sharp_main_screen() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let full = Some(Screen::Fullscreen);
+        let on_main = Screens {
+            main: BUILT_IN,
+            here: BUILT_IN,
+            here_index: Some(0),
+        };
+        let own = display_for("unreal2", full, &on_main);
+        assert_eq!(
+            (own.size, own.origin, own.sharp),
+            ((1280, 800), None, false)
+        );
+        // No window is laid for it: the game does it all.
+        assert_eq!(frame(Screen::Fullscreen, Some(own)), None);
+        // XMP, a window, the launcher on another screen and a main screen
+        // that is not sharp: a window as before.
+        let laid = laid_display("unreal2", full, &on_main);
+        assert_eq!(laid.size.0, 1728);
+        let window = Some(Screen::Window);
+        assert_eq!(
+            display_for("unreal2", window, &on_main),
+            laid_display("unreal2", window, &on_main)
+        );
+        let away = Screens {
+            here: SECOND,
+            here_index: Some(1),
+            ..on_main
+        };
+        assert_eq!(
+            display_for("unreal2", full, &away),
+            laid_display("unreal2", full, &away)
+        );
+        let plain = Screens {
+            main: SECOND,
+            here: SECOND,
+            here_index: Some(0),
+        };
+        assert_eq!(
+            display_for("unreal2", full, &plain),
+            laid_display("unreal2", full, &plain)
+        );
+        // No other game.
+        assert_eq!(
+            display_for("ut2003", full, &on_main),
+            laid_display("ut2003", full, &on_main)
+        );
     }
 
     #[test]

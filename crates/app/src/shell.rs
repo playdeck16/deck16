@@ -1762,7 +1762,10 @@ impl Shell {
             .transpose()?
             .map(|server| Visitor { server, watch });
         let screen = screen.or_else(|| settings::load_at_start(&self.data_dir).settings.screen);
-        let display = screens.map(|screens| screen::display_for(game, screen, &screens));
+        let display = screens.map(|screens| match is_xmp {
+            true => screen::laid_display(game, screen, &screens),
+            false => screen::display_for(game, screen, &screens),
+        });
         let size = display.map(|display| display.size);
         let smaller = (screen == Some(Screen::Fullscreen))
             .then(|| fine::size_of(&Fine::load(&self.data_dir), game, size))

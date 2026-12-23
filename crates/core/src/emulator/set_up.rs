@@ -1414,13 +1414,27 @@ const PCSX2_EVERY_PICTURE: [(&str, &str); 2] = [
 ];
 
 /// Switches a patch on in the settings PCSX2 keeps for one game. Each line
-/// there names one patch that is on, so the others stay as they are. It is
-/// done once: whoever takes the patch out again in PCSX2 keeps it out, for
-/// what Deck16 wrote is noted beside the file.
+/// there names one patch that is on, so the others stay as they are.
+///
+/// With twice the pictures the game asks more of the console's processor
+/// than that one has: on a wide map a fourth of the seconds fell below 50,
+/// down to 14. PCSX2 says so with the patch ("Might need EE Overclock at
+/// 180%"), and with that only one second in twenty did, none below 30. So
+/// the processor of the console runs that much faster for this disc, unless
+/// somebody has set its speed for it already.
+///
+/// Both are done once: whoever takes them out again in PCSX2 keeps them
+/// out, for what Deck16 wrote is noted beside the file.
 fn pcsx2_patch(file: &Path, patch: &str) -> io::Result<()> {
-    const ID: &str = "Patches/Enable";
+    const PATCH: &str = "Patches/Enable";
+    const SPEED: (&str, &str, &str) = ("EmuCore/Speedhacks", "EECycleRate", "2");
+    let speed_id = format!("{}/{}", SPEED.0, SPEED.1);
     let mut written = Written::load(file);
-    if written.last(ID) == Some(patch) {
+    let (patched, sped) = (
+        written.last(PATCH) == Some(patch),
+        written.last(&speed_id).is_some(),
+    );
+    if patched && sped {
         return Ok(());
     }
     let text = match fs::read_to_string(file) {
@@ -1428,29 +1442,22 @@ fn pcsx2_patch(file: &Path, patch: &str) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
-    let line = format!("Enable = {patch}");
-    let is_on = |line: &&str| {
-        line.split_once('=')
-            .is_some_and(|(key, value)| key.trim() == "Enable" && value.trim() == patch)
-    };
-    let mut lines: Vec<&str> = text.lines().collect();
-    let section = lines
-        .iter()
-        .position(|line| line.trim().eq_ignore_ascii_case("[Patches]"));
-    match section {
-        Some(at) => {
-            let rest = &lines[at + 1..];
-            let end = rest.iter().position(|line| line.trim().starts_with('['));
-            if !rest[..end.unwrap_or(rest.len())].iter().any(is_on) {
-                lines.insert(at + 1, line.as_str());
-            }
-        }
-        None => {
-            if lines.last().is_some_and(|last| !last.trim().is_empty()) {
-                lines.push("");
-            }
-            lines.extend(["[Patches]", line.as_str()]);
-        }
+    let key_of = |line: &str| line.split_once('=').map(|(key, _)| key.trim().to_owned());
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    if !patched {
+        let line = format!("Enable = {patch}");
+        let is_on = |line: &str| {
+            line.split_once('=')
+                .is_some_and(|(key, value)| key.trim() == "Enable" && value.trim() == patch)
+        };
+        with_line_in(&mut lines, "Patches", &line, &is_on);
+        written.note(PATCH, patch);
+    }
+    if !sped {
+        let (section, key, value) = SPEED;
+        let is_set = |line: &str| key_of(line).is_some_and(|found| found == key);
+        with_line_in(&mut lines, section, &format!("{key} = {value}"), &is_set);
+        written.note(&speed_id, value);
     }
     let now = lines.join("\n") + "\n";
     if now != text {
@@ -1459,8 +1466,31 @@ fn pcsx2_patch(file: &Path, patch: &str) -> io::Result<()> {
         }
         fs::write(file, now)?;
     }
-    written.note(ID, patch);
     written.save()
+}
+
+/// Adds a line to a section of settings, at its top, unless one of its
+/// lines is `there` already. A section that is missing comes at the end.
+fn with_line_in(lines: &mut Vec<String>, section: &str, line: &str, there: &dyn Fn(&str) -> bool) {
+    let head = format!("[{section}]");
+    let Some(at) = lines
+        .iter()
+        .position(|line| line.trim().eq_ignore_ascii_case(&head))
+    else {
+        if lines.last().is_some_and(|last| !last.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.extend([head, line.to_owned()]);
+        return;
+    };
+    let rest = &lines[at + 1..];
+    let end = rest.iter().position(|line| line.trim().starts_with('['));
+    if !rest[..end.unwrap_or(rest.len())]
+        .iter()
+        .any(|line| there(line.as_str()))
+    {
+        lines.insert(at + 1, line.to_owned());
+    }
 }
 
 /// Keys that press the pad, beside the USB keyboard that Unreal Tournament
@@ -2968,7 +2998,7 @@ mod tests {
             let file = data.join(format!("PCSX2/gamesettings/{disc}.ini"));
             assert_eq!(
                 fs::read_to_string(file).unwrap(),
-                format!("[Patches]\n{patch}\n")
+                format!("[Patches]\n{patch}\n\n[EmuCore/Speedhacks]\nEECycleRate = 2\n")
             );
         }
     }
@@ -2976,6 +3006,7 @@ mod tests {
     #[test]
     fn a_patch_of_pcsx2_goes_beside_the_others_and_stays_out_once_taken_out() {
         let dir = tempfile::tempdir().unwrap();
+        const SPEED: &str = "\n[EmuCore/Speedhacks]\nEECycleRate = 2\n";
         // Somebody has switched on another patch and set something else.
         let file = dir.path().join("gamesettings/SLES-50074_4A805DF1.ini");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2983,28 +3014,38 @@ mod tests {
         fs::write(&file, theirs).unwrap();
         pcsx2_patch(&file, "50 FPS").unwrap();
         let both = theirs.replace("[Patches]\n", "[Patches]\nEnable = 50 FPS\n");
-        assert_eq!(fs::read_to_string(&file).unwrap(), both);
-        // Taken out again in PCSX2, it stays out; so does a file PCSX2
-        // threw away with it.
+        assert_eq!(fs::read_to_string(&file).unwrap(), both.clone() + SPEED);
+        // Taken out again in PCSX2, both stay out; so does a file PCSX2
+        // threw away with them.
         fs::write(&file, theirs).unwrap();
         pcsx2_patch(&file, "50 FPS").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
         fs::remove_file(&file).unwrap();
         pcsx2_patch(&file, "50 FPS").unwrap();
         assert!(!file.exists());
-        // One that is on already is not written a second time.
+        // What is there already is not written a second time, and a speed
+        // somebody chose for the console's processor stays.
         let other = dir.path().join("gamesettings/SLUS-20034_5751CAC1.ini");
-        fs::write(&other, "[Patches]\nEnable=60 FPS\n").unwrap();
+        let chosen =
+            "[Patches]\nEnable=60 FPS\n\n[EmuCore/Speedhacks]\nEECycleSkip = 1\nEECycleRate = 0\n";
+        fs::write(&other, chosen).unwrap();
         pcsx2_patch(&other, "60 FPS").unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), chosen);
+        // A game that got the patch from an earlier Deck16 gets the speed
+        // of the processor later, once.
+        let earlier = dir.path().join("earlier/SLES-50074_4A805DF1.ini");
+        fs::create_dir_all(earlier.parent().unwrap()).unwrap();
+        fs::write(&earlier, "[Patches]\nEnable = 50 FPS\n").unwrap();
+        let mut written = Written::load(&earlier);
+        written.note("Patches/Enable", "50 FPS");
+        written.save().unwrap();
+        pcsx2_patch(&earlier, "50 FPS").unwrap();
         assert_eq!(
-            fs::read_to_string(&other).unwrap(),
-            "[Patches]\nEnable=60 FPS\n"
+            fs::read_to_string(&earlier).unwrap(),
+            format!("[Patches]\nEnable = 50 FPS\n{SPEED}")
         );
         // Where nothing can be written, that is said and nothing breaks.
-        let nowhere = dir
-            .path()
-            .join("gamesettings/SLES-50074_4A805DF1.ini/x.ini");
-        fs::write(dir.path().join("gamesettings/SLES-50074_4A805DF1.ini"), "").unwrap();
+        let nowhere = dir.path().join("earlier/SLES-50074_4A805DF1.ini/x.ini");
         assert!(pcsx2_patch(&nowhere, "50 FPS").is_err());
     }
 }

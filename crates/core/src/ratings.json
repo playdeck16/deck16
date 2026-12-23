@@ -1,7 +1,7 @@
 [
   { "title": "unreal", "os": "macos", "rating": "perfect", "fps": [108, 120], "in_match": true, "recommended": true },
   { "title": "ut99", "os": "macos", "rating": "perfect", "fps": [117, 120], "in_match": true, "recommended": true },
-  { "title": "ps2", "os": "macos", "rating": "playable", "fps": [25, 25], "in_match": true, "note": "console-speed" },
+  { "title": "ps2", "os": "macos", "rating": "great", "fps": [48, 50], "in_match": true },
   { "title": "dc", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true },
   { "title": "uc", "os": "macos", "rating": "not-recommended", "fps": [45, 59], "in_match": true, "note": "falls-over" },
   { "title": "uc", "os": "macos", "rating": "great", "fps": [59, 60], "in_match": true, "port": true, "recommended": true },

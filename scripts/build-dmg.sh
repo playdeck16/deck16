@@ -48,6 +48,9 @@ else
     echo "no $art: building without pictures and without the index of mods" >&2
 fi
 find "$work/image/Deck16.app" -name .DS_Store -delete
+# A picture that once came from the web still carries the mark macOS gave it
+# then. Nothing in the app shall carry one into a user's Mac.
+xattr -cr "$work/image/Deck16.app"
 # The helper that lays a game of Windows on the right screen. Without the
 # compiler for it (brew install mingw-w64) the app does without.
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then

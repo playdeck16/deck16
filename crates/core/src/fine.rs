@@ -964,6 +964,18 @@ pub fn now(data_dir: &Path, place: &Place, wish: &Wish) -> Now {
 }
 
 const CLIENTS: [&str; 2] = ["SDLDrv.SDLClient", "WinDrv.WindowsClient"];
+/// The pace Unreal Tournament 2004 is given for its recordings. It shows a
+/// recording moment by moment, so the moments written are the pictures
+/// somebody sees who watches it. The numbers fit a game that writes a moment
+/// once that part of a second has passed since the last one. Its own thirty
+/// gave 29 pictures a second. Sixty lies on the edge for a game that draws
+/// 60 or 120 pictures a second, where now the second picture is far enough
+/// and now only the third: 46 to 54, uneven. Ninety stands clear of both,
+/// and by that rule of 75 and 144 too. It gave an even 66, recorded at 120
+/// and at 60: sixty moments a second, which the game plays a tenth faster
+/// than they were recorded.
+const RECORDING_PACE: &str = "90";
+
 /// The settings of the recorder that comes with Unreal Tournament.
 const RECORDER: &str = "udemo.ini";
 const NET: &str = "IpDrv.TcpNetDriver";
@@ -1246,7 +1258,12 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
             }
             // The game does it for matches on servers only; one that begins
             // on a map is recorded by a command, see `demos::record`.
-            "ut2004" => add(user, "XGame.xPlayer", "bAutoDemoRec", "True".into()),
+            "ut2004" => {
+                add(user, "XGame.xPlayer", "bAutoDemoRec", "True".into());
+                for key in ["NetServerMaxTickRate", "LanServerMaxTickRate"] {
+                    add(game, "Engine.DemoRecDriver", key, RECORDING_PACE.into());
+                }
+            }
             _ => {}
         }
     }
@@ -1482,6 +1499,46 @@ mod tests {
             (NET, "MaxClientRate"),
         ] {
             assert_eq!(value_of(&text, section, key), Some("25000"), "{key}");
+        }
+    }
+
+    #[test]
+    fn unreal_tournament_2004_records_more_moments_while_it_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let own = dir.path().join("System/UnrealTournament.ini");
+        let driver = "Engine.DemoRecDriver";
+        let usual = "[Engine.DemoRecDriver]\nMaxClientRate=25000\nNetServerMaxTickRate=30\nLanServerMaxTickRate=30\n";
+        fs::write(&own, usual).unwrap();
+        let wish = Wish {
+            game: "ut2004",
+            ..WISH
+        };
+        let keys = ["NetServerMaxTickRate", "LanServerMaxTickRate"];
+        let mut fine = Fine::default();
+        // Nothing is touched while nothing is recorded.
+        prepare(dir.path(), &place, &fine, &wish).unwrap();
+        let text = fs::read_to_string(&own).unwrap();
+        for key in keys {
+            assert_eq!(value_of(&text, driver, key), Some("30"), "{key}");
+        }
+        let records = Choice {
+            record: true,
+            ..Choice::default()
+        };
+        fine.games.insert("ut2004".into(), records);
+        prepare(dir.path(), &place, &fine, &wish).unwrap();
+        let text = fs::read_to_string(&own).unwrap();
+        for key in keys {
+            assert_eq!(value_of(&text, driver, key), Some(RECORDING_PACE), "{key}");
+        }
+        assert_eq!(value_of(&text, driver, "MaxClientRate"), Some("25000"));
+        // Switched off, the game has its own pace back.
+        fine.games.insert("ut2004".into(), Choice::default());
+        prepare(dir.path(), &place, &fine, &wish).unwrap();
+        let text = fs::read_to_string(&own).unwrap();
+        for key in keys {
+            assert_eq!(value_of(&text, driver, key), Some("30"), "{key}");
         }
     }
 

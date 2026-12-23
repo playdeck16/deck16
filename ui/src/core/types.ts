@@ -377,6 +377,12 @@ export interface ConsoleTitle {
   files: [SystemFile, boolean][];
   /** The emulator is set up. */
   ready: boolean;
+  /** A port that is built already, but before Deck16 improved it: setting it
+   *  up builds it once more. */
+  again?: boolean;
+  /** The port in use is the build from before: the improved one could not be
+   *  made on this machine. */
+  kept?: boolean;
   /** Setting up also fetches the console's system software from its maker. */
   system_software?: boolean;
   /** The key that opens the emulator's own menu while the game runs. */

@@ -25,6 +25,11 @@ use crate::screen::Screen;
 pub const DIR_NAME: &str = "ports";
 /// Written when a port is built and can be played.
 const READY: &str = "deck16-ready";
+/// Beside it: building the port again, with more of Deck16's changes, went
+/// wrong here, and the build before stays in use. Says for which state.
+const KEPT: &str = "deck16-kept";
+/// Beside the program while it is built again: the program as it was.
+const BEFORE: &str = "before";
 /// In a toolkit: the release's own patches are laid in it.
 const OWN_PATCHES_LAID: &str = "deck16-patches-laid";
 /// The little program of ours that has the setup of the port do its work
@@ -319,8 +324,28 @@ impl Port {
 
     /// Built from the user's disc and ready to play.
     pub fn is_ready(&self, data_dir: &Path) -> bool {
-        fs::read_to_string(self.folder(data_dir).join(READY)).is_ok_and(|made| made == self.made())
+        let folder = self.folder(data_dir);
+        let says = |mark: &str| {
+            fs::read_to_string(folder.join(mark)).is_ok_and(|made| made == self.made())
+        };
+        (says(READY) || folder.join(READY).is_file() && says(KEPT))
             && self.program(data_dir).is_file()
+    }
+
+    /// There is a build of it, made before Deck16 changed more of its code:
+    /// setting it up builds it once more.
+    pub fn is_older(&self, data_dir: &Path) -> bool {
+        self.folder(data_dir).join(READY).is_file()
+            && self.program(data_dir).is_file()
+            && !self.is_ready(data_dir)
+    }
+
+    /// The build in use is an older one, because the newer one could not be
+    /// made here.
+    pub fn is_kept(&self, data_dir: &Path) -> bool {
+        let folder = self.folder(data_dir);
+        fs::read_to_string(folder.join(KEPT)).is_ok_and(|made| made == self.made())
+            && !fs::read_to_string(folder.join(READY)).is_ok_and(|made| made == self.made())
     }
 
     /// Where the game is once it was built, with what came off the disc: for
@@ -348,6 +373,11 @@ impl Port {
 
     /// Fetches the port and builds the game from the user's disc. Takes
     /// half an hour and more; every part that is done stays done.
+    ///
+    /// A port that was built before, with fewer of Deck16's changes, is built
+    /// again. Its program is kept aside meanwhile: when the new build fails,
+    /// the old program is back and stays the one that is played, until
+    /// Deck16 changes the port once more.
     pub fn set_up(
         &self,
         disc: &Path,
@@ -362,6 +392,53 @@ impl Port {
             return Ok(());
         }
         let _turn = Turn::wait(&format!("port-{}", self.title), cancel)?;
+        self.keeping(data_dir, || self.build_all(disc, data_dir, cancel, tell))
+    }
+
+    /// Builds, and looks after a build that is there already: its program is
+    /// kept aside meanwhile and comes back when the build fails.
+    fn keeping(
+        &self,
+        data_dir: &Path,
+        build: impl FnOnce() -> Result<(), InstallError>,
+    ) -> Result<(), InstallError> {
+        if !self.is_older(data_dir) {
+            return build();
+        }
+        let program = self.program(data_dir);
+        let before = program.with_extension(BEFORE);
+        // A copy, not another name for the same file: a linker may write
+        // into the file that is there.
+        fs::copy(&program, &before).map_err(write_error(&before))?;
+        let built = build();
+        match &built {
+            Ok(()) => {
+                let _ = fs::remove_file(&before);
+            }
+            Err(error) => {
+                let back = fs::rename(&before, &program).is_ok();
+                if back && !matches!(error, InstallError::Cancelled) {
+                    let kept = self.folder(data_dir).join(KEPT);
+                    let _ = fs::write(kept, self.made());
+                    // Nothing builds here again before Deck16 changes the
+                    // port once more: what only the build needs can go.
+                    let root = self.root(data_dir);
+                    for part in self.only_for_building {
+                        let _ = fs::remove_dir_all(in_folder(&root, part));
+                    }
+                }
+            }
+        }
+        built
+    }
+
+    fn build_all(
+        &self,
+        disc: &Path,
+        data_dir: &Path,
+        cancel: &Cancel,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<(), InstallError> {
         if cfg!(target_os = "macos") {
             crate::wine::set_up(self.title, cancel, &mut |now| {
                 tell(Progress {
@@ -509,6 +586,7 @@ impl Port {
         }
         let ready = folder.join(READY);
         fs::write(&ready, self.made()).map_err(write_error(&ready))?;
+        let _ = fs::remove_file(folder.join(KEPT));
         // Built is built: what made it takes room nobody needs.
         for part in self.only_for_building {
             let _ = fs::remove_dir_all(in_folder(&root, part));
@@ -937,6 +1015,75 @@ mod tests {
         )
         .unwrap();
         assert!(has_chosen_lines(folder.path()));
+    }
+
+    /// A port as an older Deck16 built it: the mark of then, the program.
+    fn built_before(port: &Port, data_dir: &Path) -> PathBuf {
+        let program = port.program(data_dir);
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, "the program of before").unwrap();
+        fs::write(port.folder(data_dir).join(READY), "0.0.1").unwrap();
+        program
+    }
+
+    #[test]
+    fn a_port_built_before_more_changes_is_built_again() {
+        let port = Port::known("uc2").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!port.is_ready(dir.path()) && !port.is_older(dir.path()));
+        let program = built_before(port, dir.path());
+        assert!(!port.is_ready(dir.path()) && port.is_older(dir.path()));
+        assert!(!port.is_kept(dir.path()));
+        port.keeping(dir.path(), || {
+            fs::write(&program, "the new program").unwrap();
+            fs::write(port.folder(dir.path()).join(READY), port.made()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert!(port.is_ready(dir.path()));
+        assert!(!port.is_older(dir.path()) && !port.is_kept(dir.path()));
+        assert_eq!(fs::read_to_string(&program).unwrap(), "the new program");
+        assert!(!program.with_extension(BEFORE).exists());
+    }
+
+    #[test]
+    fn a_build_that_fails_leaves_the_port_of_before_to_play() {
+        let port = Port::known("uc2").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let program = built_before(port, dir.path());
+        let code = in_folder(&port.root(dir.path()), port.only_for_building[0]);
+        let failed = port.keeping(dir.path(), || {
+            // As a linker that stops half-way leaves it.
+            fs::write(&program, "half a pro").unwrap();
+            fs::create_dir_all(&code).unwrap();
+            Err(InstallError::NotSetUp(program.clone()))
+        });
+        assert!(matches!(failed, Err(InstallError::NotSetUp(_))));
+        assert_eq!(
+            fs::read_to_string(&program).unwrap(),
+            "the program of before"
+        );
+        assert!(port.is_ready(dir.path()) && port.is_kept(dir.path()));
+        assert!(!port.is_older(dir.path()));
+        assert!(!program.with_extension(BEFORE).exists() && !code.exists());
+    }
+
+    #[test]
+    fn a_build_that_is_cancelled_is_asked_for_again() {
+        let port = Port::known("uc2").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let program = built_before(port, dir.path());
+        let stopped = port.keeping(dir.path(), || {
+            fs::remove_file(&program).unwrap();
+            Err(InstallError::Cancelled)
+        });
+        assert!(matches!(stopped, Err(InstallError::Cancelled)));
+        assert_eq!(
+            fs::read_to_string(&program).unwrap(),
+            "the program of before"
+        );
+        assert!(!port.is_ready(dir.path()) && port.is_older(dir.path()));
+        assert!(!port.is_kept(dir.path()));
     }
 
     #[test]

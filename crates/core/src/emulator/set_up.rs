@@ -188,6 +188,14 @@ pub struct TitleState {
     /// It runs as a port for Windows, built from the user's disc.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub port: bool,
+    /// The port is built already, but before Deck16 improved it: setting it
+    /// up builds it once more.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// The port in use is the build from before: the improved one could not
+    /// be made on this machine.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
     /// The other way to play it, which the user may try instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub also: Option<&'static str>,
@@ -480,6 +488,8 @@ impl Consoles {
                         system_software: emulator.firmware.is_some(),
                         menu_key: emulator.menu_key.as_deref(),
                         port: false,
+                        again: false,
+                        kept: false,
                         also: port.map(|port| port.name),
                         sharp: SHARPER
                             .iter()
@@ -494,6 +504,8 @@ impl Consoles {
                             emulator: port.name,
                             files: Vec::new(),
                             ready: port.is_ready(data_dir),
+                            again: port.is_older(data_dir),
+                            kept: port.is_kept(data_dir),
                             system_software: false,
                             // Its own settings, in the game.
                             menu_key: Some("F1"),

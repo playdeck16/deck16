@@ -406,6 +406,8 @@
   "console.portMenuKey": "In the game, the {key} key opens the settings of the PC version.",
   "console.portThanks": "Made possible by {name}, a free fan project that translates the Xbox game for Windows.",
   "console.portPlayText": "Runs as a PC version, built from your disc with {name}. This is still experimental.",
+  "console.portAgainText": "Deck16 has improved this PC version. For that Deck16 builds it once more from your disc, which takes 20 to 40 minutes. If the build does not succeed, the version you have stays playable.",
+  "console.portKept": "The improved version could not be built on this computer. You keep playing with the one you had.",
   "console.portSetUpText": "Your game is here. Now Deck16 fetches {name}, a free fan project, and uses it to build a version for this computer from your disc. That takes 20 to 40 minutes, once.",
   "servers.lead": "See who is playing and jump right in.",
   "servers.summary": "{people} players on {busy} servers, {servers} servers in total",

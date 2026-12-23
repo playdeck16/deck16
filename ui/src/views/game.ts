@@ -457,6 +457,7 @@ export function gameView(app: App): View {
         notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held), game.id === "ut3ps3" && app.text("console.mouseMenus")].filter(Boolean).join(" "));
       }
       if (title?.port && !running) notes.push(app.text("console.portKeys"));
+      if (title?.kept && !running) notes.push(app.text("console.portKept"));
       // What the game was made for, and nothing else.
       // Who starts it should know, without having to ask the rating for it.
       if (!running && ratingOf(app, game)?.note === "falls-over") notes.push(app.text("rating.note.falls-over"));
@@ -550,7 +551,8 @@ export function gameView(app: App): View {
           onClick: () => app.install(game.id),
         }),
       );
-      notes.push(app.text(title.port ? "console.portSetUpText" : "console.setUpText", program));
+      const setUp = title.again ? "console.portAgainText" : title.port ? "console.portSetUpText" : "console.setUpText";
+      notes.push(app.text(setUp, program));
       if (title.system_software) notes.push(app.text("console.systemSoftware"));
     } else if (availability.kind === "available") {
       const { build } = availability;

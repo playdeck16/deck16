@@ -64,8 +64,10 @@ static id driver;
 /// keeping it".
 static IMP keeps, gives;
 static SEL keep, give, front;
-/// How the driver puts the pointer somewhere, if it can.
+/// How the driver puts the pointer somewhere, if it can, and what it did
+/// for that before.
 static SEL put;
+static IMP placed;
 /// What the driver did before for "does this window cover a whole screen",
 /// how it is asked whether a window has a shape of its own, and how it is
 /// told to look again at what has to be hidden.
@@ -266,6 +268,19 @@ static void bring_in(NSWindow *window) {
     ((BOOL (*)(id, SEL, CGPoint))objc_msgSend)(driver, put, at);
 }
 
+/// A game that is not in front does not move the pointer: it belongs to the
+/// program that is. On their way out of the front the games of the second
+/// engine put it back where Windows said it was when they took it, and that
+/// is the upper left corner of the first screen, whatever the user has laid
+/// on that corner.
+static BOOL put_there(id self, SEL _cmd, CGPoint at) {
+    if (![NSApp isActive]) {
+        note("not put", CGRectMake(at.x, at.y, 0, 0));
+        return YES;
+    }
+    return ((BOOL (*)(id, SEL, CGPoint))placed)(self, _cmd, at);
+}
+
 /// Chooses what Wine is told, from what the game asked for and what its
 /// window is like right now.
 static BOOL settle(void) {
@@ -369,10 +384,10 @@ static BOOL begin(void) {
     if (file && *file) {
         notes = fopen(file, "a");
     }
-    SEL puts = NSSelectorFromString(@"setCursorPosition:");
-    Method putting = class_getInstanceMethod(knows, puts);
-    if (putting && method_getNumberOfArguments(putting) == 3) {
-        put = puts;
+    SEL putting = NSSelectorFromString(@"setCursorPosition:");
+    placed = in_place(knows, putting, (IMP)put_there, "Bc", 3);
+    if (placed) {
+        put = putting;
     }
     // The window first: from here on one that fills keeps its pointer.
     if (!class_addMethod(game_window, confine, (IMP)confine_to, method_getTypeEncoding(confined))) {

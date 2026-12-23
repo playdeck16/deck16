@@ -327,9 +327,41 @@
   color: #a9b5bd;
 }
 
+/* What can be done with it stays together: where the line is too short,
+   all of it goes below, not its last word alone. Only where a whole line
+   is too short for it does it break. */
+.demo-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  white-space: nowrap;
+}
+
 /* What is said about one of them, below all of it. */
 .demo > .note {
   grid-column: 1 / -1;
+}
+
+/* One the game lacks something for: the button to watch it all the same is
+   the wider one and stands beside what it is about, so that the line above
+   keeps the whole width. In a narrow window it goes below. */
+.demo.lacking {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.demo.lacking > div {
+  flex: 1 0 100%;
+}
+
+.demo.lacking > .note {
+  order: 1;
+  flex: 1 1 220px;
+}
+
+.demo.lacking > .btn {
+  order: 2;
+  margin-left: auto;
 }
 
 .demo .actions {

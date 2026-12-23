@@ -145,7 +145,7 @@ export function demoRows(app: App, game: string): HTMLElement {
     const missing = lacking?.name === demo.name ? lacking.missing : null;
     return h(
       "div",
-      { class: "demo" },
+      { class: missing ? "demo lacking" : "demo" },
       h(
         "div",
         {},
@@ -154,15 +154,19 @@ export function demoRows(app: App, game: string): HTMLElement {
           "p",
           { class: "demo-what" },
           h("span", {}, `${when(demo.time)} · ${i18n.size(demo.size)}`),
-          word(app.text("demos.rename"), () => {
-            renaming = demo.name;
-            draw();
-          }),
-          word(
-            app.text("expert.show"),
-            () => void commands.showDemo(game, demo.name).catch((thrown) => toast(app.errorText(thrown))),
+          h(
+            "span",
+            { class: "demo-words" },
+            word(app.text("demos.rename"), () => {
+              renaming = demo.name;
+              draw();
+            }),
+            word(
+              app.text("expert.show"),
+              () => void commands.showDemo(game, demo.name).catch((thrown) => toast(app.errorText(thrown))),
+            ),
+            word(app.text("demos.trash"), () => void trash(demo), app.text("demos.trashTip")),
           ),
-          word(app.text("demos.trash"), () => void trash(demo), app.text("demos.trashTip")),
         ),
       ),
       demo.playable &&

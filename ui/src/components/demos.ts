@@ -13,7 +13,7 @@ import { button, segment } from "./controls.ts";
 import { toast } from "./toast.ts";
 
 /** The games whose recordings Deck16 lists, and lets them record. */
-export const DEMO_GAMES: readonly string[] = ["ut99", "ut2004"];
+export const DEMO_GAMES: readonly string[] = ["ut99", "ut2003", "ut2004"];
 /** Of those, the one that has a menu of its own for its recordings. Where
  *  the core cannot have it show one, the card says where to go instead. */
 const SHOWN_IN_GAME: readonly string[] = ["ut2004"];
@@ -24,9 +24,11 @@ const FIRST = 3;
 /** As many missing files are called by their name; the rest is counted. */
 const NAMED = 3;
 
-/** What a game records once it is told to. */
+/** What a game records once it is told to. Unreal Tournament records
+ *  everything, the one of 2004 also on servers, the one of 2003 only the
+ *  match Deck16 starts. */
 const recordsText = (app: App, game: string): string =>
-  app.text(game === "ut99" ? "demos.autoAll" : "demos.autoStarted");
+  app.text(game === "ut99" ? "demos.autoAll" : game === "ut2004" ? "demos.autoStarted" : "demos.autoMatch");
 
 /** Files a game lacks, the first by name. `one` and `more` are the texts
  *  for a few and for many. */

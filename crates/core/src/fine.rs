@@ -349,6 +349,7 @@ fn exact(game: &str) -> Can {
             line: true,
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
+            record: true,
             ..Can::default()
         },
         "unreal2" => Can {
@@ -1264,6 +1265,8 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
                     add(game, "Engine.DemoRecDriver", key, RECORDING_PACE.into());
                 }
             }
+            // The game of 2003 has no setting for it: the command is all
+            // there is, and its pace of recording stays as it has it.
             _ => {}
         }
     }
@@ -1624,7 +1627,7 @@ mod tests {
     #[test]
     fn what_somebody_else_sends_is_held_to_what_makes_sense() {
         let text = r#"{"mouse":{"turn":9999,"dpi":1,"straight":true},
-            "games":{"ut2003":{"view":170,"record":true},"ut4":{"view":300},"x":{"line":true}}}"#;
+            "games":{"unreal2":{"view":170,"record":true},"ut4":{"view":300},"x":{"line":true}}}"#;
         let fine = serde_json::from_str::<Fine>(text).unwrap().checked();
         assert_eq!((fine.mouse.turn, fine.mouse.dpi), (Some(200.0), 100));
         let only = |view| Choice {
@@ -1632,7 +1635,7 @@ mod tests {
             ..Choice::default()
         };
         let kept = [
-            ("ut2003".to_owned(), only(100)),
+            ("unreal2".to_owned(), only(130)),
             ("ut4".to_owned(), only(120)),
         ];
         assert_eq!(fine.games, kept.into());

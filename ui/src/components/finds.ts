@@ -45,6 +45,7 @@ function whatText(app: App, { what, note }: Find): string {
   if (note?.kind === "setup" || note?.kind === "program" || note?.kind === "broken") {
     return app.text("finds.windowsProgram");
   }
+  if (note?.kind === "whose-recording") return app.text("finds.recordingWhose");
   if (what.kind === "unknown" && note && note.kind !== "nothing") return app.text("finds.notThis");
   switch (what.kind) {
     case "game":
@@ -60,6 +61,8 @@ function whatText(app: App, { what, note }: Find): string {
         game: app.nameOf(what.title), console: COMING[what.title]?.platform ?? CONSOLES[what.console],
       });
     case "recording":
+      // Only the page that is open says which game: that is a guess.
+      if (!what.sure) return app.text("finds.recordingGuess", { game: app.nameOf(what.game) });
       return what.map
         ? app.text("finds.recordingOn", { game: app.nameOf(what.game), map: what.map })
         : app.text("finds.recording", { game: app.nameOf(what.game) });
@@ -136,6 +139,10 @@ function noteText(app: App, { note, copy, what }: Find): string {
       return what.kind === "additions"
         ? app.text("finds.notFor", { game: app.nameOf(what.game), view: app.nameOf(note.game) })
         : "";
+    case "whose-recording": {
+      const list = new Intl.ListFormat(app.state.i18n.language, { type: "disjunction" });
+      return app.text("finds.recordingWhoseText", { games: list.format(note.games.map((game) => app.nameOf(game))) });
+    }
     default:
       return "";
   }
@@ -191,7 +198,7 @@ let going: (() => void) | null = null;
  * they are, and can be set aside meanwhile: the work goes on, a small sign
  * in the corner says so and brings the window back. Only "Cancel" ends it.
  */
-export function showFinds(app: App, inView: string | null): Promise<Brought | null> {
+export function showFinds(app: App, inView: string | null, onPage: boolean): Promise<Brought | null> {
   if (going) {
     going();
     return Promise.resolve(null);
@@ -415,7 +422,7 @@ export function showFinds(app: App, inView: string | null): Promise<Brought | nu
       where.textContent = `${percent(overall)} % · ${app.text("finds.progress", { file, files, name })}`;
       say("finds.chipLook", overall);
     };
-    commands.lookDropped(inView, looked).then(
+    commands.lookDropped(inView, onPage, looked).then(
       (finds) => {
         if (!over) show(finds);
       },

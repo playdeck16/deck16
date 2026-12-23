@@ -21,6 +21,22 @@ use crate::servers::join::{self, Needs};
 const FILE: &str = "deck16-demo.txt";
 /// How the recordings of the games end.
 pub const ENDINGS: &[&str] = &["dem", "demo4"];
+/// The games that end their recordings in one way, each with the package
+/// that only its own recordings name; a game without one is told by the
+/// ending alone.
+///
+/// All of them begin a recording with the list of their packages, in the
+/// words Unreal Tournament uses for it. Seen with recordings of Unreal
+/// Tournament and of Unreal Tournament 2003.
+const OWN: &[(&str, &str, Option<&str>)] = &[
+    ("dem", "ut99", Some("Botpack")),
+    ("dem", "ut2003", Some("UnrealGame")),
+    ("demo4", "ut2004", None),
+];
+/// A game Deck16 shows no recordings of, told the same way: Unreal ends
+/// its recordings like those two. Unreal Tournament was built on Unreal's
+/// packages and names them as well, so its own package is asked for first.
+const OTHERS: &[(&str, &str)] = &[("dem", "UnrealShare")];
 /// As much of a recording as is read for what it names: that comes first.
 const START: usize = 8 * 1024 * 1024;
 /// It is read in pieces of this size, until the map is named.
@@ -69,13 +85,24 @@ pub enum DemoError {
     Io(#[from] io::Error),
 }
 
-/// Where a game keeps its recordings, and how they end.
+/// Where a game keeps its recordings, and how they end. Unreal Tournament
+/// and Unreal Tournament 2003 write them where they run, beside their
+/// settings.
 fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
     let system = place.settings.as_ref()?.parent()?;
     match game {
-        "ut99" => Some((system.to_owned(), "dem")),
+        "ut99" | "ut2003" => Some((system.to_owned(), "dem")),
         "ut2004" => Some((system.parent()?.join("Demos"), "demo4")),
         _ => None,
+    }
+}
+
+/// One line of the file a game runs at its start. A program for Windows
+/// gets the line ending of Windows, wherever it runs.
+fn line(game: &str, command: &str) -> String {
+    match game {
+        "ut2003" => format!("{command}\r\n"),
+        _ => format!("{command}\n"),
     }
 }
 
@@ -209,7 +236,7 @@ pub fn prepare(
         ));
     };
     if told == Told::AtStart {
-        run_at_start(system, &format!("demoplay {name}\n"), arguments)?;
+        run_at_start(system, &line(game, &format!("demoplay {name}")), arguments)?;
     }
     Ok(told)
 }
@@ -229,20 +256,39 @@ pub fn prepare(
 /// does not record the map that follows. (The address of a map can ask for
 /// a recording too, with `?DemoRec=`. That is meant for servers: a game
 /// with a player of its own ends at once with it.)
+///
+/// Unreal Tournament 2003 does not record by itself at all. The match it
+/// begins on a map is recorded by the same command. It fills in no pattern
+/// as the one of 2004 does, and gets a name that is free.
 pub fn record(
     game: &str,
     place: &Place,
     map: Option<&str>,
     arguments: &mut Vec<String>,
 ) -> io::Result<()> {
-    let system = place.settings.as_ref().and_then(|file| file.parent());
-    match (game, system, map) {
-        ("ut99", Some(system), _) => run_at_start(system, "ShowObjectives\n", arguments),
-        ("ut2004", Some(system), Some(_)) => {
-            run_at_start(system, &format!("demorec {PATTERN}\n"), arguments)
-        }
-        _ => Ok(()),
+    let command = match (game, map) {
+        ("ut99", _) => "ShowObjectives".to_owned(),
+        ("ut2004", Some(_)) => format!("demorec {PATTERN}"),
+        ("ut2003", Some(map)) => match fresh(game, place, map) {
+            Some(name) => format!("demorec {name}"),
+            None => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    match place.settings.as_ref().and_then(|file| file.parent()) {
+        Some(system) => run_at_start(system, &line(game, &command), arguments),
+        None => Ok(()),
     }
+}
+
+/// A name none of the game's recordings has yet: the map, and the first
+/// number that is free.
+fn fresh(game: &str, place: &Place, map: &str) -> Option<String> {
+    let (folder, ending) = kept(game, place)?;
+    let map = fitting(map);
+    (1..10_000)
+        .map(|number| format!("{map}-{number}"))
+        .find(|name| !folder.join(format!("{name}.{ending}")).exists())
 }
 
 /// Adds a console command to those the game runs at its start.
@@ -365,6 +411,8 @@ fn told(mut texts: Vec<(usize, String)>, generations: bool) -> Inside {
                 let Some(package) = join::value(rest, "PKG") else {
                     continue;
                 };
+                // The newest Unreal puts the name in quotes.
+                let package = package.trim_matches('"');
                 if inside.packages.iter().any(|known| known == package) {
                     continue;
                 }
@@ -395,27 +443,45 @@ fn stem(name: &str) -> String {
         .into_owned()
 }
 
+/// Whose a recording from somewhere else is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whose {
+    /// This game's: it says so itself.
+    Game(&'static str),
+    /// One of these games', which end their recordings alike. It names
+    /// packages as a recording does, but none by which they are told apart.
+    OneOf(Vec<&'static str>),
+}
+
 /// The game a recording from somewhere else is of, and what it names.
 /// `None`: none of a game Deck16 shows recordings of.
-pub fn of_game(file: &Path) -> Option<(&'static str, Inside)> {
+///
+/// The ending does not tell: Unreal Tournament and Unreal Tournament 2003
+/// end their recordings the same way, and so does Unreal. What a recording
+/// names does, see [`OWN`].
+pub fn of_game(file: &Path) -> Option<(Whose, Inside)> {
     let ending = file.extension()?.to_str()?.to_ascii_lowercase();
-    let (game, generations) = match ending.as_str() {
-        "dem" => ("ut99", false),
-        "demo4" => ("ut2004", true),
-        _ => return None,
-    };
-    let inside = inside(file, generations).ok()?;
+    let alike = || OWN.iter().filter(|(theirs, ..)| *theirs == ending);
+    let others = || OTHERS.iter().filter(|(theirs, _)| *theirs == ending);
+    alike().next()?;
+    let inside = inside(file, ending == "demo4").ok()?;
+    if inside.packages.is_empty() {
+        return None;
+    }
     let has = |package: &str| {
         let same = |known: &String| known.eq_ignore_ascii_case(package);
         inside.packages.iter().any(same)
     };
-    // Unreal ends its recordings like Unreal Tournament; only that one has
-    // this package.
-    let is_of_it = match game {
-        "ut99" => has("Botpack"),
-        _ => !inside.packages.is_empty(),
+    let said = alike().find(|(_, _, own)| own.is_none_or(has));
+    let whose = match said {
+        Some((_, game, _)) => Whose::Game(game),
+        // Another game's, one Deck16 shows no recordings of.
+        None if others().any(|(_, own)| has(own)) => return None,
+        // Where there is only one to choose from, it is another game's.
+        None if alike().count() < 2 => return None,
+        None => Whose::OneOf(alike().map(|(_, game, _)| *game).collect()),
     };
-    is_of_it.then_some((game, inside))
+    Some((whose, inside))
 }
 
 /// The files a recording was made with that the game does not have, or has
@@ -441,6 +507,7 @@ pub fn missing(place: &Place, inside: &Inside) -> Vec<String> {
 /// [`missing`]. `None`: there is no such recording.
 pub fn lacks(game: &str, place: &Place, name: &str) -> Option<Vec<String>> {
     let demo = find(game, place, name)?;
+    // Only the game of 2004 keeps files with their generation in the name.
     let inside = inside(&demo.path, game == "ut2004").ok()?;
     Some(missing(place, &inside))
 }
@@ -707,7 +774,7 @@ mod tests {
         fs::write(&file, sample("DM-Far][", &files)).unwrap();
 
         let (game, inside) = of_game(&file).unwrap();
-        assert_eq!(game, "ut99");
+        assert_eq!(game, Whose::Game("ut99"));
         assert_eq!(inside.map.as_deref(), Some("DM-Far]["));
         assert_eq!(inside.packages, ["Botpack", "DM-Far][", "Odd"]);
         assert_eq!(inside.needs.pieces.len(), 3);
@@ -741,8 +808,86 @@ mod tests {
         let (game, inside) = of_game(&later).unwrap();
         assert_eq!(
             (game, inside.map.as_deref()),
-            ("ut2004", Some("DM-1on1-Lea-v1.1"))
+            (Whose::Game("ut2004"), Some("DM-1on1-Lea-v1.1"))
         );
+    }
+
+    #[test]
+    fn two_games_end_their_recordings_alike_and_each_says_whose_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let whose = |name: &str, map: &str, packages: &[&str]| {
+            let files: Vec<(&str, &str, &str)> = packages
+                .iter()
+                .map(|package| (MAP, *package, "File.u"))
+                .collect();
+            let file = dir.path().join(name);
+            fs::write(&file, sample(map, &files)).unwrap();
+            of_game(&file).map(|(whose, inside)| (whose, inside.packages.len()))
+        };
+        let game = |game| Whose::Game(game);
+        // Unreal Tournament has the packages of Unreal too.
+        let first = ["Core", "Engine", "UnrealShare", "UnrealI", "Botpack"];
+        assert_eq!(
+            whose("a.dem", "DM-Deck16][", &first),
+            Some((game("ut99"), 5))
+        );
+        let second = ["Core", "Engine", "UnrealGame", "XGame"];
+        assert_eq!(
+            whose("b.DEM", "DM-Antalus", &second),
+            Some((game("ut2003"), 4))
+        );
+        // The game of 2004 has those too, and another ending.
+        assert_eq!(
+            whose("c.demo4", "DM-Rankin", &second),
+            Some((game("ut2004"), 4))
+        );
+        // Unreal ends its recordings like the first two, and Deck16 shows
+        // none of them. The newest Unreal puts the names in quotes.
+        let unreal = ["Core", "Engine", "\"UnrealShare\"", "\"UnrealI\""];
+        assert_eq!(whose("d.dem", "DmDeck16", &unreal), None);
+        // One that names none of them is one of the two, or none.
+        assert_eq!(
+            whose("e.dem", "Map", &["Core", "Engine", "Own"]),
+            Some((Whose::OneOf(vec!["ut99", "ut2003"]), 3))
+        );
+        // Another ending is no recording Deck16 knows.
+        assert_eq!(whose("f.demo", "DM-Deck", &["Core", "UTGame"]), None);
+        assert_eq!(whose("g.txt", "Map", &first), None);
+    }
+
+    #[test]
+    fn the_game_of_2003_keeps_shows_and_records_where_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let system = dir.path().join("System");
+
+        // Where it runs, like the first one.
+        assert_eq!(folder("ut2003", &place), Some(system.clone()));
+        fs::write(system.join("DM-Antalus-1.dem"), "x").unwrap();
+        fs::write(system.join("dm-antalus-2.DEM"), "x").unwrap();
+        let mut arguments = vec!["DM-Antalus?Game=XGame.xDeathMatch".to_owned()];
+        record("ut2003", &place, Some("DM-Antalus"), &mut arguments).unwrap();
+        assert_eq!(arguments[1], "-exec=deck16-demo.txt");
+        // It knows no pattern: the name is the first that is free. Where
+        // capitals do not count, the second is taken too.
+        let text = fs::read_to_string(system.join(FILE)).unwrap();
+        let free = match system.join("DM-Antalus-2.dem").exists() {
+            true => "demorec DM-Antalus-3\r\n",
+            false => "demorec DM-Antalus-2\r\n",
+        };
+        assert_eq!(text, free);
+        // Without a map it opens its menu, and there is no match yet.
+        let mut arguments = Vec::new();
+        record("ut2003", &place, None, &mut arguments).unwrap();
+        assert_eq!(arguments, [] as [&str; 0]);
+        let mut arguments = Vec::new();
+        let told = prepare("ut2003", &place, "DM-Antalus-1", &mut arguments).unwrap();
+        assert_eq!(told, Told::AtStart);
+        assert_eq!(arguments, ["-exec=deck16-demo.txt"]);
+        let text = fs::read_to_string(system.join(FILE)).unwrap();
+        assert_eq!(text, "demoplay DM-Antalus-1\r\n");
+        // Unreal keeps its recordings elsewhere; Deck16 lists none of them.
+        assert_eq!(list("unreal", &place), None);
     }
 
     #[test]

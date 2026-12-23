@@ -110,9 +110,11 @@ pub enum What {
     System {
         file: SystemFile,
     },
-    /// A match recorded in a game, to be watched there.
+    /// A match recorded in a game, to be watched there. `sure` is false
+    /// where only the page the user is looking at says which game.
     Recording {
         game: String,
+        sure: bool,
         /// The map it was played on, if it says so.
         map: Option<String>,
         /// The files it was made with that the game does not have. Without
@@ -171,6 +173,9 @@ pub enum Note {
     /// Made for this other game than the one the user is looking at, whose
     /// engine cannot read it.
     NotFor { game: String },
+    /// A recorded match that does not say which of these games it is of,
+    /// dropped where no page says so either.
+    WhoseRecording { games: Vec<String> },
 }
 
 /// One thing among the dropped ones.
@@ -250,6 +255,9 @@ enum Source {
 pub struct Context {
     /// The game or title the user is looking at.
     pub in_view: Option<String>,
+    /// Whether it is that game's own page they are on. Among the boxes of
+    /// all games the one in the middle is looked at too, which says less.
+    pub on_page: bool,
     pub installed: Vec<Installed>,
     /// Installed games that can take better textures.
     pub hd_textures: Vec<String>,
@@ -575,8 +583,10 @@ fn look_files(
             found.note = not_for(&found.what, context);
             finds.push(found);
         } else if has(&name, demos::ENDINGS) {
-            let what = recording(&file, context);
-            finds.push(find(name, size, what, Source::Files(vec![file])));
+            let (what, note) = recording(&file, context);
+            let mut found = find(name, size, what, Source::Files(vec![file]));
+            found.note = note;
+            finds.push(found);
         } else if is_part(&name) {
             loose_parts.push(file);
         } else {
@@ -871,24 +881,41 @@ fn is_closed(file: &Path) -> bool {
 
 /// The game a disc or a setup is for, by the names around it.
 /// A recorded match, told by its ending and by what it names: which game
-/// it is of, and what that game lacks to show it.
-fn recording(file: &Path, context: &Context) -> What {
-    let Some((game, inside)) = demos::of_game(file) else {
-        return What::Unknown;
+/// it is of, and what that game lacks to show it. Two of the games end
+/// their recordings alike; one that does not say whose it is goes to the
+/// one of them whose page the user is on, and is asked about otherwise.
+fn recording(file: &Path, context: &Context) -> (What, Option<Note>) {
+    let Some((whose, inside)) = demos::of_game(file) else {
+        return (What::Unknown, None);
+    };
+    let (game, sure) = match whose {
+        demos::Whose::Game(game) => (game, true),
+        demos::Whose::OneOf(games) => {
+            let viewed = context.in_view.as_deref().filter(|_| context.on_page);
+            match games.iter().find(|game| viewed == Some(**game)) {
+                Some(game) => (*game, false),
+                None => {
+                    let games = games.into_iter().map(str::to_owned).collect();
+                    return (What::Unknown, Some(Note::WhoseRecording { games }));
+                }
+            }
+        }
     };
     let place = context
         .place(game)
         .map(|installed| &installed.place)
         .filter(|place| demos::folder(game, place).is_some());
-    What::Recording {
+    let what = What::Recording {
         game: game.to_owned(),
+        sure,
         missing: place
             .map(|place| demos::missing(place, &inside))
             .unwrap_or_default(),
         installed: place.is_some(),
         there: place.is_some_and(|place| demos::is_there(game, place, file)),
         map: inside.map,
-    }
+    };
+    (what, None)
 }
 
 fn game_of(names: &[String], files: &[PathBuf], context: &Context) -> What {
@@ -2210,6 +2237,7 @@ mod tests {
     fn context(dir: &Path, in_view: Option<&str>, installed: &[&str]) -> Context {
         Context {
             in_view: in_view.map(str::to_owned),
+            on_page: in_view.is_some(),
             installed: installed
                 .iter()
                 .map(|game| Installed {
@@ -2703,6 +2731,7 @@ mod tests {
             finds[0].what,
             What::Recording {
                 game: "ut99".to_owned(),
+                sure: true,
                 map: Some("DM-Far".to_owned()),
                 missing: vec!["DM-Far.unr".to_owned(), "Botpack.u".to_owned()],
                 installed: true,
@@ -2736,6 +2765,90 @@ mod tests {
             }
         ));
         assert!(!finds[0].usable);
+    }
+
+    #[test]
+    fn a_recorded_match_goes_to_the_game_it_names_whatever_it_ends_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let games = ["ut99", "unreal", "ut2003"];
+        let mut context = context(dir.path(), None, &games);
+        for (installed, program) in context.installed.iter_mut().zip(games) {
+            let system = dir.path().join(program).join("System");
+            installed.place.settings = Some(system.join("Game.ini"));
+        }
+        let guid = "46A54E61447D24626E236AAF3C7A7287";
+        let made = |name: &str, package: &str| {
+            let file = dir.path().join("from").join(name);
+            let files = [(guid, "Engine", "Engine.u"), (guid, package, "Own.u")];
+            put(&file, &demos::sample("Map", &files));
+            file
+        };
+        let dropped = [
+            made("first.dem", "Botpack"),
+            made("older.dem", "\"UnrealShare\""),
+            made("second.dem", "UnrealGame"),
+            made("whose.dem", "Else"),
+        ];
+        let of = |finds: &[Find], name: &str| {
+            let find = finds.iter().find(|find| find.name == name).unwrap();
+            let game = match &find.what {
+                What::Recording { game, sure, .. } => Some((game.clone(), *sure)),
+                _ => None,
+            };
+            (game, find.usable, find.target.clone())
+        };
+        let sure = |game: &str| Some((game.to_owned(), true));
+
+        // Two of them end alike, and each goes where it belongs: by what it
+        // names, not by the page somebody is on.
+        context.in_view = Some("ut99".to_owned());
+        context.on_page = true;
+        let finds = look(&dropped, &context, &mut || true);
+        let folder = |game: &str, folder: &str| Some(dir.path().join(game).join(folder));
+        assert_eq!(
+            of(&finds, "first.dem"),
+            (sure("ut99"), true, folder("ut99", "System"))
+        );
+        assert_eq!(
+            of(&finds, "second.dem"),
+            (sure("ut2003"), true, folder("ut2003", "System"))
+        );
+        // Unreal ends its recordings the same way. Deck16 shows none of
+        // them, and takes it for no other game's.
+        assert_eq!(of(&finds, "older.dem"), (None, false, None));
+        // The one that does not say goes to the game whose page is open.
+        assert_eq!(
+            of(&finds, "whose.dem"),
+            (
+                Some(("ut99".to_owned(), false)),
+                true,
+                folder("ut99", "System")
+            )
+        );
+        let cancel = Cancel::default();
+        let usable = finds.iter().filter(|find| find.usable);
+        let chosen: Vec<u32> = usable.map(|find| find.id).collect();
+        let brought = bring(&finds, &chosen, false, &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.recordings.get("ut99"), Some(&2));
+        assert_eq!(brought.recordings.get("ut2003"), Some(&1));
+        assert_eq!(brought.recordings.get("unreal"), None);
+        assert!(dir.path().join("ut2003/System/second.dem").is_file());
+
+        // Among the boxes of all games the one in the middle is no word
+        // for it, and neither is the page of a third game: Deck16 asks
+        // instead of guessing.
+        let asked = |context: &Context| {
+            let finds = look(&dropped[3..], context, &mut || true);
+            assert_eq!(finds[0].what, What::Unknown);
+            let games = ["ut99", "ut2003"].map(str::to_owned).to_vec();
+            assert_eq!(finds[0].note, Some(Note::WhoseRecording { games }));
+            assert!(!finds[0].usable);
+        };
+        context.on_page = false;
+        asked(&context);
+        context.in_view = Some("ut2004".to_owned());
+        context.on_page = true;
+        asked(&context);
     }
 
     #[test]

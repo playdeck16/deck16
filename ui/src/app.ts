@@ -84,6 +84,9 @@ const TOO_SHORT = 15;
 const MAX_FRIENDS = 100;
 
 const PAGES: readonly string[] = ["carousel", "play", "servers", "mods", "music", "vault", "settings"];
+/** The pages that are about the chosen game. Among the boxes of all games
+ *  the one in the middle is chosen too, and that says less. */
+const OF_GAME: readonly Page[] = ["play", "servers", "mods", "settings"];
 
 /** From the best to the worst; what nobody has tried is before the worst. */
 const RATINGS: readonly (Rated["rating"] | undefined)[] = ["perfect", "great", "playable", undefined, "not-recommended"];
@@ -562,7 +565,7 @@ export class App {
 
   /** Something was dropped onto the window, wherever the user is in it. */
   async dropped(): Promise<void> {
-    const brought = await showFinds(this, this.game.id);
+    const brought = await showFinds(this, this.game.id, OF_GAME.includes(this.state.page));
     if (brought) await this.took(brought);
   }
 

@@ -902,10 +902,11 @@ impl Shell {
     pub fn look_dropped(
         &self,
         in_view: Option<String>,
+        on_page: bool,
         tell: &mut dyn FnMut(&dropped::Looking),
     ) -> Vec<Find> {
         let files = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(|e| e.into_inner()));
-        let context = self.drop_context(in_view);
+        let context = self.drop_context(in_view, on_page);
         let cancel = Cancel::default();
         *self.looking.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
         let finds = dropped::look_and_tell(&files, &context, &mut |now| {
@@ -916,7 +917,7 @@ impl Shell {
         finds
     }
 
-    fn drop_context(&self, in_view: Option<String>) -> dropped::Context {
+    fn drop_context(&self, in_view: Option<String>, on_page: bool) -> dropped::Context {
         let installed = self.installed_games().unwrap_or_default();
         let hd_textures = installed
             .iter()
@@ -927,6 +928,7 @@ impl Shell {
             .collect();
         dropped::Context {
             in_view,
+            on_page,
             installed,
             hd_textures,
             data_dir: self.data_dir.clone(),
@@ -1255,7 +1257,7 @@ impl Shell {
             .map_err(|error| self.disc_error(&error))?;
         self.write(Level::Info, "disc-read", found.game);
         self.note_dropped(vec![image]);
-        let finds = self.look_dropped(None, &mut |_| ());
+        let finds = self.look_dropped(None, false, &mut |_| ());
         let all: Vec<u32> = finds.iter().map(|find| find.id).collect();
         Ok(ReadView {
             brought: Some(self.bring_dropped(&all, false, &mut |_| ())?),
@@ -3121,16 +3123,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shell = shell(&dir);
         assert!(shell
-            .look_dropped(Some("ut2003".into()), &mut |_| ())
+            .look_dropped(Some("ut2003".into()), true, &mut |_| ())
             .is_empty());
         // What is not there is nothing, whatever it is called.
         shell.note_dropped(vec!["a.rar".into()]);
-        assert!(shell.look_dropped(None, &mut |_| ()).is_empty());
+        assert!(shell.look_dropped(None, false, &mut |_| ()).is_empty());
         // The name of the file counts more than the page.
         let disc = dir.path().join("Unreal 2.iso");
         std::fs::write(&disc, [0; 64]).unwrap();
         shell.note_dropped(vec![disc]);
-        let finds = shell.look_dropped(Some("ut2003".into()), &mut |_| ());
+        let finds = shell.look_dropped(Some("ut2003".into()), true, &mut |_| ());
         let what = dropped::What::Game {
             game: "unreal2".into(),
             sure: true,

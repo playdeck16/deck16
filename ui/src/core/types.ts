@@ -274,7 +274,7 @@ export type What =
   | { kind: "additions"; game: string; maps: number; files: number; installed: boolean }
   | { kind: "console-game"; title: string; console: Console }
   | { kind: "system"; file: SystemFile }
-  | { kind: "recording"; game: string; map: string | null; missing: string[]; installed: boolean; there: boolean }
+  | { kind: "recording"; game: string; sure: boolean; map: string | null; missing: string[]; installed: boolean; there: boolean }
   | { kind: "disc" }
   | { kind: "other-game"; console: Console; name: string }
   | { kind: "download"; part: "patch" | "disc" | "emulator" | "wine" | "online" | "library"; of: string; installs: boolean }
@@ -292,7 +292,8 @@ export type FindNote =
   | { kind: "program" }
   | { kind: "broken" }
   | { kind: "nothing" }
-  | { kind: "not-for"; game: string };
+  | { kind: "not-for"; game: string }
+  | { kind: "whose-recording"; games: string[] };
 
 /** What removing a game would take away. */
 export interface RemovalPlan {

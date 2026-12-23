@@ -110,8 +110,8 @@ export const chooseVersion = (id: string, back: boolean) =>
 export const chooseOwn = (prompt: string) => call<boolean>("choose_own", { prompt });
 
 /** Everything in what was dropped onto the window. Changes nothing. */
-export const lookDropped = (inView: string | null, onProgress: (now: Looking) => void) =>
-  callAndFollow<Find[], Looking>("look_dropped", { inView }, onProgress);
+export const lookDropped = (inView: string | null, onPage: boolean, onProgress: (now: Looking) => void) =>
+  callAndFollow<Find[], Looking>("look_dropped", { inView, onPage }, onProgress);
 
 /** Puts the chosen finds where they belong. */
 export const bringDropped = (chosen: number[], copy: boolean, onProgress: (progress: InstallProgress) => void) =>

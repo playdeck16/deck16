@@ -1632,6 +1632,8 @@ fn drop_command(
             .map(|game| game.game.clone())
             .collect();
         let context = dropped::Context {
+            // Named on the command line, it is the game that is meant.
+            on_page: in_view.is_some(),
             in_view,
             installed,
             hd_textures,

@@ -292,21 +292,23 @@ fn choose_own(
 async fn look_dropped(
     app: tauri::AppHandle,
     in_view: Option<String>,
+    on_page: bool,
     progress: Channel<deck16_core::dropped::Looking>,
 ) -> Vec<Find> {
     let work = tauri::async_runtime::spawn_blocking(move || {
         let mut last = None::<(Instant, u32)>;
-        app.state::<Shell>().look_dropped(in_view, &mut |now| {
-            // Every new file is told, and one that takes long ten times a
-            // second.
-            let due = last.is_none_or(|(told, file)| {
-                file != now.file || told.elapsed() >= Duration::from_millis(100)
-            });
-            if due {
-                let _ = progress.send(now.clone());
-                last = Some((Instant::now(), now.file));
-            }
-        })
+        app.state::<Shell>()
+            .look_dropped(in_view, on_page, &mut |now| {
+                // Every new file is told, and one that takes long ten times a
+                // second.
+                let due = last.is_none_or(|(told, file)| {
+                    file != now.file || told.elapsed() >= Duration::from_millis(100)
+                });
+                if due {
+                    let _ = progress.send(now.clone());
+                    last = Some((Instant::now(), now.file));
+                }
+            })
     });
     work.await.unwrap_or_default()
 }

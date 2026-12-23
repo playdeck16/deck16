@@ -72,6 +72,10 @@ const LATER: &[(&str, &str)] = &[("ut3", "ut3"), ("upk", "ut3"), ("pak", "ut4")]
 const SECOND_ENGINE: &[&str] = &[
     "ut2", "usx", "ukx", "ka", "ucl", "upl", "ogg", "ut2mod", "ut4mod",
 ];
+/// Maps and packages by which a disc that is no game is known to carry some.
+const CARRIED: &[&str] = &[
+    "unr", "ut2", "un2", "ut3", "utx", "uax", "umx", "usx", "ukx", "upk", "u",
+];
 /// How maps for Unreal Tournament begin, which Unreal has none of.
 const TOURNAMENT_MAPS: &[&str] = &["dm-", "ctf-", "dom-", "as-", "bt-", "mh-", "jb-", "ra-"];
 
@@ -493,20 +497,7 @@ fn look_files(
             continue;
         }
         if is_archive(&file) {
-            match look_archive(&file, context, &mut || watch(&now)) {
-                Looked::Finds(found) => finds.extend(found),
-                Looked::Open(found, unpacked) => {
-                    let opened = (depth < DEEP)
-                        .then(|| open(&file, unpacked, context, &now, watch))
-                        .flatten();
-                    match opened {
-                        Some(folder) => {
-                            finds.extend(look_files(&[folder], context, depth + 1, watch))
-                        }
-                        None => finds.extend(found),
-                    }
-                }
-            }
+            finds.extend(look_into(&file, context, depth, &now, watch));
             continue;
         }
         if let Ok(Some((found, start))) = recognise::identify(&file) {
@@ -591,7 +582,7 @@ fn look_files(
             _ => groups.push(group),
         }
     }
-    for loose_games in groups {
+    for mut loose_games in groups {
         let names = loose_games.iter().map(|file| {
             let stem = file.file_stem().unwrap_or_default().to_string_lossy();
             stem.into_owned()
@@ -605,6 +596,27 @@ fn look_files(
         let folder = loose_games[0].parent().and_then(Path::file_name);
         let folder = folder.map(|name| name.to_string_lossy().into_owned());
         let named: Vec<String> = names.chain(labels).chain(folder).collect();
+        // A disc nobody can name may be no game at all, but archives and
+        // maps somebody put on a disc. Such a one is looked into like an
+        // archive. A disc of a game stays what it was.
+        if !named.iter().any(|name| game_named(name).is_some()) {
+            let at = |file: &Path| Looking {
+                file: files_in_all as u32,
+                files: files_in_all as u32,
+                name: file_name(file),
+                overall: 999,
+            };
+            let (packs, discs): (Vec<PathBuf>, Vec<PathBuf>) = loose_games
+                .into_iter()
+                .partition(|file| holds_packs(file, &mut || watch(&at(file))));
+            for pack in packs {
+                finds.extend(look_into(&pack, context, depth, &at(&pack), watch));
+            }
+            loose_games = discs;
+            if loose_games.is_empty() {
+                continue;
+            }
+        }
         let what = game_of(&named, &loose_games, context);
         let size = size_of(&loose_games);
         let mut found = find(
@@ -645,6 +657,64 @@ fn look_files(
         finds.push(found);
     }
     finds
+}
+
+/// Looks into one archive, and unpacks it to look at it like a folder where
+/// only that says what is in it.
+fn look_into(
+    archive: &Path,
+    context: &Context,
+    depth: usize,
+    now: &Looking,
+    watch: &mut dyn FnMut(&Looking) -> bool,
+) -> Vec<Find> {
+    match look_archive(archive, context, &mut || watch(now)) {
+        Looked::Finds(found) => found,
+        Looked::Open(found, unpacked) => {
+            let opened = (depth < DEEP)
+                .then(|| open(archive, unpacked, context, now, watch))
+                .flatten();
+            match opened {
+                Some(folder) => look_files(&[folder], context, depth + 1, watch),
+                None => found,
+            }
+        }
+    }
+}
+
+/// Whether an image of a disc only carries things: no program and no setup
+/// on it, but archives, maps or the like. Only the list of its files is
+/// read for this.
+fn holds_packs(image: &Path, go_on: &mut dyn FnMut() -> bool) -> bool {
+    if !has(&file_name(image), IMAGES) || !crate::extract::iso::is_image(image) {
+        return false;
+    }
+    let limits = ExtractLimits::default();
+    let Ok(mut listed) = list_archive(image, &limits, &mut |_, _| 0, go_on) else {
+        return false;
+    };
+    listed.retain(|file| !own::is_crack(&file.path));
+    // What a disc with a game on it has, for Windows or for a console.
+    let of_a_game = |path: &str| {
+        let name = last_name(path).to_ascii_lowercase();
+        has(path, &["exe", "msi", "cab", "hdr", "xbe", "xex", "elf"])
+            || [
+                "autorun.inf",
+                "system.cnf",
+                "param.sfo",
+                "eboot.bin",
+                "ip.bin",
+            ]
+            .contains(&name.as_str())
+    };
+    // Other games have files with some of our endings; these are ours alone.
+    let carried = |path: &str| {
+        (has(path, ARCHIVES) && !has(path, &["001"]))
+            || umod::is_package(path)
+            || has(path, CARRIED)
+    };
+    !listed.iter().any(|file| of_a_game(&file.path))
+        && listed.iter().any(|file| carried(&file.path))
 }
 
 /// Whether a file is kept from this account.
@@ -1812,6 +1882,7 @@ fn add_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extract::stored_rar;
 
     fn put(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2363,6 +2434,115 @@ mod tests {
         assert!(game.join("Textures/First.utx").is_file());
         assert!(!context.data_dir.join("dropped").exists());
         assert!(archive.is_file(), "the user's archive stays");
+    }
+
+    #[test]
+    fn archives_on_a_disc_that_is_no_game_are_looked_into() {
+        let dir = tempfile::tempdir().unwrap();
+        // A map in a ZIP in a 7z on a disc.
+        put(&dir.path().join("deep/DM-Deep.ut2"), b"deep");
+        fs::create_dir_all(dir.path().join("mid")).unwrap();
+        pack(
+            &dir.path().join("deep"),
+            &dir.path().join("mid/deep.zip"),
+            "zip",
+        );
+        fs::create_dir_all(dir.path().join("on-disc")).unwrap();
+        pack(
+            &dir.path().join("mid"),
+            &dir.path().join("on-disc/maps.7z"),
+            "7zip",
+        );
+        let dropped = dir.path().join("dropped");
+        fs::create_dir_all(dropped.join("more")).unwrap();
+        let first = dropped.join("backup.iso");
+        pack(&dir.path().join("on-disc"), &first, "iso9660");
+        // And one in a ZIP in a RAR, on another disc that lies in a folder.
+        put(&dir.path().join("other/DM-Other.ut2"), b"other");
+        let zip = dir.path().join("other.zip");
+        pack(&dir.path().join("other"), &zip, "zip");
+        let zip = fs::read(zip).unwrap();
+        let rar = stored_rar(&[("notes.txt", b"hello"), ("other.zip", &zip)]);
+        put(&dir.path().join("on-other/Maps/other.rar"), &rar);
+        let second = dropped.join("more/second.iso");
+        pack(&dir.path().join("on-other"), &second, "iso9660");
+        let context = context(dir.path(), None, &["ut2004"]);
+        let game = dir.path().join("ut2004");
+        fs::create_dir_all(&game).unwrap();
+
+        let maps = What::Additions {
+            game: "ut2004".to_owned(),
+            maps: 1,
+            files: 1,
+            installed: true,
+        };
+        for disc in [&first, &second] {
+            let finds = look(std::slice::from_ref(disc), &context, &mut || true);
+            assert_eq!(finds.len(), 1, "{finds:#?}");
+            assert_eq!((&finds[0].what, finds[0].usable), (&maps, true));
+        }
+        // In a folder they are found the same.
+        let finds = look(std::slice::from_ref(&dropped), &context, &mut || true);
+        assert_eq!(finds.len(), 2, "{finds:#?}");
+        assert!(finds.iter().all(|find| find.what == maps && find.usable));
+        assert!(!context.data_dir.exists(), "nothing is kept from looking");
+
+        let cancel = Cancel::default();
+        let all: Vec<u32> = finds.iter().map(|find| find.id).collect();
+        let brought = bring(&finds, &all, false, &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.added.get("ut2004"), Some(&2));
+        let maps = fs::read_dir(&game)
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.file_name().eq_ignore_ascii_case("maps"))
+            .unwrap()
+            .path();
+        assert_eq!(fs::read(maps.join("DM-Deep.ut2")).unwrap(), b"deep");
+        assert_eq!(fs::read(maps.join("DM-Other.ut2")).unwrap(), b"other");
+        assert!(!context.data_dir.join("dropped").exists());
+        assert!(first.is_file() && second.is_file(), "the discs stay");
+    }
+
+    #[test]
+    fn a_disc_of_a_game_is_not_taken_for_a_disc_of_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        // The disc of a game has maps and archives too, beside its setup.
+        let disc = dir.path().join("disc");
+        put(&disc.join("Setup.exe"), b"MZ");
+        put(&disc.join("Maps/DM-Deck16.unr"), b"a map");
+        put(&disc.join("Extras/bonus.zip"), b"PK");
+        let named = dir.path().join("a/Unreal II CD1.iso");
+        let nameless = dir.path().join("b/disc.iso");
+        fs::create_dir_all(dir.path().join("a")).unwrap();
+        fs::create_dir_all(dir.path().join("b")).unwrap();
+        pack(&disc, &named, "iso9660");
+        pack(&disc, &nameless, "iso9660");
+        // A later disc has no setup; its name says which game it is of.
+        put(&dir.path().join("later/Textures/More.utx"), b"textures");
+        let later = dir.path().join("c/Unreal II CD2.iso");
+        fs::create_dir_all(dir.path().join("c")).unwrap();
+        pack(&dir.path().join("later"), &later, "iso9660");
+        // And a disc of a console nobody knows: nothing of ours on it.
+        put(&dir.path().join("console/default.xbe"), b"XBEH");
+        put(&dir.path().join("console/data/levels.zip"), b"PK");
+        let console = dir.path().join("d/other.iso");
+        fs::create_dir_all(dir.path().join("d")).unwrap();
+        pack(&dir.path().join("console"), &console, "iso9660");
+
+        let context = context(dir.path(), None, &["ut99"]);
+        let what = |file: &PathBuf| {
+            let finds = look(std::slice::from_ref(file), &context, &mut || true);
+            assert_eq!(finds.len(), 1, "{finds:#?}");
+            finds[0].what.clone()
+        };
+        let game = What::Game {
+            game: "unreal2".to_owned(),
+            sure: true,
+        };
+        assert_eq!(what(&named), game);
+        assert_eq!(what(&later), game);
+        assert_eq!(what(&nameless), What::Unknown);
+        assert_eq!(what(&console), What::Unknown);
     }
 
     #[test]

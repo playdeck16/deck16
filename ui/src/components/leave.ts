@@ -15,6 +15,10 @@ export function askToLeave(app: App): void {
   if (!game || open || !app.holdsGame) return;
   open = true;
   let leave = false;
+  const goOn = button({ label: app.text("leave.goOn"), icon: "play", kind: "primary", onClick: () => close() });
+  // What the controller goes on with while no button has the focus, see
+  // `padInDialog` in main.ts.
+  goOn.dataset["goesOn"] = "";
   const close = openDialog(
     app,
     app.text("leave.title", { game: app.nameOf(game) }),
@@ -22,7 +26,7 @@ export function askToLeave(app: App): void {
     h(
       "div",
       { class: "actions" },
-      button({ label: app.text("leave.goOn"), icon: "play", kind: "primary", onClick: () => close() }),
+      goOn,
       button({
         label: app.text("leave.leave"),
         onClick: () => {
@@ -33,8 +37,17 @@ export function askToLeave(app: App): void {
     ),
   );
   const dialog = [...document.querySelectorAll("dialog[open]")].at(-1)!;
-  // Enter goes on with the game, whatever was pressed by mistake.
-  dialog.querySelector<HTMLElement>(".btn")?.focus();
+  // Enter goes on with the game, whatever was pressed by mistake. The focus
+  // stays on the heading, as in every other window: given to the button, it
+  // drew the mark of the keyboard into it, a line inside its edge, without
+  // a key having led there. On a button a key did lead to, Enter presses
+  // that button, and there the mark is as on every other one.
+  dialog.addEventListener("keydown", (event) => {
+    const { key, target } = event as KeyboardEvent;
+    if (key !== "Enter" || target instanceof HTMLButtonElement) return;
+    event.preventDefault();
+    close();
+  });
   // If the game ends by itself, there is nothing left to ask.
   const forget = app.store.subscribe((state) => {
     if (state.playing === null) close();

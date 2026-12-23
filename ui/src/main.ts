@@ -197,7 +197,11 @@ function padInDialog(button: PadButton): void {
   const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button:not([disabled])")].filter(
     (one) => one.offsetParent !== null,
   );
-  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const focused = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  // A question may name the button it goes on with. While none has the
+  // focus, that one counts as the place: pressed at once, and the next one
+  // is the one beside it.
+  const at = focused >= 0 ? focused : buttons.findIndex((one) => "goesOn" in one.dataset);
   if (button === "confirm") {
     (buttons[at] ?? buttons[0])?.click();
     return;

@@ -269,6 +269,8 @@ const SHARP: &str = "deck16-sharp";
 const PADS: &str = "deck16-pads";
 /// There once no film is shown in the wrong colours.
 const FILMS: &str = "deck16-films";
+/// There once a game cannot set the screens to anything.
+const MODES: &str = "deck16-modes";
 /// Written when a Windows folder is complete.
 const READY: &str = "deck16-ready";
 /// What is written into it if Mach9 made the folder.
@@ -541,6 +543,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     let (folder, name) = place(prefix.parent().unwrap_or(prefix), build_of(prefix));
     steady(&folder.join(name));
     set_pads(prefix);
+    set_modes(prefix);
     set_films(prefix);
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let _ = mend_driver(&folder);
@@ -1041,6 +1044,7 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
     let (folder, name) = place(prefix.parent().unwrap_or(&prefix), build_of(&prefix));
     steady(&folder.join(name));
     set_pads(&prefix);
+    set_modes(&prefix);
     set_sharp(&prefix, !COARSE.load(Ordering::Relaxed));
     let _ = mend_driver(&folder);
     let mut command = wine(&prefix);
@@ -1581,6 +1585,31 @@ fn set_pads(prefix: &Path) {
     if run(change, &Cancel::default()).unwrap_or(false) {
         let _ = fs::write(mark, "");
         // It is read when Windows starts, and that has just happened.
+        end_in(prefix);
+    }
+}
+
+/// Lets a game ask for any size of the screen without the screen being set
+/// to it: Wine says yes, and stretches the picture onto the screen as it is.
+/// For a size that is really set, Wine's driver for the Mac takes every
+/// screen away from all other programs first, and a second screen stays
+/// black for as long as the game runs; the windows on it and Deck16's own
+/// are out of reach behind it. Deck16 lays a game in a window without a
+/// frame and asks for no other size, but a game may: with its own choice
+/// for the full screen, or when it is started without Deck16.
+fn set_modes(prefix: &Path) {
+    let mark = prefix.join(MODES);
+    if mark.exists() || !prefix.join(READY).is_file() {
+        return;
+    }
+    let mut change = wine(prefix);
+    // The key is called so for every system Wine runs on.
+    change.args(["reg", "add", r"HKCU\Software\Wine\X11 Driver"]);
+    change.args(["/v", "EmulateModeset", "/d", "Y", "/f"]);
+    if run(change, &Cancel::default()).unwrap_or(false) {
+        let _ = fs::write(mark, "");
+        // The sizes a game is offered are made when Windows starts, and
+        // that has just happened.
         end_in(prefix);
     }
 }

@@ -509,6 +509,36 @@ fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<
     })
 }
 
+/// Writes that size into the settings of a game that takes a full screen of
+/// its own in it, whatever was there: the one the game comes with is larger
+/// than the screen, and the game then takes the screen's own, where nothing
+/// it writes can be read. Called after everything else has written the
+/// settings; does nothing for other games and other sizes.
+pub fn lay_full_screen(game: &str, place: &Place, size: (u32, u32)) -> io::Result<()> {
+    if game != "unreal2" || size != OF_ITS_DAYS {
+        return Ok(());
+    }
+    let Some(file) = place.settings.as_deref().filter(|file| file.exists()) else {
+        return Ok(());
+    };
+    let source = fs::canonicalize(file)?;
+    let (text, encoding) = read(&source)?;
+    let section = SECTIONS[1];
+    let mut after = with_value(&text, section, "StartupFullscreen", "True");
+    after = with_value(&after, section, "FullscreenViewportX", &size.0.to_string());
+    after = with_value(&after, section, "FullscreenViewportY", &size.1.to_string());
+    after = with_value(
+        &after,
+        section,
+        SIZE_MARK,
+        &format!("{}x{}", size.0, size.1),
+    );
+    if after == text {
+        return Ok(());
+    }
+    write(&source, &after, encoding)
+}
+
 /// The screen `game` will open on: the one the launcher is on where the game
 /// can be sent there, otherwise the one it goes to by itself. Its size and
 /// its sharpness are what the game has to be started with.
@@ -1368,6 +1398,29 @@ mod tests {
         );
         // No window is laid for it: the game does it all.
         assert_eq!(frame(Screen::Fullscreen, Some(own)), None);
+        // In that size, whatever its settings said: the one it comes with
+        // has no room on the screen.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Unreal2.ini");
+        let came = "[WinDrv.WindowsClient]\nStartupFullscreen=False\nFullscreenViewportX=1920\nFullscreenViewportY=1080\n";
+        fs::write(&file, came).unwrap();
+        let place = Place {
+            executable: dir.path().join("Unreal2.exe"),
+            settings: Some(file.clone()),
+            data_dir: dir.path().to_owned(),
+            install_dir: dir.path().to_owned(),
+        };
+        lay_full_screen("unreal2", &place, own.size).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let value = |key| value_of(&text, "WinDrv.WindowsClient", key);
+        assert_eq!(value("StartupFullscreen"), Some("True"));
+        assert_eq!(value("FullscreenViewportX"), Some("1280"));
+        assert_eq!(value("FullscreenViewportY"), Some("800"));
+        // Not for another size, and not for another game.
+        fs::write(&file, came).unwrap();
+        lay_full_screen("unreal2", &place, (1728, 1084)).unwrap();
+        lay_full_screen("ut2003", &place, own.size).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), came);
         // XMP, a window, the launcher on another screen and a main screen
         // that is not sharp: a window as before.
         let laid = laid_display("unreal2", full, &on_main);

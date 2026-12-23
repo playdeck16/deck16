@@ -1952,6 +1952,19 @@ impl Shell {
                 );
             }
         }
+        // The same for a game that takes a full screen of its own in a size
+        // of Deck16's choice.
+        if let (None, Some(size), true) = (frame, size, ready && !apart) {
+            if screen == Some(Screen::Fullscreen) {
+                if let Err(error) = screen::lay_full_screen(game, &place, size) {
+                    self.write(
+                        Level::Warning,
+                        "screen-not-set",
+                        &format!("{game}: {error}"),
+                    );
+                }
+            }
+        }
         // After everything else that writes there: the game of 2014 has to
         // find in its own settings the window it is started in.
         let window = screen.and_then(|screen| screen::window_of(game, screen, display));

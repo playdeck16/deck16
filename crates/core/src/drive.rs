@@ -334,9 +334,17 @@ fn number_of(folder: &Path) -> Option<u32> {
     crate::dropped::disc_number(Path::new(&format!("{name}.x")))
 }
 
-/// Where the discs of a game are read to.
+/// Where the discs of a game are read to. The name of the game comes from
+/// the interface in places, and this folder is taken away as a whole: so
+/// only a plain name is one in there, and nothing else leads anywhere.
 pub fn folder_for(data_dir: &Path, game: &str) -> PathBuf {
-    data_dir.join(READ_DIR_NAME).join(game)
+    let plain = !game.is_empty()
+        && game
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    data_dir
+        .join(READ_DIR_NAME)
+        .join(if plain { game } else { "_" })
 }
 
 /// The discs of a game that were read to their end.
@@ -772,6 +780,18 @@ mod tests {
         assert!(matches!(stopped, Err(InstallError::Cancelled)));
         let folder = folder_for(data.path(), "ut3");
         assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_folder_of_a_game_is_always_below_the_one_for_discs() {
+        let data = Path::new("/data");
+        let all = data.join(READ_DIR_NAME);
+        assert_eq!(folder_for(data, "ut3"), all.join("ut3"));
+        for name in ["", ".", "..", "../..", "/", "/tmp", "a/b", "a\\b", "ut3/.."] {
+            let folder = folder_for(data, name);
+            assert_eq!(folder.parent(), Some(all.as_path()), "{name:?}");
+            assert_eq!(folder, all.join("_"), "{name:?}");
+        }
     }
 
     #[test]

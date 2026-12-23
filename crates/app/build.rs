@@ -60,6 +60,7 @@ const COMMANDS: &[&str] = &[
     "mod_fetch",
     "cancel_mod",
     "mod_switch",
+    "mod_lacks",
     "mod_remove",
     "mod_readme",
     "mods_set",

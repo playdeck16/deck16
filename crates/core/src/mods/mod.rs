@@ -25,6 +25,7 @@ mod bonus;
 pub mod index;
 mod later;
 mod own;
+mod package;
 mod plugin;
 mod sort;
 pub mod umod;
@@ -228,8 +229,8 @@ impl Owned {
             return later::maps_in_ut3(self.pieces.iter().map(|piece| piece.name.as_str()));
         }
         let maps = self.pieces.iter().filter(|one| one.folder == sort::MAPS);
-        maps.filter_map(|piece| Some(piece.name.rsplit_once('.')?.0.to_owned()))
-            .collect()
+        let names = maps.filter_map(|piece| Some(piece.name.rsplit_once('.')?.0.to_owned()));
+        sort::to_play(names.collect())
     }
 
     /// The names of its files beside the programs of the game.
@@ -341,6 +342,9 @@ pub struct OwnStart {
     pub arguments: Vec<String>,
     /// Where it keeps its settings. They may not be there yet.
     pub settings: PathBuf,
+    /// Its settings are those of the game and a few of its own. The game's
+    /// have to be ready first, and [`Mods::start`] asked once more then.
+    pub follows: bool,
 }
 
 impl Outcome {
@@ -634,6 +638,7 @@ impl Mods {
     /// What the game has to be told to start a mod that is one of its own.
     /// Nothing for one that is off or no game of its own.
     pub fn start(&self, id: &str, place: &Place) -> io::Result<Option<OwnStart>> {
+        self.gather(id, place).map_err(io::Error::other)?;
         let mods = self.load().mods;
         let Some(owned) = mods.into_iter().find(|owned| owned.id == id && owned.on) else {
             return Ok(None);
@@ -644,6 +649,7 @@ impl Mods {
             return Ok(Some(OwnStart {
                 arguments,
                 settings,
+                follows: own::follows(&owned.game),
             }));
         }
         Ok(owned.start.map(|folder| OwnStart {
@@ -653,7 +659,129 @@ impl Mods {
                 .join("System")
                 .join(format!("{folder}.ini")),
             arguments: vec![format!("-mod={folder}")],
+            follows: false,
         }))
+    }
+
+    /// Brings a mod with a folder of its own together there that an earlier
+    /// Deck16 spread over the folders of the game. Where both have a file of
+    /// one name the game's would be taken, and the mod shows nothing.
+    fn gather(&self, id: &str, place: &Place) -> Result<(), ModError> {
+        let _change = self.change();
+        let mut library = self.load();
+        let Some(at) = library.mods.iter().position(|owned| owned.id == id) else {
+            return Ok(());
+        };
+        let owned = &library.mods[at];
+        let system = self.folder.join(id).join(SYSTEM);
+        let folder = (owned.start.is_none())
+            .then(|| own::folder_of(self.own_settings(owned)?, &owned.game, &system))
+            .flatten();
+        let Some(folder) = folder else {
+            return Ok(());
+        };
+        if play::is_running(&place.executable) {
+            return Err(ModError::Running(owned.game.clone()));
+        }
+        let was_on = owned.on;
+        self.off(&mut library, place, id)?;
+        let root = self.folder.join(id);
+        let owned = &mut library.mods[at];
+        for piece in &mut owned.pieces {
+            let Some(within) = sort::within(&folder, &piece.folder) else {
+                continue;
+            };
+            let from = root.join(piece.path());
+            let to = root.join(&within).join(&piece.name);
+            let failed = write_error(&to);
+            fs::create_dir_all(root.join(&within)).map_err(&failed)?;
+            // Killed in between, the next start finds it there already.
+            if from.is_file() {
+                fs::rename(&from, &to).map_err(&failed)?;
+            }
+            piece.folder = within;
+        }
+        owned.start = Some(folder);
+        self.save(&library)?;
+        for folder in sort::FOLDERS {
+            crate::remove::remove_empty_folders(&root.join(folder));
+        }
+        if was_on {
+            self.on(&mut library, place, id)?;
+        }
+        Ok(())
+    }
+
+    /// The packages a start would look for in vain: those that the map, the
+    /// mod with this name in the library, and the mutators chosen in the
+    /// game name, and what of other mods these need in turn. Nothing for the
+    /// later games, which tell their packages apart in other ways.
+    pub fn lacks(&self, installed: &Installed, id: Option<&str>, map: Option<&str>) -> Vec<String> {
+        if later::is(&installed.game) {
+            return Vec::new();
+        }
+        let mods = self.load().mods;
+        let there = Contents::of(&installed.game, &installed.place, &mods);
+        let stem = |name: &str| {
+            let name = name.to_lowercase();
+            let (stem, ending) = name.rsplit_once('.')?;
+            (!sort::is_text(ending)).then(|| stem.to_owned())
+        };
+        let files: HashMap<String, &PathBuf> = there
+            .files
+            .iter()
+            .filter_map(|((_, name), path)| Some((stem(name)?, path)))
+            .collect();
+        let on = mods
+            .iter()
+            .filter(|owned| owned.on && owned.game == installed.game);
+        let on: Vec<&Owned> = on.collect();
+        // The game's own packages are complete.
+        let brought: HashSet<String> = on
+            .iter()
+            .flat_map(|owned| owned.pieces.iter().filter_map(|piece| stem(&piece.name)))
+            .collect();
+        let mut wanted: Vec<String> = Vec::new();
+        for owned in &on {
+            let has_map = map.is_some_and(|map| {
+                let mut maps = owned.map_names().into_iter();
+                maps.any(|one| one.eq_ignore_ascii_case(map))
+            });
+            if has_map || id == Some(owned.id.as_str()) {
+                let code = owned.pieces.iter().filter(|piece| {
+                    let name = piece.name.to_lowercase();
+                    name.ends_with(".u")
+                });
+                wanted.extend(code.filter_map(|piece| stem(&piece.name)));
+            }
+        }
+        if let Some(map) = map {
+            wanted.push(map.to_lowercase());
+            let data = self.folder.parent().unwrap_or(&self.folder);
+            wanted.extend(quick::mutator_packages(installed, data, map));
+        }
+        wanted.retain(|package| brought.contains(package));
+        let mut seen: HashSet<String> = wanted.iter().cloned().collect();
+        let mut lacks: Vec<String> = Vec::new();
+        while let Some(package) = wanted.pop() {
+            let Some(needs) = files.get(&package).and_then(|one| package::needs(one).ok()) else {
+                continue;
+            };
+            for need in needs {
+                let small = need.to_lowercase();
+                // The level itself, whatever its file is called.
+                if small == "mylevel" || !seen.insert(small.clone()) {
+                    continue;
+                }
+                if !files.contains_key(&small) {
+                    lacks.push(need);
+                } else if brought.contains(&small) {
+                    wanted.push(small);
+                }
+            }
+        }
+        lacks.sort_by_key(|one| one.to_lowercase());
+        lacks
     }
 
     /// Gets a game ready to begin on a map, or in its menu as always. What
@@ -977,6 +1105,11 @@ impl Mods {
                 maps.extend(later::maps_in_pak(&file.from).unwrap_or_default());
             }
         }
+        // Its page says nothing for a setup, and a file of the user's has none.
+        let needs = (!later::is(game))
+            .then(|| needs_of(&sorted.files))
+            .flatten()
+            .unwrap_or_else(|| download.needs.clone());
         let ready = work.0.join("ready");
         let mut pieces = Vec::new();
         for sort::Sorted { from, folder, name } in sorted.files {
@@ -1024,7 +1157,7 @@ impl Mods {
             file: download.file.clone(),
             on: false,
             pieces,
-            needs: download.needs.clone(),
+            needs,
             programs: sorted.programs,
             start: sorted.start,
             maps,
@@ -1440,6 +1573,33 @@ impl Contents {
                 .is_some_and(|(stem, _)| stem == package)
         })
     }
+}
+
+/// The packages that the files of a mod name and that are not among them.
+/// `None` if not one of them can be read.
+fn needs_of(files: &[sort::Sorted]) -> Option<Vec<String>> {
+    let own: HashSet<String> = files
+        .iter()
+        .filter_map(|file| {
+            let name = file.name.to_lowercase();
+            let (stem, ending) = name.rsplit_once('.')?;
+            (!sort::is_text(ending)).then(|| stem.to_owned())
+        })
+        .collect();
+    let read: Vec<Vec<String>> = files
+        .iter()
+        .filter_map(|file| package::needs(&file.from).ok())
+        .collect();
+    if read.is_empty() {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    let mut needs: Vec<String> = read.into_iter().flatten().collect();
+    needs.retain(|package| {
+        let small = package.to_lowercase();
+        small != "mylevel" && !own.contains(&small) && seen.insert(small)
+    });
+    Some(needs)
 }
 
 fn is_same(file: &Path, piece: &Piece) -> bool {

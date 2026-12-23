@@ -55,13 +55,17 @@ impl Game {
     /// Puts a mod into the library the way a download gets there.
     fn have(&self, name: &str, files: &[(&str, &str)]) -> String {
         let files: Vec<(&str, &[u8])> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
-        let bytes = umod::tests::package(&files);
+        self.have_bytes(name, &files)
+    }
+
+    fn have_bytes(&self, name: &str, files: &[(&str, &[u8])]) -> String {
+        let bytes = umod::tests::package(files);
         let file = self.dir.path().join("download");
         fs::write(&file, &bytes).unwrap();
         let download = download(&bytes, name);
         self.mods
             .take_in(
-                "ut99",
+                &self.installed.game,
                 &serde_json::from_str(&ENTRY.replace("NAME", name)).unwrap(),
                 &download,
                 &file,
@@ -752,4 +756,169 @@ fn a_plugin_goes_beside_the_game_and_leaves_no_trace() {
     assert!(!plugins.join("NetcodePlus/NetcodePlus.uplugin").exists());
     game.off(&id);
     assert_eq!(fs::read(&program).unwrap(), b"their own");
+}
+
+/// Settings of UT2003 as they matter here, with the folders to look into.
+const OF_2003: &str = "[URL]\r\nName=Me\r\nClass=Engine.Pawn\r\nLocalMap=NvidiaLogo.ut2\r\n\
+    [Engine.Engine]\r\nConsole=XInterface.ExtendedConsole\r\n\
+    [Core.System]\r\nCacheExt=.uxx\r\nPaths=../System/*.u\r\nPaths=../Maps/*.ut2\r\n\
+    [WinDrv.WindowsClient]\r\nWindowedViewportX=1920\r\n\
+    [Engine.GameEngine]\r\nServerPackages=Core\r\nMainMenuClass=XInterface.UT2MainMenu\r\n";
+const OF_FACE_OFF: &str = "[URL]\nName=Player\nClass=Engine.Pawn\nLocalMap=FOLogo.ut2\n\
+    [Engine.Engine]\nConsole=XInterface.ExtendedConsole\n\
+    [Core.System]\nPaths=../Faceoff/System/*.u\nPaths=../Faceoff/Maps/*.ut2\nPaths=../Maps/*.ut2\n\
+    [WinDrv.WindowsClient]\nWindowedViewportX=640\n\
+    [Engine.GameEngine]\nServerPackages=Faceoff\nMainMenuClass=Faceoff.FOGUI_MainMenu\n\
+    [faceoff.GameFaceoff]\nSpawnProtectionTime=3\n";
+
+fn ut2003() -> Game {
+    let mut game = Game::with("ut2003");
+    let system = game.installed.place.data_dir.join("System");
+    fs::write(system.join("UT2003.ini"), OF_2003).unwrap();
+    let user = "[DefaultPlayer]\r\nName=Me\r\n[Engine.Input]\r\nW=MoveForward\r\n";
+    fs::write(system.join("User.ini"), user).unwrap();
+    let maps = game.installed.place.data_dir.join("Maps");
+    fs::write(maps.join("Entry.ut2"), "the game's").unwrap();
+    game.installed.place.settings = Some(system.join("UT2003.ini"));
+    game
+}
+
+const FACE_OFF: [(&str, &str); 6] = [
+    ("Faceoff\\Clean\\Default_Faceoff.ini", OF_FACE_OFF),
+    ("Faceoff\\Maps\\Entry.ut2", "its own"),
+    ("Faceoff\\Maps\\FOLogo.ut2", "logo"),
+    ("System\\Faceoff.ini", OF_FACE_OFF),
+    ("System\\Faceoff.u", "code"),
+    (
+        "System\\FaceoffUser.ini",
+        "[DefaultPlayer]\nName=Player\nCharacter=T_Model1\n",
+    ),
+];
+
+fn starts_as_face_off(game: &Game, id: &str) {
+    let place = &game.installed.place;
+    let start = game.mods.start(id, place).unwrap().unwrap();
+    assert_eq!(
+        start.arguments,
+        ["-ini=Faceoff.ini", "-userini=FaceoffUser.ini"]
+    );
+    assert!(start.follows);
+    // The game is made ready after that, and what it says then counts.
+    let mine = OF_2003.replace("1920", "2560");
+    fs::write(place.data_dir.join("System/UT2003.ini"), &mine).unwrap();
+    game.mods.start(id, place).unwrap();
+    let text = game.file("System/Faceoff.ini").unwrap();
+    let value = |section, key| crate::screen::value_of(&text, section, key);
+    let engine = "Engine.GameEngine";
+    assert_eq!(
+        value(engine, "MainMenuClass"),
+        Some("Faceoff.FOGUI_MainMenu")
+    );
+    assert_eq!(value("URL", "LocalMap"), Some("FOLogo.ut2"));
+    assert_eq!(value("URL", "Name"), Some("Me"));
+    let client = "WinDrv.WindowsClient";
+    assert_eq!(value(client, "WindowedViewportX"), Some("2560"));
+    assert_eq!(
+        value("faceoff.GameFaceoff", "SpawnProtectionTime"),
+        Some("3")
+    );
+    let paths: Vec<&str> = text.lines().filter(|l| l.starts_with("Paths=")).collect();
+    assert_eq!(
+        paths,
+        [
+            "Paths=../Faceoff/System/*.u",
+            "Paths=../Faceoff/Maps/*.ut2",
+            "Paths=../System/*.u",
+            "Paths=../Maps/*.ut2"
+        ]
+    );
+    let keys = game.file("System/FaceoffUser.ini").unwrap();
+    assert!(keys.contains("Character=T_Model1") && keys.contains("W=MoveForward"));
+    let map = |name: &str| game.file(name);
+    assert_eq!(map("Faceoff/Maps/Entry.ut2").as_deref(), Some("its own"));
+    assert_eq!(map("Maps/Entry.ut2").as_deref(), Some("the game's"));
+    let shown = game.shown(id);
+    assert!(shown.own_start && !shown.broken && shown.kept.is_empty());
+    assert!(shown.maps.is_empty());
+    fs::write(place.data_dir.join("System/UT2003.ini"), OF_2003).unwrap();
+}
+
+#[test]
+fn a_mod_of_ut2003_with_its_own_menu_starts_with_it() {
+    let game = ut2003();
+    let before = game.files();
+    let id = game.have("FaceOff", &FACE_OFF);
+    game.on(&id);
+    starts_as_face_off(&game, &id);
+    game.off(&id);
+    assert_eq!(game.files(), before);
+    assert!(!game.installed.place.data_dir.join("Faceoff").exists());
+}
+
+#[test]
+fn one_that_was_spread_over_the_game_is_brought_together() {
+    let game = ut2003();
+    let before = game.files();
+    let id = game.have("FaceOff", &FACE_OFF);
+    // As the versions before had it.
+    let mut library = game.mods.load();
+    let owned = &mut library.mods[0];
+    owned.start = None;
+    let root = game.mods.folder.join(&id);
+    fs::rename(root.join("Faceoff/Maps"), root.join("Maps")).unwrap();
+    for piece in &mut owned.pieces {
+        piece.folder = piece.folder.replace("Faceoff/", "");
+    }
+    game.mods.save(&library).unwrap();
+    game.on(&id);
+    assert_eq!(game.shown(&id).kept, ["Entry.ut2"]);
+    assert!(game.shown(&id).own_start);
+    starts_as_face_off(&game, &id);
+    assert!(!root.join("Maps").exists());
+    game.off(&id);
+    assert_eq!(game.files(), before);
+}
+
+#[test]
+fn what_a_start_would_miss_is_known_before() {
+    let game = ut2003();
+    let system = game.installed.place.data_dir.join("System");
+    fs::write(system.join("Engine.u"), package::package(&["Core"])).unwrap();
+    fs::write(system.join("Core.u"), package::package(&[])).unwrap();
+    let code = package::package(&["Core", "Engine", "SkaarjPack"]);
+    let map = package::package(&["Engine", "Chaos", "MechStandard", "MyLevel"]);
+    let id = game.have_bytes(
+        "Chaos",
+        &[
+            ("System\\Chaos.u", &code),
+            ("Maps\\Duel-Arena.ut2", &map),
+            ("Maps\\Entry.ut2", &map),
+        ],
+    );
+    let lacks = |map| game.mods.lacks(&game.installed, None, map);
+    assert!(lacks(Some("Duel-Arena")).is_empty(), "it is not on yet");
+    game.on(&id);
+    assert_eq!(game.shown(&id).maps, ["Duel-Arena"]);
+    assert_eq!(game.shown(&id).needs, ["MechStandard", "SkaarjPack"]);
+    assert_eq!(lacks(Some("Duel-Arena")), ["MechStandard", "SkaarjPack"]);
+    assert_eq!(
+        game.mods.lacks(&game.installed, Some(&id), None),
+        ["SkaarjPack"]
+    );
+    // A map of the game needs nothing of it until its mutator is chosen.
+    assert!(lacks(Some("DM-Stock")).is_empty());
+    let chosen = "[xInterface.Tab_InstantActionMutators]\r\nLastActiveMutators=Chaos.Mut\r\n";
+    fs::write(system.join("UT2003.ini"), format!("{OF_2003}{chosen}")).unwrap();
+    assert_eq!(lacks(Some("DM-Stock")), ["SkaarjPack"]);
+    let pack = package::package(&["Engine"]);
+    let more = game.have_bytes(
+        "Bonus Pack",
+        &[
+            ("System\\SkaarjPack.u", &pack),
+            ("StaticMeshes\\MechStandard.usx", &pack),
+        ],
+    );
+    game.on(&more);
+    assert!(lacks(Some("Duel-Arena")).is_empty());
+    assert!(lacks(Some("DM-Stock")).is_empty());
 }

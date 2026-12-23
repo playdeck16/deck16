@@ -655,6 +655,18 @@ fn mod_switch(
     shell.mod_switch(&game, &id, on, replace)
 }
 
+/// The packages a start of the game on a map, or as one of its mods, would
+/// look for in vain.
+#[tauri::command(async)]
+fn mod_lacks(
+    shell: State<'_, Shell>,
+    game: String,
+    id: Option<String>,
+    map: Option<String>,
+) -> Result<Vec<String>, ErrorInfo> {
+    shell.mod_lacks(&game, id.as_deref(), map.as_deref())
+}
+
 #[tauri::command(async)]
 fn mod_remove(shell: State<'_, Shell>, game: String, id: String) -> Result<(), ErrorInfo> {
     shell.mod_remove(&game, &id)
@@ -1687,6 +1699,7 @@ pub fn run() {
             mod_fetch,
             cancel_mod,
             mod_switch,
+            mod_lacks,
             mod_remove,
             mod_readme,
             mods_set,

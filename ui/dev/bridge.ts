@@ -146,6 +146,8 @@ if (wishes.has("mods")) {
     library.sets.push({ game, name: "LAN", mods: library.mods.filter((mod) => mod.on && mod.game === game).map(({ id }) => id) });
   }
 }
+/** What brings the packages that ?lacks misses. */
+const packFor = (game: string) => archive.filter((entry) => entry.game === game).at(-1)!;
 const stoppedMods = new Set<string>();
 let filesCame = false;
 const found = (wish: ModWish) =>
@@ -445,6 +447,17 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       }
       switchMod(id, args["on"] as boolean);
       return { id, conflicts: [] } as T;
+    }
+    case "mod_lacks": {
+      // ?lacks: a pack that can be had is missing, ?lost: something nobody has.
+      if (wishes.has("lost")) return ["LostTextures"] as T;
+      const pack = packFor(args["game"] as string);
+      return (wishes.has("lacks") && !library.mods.some(({ id }) => id === pack.page) ? ["OtherTextures"] : []) as T;
+    }
+    case "mods_bringing": {
+      const entry = packFor(args["game"] as string);
+      const packages = args["packages"] as string[];
+      return (wishes.has("lacks") ? [{ entry, sha1: entry.page, size: 48_200_000, packages }] : []) as T;
     }
     case "mod_remove":
       library.mods = library.mods.filter((mod) => mod.id !== args["id"]);

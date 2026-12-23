@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What a package of the first two engines names of others. Without one of
+//! those the game ends with an error or stays where it is, so it is good to
+//! know before the start.
+
+use std::fs::File;
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
+
+const TAG: u32 = 0x9e2a_83c1;
+/// The third engine writes 180 and more, and everything in another order.
+const NEWEST: u32 = 159;
+/// More of anything has no package that is one.
+const MOST: u32 = 1 << 20;
+const LONGEST_NAME: usize = 1024;
+
+/// The packages another one needs, by their names. An error for a file that
+/// is none or is not to be read; nothing is said of what it needs then.
+pub fn needs(file: &Path) -> io::Result<Vec<String>> {
+    read(&mut BufReader::new(File::open(file)?))
+}
+
+fn read(file: &mut (impl Read + Seek)) -> io::Result<Vec<String>> {
+    if number(file)? != TAG {
+        return Err(broken());
+    }
+    let version = number(file)? & 0xffff;
+    if version > NEWEST {
+        return Err(broken());
+    }
+    let _flags = number(file)?;
+    let (names, names_at) = (count(file)?, number(file)?);
+    let (_exports, _exports_at) = (number(file)?, number(file)?);
+    let (imports, imports_at) = (count(file)?, number(file)?);
+
+    file.seek(SeekFrom::Start(names_at.into()))?;
+    let mut all = Vec::new();
+    for _ in 0..names {
+        all.push(name(file, version)?);
+        let _flags = number(file)?;
+    }
+    let name = |at: i32| {
+        let at = usize::try_from(at).map_err(|_| broken())?;
+        all.get(at).ok_or_else(broken)
+    };
+
+    file.seek(SeekFrom::Start(imports_at.into()))?;
+    let mut needs: Vec<String> = Vec::new();
+    for _ in 0..imports {
+        let _package_of_class = index(file)?;
+        let class = index(file)?;
+        let within = number(file)?;
+        let object = index(file)?;
+        // What lies in nothing else is a package of its own.
+        if within == 0 && name(class)?.eq_ignore_ascii_case("Package") {
+            let object = name(object)?;
+            if !needs.iter().any(|one| one.eq_ignore_ascii_case(object)) {
+                needs.push(object.clone());
+            }
+        }
+    }
+    Ok(needs)
+}
+
+fn broken() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "not a package that can be read")
+}
+
+fn byte(file: &mut impl Read) -> io::Result<u8> {
+    let mut one = [0];
+    file.read_exact(&mut one)?;
+    Ok(one[0])
+}
+
+fn number(file: &mut impl Read) -> io::Result<u32> {
+    let mut four = [0; 4];
+    file.read_exact(&mut four)?;
+    Ok(u32::from_le_bytes(four))
+}
+
+fn count(file: &mut impl Read) -> io::Result<u32> {
+    number(file).and_then(|count| {
+        if count > MOST {
+            Err(broken())
+        } else {
+            Ok(count)
+        }
+    })
+}
+
+/// A number in as few bytes as it takes: the first has six bits of it and
+/// the sign, each further one seven.
+fn index(file: &mut impl Read) -> io::Result<i32> {
+    let first = byte(file)?;
+    let mut value = i64::from(first & 0x3f);
+    let mut more = first & 0x40 != 0;
+    let mut shift = 6;
+    while more {
+        if shift > 27 {
+            return Err(broken());
+        }
+        let next = byte(file)?;
+        value |= i64::from(next & 0x7f) << shift;
+        shift += 7;
+        more = next & 0x80 != 0;
+    }
+    let value = if first & 0x80 != 0 { -value } else { value };
+    i32::try_from(value).map_err(|_| broken())
+}
+
+fn name(file: &mut impl Read, version: u32) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    if version >= 64 {
+        let length = usize::try_from(index(file)?).map_err(|_| broken())?;
+        if length > LONGEST_NAME {
+            return Err(broken());
+        }
+        bytes.resize(length, 0);
+        file.read_exact(&mut bytes)?;
+        if bytes.last() == Some(&0) {
+            bytes.pop();
+        }
+    } else {
+        loop {
+            match byte(file)? {
+                0 => break,
+                _ if bytes.len() > LONGEST_NAME => return Err(broken()),
+                one => bytes.push(one),
+            }
+        }
+    }
+    Ok(bytes.into_iter().map(char::from).collect())
+}
+
+/// A package that needs others and has nothing in it, for the tests.
+#[cfg(test)]
+pub(super) fn package(needs: &[&str]) -> Vec<u8> {
+    let mut names = vec!["Core", "Package"];
+    names.extend(needs);
+    let mut table = Vec::new();
+    for name in &names {
+        table.push(name.len() as u8 + 1);
+        table.extend(name.as_bytes());
+        table.extend([0; 5]);
+    }
+    let mut imports = Vec::new();
+    for at in 0..needs.len() {
+        imports.extend([0, 1, 0, 0, 0, 0, at as u8 + 2]);
+    }
+    let head = [
+        TAG,
+        121,
+        0,
+        names.len() as u32,
+        36,
+        0,
+        0,
+        needs.len() as u32,
+        36 + table.len() as u32,
+    ];
+    let mut bytes: Vec<u8> = head.iter().flat_map(|one| one.to_le_bytes()).collect();
+    bytes.extend(table);
+    bytes.extend(imports);
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn a_package_names_the_ones_it_needs() {
+        let bytes = package(&["Engine", "SkaarjPack", "engine"]);
+        assert_eq!(
+            read(&mut Cursor::new(&bytes)).unwrap(),
+            ["Engine", "SkaarjPack"]
+        );
+        // Cut off anywhere it is an error, never a wrong answer.
+        for end in 0..bytes.len() {
+            assert!(read(&mut Cursor::new(&bytes[..end])).is_err(), "{end}");
+        }
+        assert!(read(&mut Cursor::new(
+            b"no package at all, but long enough to be read"
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn numbers_take_as_many_bytes_as_they_need() {
+        let of = |bytes: &[u8]| index(&mut Cursor::new(bytes)).ok();
+        assert_eq!(of(&[0x05]), Some(5));
+        assert_eq!(of(&[0x85]), Some(-5));
+        assert_eq!(of(&[0x40, 0x01]), Some(64));
+        assert_eq!(of(&[0x7f, 0xff, 0x01]), Some(63 + (127 << 6) + (1 << 13)));
+        assert_eq!(of(&[0x40, 0xff, 0xff, 0xff, 0xff, 0x01]), None);
+    }
+}

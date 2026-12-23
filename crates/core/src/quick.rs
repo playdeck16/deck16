@@ -657,6 +657,20 @@ pub fn begin(installed: &Installed, folder: &Path, beginning: &Beginning) -> Opt
     Some(options)
 }
 
+/// The packages, in small letters, of the mutators a match on this map is
+/// started with.
+pub(crate) fn mutator_packages(installed: &Installed, folder: &Path, map: &str) -> Vec<String> {
+    let Some(quick) = Quick::open(installed, folder) else {
+        return Vec::new();
+    };
+    if quick.kept.without_mutators || quick.kind_for(map, None).is_none() {
+        return Vec::new();
+    }
+    let mutators = quick.mutators();
+    let packages = mutators.iter().filter_map(|name| name.split('.').next());
+    packages.map(str::to_lowercase).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

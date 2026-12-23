@@ -12,7 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::archive::Kind;
-use super::later;
+use super::{later, own};
 
 pub const MAPS: &str = "Maps";
 
@@ -131,6 +131,11 @@ pub fn sort(game: &str, unpacked: &Path) -> io::Result<Result> {
     let mut at: HashMap<(String, String), usize> = HashMap::new();
     let mut texts = Vec::new();
     let own = all.iter().find_map(|path| own_folder(unpacked, path));
+    // The other kind: only its settings in `System` tell of its folder.
+    let beside = match own {
+        Some(_) => None,
+        None => own::folder_among(game, &all),
+    };
     for path in all {
         let name = path
             .file_name()
@@ -162,7 +167,13 @@ pub fn sort(game: &str, unpacked: &Path) -> io::Result<Result> {
         let Some(folder) = folder(game, ending) else {
             continue;
         };
-        let folder = inside.unwrap_or_else(|| folder.to_owned());
+        let in_beside = beside.as_ref().filter(|name| {
+            let mut parts = path.strip_prefix(unpacked).unwrap_or(&path).components();
+            parts.any(|part| part.as_os_str().eq_ignore_ascii_case(name))
+        });
+        let folder = inside
+            .or_else(|| within(in_beside?, folder))
+            .unwrap_or_else(|| folder.to_owned());
         let sorted = Sorted {
             from: path,
             folder: folder.clone(),
@@ -180,7 +191,7 @@ pub fn sort(game: &str, unpacked: &Path) -> io::Result<Result> {
             Some(_) => {}
         }
     }
-    result.start = own.map(|(_, name)| name);
+    result.start = own.map(|(_, name)| name).or(beside);
     result.readme = readme(&texts);
     Ok(result)
 }
@@ -309,17 +320,51 @@ fn named_in_settings(folder: &Path) -> Option<String> {
     });
     settings.iter().find_map(|path| {
         let (text, _) = crate::screen::read(path).ok()?;
-        text.lines().find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            if !key.trim_start_matches('+').eq_ignore_ascii_case("paths") {
-                return None;
-            }
-            let (name, rest) = value.trim().strip_prefix("../")?.split_once('/')?;
-            let known = |part: &str| FOLDERS.iter().any(|one| one.eq_ignore_ascii_case(part));
-            let within = rest.split('/').next().is_some_and(known);
-            (within && !known(name) && is_plain(name)).then(|| name.to_owned())
-        })
+        text.lines().find_map(folder_in)
     })
+}
+
+/// The folder beside those of the game that a line of settings names.
+pub(super) fn folder_in(line: &str) -> Option<String> {
+    let (key, value) = line.split_once('=')?;
+    if !key.trim_start_matches('+').eq_ignore_ascii_case("paths") {
+        return None;
+    }
+    let (name, rest) = value.trim().strip_prefix("../")?.split_once('/')?;
+    let known = |part: &str| FOLDERS.iter().any(|one| one.eq_ignore_ascii_case(part));
+    let within = rest.split('/').next().is_some_and(known);
+    (within && !known(name) && is_plain(name)).then(|| name.to_owned())
+}
+
+/// Where in the folder of such a mod the files for a folder of the game go.
+/// What is for `System` stays with the programs: its settings have to be
+/// there.
+pub(super) fn within(own: &str, folder: &str) -> Option<String> {
+    let kept = folder == FOLDERS[0] || !FOLDERS.contains(&folder);
+    (!kept).then(|| format!("{own}/{folder}"))
+}
+
+/// Whether a file with this ending is a text beside the packages.
+pub(super) fn is_text(ending: &str) -> bool {
+    TEXTS.contains(&ending) || ["ini", "ucl", "upl", "txt"].contains(&ending)
+}
+
+/// The maps of a mod in the order they are offered. The rooms the engine
+/// waits in, black and empty, are none to begin on, and what only shows the
+/// name of the mod comes last.
+pub(super) fn to_play(mut maps: Vec<String>) -> Vec<String> {
+    maps.retain(|map| {
+        !["entry", "index"]
+            .iter()
+            .any(|one| map.eq_ignore_ascii_case(one))
+    });
+    maps.sort_by_key(|map| {
+        let map = map.to_lowercase();
+        ["logo", "credits", "startup", "nointro"]
+            .iter()
+            .any(|one| map.contains(one))
+    });
+    maps
 }
 
 /// Where in such a folder a file is: `KFMod20/System`.

@@ -130,7 +130,7 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `set_fullscreen`, `drag_window` | The window itself |
 | `install_plan`, `install`, `cancel_install` | What an installation would fetch, the installation itself, and its end |
 | `mods_search`, `mods_news`, `mod_details`, `open_mod_page` | What the Unreal Archive has for a game: searched, the latest, and one of them with its files and pictures |
-| `mods_library`, `mod_fetch`, `cancel_mod`, `mod_switch`, `mod_remove`, `mod_readme`, `mods_set` | The library of mods: fetching, switching on and off, taking away, and sets of what is on, see "Mods" below |
+| `mods_library`, `mod_fetch`, `cancel_mod`, `mod_switch`, `mod_lacks`, `mod_remove`, `mod_readme`, `mods_set` | The library of mods: fetching, switching on and off, taking away, and sets of what is on, see "Mods" below |
 | `report_problem` | Writes a problem of the interface into the log |
 
 * Changing layout, navigation, style or even the whole front-end technology
@@ -400,7 +400,19 @@ Only what the engine itself reads is taken out of a download. Programs and
 libraries for an operating system stay out, and installers are never run; the
 packages of the games' own installer (`.umod` and its relatives) are read by
 `umod.rs`. Mods that are a game of their own, such as Killing Floor, are told
-by the file that marks them and started with `-mod=`.
+by the file that marks them and started with `-mod=`. Those of Unreal
+Tournament and UT2003 are told by settings that name a menu out of their own
+packages (`own.rs`). At each start their settings are put together from those
+of the game and what makes the mod what it is. In UT2003 such a mod, Face-Off
+for one, also gets the folder beside those of the game that its settings name:
+some of its files have the names of the game's own.
+
+Before a start on a map or of such a mod, `Mods::lacks` follows what the
+packages themselves name (`package.rs`), those of the chosen mutators
+included. What is missing is fetched first (`mod_lacks`,
+`ui/src/components/mod-parts.ts`); if nobody has it, the user is told and
+decides. The empty rooms the engine waits in, `Entry` and `Index`, are never
+offered as a map to begin on.
 
 The two later games keep what is added to them in the documents of the user
 (`later.rs`): Unreal Tournament 3 in a tree like its own, where the last

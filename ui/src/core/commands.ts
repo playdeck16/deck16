@@ -279,6 +279,11 @@ export const cancelMod = (page: string) => call<void>("cancel_mod", { page });
 export const modSwitch = (game: string, id: string, on: boolean, replace: boolean) =>
   call<ModOutcome>("mod_switch", { game, id, on, replace });
 
+/** The packages a start on this map, or of this mod as a game of its own,
+ *  would look for in vain. */
+export const modLacks = (game: string, id: string | null, map: string | null) =>
+  call<string[]>("mod_lacks", { game, id, map });
+
 export const modRemove = (game: string, id: string) => call<void>("mod_remove", { game, id });
 
 export const modReadme = (id: string) => call<string | null>("mod_readme", { id });

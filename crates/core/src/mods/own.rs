@@ -11,27 +11,54 @@
 //! whatever belongs to its packages. The result takes the place of the file
 //! the mod brought, in its copy inside the game. What the user changes in
 //! the mod goes into the library with it, see [`super::Mods::switch`].
+//!
+//! UT2003 has mods of this kind too: Face-Off. They name their menu in
+//! another place, and look for their files in a folder of their own beside
+//! those of the game, because some have the names the game's have.
 
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::sort;
 use crate::play::Place;
 use crate::screen;
 
-const GAME: &str = "ut99";
+const UT99: &str = "ut99";
+const UT2003: &str = "ut2003";
 /// Stands in a file of keys that has been put together already. The game
 /// keeps what it does not know.
 const DONE: &str = "Deck16.Keys";
 
-/// What makes a mod a game of its own, by section.
-const ITS_OWN: [(&str, &[&str]); 2] = [
+/// What makes a mod a game of its own, by section. The last two of the first
+/// and all of the second only UT2003 knows.
+const ITS_OWN: [(&str, &[&str]); 3] = [
     (
         "Engine.Engine",
-        &["Console", "DefaultGame", "DefaultServerGame"],
+        &[
+            "Console",
+            "DefaultGame",
+            "DefaultServerGame",
+            "GUIController",
+        ],
+    ),
+    (
+        "Engine.GameEngine",
+        &[
+            "MainMenuClass",
+            "ConnectingMenuClass",
+            "DisconnectMenuClass",
+        ],
     ),
     ("URL", &["Class", "LocalMap", "Map"]),
+];
+
+/// Where a mod names a menu of its own.
+const MENUS: [(&str, &str); 3] = [
+    ("Engine.Engine", "Console"),
+    ("Engine.Engine", "GUIController"),
+    ("Engine.GameEngine", "MainMenuClass"),
 ];
 
 /// Without these nobody gets anywhere, so the user's stay.
@@ -163,6 +190,20 @@ fn settings(mine: &str, its: &str, packages: &HashSet<String>) -> String {
             }
         }
     }
+    // Its folder comes first: of two files with one name its own is meant.
+    let system = "Core.System";
+    if let (Some(from), Some(to)) = (
+        find(&its, system),
+        all.iter_mut()
+            .find(|section| section.name.eq_ignore_ascii_case(system)),
+    ) {
+        let own = |line: &&String| sort::folder_in(line).is_some();
+        let own: Vec<String> = from.lines.iter().filter(own).cloned().collect();
+        to.lines.retain(|line| !own.contains(line));
+        let is_path = |line: &String| line.to_lowercase().starts_with("paths=");
+        let first = to.lines.iter().position(is_path).unwrap_or(to.lines.len());
+        to.lines.splice(first..first, own);
+    }
     with_packages(&mut all, &its, packages);
     written(&all)
 }
@@ -238,21 +279,63 @@ fn talk(command: &str) -> bool {
 /// `files` are the names of those it has in `System`, `folder` where they
 /// lie. Answers with the name of the file.
 pub(super) fn settings_among<'a>(game: &str, files: &[&'a str], folder: &Path) -> Option<&'a str> {
-    if game != GAME {
+    if ![UT99, UT2003].contains(&game) {
         return None;
     }
     let packages = packages(files);
-    files
+    let mut settings: Vec<&str> = files
         .iter()
         .filter(|name| name.to_ascii_lowercase().ends_with(".ini"))
-        .find(|name| {
-            screen::read(&folder.join(name)).is_ok_and(|(text, _)| {
-                screen::value_of(&text, "Engine.Engine", "Console")
-                    .and_then(|console| console.split('.').next())
-                    .is_some_and(|package| packages.contains(&package.to_lowercase()))
-            })
-        })
         .copied()
+        .collect();
+    if game == UT2003 {
+        // Copies to go back to lie beside the ones that count.
+        settings.sort_by_key(|name| (name.to_lowercase().starts_with("def"), name.len()));
+    }
+    settings.into_iter().find(|name| {
+        screen::read(&folder.join(name)).is_ok_and(|(text, _)| {
+            let mut menus = MENUS
+                .iter()
+                .filter_map(|(section, key)| screen::value_of(&text, section, key));
+            menus.any(|class| packages.contains(&package_of(class)))
+        })
+    })
+}
+
+/// The package of a class, which is also written `Class'INF_Console.Console'`.
+fn package_of(class: &str) -> String {
+    let name = class.split('\'').nth(1).unwrap_or(class);
+    let package = name.split('.').next().unwrap_or_default();
+    package.trim().to_lowercase()
+}
+
+/// Whether the settings are put together from those of the game as they are
+/// at each start, and the game has to be made ready as always before.
+pub(super) fn follows(game: &str) -> bool {
+    game == UT2003
+}
+
+/// The folder a mod wants its files in, beside those of the game, by its
+/// settings `name` in `system`.
+pub(super) fn folder_of(name: &str, game: &str, system: &Path) -> Option<String> {
+    if game != UT2003 {
+        return None;
+    }
+    let (text, _) = screen::read(&system.join(name)).ok()?;
+    text.lines().find_map(sort::folder_in)
+}
+
+/// The same for a mod that has just been unpacked.
+pub(super) fn folder_among(game: &str, all: &[PathBuf]) -> Option<String> {
+    let name = |path: &PathBuf| Some(path.file_name()?.to_str()?.to_owned());
+    let names: Vec<String> = all.iter().filter_map(name).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    // They need not lie together.
+    let mut folders: Vec<&Path> = all.iter().filter_map(|path| path.parent()).collect();
+    folders.dedup();
+    folders
+        .into_iter()
+        .find_map(|folder| folder_of(settings_among(game, &names, folder)?, game, folder))
 }
 
 fn packages(files: &[&str]) -> HashSet<String> {
@@ -377,6 +460,13 @@ mod tests {
         assert_eq!(value("s_SWAT.s_SWATGame", "Rounds"), Some("9"));
         assert_eq!(text.matches("[s_SWAT.s_SWATGame]").count(), 1);
         assert_eq!(settings(MINE, &text, &packages), text);
+    }
+
+    #[test]
+    fn a_menu_is_known_however_its_class_is_written() {
+        assert_eq!(package_of("Class'INF_Console.INFc_Console'"), "inf_console");
+        assert_eq!(package_of("Faceoff.FOGUI_MainMenu"), "faceoff");
+        assert_eq!(package_of("None"), "none");
     }
 
     #[test]

@@ -19,6 +19,7 @@ import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
 import { PLAIN } from "./components/fine.ts";
 import { showFinds } from "./components/finds.ts";
+import { completeMods } from "./components/mod-parts.ts";
 import { refreshMods } from "./components/mod-work.ts";
 import { RENDERERS } from "./components/remastered.ts";
 import { hasHint, tellBefore } from "./components/before.ts";
@@ -396,6 +397,7 @@ export class App {
       }
       // Without it nothing in such a game can be pressed.
       if ((await lacksPad(this, game)) && !(await askForPad(this, called ?? this.nameOf(game)))) return;
+      if (!(await completeMods(this, game, first))) return;
     } finally {
       this.#asking = false;
     }

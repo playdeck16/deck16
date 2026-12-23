@@ -57,6 +57,7 @@
     "allow-mod-fetch",
     "allow-cancel-mod",
     "allow-mod-switch",
+    "allow-mod-lacks",
     "allow-mod-remove",
     "allow-mod-readme",
     "allow-mods-set",

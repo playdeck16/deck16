@@ -1764,18 +1764,22 @@ impl Shell {
         if let Some(extra) = extra {
             (installed, first) = installed.with_extra(extra).map_err(refused)?;
         }
-        let own = own.map(|id| self.mods.start(&id, &installed.place));
-        let own = own.transpose().map_err(|error| {
-            self.logged(
-                "game-not-started",
-                ErrorInfo {
-                    code: "io-error",
-                    message: format!("the settings of the mod cannot be written: {error}"),
-                    details: Vec::new(),
-                },
-            )
-        })?;
-        let own = own.flatten();
+        let as_own_game = own;
+        let start_mod = || {
+            let id = as_own_game.as_deref();
+            let own = id.map(|id| self.mods.start(id, &installed.place));
+            own.transpose().map(Option::flatten).map_err(|error| {
+                self.logged(
+                    "game-not-started",
+                    ErrorInfo {
+                        code: "io-error",
+                        message: format!("the settings of the mod cannot be written: {error}"),
+                        details: Vec::new(),
+                    },
+                )
+            })
+        };
+        let own = start_mod()?;
         first.extend(own.iter().flat_map(|own| own.arguments.clone()));
         first.extend(self.mods.begin_on(&installed, map.as_ref()));
         let visitor = server
@@ -1794,8 +1798,10 @@ impl Shell {
         let ready = installed.complete && !installed.running;
         let mut styles = Styles::load(&self.data_dir);
         // With settings that are not those of the main game.
+        let follows = own.as_ref().is_some_and(|own| own.follows);
+        let own = own.filter(|own| !own.follows);
         let apart = is_xmp || own.is_some();
-        let style = if apart {
+        let style = if apart || follows {
             Style::Original
         } else {
             style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default())
@@ -2086,6 +2092,10 @@ impl Shell {
         if let Some(folder) = started.place.executable.parent() {
             needs::lend_sound(folder, &self.data_dir);
         }
+        if follows {
+            // The settings of the game are ready now, down to its window.
+            start_mod()?;
+        }
         let child = play::start(&started, visitor, &first);
         measure::forget();
         let child = child.map_err(refused)?;
@@ -2102,7 +2112,7 @@ impl Shell {
             let here = screens.filter(|_| frame.is_some());
             crate::window_mode::laid_at(here.and_then(|screens| screens.here.area()));
         }
-        if !apart && styles.last.insert(game.to_owned(), style) != Some(style) {
+        if !apart && !follows && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }
         self.write(
@@ -2129,7 +2139,7 @@ impl Shell {
             // Only a note for next time; the game is on its way already.
             let _ = self.servers.joined(game, address);
         }
-        let rescue = (!apart).then(|| (installed.place.clone(), remastered));
+        let rescue = (!apart && !follows).then(|| (installed.place.clone(), remastered));
         self.follow(game, child, PATIENCE, rescue, shown);
         Ok(())
     }
@@ -2487,6 +2497,19 @@ impl Shell {
         self.mods
             .switch(&installed, id, on, replace)
             .map_err(|error| self.mod_error(&error))
+    }
+
+    /// The packages a start would miss, see [`Mods::lacks`]. `id` is the
+    /// mod that is started as a game of its own, `map` where the game begins.
+    pub fn mod_lacks(
+        &self,
+        game: &str,
+        id: Option<&str>,
+        map: Option<&str>,
+    ) -> Result<Vec<String>, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game);
+        let lacks = installed.map(|installed| self.mods.lacks(&installed, id, map));
+        Ok(lacks.unwrap_or_default())
     }
 
     pub fn mod_remove(&self, game: &str, id: &str) -> Result<(), ErrorInfo> {

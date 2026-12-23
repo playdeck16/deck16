@@ -314,7 +314,7 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
         _ => display.size.1,
     };
     if wish.game == "ut2004" {
-        // Its menus grow by themselves.
+        // Its menus take their fonts from a list: lay_menus_2004.
         lay_messages(user, height);
         return;
     }
@@ -524,13 +524,17 @@ fn team_mod(place: &Place) -> Option<String> {
 fn lay_menus_2004(place: &Place, height: u32) -> io::Result<()> {
     const TRANSLATIONS: &str = "SystemLocalized";
     const MENUS: &str = "GUI2K4";
-    let from = place
-        .install_dir
-        .join("Contents/Resources")
-        .join(TRANSLATIONS);
-    if !from.is_dir() {
+    // The folder of the program holds the bundle, and the bundle the program
+    // two folders deep.
+    let Some(from) = place
+        .executable
+        .parent()
+        .and_then(Path::parent)
+        .map(|contents| contents.join("Resources").join(TRANSLATIONS))
+        .filter(|from| from.is_dir())
+    else {
         return Ok(());
-    }
+    };
     for language in fs::read_dir(from)?.flatten() {
         let name = language.file_name();
         let file = Path::new(&name).join(MENUS).with_extension(&name);
@@ -574,6 +578,8 @@ fn menus_2004(text: &str, height: u32) -> String {
     /// The sizes there are: every even one.
     const SIZES: std::ops::RangeInclusive<u32> = 8..=34;
     const FAMILY: &str = "2K4Fonts.Verdana";
+    /// What some of the lists name for the narrowest screens.
+    const SMALLEST: &str = "2K4Fonts.FontSmallText";
     if height <= MADE_FOR {
         return text.to_owned();
     }
@@ -584,12 +590,27 @@ fn menus_2004(text: &str, height: u32) -> String {
         if let Some(name) = said.strip_prefix('[') {
             section = name.trim_end_matches(']');
         }
-        let largest = said
+        // One for each width of the screen, the last for the widest. The
+        // list of the main menu begins with a font of another family, which
+        // the game stretches itself: that one stays.
+        let names: Vec<&str> = said
             .strip_prefix("FontArrayNames=(")
-            .and_then(|list| list.trim_end_matches(')').rsplit(',').next())
-            .and_then(|name| name.trim_matches('"').strip_prefix(FAMILY))
-            .and_then(|size| size.parse::<u32>().ok())
-            .filter(|_| section.starts_with("fntUT2"));
+            .filter(|_| section.starts_with("fntUT2"))
+            .map(|list| list.trim_end_matches(')').split(',').collect())
+            .unwrap_or_default();
+        let size_of = |name: &&str| {
+            let name = name.trim_matches('"');
+            match name.strip_prefix(FAMILY) {
+                Some(size) => size.parse::<u32>().ok(),
+                None => (name == SMALLEST).then_some(0),
+            }
+        };
+        let largest = names
+            .iter()
+            .map(size_of)
+            .collect::<Option<Vec<u32>>>()
+            .and_then(|sizes| sizes.last().copied())
+            .filter(|usual| *usual > 0);
         match largest {
             Some(usual) => {
                 // The bar of a window has a fixed height.
@@ -600,7 +621,9 @@ fn menus_2004(text: &str, height: u32) -> String {
                 };
                 let size =
                     (usual * height / MADE_FOR / 2 * 2).clamp(*SIZES.start(), most.max(usual));
-                new.push_str(&format!("FontArrayNames=(\"{FAMILY}{size}\")"));
+                // As many as before: the game counts them off by the width.
+                let all = vec![format!("\"{FAMILY}{size}\""); names.len()];
+                new.push_str(&format!("FontArrayNames=({})", all.join(",")));
                 new.push_str(&line[said.len()..]);
             }
             None => new.push_str(line),
@@ -1021,26 +1044,37 @@ mod tests {
 
     #[test]
     fn the_menus_of_2004_grow_with_the_screen() {
-        let text = "[fntUT2k4Default]\r\nFontArrayNames=(\"2K4Fonts.Verdana10\")\r\n\
-            [fntUT2k4MidGame]\r\nFontArrayNames=(\"UT2003Fonts.FontEurostile17\")\r\n\
-            [fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.FontSmallText\",\"2K4Fonts.Verdana14\")\r\n";
-        assert_eq!(menus_2004(text, 1080), text);
-        let large = menus_2004(text, 2160);
-        assert!(large.contains("[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.Verdana24\")\r\n"));
+        let main = "[fntUT2k4MainMenu]\r\nFontArrayNames=(\"2K4Fonts.Impact32\",\"2K4Fonts.Verdana24\")\r\n";
+        let text = format!(
+            "[fntUT2k4Default]\r\nFontArrayNames=(\"2K4Fonts.Verdana10\")\r\n\
+            [fntUT2k4MidGame]\r\nFontArrayNames=(\"UT2003Fonts.FontEurostile17\")\r\n{main}\
+            [fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.FontSmallText\",\"2K4Fonts.Verdana14\")\r\n"
+        );
+        assert_eq!(menus_2004(&text, 1080), text);
+        let large = menus_2004(&text, 2160);
+        // One for every width the game asks for, as before.
+        assert!(large.contains(
+            "[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.Verdana24\",\"2K4Fonts.Verdana24\")\r\n"
+        ));
         assert!(large.contains("(\"2K4Fonts.Verdana14\")") && large.contains("FontEurostile17"));
+        // The game stretches the main menu itself.
+        assert!(large.contains(main));
     }
 
     #[test]
     fn menus_the_user_translated_stay() {
         let dir = tempfile::tempdir().unwrap();
+        // As the catalog lays it out: the folder with the programs, and the
+        // program in its bundle.
         let place = Place {
-            install_dir: dir.path().join("UT2004.app"),
+            executable: dir.path().join("UT2004.app/Contents/MacOS/UT2004"),
+            install_dir: dir.path().to_owned(),
             data_dir: dir.path().join("data"),
             ..place(dir.path(), "UT2004")
         };
-        let inside = place
-            .install_dir
-            .join("Contents/Resources/SystemLocalized/int");
+        let inside = dir
+            .path()
+            .join("UT2004.app/Contents/Resources/SystemLocalized/int");
         fs::create_dir_all(&inside).unwrap();
         let text = "[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.FontSmallText\",\"2K4Fonts.Verdana14\")\r\n";
         fs::write(inside.join("GUI2K4.int"), text).unwrap();

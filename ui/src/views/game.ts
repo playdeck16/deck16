@@ -9,6 +9,7 @@ import { hdSwitch } from "../components/hd.ts";
 import { askKey } from "../components/key.ts";
 import { askToLeave } from "../components/leave.ts";
 import { returnToGame } from "../core/commands.ts";
+import { DEMO_GAMES, demoRows } from "../components/demos.ts";
 import { askWhere, choiceOf } from "../components/missions.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
@@ -297,19 +298,63 @@ export function gameView(app: App): View {
   let shownLogo: string | undefined;
   let shownWay = "";
   const lasting = [kicker, heading, tagline, card];
+  /** Which side of the card is up, where a game has two: the one to play
+   *  from, or its demos. Whoever comes to a game finds the first. */
+  let shownSide: "play" | "demos" = "play";
+  /** The demos that are shown, as long as they are: they keep what is being
+   *  done in them while the rest of the card is made anew. */
+  let demoSide: { game: string; element: HTMLElement } | null = null;
+  const timing = { duration: 280, easing: "cubic-bezier(.25,.7,.35,1)" };
 
-  /** Another version was chosen: what is new fades in, and what stays glides
-   *  to its new place. */
-  const ease = (before: number[]) => {
+  /** What stays glides to its new place. */
+  const glide = (before: number[]) => {
     if (reducedMotion()) return;
-    const timing = { duration: 280, easing: "cubic-bezier(.25,.7,.35,1)" };
     const places = lasting.map((part) => part.getBoundingClientRect().top);
     lasting.forEach((part, i) => {
       const way = before[i]! - places[i]!;
       if (Math.abs(way) > 0.5) part.animate([{ transform: `translateY(${way}px)` }, { transform: "none" }], timing);
     });
+  };
+
+  /** Another version was chosen: what is new fades in, and what stays glides
+   *  to its new place. */
+  const ease = (before: number[]) => {
+    if (reducedMotion()) return;
+    glide(before);
     for (const part of card.children) part.animate([{ opacity: 0 }, {}], timing);
   };
+
+  /** Turns the card over. */
+  const turnTo = (side: "play" | "demos") => {
+    if (side === shownSide) return;
+    const before = lasting.map((part) => part.getBoundingClientRect().top);
+    // The demos get the height of the other side at least, so that nothing
+    // moves; with many of them the card grows, and the rest glides.
+    card.style.minHeight = side === "demos" ? `${card.offsetHeight}px` : "";
+    shownSide = side;
+    putInfo();
+    glide(before);
+  };
+
+  /** The two sides of a card to choose from, like the tabs of index cards. */
+  const sideTabs = (recording: boolean): HTMLElement =>
+    h(
+      "div",
+      { class: "card-tabs", role: "tablist" },
+      ...(["play", "demos"] as const).map((side) =>
+        h(
+          "button",
+          {
+            type: "button",
+            role: "tab",
+            "aria-selected": String(side === shownSide),
+            on: { click: () => turnTo(side) },
+          },
+          app.text(side === "play" ? "game.play" : "demos.title"),
+          side === "demos" && recording && h("i", { class: "rec-light", role: "img", "aria-label": app.text("demos.isOn") }),
+        ),
+      ),
+    );
 
   /** How a game gets online today, with the way to the people who run it. */
   const onlineNote = ({ text, link, linkText }: NonNullable<Look["online"]>) =>
@@ -624,7 +669,21 @@ export function gameView(app: App): View {
       );
     }
     tagline.textContent = look.tagline ? app.text(look.tagline) : "";
-    const parted: (Node | false | null | undefined)[] = [
+    // A game that records its matches has two sides to its card. While it
+    // runs or is being set up, there is only what belongs to that.
+    const sides = !!installed && !installing && !running && DEMO_GAMES.includes(game.id);
+    const recording = sides && app.state.recording[game.id] === true;
+    const tabs = sides && sideTabs(recording);
+    if (sides && shownSide === "demos") {
+      if (demoSide?.game !== game.id || !demoSide.element.isConnected) {
+        demoSide = { game: game.id, element: demoRows(app, game.id) };
+      }
+    } else {
+      demoSide = null;
+      card.style.minHeight = "";
+    }
+    const parted: (Node | false | null | undefined)[] = demoSide ? [tabs, demoSide.element] : [
+      tabs,
       h("p", { class: `status ${installed ? "available" : availability.kind}` }, statusText(app, game)),
       ratingLine(app, game),
       facts.length > 0 &&
@@ -632,6 +691,14 @@ export function gameView(app: App): View {
       online,
       ...parts,
       actions.length > 0 && h("div", { class: "actions" }, ...actions),
+      // Nobody should record without knowing it.
+      recording &&
+        h(
+          "p",
+          { class: "recording" },
+          h("i", { class: "rec-light" }),
+          h("button", { type: "button", class: "link", on: { click: () => turnTo("demos") } }, app.text("demos.isOn")),
+        ),
       levels,
       ...notes.map((note) => h("p", { class: "note" }, note)),
       // One system alone says nothing.
@@ -645,7 +712,9 @@ export function gameView(app: App): View {
           ),
         ),
     ];
-    card.replaceChildren(...parted.filter((part) => part instanceof Node));
+    // The demos stay where they are: only the tabs above them are new.
+    if (demoSide && tabs && card.lastElementChild === demoSide.element) card.firstElementChild?.replaceWith(tabs);
+    else card.replaceChildren(...parted.filter((part) => part instanceof Node));
     editionLine.hidden = look.editions.length < 2;
     editionLine.replaceChildren(
       h("span", {}, `${app.text("game.edition")}: ${app.editionTitle(edition)} · ${app.editionOrigin(edition)}`),
@@ -763,10 +832,11 @@ export function gameView(app: App): View {
     update: (_, changed) => {
       if (["game", "installed", "consoles", "turning", "playing", "installing"].some((part) => changed.has(part as "game"))) putWays();
       if (changed.has("game") || changed.has("boxes")) {
+        if (changed.has("game")) shownSide = "play";
         swapBox();
         putInfo();
         void putOnline();
-      } else if (["installed", "consoles", "playing", "styles"].some((part) => changed.has(part as "styles"))) putInfo();
+      } else if (["installed", "consoles", "playing", "styles", "recording"].some((part) => changed.has(part as "styles"))) putInfo();
       else if (changed.has("installing")) {
         // Built anew only when it begins or ends, not with every step.
         if (installState() !== shownInstall) putInfo();

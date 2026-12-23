@@ -11,6 +11,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::demos;
 use crate::disc;
 use crate::emulator::port::Port;
 use crate::emulator::recognise::{self, Console, Found, SystemFile};
@@ -107,6 +108,19 @@ pub enum What {
     },
     System {
         file: SystemFile,
+    },
+    /// A match recorded in a game, to be watched there.
+    Recording {
+        game: String,
+        /// The map it was played on, if it says so.
+        map: Option<String>,
+        /// The files it was made with that the game does not have. Without
+        /// them the game cannot show it.
+        missing: Vec<String>,
+        /// The game is there to take it.
+        installed: bool,
+        /// It is among the recordings of the game already.
+        there: bool,
     },
     /// A disc that can only be told once it is unpacked.
     Disc,
@@ -538,6 +552,9 @@ fn look_files(
                 entries: Vec::new(),
             };
             finds.push(find(name, size, what, source));
+        } else if has(&name, demos::ENDINGS) {
+            let what = recording(&file, context);
+            finds.push(find(name, size, what, Source::Files(vec![file])));
         } else if is_part(&name) {
             loose_parts.push(file);
         } else {
@@ -747,6 +764,27 @@ fn is_closed(file: &Path) -> bool {
 }
 
 /// The game a disc or a setup is for, by the names around it.
+/// A recorded match, told by its ending and by what it names: which game
+/// it is of, and what that game lacks to show it.
+fn recording(file: &Path, context: &Context) -> What {
+    let Some((game, inside)) = demos::of_game(file) else {
+        return What::Unknown;
+    };
+    let place = context
+        .place(game)
+        .map(|installed| &installed.place)
+        .filter(|place| demos::folder(game, place).is_some());
+    What::Recording {
+        game: game.to_owned(),
+        missing: place
+            .map(|place| demos::missing(place, &inside))
+            .unwrap_or_default(),
+        installed: place.is_some(),
+        there: place.is_some_and(|place| demos::is_there(game, place, file)),
+        map: inside.map,
+    }
+}
+
 fn game_of(names: &[String], files: &[PathBuf], context: &Context) -> What {
     if let Some(game) = names.iter().find_map(|name| game_named(name)) {
         return What::Game {
@@ -997,6 +1035,11 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     };
     let inner = |endings: &[&str]| names.iter().filter(|name| has(name, endings)).count();
     let discs = inner(IMAGES) + inner(ARCHIVES);
+    // Recorded matches say what they are only when they are read. What is
+    // packed with them, the map perhaps, is looked at beside them.
+    if discs == 0 && inner(&["exe"]) == 0 && inner(demos::ENDINGS) > 0 {
+        return Looked::Open(vec![whole(What::Unknown)], unpacked);
+    }
     let mut packages: Vec<String> = names
         .iter()
         .filter(|name| is_part(name))
@@ -1311,7 +1354,9 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
                 };
                 (needs, wine)
             }
-            What::Textures { .. } | What::Additions { .. } => (content, None),
+            What::Textures { .. } | What::Additions { .. } | What::Recording { .. } => {
+                (content, None)
+            }
             What::ConsoleGame { title, .. } => {
                 let emulator = crate::emulator::set_up::to_fetch(title, &context.data_dir);
                 (if packed { content } else { 0 }, emulator)
@@ -1373,6 +1418,17 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
             } => (
                 *installed,
                 context.place(game).map(|game| game.place.data_dir.clone()),
+            ),
+            What::Recording {
+                game,
+                installed,
+                there,
+                ..
+            } => (
+                *installed && !*there,
+                context
+                    .place(game)
+                    .and_then(|installed| demos::folder(game, &installed.place)),
             ),
             What::ConsoleGame { .. } | What::System { .. } | What::Disc => {
                 (true, packed.then(|| context.brought_dir()))
@@ -1483,6 +1539,8 @@ pub struct Brought {
     pub added: BTreeMap<String, u32>,
     /// Those for the library of mods, see [`Context::library`].
     pub mods: Vec<mods::Own>,
+    /// Recorded matches that are among those of their game now, by game.
+    pub recordings: BTreeMap<String, u32>,
     /// Those that were there already and stayed as they were.
     pub kept: u32,
     /// Names of finds that turned out to be nothing Deck16 knows.
@@ -1564,6 +1622,20 @@ pub fn bring(
                 let (added, kept) = (added?, kept);
                 *brought.added.entry(game.clone()).or_default() += added;
                 brought.kept += kept;
+            }
+            (What::Recording { game, .. }, source) => {
+                let Some(place) = context.place(game) else {
+                    continue;
+                };
+                let folder = demos::folder(game, &place.place).unwrap_or_default();
+                for file in source.files() {
+                    let taken =
+                        demos::take(game, &place.place, &file).map_err(write_error(&folder))?;
+                    match taken.fresh {
+                        true => *brought.recordings.entry(game.clone()).or_default() += 1,
+                        false => brought.kept += 1,
+                    }
+                }
             }
             (What::Download { sha256, .. }, source) => {
                 let own: Vec<(String, PathBuf)> = keep_opened(&source.files(), context)
@@ -2390,6 +2462,68 @@ mod tests {
         // Without the game there is nowhere to put them.
         let nowhere = context_without(dir.path());
         let finds = look(&[dir.path().join("mappack.zip")], &nowhere, &mut || true);
+        assert!(!finds[0].usable);
+    }
+
+    #[test]
+    fn a_recorded_match_goes_to_its_game_and_says_what_it_lacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut context = context(dir.path(), None, &["ut99"]);
+        let game = dir.path().join("ut99");
+        context.installed[0].place.settings = Some(game.join("System/UnrealTournament.ini"));
+        let files = [
+            ("1C69657611D38AC04F0046AB5B5DC0CB", "Botpack", "Botpack.u"),
+            ("46A54E61447D24626E236AAF3C7A7287", "DM-Far", "DM-Far.unr"),
+        ];
+        let packed = dir.path().join("packed");
+        put(
+            &packed.join("cup final.dem"),
+            &demos::sample("DM-Far", &files),
+        );
+        put(&packed.join("readme.txt"), b"hello");
+        let archive = dir.path().join("demos.zip");
+        pack(&packed, &archive, "zip");
+        // What only ends like a recording is none.
+        let other = dir.path().join("other.dem");
+        put(&other, &[7; 4_000]);
+
+        let finds = look(&[archive, other], &context, &mut || true);
+        assert_eq!(
+            finds[0].what,
+            What::Recording {
+                game: "ut99".to_owned(),
+                map: Some("DM-Far".to_owned()),
+                missing: vec!["DM-Far.unr".to_owned(), "Botpack.u".to_owned()],
+                installed: true,
+                there: false,
+            }
+        );
+        assert!(finds[0].usable && finds[0].name == "cup final.dem");
+        assert_eq!(finds[0].target, Some(game.join("System")));
+        let unknown = finds.iter().find(|find| find.name == "other.dem").unwrap();
+        assert_eq!((&unknown.what, unknown.usable), (&What::Unknown, false));
+        let cancel = Cancel::default();
+        let chosen = [finds[0].id];
+        let brought = bring(&finds, &chosen, false, &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.recordings.get("ut99"), Some(&1));
+        assert!(game.join("System/cup_final.dem").is_file());
+
+        // Dropped again it is there already, and nothing is to do.
+        let again = dir.path().join("again/cup final.dem");
+        put(&again, &demos::sample("DM-Far", &files));
+        let finds = look(std::slice::from_ref(&again), &context, &mut || true);
+        assert!(matches!(finds[0].what, What::Recording { there: true, .. }));
+        assert!(!finds[0].usable);
+        // Without the game there is nowhere to put it.
+        let nowhere = context_without(dir.path());
+        let finds = look(&[again], &nowhere, &mut || true);
+        assert!(matches!(
+            finds[0].what,
+            What::Recording {
+                installed: false,
+                ..
+            }
+        ));
         assert!(!finds[0].usable);
     }
 

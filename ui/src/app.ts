@@ -17,6 +17,7 @@ import { isPort, listTitles, type Title } from "./data/titles.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
+import { PLAIN } from "./components/fine.ts";
 import { showFinds } from "./components/finds.ts";
 import { refreshMods } from "./components/mod-work.ts";
 import { RENDERERS } from "./components/remastered.ts";
@@ -51,6 +52,10 @@ export interface State extends Preferences {
   finished: readonly Finished[];
   /** "Original" and "Remastered", for the games that have both. */
   styles: Styles;
+  /** The games that record their matches by themselves, as far as they can. */
+  recording: Readonly<Record<string, boolean>>;
+  /** Counts up when recorded matches were dropped: their lists are read anew. */
+  demosBrought: number;
   /** The full server a free place is wanted on. */
   wanted: Wanted | null;
   /** What is in the library of mods, once somebody asked. */
@@ -135,6 +140,8 @@ export class App {
       installing: {},
       finished: [],
       styles: { profile: { name: null, team: null }, last: {}, games: {} },
+      recording: {},
+      demosBrought: 0,
       wanted: null,
       mods: null,
       fetching: {},
@@ -477,6 +484,33 @@ export class App {
     if (JSON.stringify(styles) !== JSON.stringify(this.state.styles)) this.store.set({ styles });
   }
 
+  /** Reads which games record their matches by themselves. */
+  async refreshRecording(): Promise<void> {
+    const { games } = await commands.fine();
+    const on = Object.entries(games).filter(([, choice]) => choice.record);
+    const recording = Object.fromEntries(on.map(([game]) => [game, true]));
+    if (!isSame(recording, this.state.recording)) this.store.set({ recording });
+  }
+
+  /** Lets a game record its matches from its next start on, or no longer. */
+  async setRecording(game: string, on: boolean): Promise<void> {
+    const before = this.state.recording;
+    const recording = { ...before };
+    if (on) recording[game] = true;
+    else delete recording[game];
+    this.store.set({ recording });
+    try {
+      // Read anew: the other fine choices may have changed meanwhile.
+      const { mouse, player, games } = await commands.fine();
+      await commands.setFine({ mouse, player, games: { ...games, [game]: { ...(games[game] ?? PLAIN), record: on } } });
+      // What is written counts, whatever was read meanwhile.
+      await this.refreshRecording();
+    } catch (thrown) {
+      this.store.set({ recording: before });
+      toast(this.errorText(thrown));
+    }
+  }
+
   async #keep(saved: Promise<void>): Promise<void> {
     try {
       await saved;
@@ -523,6 +557,10 @@ export class App {
     for (const [game, count] of brought.added) {
       toast(this.text("finds.added", { count, game: this.nameOf(game) }));
     }
+    for (const [game, count] of brought.recordings) {
+      toast(this.text("finds.recordings", { count, game: this.nameOf(game) }));
+    }
+    if (brought.recordings.length > 0) this.store.set({ demosBrought: this.state.demosBrought + 1 });
     if (brought.kept > 0) toast(this.text("finds.kept", { count: brought.kept }));
     if (brought.remembered > 0) toast(this.text("finds.remembered", { count: brought.remembered }));
     if (brought.nothing.length > 0) {

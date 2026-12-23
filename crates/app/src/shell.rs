@@ -59,7 +59,10 @@ use crate::session::{GameEnd, Session};
 const LINKS: &str = include_str!("../links.json");
 
 /// Codes of the errors that come from this shell and not from the core.
-pub const ERROR_CODES: [&str; 7] = [
+pub const ERROR_CODES: [&str; 10] = [
+    "demo-gone",
+    "demo-name",
+    "demo-not-changed",
     "disc-not-read",
     "own-files-missing",
     "install-running",
@@ -68,6 +71,15 @@ pub const ERROR_CODES: [&str; 7] = [
     "style-not-ready",
     "unknown-link",
 ];
+
+/// An error about a recorded match.
+fn demo_error(code: &'static str, message: String) -> ErrorInfo {
+    ErrorInfo {
+        code,
+        message,
+        details: Vec::new(),
+    }
+}
 
 /// Problems the interface may write into the log per run. A loop in the
 /// interface must not flush everything else out of the log.
@@ -131,6 +143,8 @@ pub struct BroughtView {
     pub remembered: u32,
     /// What went into the library of mods.
     pub mods: Vec<BroughtMod>,
+    /// How many recorded matches went to which game.
+    pub recordings: Vec<(String, u32)>,
 }
 
 /// The disc in the drive, if it has a game that can be brought here.
@@ -968,6 +982,7 @@ impl Shell {
             nothing,
             remembered: brought.remembered,
             mods,
+            recordings: brought.recordings.into_iter().collect(),
         })
     }
 
@@ -1933,7 +1948,8 @@ impl Shell {
             }
             let records = fine.games.get(game).is_some_and(|choice| choice.record);
             if records && demo.is_none() {
-                if let Err(error) = demos::wake(game, &installed.place, &mut first) {
+                let map = map.as_ref().map(|first| first.map.as_str());
+                if let Err(error) = demos::record(game, &installed.place, map, &mut first) {
                     self.write(Level::Warning, "recorder-asleep", &error.to_string());
                 }
             }
@@ -2099,6 +2115,50 @@ impl Shell {
     pub fn demos(&self, game: &str) -> Result<Option<Vec<demos::Demo>>, ErrorInfo> {
         let installed = play::find(self.catalog()?, game);
         Ok(installed.and_then(|installed| demos::list(game, &installed.place)))
+    }
+
+    /// The files a recorded match was made with that the game does not
+    /// have; without them the game cannot show it. `None` for a recording
+    /// that is not there.
+    pub fn demo_lacks(&self, game: &str, name: &str) -> Result<Option<Vec<String>>, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game);
+        Ok(installed.and_then(|installed| demos::lacks(game, &installed.place, name)))
+    }
+
+    /// Gives a recorded match another name, and answers with it.
+    pub fn rename_demo(&self, game: &str, name: &str, to: &str) -> Result<String, ErrorInfo> {
+        let gone = || demo_error("demo-gone", format!("{game}: no recording {name}"));
+        let installed = play::find(self.catalog()?, game).ok_or_else(gone)?;
+        demos::rename(game, &installed.place, name, to).map_err(|error| {
+            let code = match &error {
+                demos::DemoError::Gone => "demo-gone",
+                demos::DemoError::Name => "demo-name",
+                demos::DemoError::Taken => "already-exists",
+                demos::DemoError::Io(_) => "demo-not-changed",
+            };
+            let told = demo_error(code, format!("{game}: {name}: {error}"));
+            match error {
+                demos::DemoError::Io(_) => self.logged("demo-not-changed", told),
+                _ => told,
+            }
+        })
+    }
+
+    /// Hands a recorded match to `put`, which lays it into the wastebasket
+    /// of the system. Deck16 itself deletes no recording.
+    pub fn trash_demo(
+        &self,
+        game: &str,
+        name: &str,
+        put: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<(), ErrorInfo> {
+        let gone = || demo_error("demo-gone", format!("{game}: no recording {name}"));
+        let installed = play::find(self.catalog()?, game).ok_or_else(gone)?;
+        let demo = demos::find(game, &installed.place, name).ok_or_else(gone)?;
+        put(&demo.path).map_err(|error| {
+            let told = demo_error("demo-not-changed", format!("{game}: {name}: {error}"));
+            self.logged("demo-not-changed", told)
+        })
     }
 
     /// What was measured of a game, `None` where that is not possible.

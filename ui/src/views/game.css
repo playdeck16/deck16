@@ -198,6 +198,161 @@
   text-decoration: none;
 }
 
+/* ------------------------------------------------- the two sides of a card */
+
+/* Where a game records its matches, the card has two sides, like two index
+   cards behind each other: one to play from, one for the demos. */
+.card-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: -4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.card-tabs button {
+  --cut: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 16px;
+  font: 600 15px/1 var(--display);
+  letter-spacing: 0.02em;
+  color: var(--soft);
+  clip-path: var(--cut-shape);
+  transition:
+    color 0.2s,
+    background 0.2s;
+}
+
+.card-tabs button:hover {
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.06);
+}
+
+.card-tabs button[aria-selected="true"] {
+  color: #fff;
+  background: linear-gradient(180deg, rgb(70 211 234 / 0.14), rgb(70 211 234 / 0.3));
+}
+
+/* The game records: red, as on a recorder. */
+.rec-light {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff5a4d;
+  box-shadow: 0 0 8px #ff5a4d;
+}
+
+.card .recording {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* The side for the demos. It is as tall as the other one at least, so that
+   nothing moves when the card is turned over. */
+.demos {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.demos > .link {
+  align-self: flex-start;
+  font-size: 13px;
+}
+
+/* How to get more of them stands at the foot. */
+.demos > .others {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: #a9b5bd;
+}
+
+.demo-switch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.demo-switch b {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.demo-switch .note {
+  grid-column: 1 / -1;
+}
+
+.demo-list {
+  display: grid;
+}
+
+/* All of them: leafed through inside the card. */
+.demo-list.all {
+  max-height: min(236px, 30vh);
+  padding-right: 8px;
+  overflow-y: auto;
+}
+
+.demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.demo b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.demo-what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+  font-size: 13px;
+  color: #a9b5bd;
+}
+
+/* What is said about one of them, below all of it. */
+.demo > .note {
+  grid-column: 1 / -1;
+}
+
+.demo .actions {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+/* The name of a demo while it is given another one. */
+.demo-field {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.05);
+  border: 1px solid var(--line);
+}
+
+.demo-field:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
 /* What a version for a console needs, and how it runs. */
 
 .card .about {

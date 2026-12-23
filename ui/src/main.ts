@@ -176,7 +176,7 @@ function watchGames(app: App): Promise<void> {
   const look = async () => {
     if (Date.now() - last < 3000) return;
     last = Date.now();
-    await Promise.all([app.refreshInstalled(), app.refreshStyles()]).catch((thrown: unknown) => {
+    await Promise.all([app.refreshInstalled(), app.refreshStyles(), app.refreshRecording()]).catch((thrown: unknown) => {
       commands.reportProblem(commands.asErrorInfo(thrown).message).catch(() => {});
     });
   };

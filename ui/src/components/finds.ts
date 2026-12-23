@@ -7,6 +7,7 @@
 import type { App } from "../app.ts";
 import { chipCorner } from "./activity.ts";
 import { button } from "./controls.ts";
+import { lacksText } from "./demos.ts";
 import { openWorkDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
 import * as commands from "../core/commands.ts";
@@ -55,6 +56,10 @@ function whatText(app: App, { what, note }: Find): string {
       return app.text("finds.consoleGame", {
         game: app.nameOf(what.title), console: COMING[what.title]?.platform ?? CONSOLES[what.console],
       });
+    case "recording":
+      return what.map
+        ? app.text("finds.recordingOn", { game: app.nameOf(what.game), map: what.map })
+        : app.text("finds.recording", { game: app.nameOf(what.game) });
     case "system":
       return app.text(SYSTEM[what.file] ?? "finds.unknown");
     case "disc":
@@ -78,8 +83,12 @@ function whereText(app: App, find: Find): string {
       return app.text(app.state.installed[what.game] ? "error.already-installed" : "error.disc-not-possible");
     }
     if (what.kind === "additions") return app.text("finds.noGame", { game: app.nameOf(what.game) });
+    if (what.kind === "recording") {
+      return what.installed ? app.text("finds.recordingThere") : app.text("finds.noGame", { game: app.nameOf(what.game) });
+    }
     return "";
   }
+  if (what.kind === "recording") return app.text("finds.toDemos", { game: app.nameOf(what.game) });
   if (what.kind === "disc") return app.text("finds.discLater");
   if (what.kind === "download") return app.text(what.installs ? "finds.installs" : "finds.own");
   if (what.kind === "additions" && (MOD_GAMES as readonly string[]).includes(what.game)) {
@@ -91,8 +100,12 @@ function whereText(app: App, find: Find): string {
 }
 
 /** What is wrong with it, and what would be right, where Deck16 can tell. */
-function noteText(app: App, { note, copy }: Find): string {
+function noteText(app: App, { note, copy, what }: Find): string {
   if (copy) return app.text("finds.copy");
+  // Said also where the game is missing: then it is the least of it.
+  if (what.kind === "recording" && what.installed && what.missing.length > 0) {
+    return lacksText(app, what.missing, "finds.recordingLacks", "finds.recordingLacksMore");
+  }
   switch (note?.kind) {
     case "other-version":
       return app.text("finds.otherVersion", { wanted: note.wanted });

@@ -270,6 +270,7 @@ export type What =
   | { kind: "additions"; game: string; maps: number; files: number; installed: boolean }
   | { kind: "console-game"; title: string; console: Console }
   | { kind: "system"; file: SystemFile }
+  | { kind: "recording"; game: string; map: string | null; missing: string[]; installed: boolean; there: boolean }
   | { kind: "disc" }
   | { kind: "other-game"; console: Console; name: string }
   | { kind: "download"; part: "patch" | "disc" | "emulator" | "wine" | "online" | "library"; of: string; installs: boolean }
@@ -332,6 +333,8 @@ export interface Brought {
   remembered: number;
   /** What went into the library of mods. */
   mods: BroughtMod[];
+  /** How many recorded matches went to which game. */
+  recordings: [string, number][];
 }
 
 /** The disc in the drive, with a game that can be brought here. */

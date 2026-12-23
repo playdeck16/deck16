@@ -1239,12 +1239,13 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     // ------------------------------------------------------- the recorder
     if choice.record && can.record {
         match wish.game {
-            // Every match. See `demos::wake` for what else it takes.
+            // Every match. See `demos::record` for what else it takes.
             "ut99" => {
                 let file = game.as_ref().map(|file| file.with_file_name(RECORDER));
                 add(&file, "udemo.DemoSettings", "LevelRecord", "1".into());
             }
-            // The game does it for matches on servers only.
+            // The game does it for matches on servers only; one that begins
+            // on a map is recorded by a command, see `demos::record`.
             "ut2004" => add(user, "XGame.xPlayer", "bAutoDemoRec", "True".into()),
             _ => {}
         }

@@ -25,6 +25,7 @@ mod session;
 mod shell;
 #[cfg(target_os = "macos")]
 mod sound;
+mod trash;
 mod window_mode;
 mod window_place;
 
@@ -736,6 +737,33 @@ fn show_demo(shell: State<'_, Shell>, game: String, name: String) -> Result<(), 
             details: Vec::new(),
         }),
     }
+}
+
+/// The files a recorded match was made with that the game does not have.
+#[tauri::command(async)]
+fn demo_lacks(
+    shell: State<'_, Shell>,
+    game: String,
+    name: String,
+) -> Result<Option<Vec<String>>, ErrorInfo> {
+    shell.demo_lacks(&game, &name)
+}
+
+/// Gives a recorded match another name.
+#[tauri::command(async)]
+fn rename_demo(
+    shell: State<'_, Shell>,
+    game: String,
+    name: String,
+    to: String,
+) -> Result<String, ErrorInfo> {
+    shell.rename_demo(&game, &name, &to)
+}
+
+/// Lays a recorded match into the wastebasket of the system.
+#[tauri::command(async)]
+fn trash_demo(shell: State<'_, Shell>, game: String, name: String) -> Result<(), ErrorInfo> {
+    shell.trash_demo(&game, &name, trash::put)
 }
 
 /// The fine choices and, for each game, what can be chosen.
@@ -1623,6 +1651,9 @@ pub fn run() {
             demos,
             quick_start,
             show_demo,
+            demo_lacks,
+            rename_demo,
+            trash_demo,
             measured,
             fine,
             set_fine,

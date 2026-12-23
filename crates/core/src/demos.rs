@@ -1,19 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Matches recorded by the games themselves, with `demorec` in their
-//! console: which there are, and how a game is started with one.
+//! Matches recorded by the games themselves: which there are, how a game is
+//! started so that it records one or shows one, what a recording needs to
+//! be watched, and how one from somewhere else comes to the others.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
 use crate::play::Place;
+use crate::servers::ahead;
+use crate::servers::join::{self, Needs};
 
 /// The line of console commands the game runs at its start.
 const FILE: &str = "deck16-demo.txt";
+/// How the recordings of the games end.
+pub const ENDINGS: &[&str] = &["dem", "demo4"];
+/// As much of a recording as is read for what it names: that comes first.
+const START: usize = 8 * 1024 * 1024;
+/// It is read in pieces of this size, until the map is named.
+const PIECE: usize = 256 * 1024;
+/// No text of a game is longer, in letters.
+const MAX_WORDS: usize = 4_096;
+/// More files than any recording names.
+const MAX_FILES: usize = 2_000;
+/// The longest name Deck16 gives a recording.
+const MAX_NAME: usize = 64;
+/// How the texts begin that say what a recording needs.
+const USES: &str = "USES";
+const WELCOME: &str = "WELCOME";
+const BEGINNINGS: [&[u8]; 2] = [b"USES GUID=", b"WELCOME LEVEL="];
+/// The name Unreal Tournament 2004 is told for a recording. It is a
+/// pattern the game fills in itself: the map, then year, month, day and
+/// the thousandths of a second since midnight, like
+/// `DM-Rankin-2026-12-23-38467123`. So each match gets a file of its own,
+/// and none is written over by the next.
+const PATTERN: &str = "%m-%td";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Demo {
@@ -28,6 +54,19 @@ pub struct Demo {
     pub playable: bool,
 }
 
+/// Why a recording could not be renamed.
+#[derive(Debug, thiserror::Error)]
+pub enum DemoError {
+    #[error("there is no such recording")]
+    Gone,
+    #[error("the game cannot be told a recording of that name")]
+    Name,
+    #[error("there is a recording of that name already")]
+    Taken,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
 /// Where a game keeps its recordings, and how they end.
 fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
     let system = place.settings.as_ref()?.parent()?;
@@ -36,6 +75,11 @@ fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
         "ut2004" => Some((system.parent()?.join("Demos"), "demo4")),
         _ => None,
     }
+}
+
+/// The folder a game keeps its recordings in. `None` for a game without.
+pub fn folder(game: &str, place: &Place) -> Option<PathBuf> {
+    kept(game, place).map(|(folder, _)| folder)
 }
 
 /// The recordings of a game, the newest first. `None` for a game without.
@@ -67,9 +111,37 @@ pub fn list(game: &str, place: &Place) -> Option<Vec<Demo>> {
     Some(demos)
 }
 
+/// One of the recordings of a game, by its name.
+pub fn find(game: &str, place: &Place, name: &str) -> Option<Demo> {
+    list(game, place)?
+        .into_iter()
+        .find(|demo| demo.name == name)
+}
+
 fn is_plain(name: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_+.()[]".contains(c);
     !name.is_empty() && !name.starts_with(['-', '.']) && name.chars().all(plain)
+}
+
+/// Whether Deck16 gives a recording this name: one the game can be told,
+/// and with no dot in it, which a game may take for the start of an ending.
+fn fits(name: &str) -> bool {
+    is_plain(name) && !name.contains('.') && name.len() <= MAX_NAME
+}
+
+/// The nearest name to this one that Deck16 gives a recording.
+fn fitting(name: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_+()[]".contains(c);
+    let name: String = name
+        .chars()
+        .map(|c| if plain(c) { c } else { '_' })
+        .take(MAX_NAME)
+        .collect();
+    let name = name.trim_start_matches('-');
+    match name.is_empty() {
+        true => "demo".to_owned(),
+        false => name.to_owned(),
+    }
 }
 
 /// Lets the game begin with a recording: puts the command into the file it
@@ -94,15 +166,34 @@ pub fn prepare(
     run_at_start(system, &format!("demoplay {name}\n"), arguments)
 }
 
-/// Wakes the recorder of Unreal Tournament, which lives in the menu and
-/// starts with it: in a game that begins on a map or a server the menu is
-/// not made before somebody opens it. The command makes it, and shows the
-/// objectives in an assault, as the game does there anyway.
-pub fn wake(game: &str, place: &Place, arguments: &mut Vec<String>) -> io::Result<()> {
+/// Lets the game record the match it is started with, where it does not do
+/// so by itself. `map` is the map the game begins on, if it begins on one.
+///
+/// Unreal Tournament records every match once its recorder is told to, but
+/// the recorder lives in the menu and starts with it: in a game that begins
+/// on a map or a server the menu is not made before somebody opens it. A
+/// command makes it, and shows the objectives in an assault, as the game
+/// does there anyway.
+///
+/// Unreal Tournament 2004 records by itself only on servers. A match that
+/// begins on a map is recorded by the command for it, run at the start as
+/// if it had been typed into the console. It ends with the match: the game
+/// does not record the map that follows. (The address of a map can ask for
+/// a recording too, with `?DemoRec=`. That is meant for servers: a game
+/// with a player of its own ends at once with it.)
+pub fn record(
+    game: &str,
+    place: &Place,
+    map: Option<&str>,
+    arguments: &mut Vec<String>,
+) -> io::Result<()> {
     let system = place.settings.as_ref().and_then(|file| file.parent());
-    match system.filter(|_| game == "ut99") {
-        Some(system) => run_at_start(system, "ShowObjectives\n", arguments),
-        None => Ok(()),
+    match (game, system, map) {
+        ("ut99", Some(system), _) => run_at_start(system, "ShowObjectives\n", arguments),
+        ("ut2004", Some(system), Some(_)) => {
+            run_at_start(system, &format!("demorec {PATTERN}\n"), arguments)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -124,24 +215,381 @@ fn run_at_start(system: &Path, command: &str, arguments: &mut Vec<String>) -> io
     }
 }
 
+/// What a recording says of itself at its start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inside {
+    /// The map it was played on, as the game calls it.
+    pub map: Option<String>,
+    /// The packages it names, those of the game itself included.
+    pub packages: Vec<String>,
+    /// The files it was made with.
+    pub needs: Needs,
+}
+
+/// Reads what a recording names, as far as it can be read. `generations`:
+/// the game keeps what servers sent with the generation in the name.
+///
+/// A recording is what the game sent, or would have sent, to somebody who
+/// joins, packet after packet. So it begins like a visit: with the list of
+/// the files that are needed, and then the map. Those are texts, but each
+/// lies where its packet had got to, which may be in the middle of a byte.
+/// They are looked for at each of the eight bits a text can begin at.
+pub fn inside(file: &Path, generations: bool) -> io::Result<Inside> {
+    let mut file = fs::File::open(file)?;
+    let mut bytes = Vec::new();
+    let mut texts = Vec::new();
+    let mut looked = 0;
+    loop {
+        let before = bytes.len();
+        file.by_ref().take(PIECE as u64).read_to_end(&mut bytes)?;
+        let over = bytes.len() - before < PIECE || bytes.len() >= START;
+        // A text is only read where what follows it is there as well.
+        let until = match over {
+            true => bytes.len(),
+            false => bytes.len().saturating_sub(MAX_WORDS * 2 + 2),
+        };
+        texts_in(&bytes, looked..until, &mut texts);
+        looked = until;
+        if over || texts.iter().any(|(_, text)| text.starts_with(WELCOME)) {
+            break;
+        }
+    }
+    Ok(told(texts, generations))
+}
+
+/// The texts that begin in this part of the bytes like one of a visit, each
+/// with the place it was found at.
+fn texts_in(bytes: &[u8], part: Range<usize>, found: &mut Vec<(usize, String)>) {
+    // The byte that begins `shift` bits into the one at this place.
+    let moved = |at: usize, shift: u32| -> Option<u8> {
+        let low = u16::from(*bytes.get(at)?);
+        let high = u16::from(bytes.get(at + 1).copied().unwrap_or(0));
+        Some(((low | (high << 8)) >> shift) as u8)
+    };
+    for shift in 0..8 {
+        for at in part.clone() {
+            let Some(first) = moved(at, shift) else {
+                break;
+            };
+            if !BEGINNINGS.iter().any(|word| word[0] == first) {
+                continue;
+            }
+            // A text with other letters than the plain ones has two bytes
+            // for each.
+            for wide in [false, true] {
+                let letter = |index: usize| -> Option<u16> {
+                    match wide {
+                        false => moved(at + index, shift).map(u16::from),
+                        true => {
+                            let low = moved(at + index * 2, shift)?;
+                            let high = moved(at + index * 2 + 1, shift)?;
+                            Some(u16::from(low) | (u16::from(high) << 8))
+                        }
+                    }
+                };
+                let begins = |word: &&[u8]| {
+                    word.iter()
+                        .enumerate()
+                        .all(|(index, &byte)| letter(index) == Some(u16::from(byte)))
+                };
+                if !BEGINNINGS.iter().any(begins) {
+                    continue;
+                }
+                let letters = (0..MAX_WORDS)
+                    .map_while(|index| letter(index).filter(|&letter| letter >= 0x20));
+                let text = char::decode_utf16(letters)
+                    .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                    .collect();
+                found.push((at, text));
+            }
+        }
+    }
+}
+
+/// What the texts of a recording come to, in the order they lie in it.
+fn told(mut texts: Vec<(usize, String)>, generations: bool) -> Inside {
+    texts.sort_by_key(|(at, _)| *at);
+    let mut inside = Inside::default();
+    for (_, text) in texts {
+        let (word, rest) = text.split_once(' ').unwrap_or((&text, ""));
+        match word {
+            USES if inside.packages.len() < MAX_FILES => {
+                let Some(package) = join::value(rest, "PKG") else {
+                    continue;
+                };
+                if inside.packages.iter().any(|known| known == package) {
+                    continue;
+                }
+                inside.packages.push(package.to_owned());
+                inside.needs.pieces.extend(join::piece(rest, generations));
+            }
+            WELCOME if inside.map.is_none() => {
+                // The name of the map as the game knows it, which has no
+                // ending; a dot in it belongs to the name.
+                inside.map = join::value(rest, "LEVEL")
+                    .and_then(|map| map.rsplit(['/', '\\']).next())
+                    .filter(|map| !map.is_empty() && map.len() < 128)
+                    .map(str::to_owned);
+            }
+            _ => {}
+        }
+    }
+    inside
+}
+
+/// A file's name without folders and ending.
+fn stem(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    Path::new(last)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The game a recording from somewhere else is of, and what it names.
+/// `None`: none of a game Deck16 shows recordings of.
+pub fn of_game(file: &Path) -> Option<(&'static str, Inside)> {
+    let ending = file.extension()?.to_str()?.to_ascii_lowercase();
+    let (game, generations) = match ending.as_str() {
+        "dem" => ("ut99", false),
+        "demo4" => ("ut2004", true),
+        _ => return None,
+    };
+    let inside = inside(file, generations).ok()?;
+    let has = |package: &str| {
+        let same = |known: &String| known.eq_ignore_ascii_case(package);
+        inside.packages.iter().any(same)
+    };
+    // Unreal ends its recordings like Unreal Tournament; only that one has
+    // this package.
+    let is_of_it = match game {
+        "ut99" => has("Botpack"),
+        _ => !inside.packages.is_empty(),
+    };
+    is_of_it.then_some((game, inside))
+}
+
+/// The files a recording was made with that the game does not have, or has
+/// in another version: without them the game cannot show it. The map comes
+/// first.
+pub fn missing(place: &Place, inside: &Inside) -> Vec<String> {
+    let look = ahead::look(place, &inside.needs);
+    let mut names: Vec<String> = look.missing.into_iter().map(|file| file.name).collect();
+    let is_map = |name: &String| {
+        let map = inside.map.as_deref();
+        map.is_some_and(|map| stem(name).eq_ignore_ascii_case(map))
+            || ["unr", "ut2"].iter().any(|ending| {
+                Path::new(name)
+                    .extension()
+                    .is_some_and(|own| own.eq_ignore_ascii_case(ending))
+            })
+    };
+    names.sort_by_key(|name| !is_map(name));
+    names
+}
+
+/// What one of the game's own recordings lacks to be watched, like
+/// [`missing`]. `None`: there is no such recording.
+pub fn lacks(game: &str, place: &Place, name: &str) -> Option<Vec<String>> {
+    let demo = find(game, place, name)?;
+    let inside = inside(&demo.path, game == "ut2004").ok()?;
+    Some(missing(place, &inside))
+}
+
+/// What became of a recording that was brought.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Taken {
+    /// What it is called among the game's own.
+    pub name: String,
+    /// It was not there before.
+    pub fresh: bool,
+}
+
+/// Whether this very recording is among the game's own already, under the
+/// name it would get there.
+pub fn is_there(game: &str, place: &Place, file: &Path) -> bool {
+    let Some((folder, ending)) = kept(game, place) else {
+        return false;
+    };
+    let name = fitting(&stem(&file.to_string_lossy()));
+    same(file, &folder.join(format!("{name}.{ending}")))
+}
+
+/// Puts a recording from somewhere else beside the game's own, under a name
+/// the game can be told. Nothing that is there is replaced: the same
+/// recording stays as it is, and another one of the same name gets a number.
+pub fn take(game: &str, place: &Place, file: &Path) -> io::Result<Taken> {
+    let Some((folder, ending)) = kept(game, place) else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the game keeps no recordings",
+        ));
+    };
+    fs::create_dir_all(&folder)?;
+    let wanted = fitting(&stem(&file.to_string_lossy()));
+    let mut name = wanted.clone();
+    let mut number = 1;
+    loop {
+        let target = folder.join(format!("{name}.{ending}"));
+        if same(file, &target) {
+            return Ok(Taken { name, fresh: false });
+        }
+        if !target.exists() {
+            // Under another name first: half a recording is none.
+            let part = folder.join(format!(".deck16-{name}.part"));
+            let copied = fs::copy(file, &part).and_then(|_| fs::rename(&part, &target));
+            if copied.is_err() {
+                let _ = fs::remove_file(&part);
+            }
+            return copied.map(|()| Taken { name, fresh: true });
+        }
+        number += 1;
+        let tail = format!("-{number}");
+        let room = MAX_NAME.saturating_sub(tail.len());
+        name = wanted.chars().take(room).collect::<String>() + &tail;
+    }
+}
+
+/// Whether two files hold the same bytes.
+fn same(one: &Path, other: &Path) -> bool {
+    let size = |file: &Path| fs::metadata(file).ok().filter(|file| file.is_file());
+    let (Some(first), Some(second)) = (size(one), size(other)) else {
+        return false;
+    };
+    if first.len() != second.len() {
+        return false;
+    }
+    let (Ok(mut first), Ok(mut second)) = (fs::File::open(one), fs::File::open(other)) else {
+        return false;
+    };
+    let (mut ours, mut theirs) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    loop {
+        let Ok(count) = first.read(&mut ours) else {
+            return false;
+        };
+        if count == 0 {
+            return true;
+        }
+        if second.read_exact(&mut theirs[..count]).is_err() || ours[..count] != theirs[..count] {
+            return false;
+        }
+    }
+}
+
+/// Gives one of the game's recordings another name, and answers with it.
+pub fn rename(game: &str, place: &Place, name: &str, to: &str) -> Result<String, DemoError> {
+    let (folder, ending) = kept(game, place).ok_or(DemoError::Gone)?;
+    let demo = find(game, place, name).ok_or(DemoError::Gone)?;
+    let to = to.trim();
+    if !fits(to) {
+        return Err(DemoError::Name);
+    }
+    if to == name {
+        return Ok(to.to_owned());
+    }
+    let target = folder.join(format!("{to}.{ending}"));
+    // Where capitals do not count, the old name is in the way of itself.
+    if target.exists() && !one_file(&target, &demo.path) {
+        return Err(DemoError::Taken);
+    }
+    fs::rename(&demo.path, &target)?;
+    Ok(to.to_owned())
+}
+
+/// Whether two names stand for one and the same file.
+fn one_file(one: &Path, other: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let of = |file: &Path| fs::metadata(file).ok().map(|file| (file.dev(), file.ino()));
+        of(one).is_some() && of(one) == of(other)
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows does not tell capitals apart.
+        let name = |file: &Path| file.to_string_lossy().to_lowercase();
+        name(one) == name(other)
+    }
+}
+
+/// A recording made for the tests: packets that say what a real one says.
+#[cfg(test)]
+pub(crate) fn sample(map: &str, files: &[(&str, &str, &str)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut bits = 0usize;
+    let mut put = |bytes: &mut Vec<u8>, value: u64, count: usize| {
+        for bit in 0..count {
+            if bits % 8 == 0 {
+                bytes.push(0);
+            }
+            if (value >> bit) & 1 == 1 {
+                *bytes.last_mut().unwrap() |= 1 << (bits % 8);
+            }
+            bits += 1;
+        }
+    };
+    let mut texts: Vec<String> = files
+        .iter()
+        .map(|(guid, package, file)| {
+            format!("USES GUID={guid} PKG={package} FLAGS=1 SIZE=10 GEN=1 FNAME={file}")
+        })
+        .collect();
+    texts.push(format!("WELCOME LEVEL={map} LONE=0"));
+    for (number, text) in texts.iter().enumerate() {
+        // What stands before the text of a packet, of another length each time.
+        put(&mut bytes, 0x2a5, 3 + number % 8);
+        put(&mut bytes, text.len() as u64 + 1, 8);
+        for byte in text.bytes().chain([0]) {
+            put(&mut bytes, u64::from(byte), 8);
+        }
+        put(&mut bytes, 1, 1);
+    }
+    // And the match after it.
+    bytes.extend([0xd3; 300]);
+    bytes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const BOTPACK: &str = "1C69657611D38AC04F0046AB5B5DC0CB";
+    const MAP: &str = "46A54E61447D24626E236AAF3C7A7287";
+
+    fn place(dir: &Path) -> Place {
+        let system = dir.join("System");
+        fs::create_dir_all(&system).unwrap();
+        Place {
+            install_dir: dir.into(),
+            data_dir: dir.into(),
+            executable: system.join("UnrealTournament.exe"),
+            settings: Some(system.join("UnrealTournament.ini")),
+        }
+    }
+
+    /// A package as the games write them, with this number.
+    fn package(guid: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(0x9e2a_83c1_u32.to_le_bytes());
+        bytes.extend(69_u32.to_le_bytes());
+        bytes.extend([0; 28]);
+        for four in 0..4 {
+            let part = u32::from_str_radix(&guid[four * 8..four * 8 + 8], 16).unwrap();
+            bytes.extend(part.to_le_bytes());
+        }
+        bytes.extend([0; 16]);
+        bytes
+    }
+
     #[test]
     fn a_game_begins_with_a_recording_that_is_there() {
         let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
         let system = dir.path().join("System");
-        fs::create_dir_all(&system).unwrap();
         for name in ["final.dem", "two words.dem", "UnrealTournament.ini"] {
             fs::write(system.join(name), "x").unwrap();
         }
-        let place = Place {
-            install_dir: dir.path().into(),
-            data_dir: dir.path().into(),
-            executable: system.join("UnrealTournament.exe"),
-            settings: Some(system.join("UnrealTournament.ini")),
-        };
         let demos = list("ut99", &place).unwrap();
         let names: Vec<_> = demos
             .iter()
@@ -160,11 +608,183 @@ mod tests {
         assert_eq!(arguments.len(), 1);
         let text = fs::read_to_string(system.join("first.txt")).unwrap();
         assert_eq!(text, "togglefullscreen\ndemoplay final\n");
-        wake("ut2004", &place, &mut arguments).unwrap();
-        wake("ut99", &place, &mut arguments).unwrap();
+        record("ut2004", &place, None, &mut arguments).unwrap();
+        record("ut99", &place, None, &mut arguments).unwrap();
         let text = fs::read_to_string(system.join("first.txt")).unwrap();
         assert!(text.ends_with("demoplay final\nShowObjectives\n"));
         assert!(prepare("ut99", &place, "two words", &mut arguments).is_err());
         assert!(prepare("ut99", &place, "other", &mut arguments).is_err());
+    }
+
+    #[test]
+    fn a_match_on_a_map_is_recorded_under_a_name_the_game_fills_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let system = dir.path().join("System");
+        let address = "DM-Rankin?Game=XGame.xDeathMatch?NumBots=3";
+        let mut arguments = vec![address.to_owned()];
+        record("ut2004", &place, Some("DM-Rankin"), &mut arguments).unwrap();
+        // The address stays as it is: what it could say about a recording
+        // ends a game that somebody plays in.
+        assert_eq!(arguments, [address, "-exec=deck16-demo.txt"]);
+        assert_eq!(
+            fs::read_to_string(system.join(FILE)).unwrap(),
+            "demorec %m-%td\n"
+        );
+        // Without a map the game opens its menu, and there is no match yet.
+        let mut arguments = vec!["-ini=UT2004.ini".to_owned()];
+        record("ut2004", &place, None, &mut arguments).unwrap();
+        assert_eq!(arguments, ["-ini=UT2004.ini"]);
+        // What the game makes of the pattern can be told to it again.
+        assert!(is_plain("DM-Rankin-2026-12-23-38467123"));
+    }
+
+    #[test]
+    fn a_recording_says_what_it_was_made_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let files = [
+            (BOTPACK, "Botpack", "Botpack.u"),
+            (MAP, "DM-Far][", "DM-Far][.unr"),
+            ("00000000000000000000000000000001", "Odd", "Odd.utx"),
+        ];
+        let file = dir.path().join("away.dem");
+        fs::write(&file, sample("DM-Far][", &files)).unwrap();
+
+        let (game, inside) = of_game(&file).unwrap();
+        assert_eq!(game, "ut99");
+        assert_eq!(inside.map.as_deref(), Some("DM-Far]["));
+        assert_eq!(inside.packages, ["Botpack", "DM-Far][", "Odd"]);
+        assert_eq!(inside.needs.pieces.len(), 3);
+        assert_eq!(inside.needs.pieces[1].guid, MAP);
+
+        // Nothing of it is there: the map is named first.
+        assert_eq!(
+            missing(&place, &inside),
+            ["DM-Far][.unr", "Botpack.u", "Odd.utx"]
+        );
+        // Another version of a file is as good as none.
+        fs::write(dir.path().join("System/Botpack.u"), package(BOTPACK)).unwrap();
+        fs::create_dir_all(dir.path().join("Maps")).unwrap();
+        fs::write(dir.path().join("Maps/DM-Far][.unr"), package(BOTPACK)).unwrap();
+        assert_eq!(missing(&place, &inside), ["DM-Far][.unr", "Odd.utx"]);
+        fs::write(dir.path().join("Maps/DM-Far][.unr"), package(MAP)).unwrap();
+        assert_eq!(missing(&place, &inside), ["Odd.utx"]);
+
+        // A recording of Unreal ends the same way and is none of this game.
+        let unreal = dir.path().join("unreal.dem");
+        let files = [(MAP, "UnrealShare", "UnrealShare.u")];
+        fs::write(&unreal, sample("Vortex2", &files)).unwrap();
+        assert_eq!(of_game(&unreal), None);
+        // Nor is what only ends like one.
+        let other = dir.path().join("other.dem");
+        fs::write(&other, [7; 5_000]).unwrap();
+        assert_eq!(of_game(&other), None);
+        // A dot in the name of a map belongs to the name.
+        let later = dir.path().join("later.demo4");
+        fs::write(&later, sample("DM-1on1-Lea-v1.1", &files)).unwrap();
+        let (game, inside) = of_game(&later).unwrap();
+        assert_eq!(
+            (game, inside.map.as_deref()),
+            ("ut2004", Some("DM-1on1-Lea-v1.1"))
+        );
+    }
+
+    #[test]
+    fn what_a_recording_names_is_found_at_every_bit_and_in_wide_letters() {
+        let files: Vec<(String, String, String)> = (0..40)
+            .map(|number| {
+                (
+                    format!("{number:032X}"),
+                    format!("Pack{number}"),
+                    format!("Pack{number}.u"),
+                )
+            })
+            .collect();
+        let files: Vec<(&str, &str, &str)> = files
+            .iter()
+            .map(|(guid, package, file)| (guid.as_str(), package.as_str(), file.as_str()))
+            .collect();
+        let bytes = sample("DM-Deck16][", &files);
+        let mut texts = Vec::new();
+        texts_in(&bytes, 0..bytes.len(), &mut texts);
+        let inside = told(texts, true);
+        assert_eq!(inside.packages.len(), 40);
+        assert_eq!(inside.needs.pieces[39].kept_as, format!("{:032X}-1", 39));
+        assert_eq!(inside.map.as_deref(), Some("DM-Deck16]["));
+
+        let wide: Vec<u8> = "USES GUID=00000000000000000000000000000002 PKG=Über FNAME=Über.u\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut bytes = vec![0x11, 0x22];
+        bytes.extend(wide);
+        let mut texts = Vec::new();
+        texts_in(&bytes, 0..bytes.len(), &mut texts);
+        assert_eq!(told(texts, false).needs.pieces[0].file, "Über.u");
+    }
+
+    #[test]
+    fn a_recording_from_elsewhere_gets_a_name_the_game_can_be_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let from = dir.path().join("from");
+        fs::create_dir_all(&from).unwrap();
+        let file = from.join("Große Runde (1).DEM");
+        fs::write(&file, b"one").unwrap();
+
+        assert!(!is_there("ut99", &place, &file));
+        let taken = take("ut99", &place, &file).unwrap();
+        assert_eq!(
+            (taken.name.as_str(), taken.fresh),
+            ("Gro_e_Runde_(1)", true)
+        );
+        let demos = list("ut99", &place).unwrap();
+        assert_eq!((demos.len(), demos[0].playable), (1, true));
+        // The same again stays as it is; another of that name gets a number.
+        assert!(is_there("ut99", &place, &file));
+        assert!(!take("ut99", &place, &file).unwrap().fresh);
+        fs::write(&file, b"two").unwrap();
+        assert!(!is_there("ut99", &place, &file));
+        let taken = take("ut99", &place, &file).unwrap();
+        assert_eq!(
+            (taken.name.as_str(), taken.fresh),
+            ("Gro_e_Runde_(1)-2", true)
+        );
+        let first = dir.path().join("System/Gro_e_Runde_(1).dem");
+        assert_eq!(fs::read(first).unwrap(), b"one");
+        assert_eq!(list("ut99", &place).unwrap().len(), 2);
+        // The folder of the later game is made when it is needed.
+        let later = from.join("cup.demo4");
+        fs::write(&later, b"cup").unwrap();
+        assert_eq!(take("ut2004", &place, &later).unwrap().name, "cup");
+        assert!(dir.path().join("Demos/cup.demo4").is_file());
+        assert!(take("ut3", &place, &later).is_err());
+    }
+
+    #[test]
+    fn a_recording_is_renamed_only_to_what_the_game_can_be_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let system = dir.path().join("System");
+        fs::write(system.join("one.dem"), "1").unwrap();
+        fs::write(system.join("two.dem"), "2").unwrap();
+
+        let renamed = rename("ut99", &place, "one", " final-2026 ").unwrap();
+        assert_eq!(renamed, "final-2026");
+        assert!(system.join("final-2026.dem").is_file() && !system.join("one.dem").exists());
+        for bad in ["two words", "", "a.b", "-x", "ä", &"x".repeat(65)] {
+            let refused = rename("ut99", &place, "two", bad);
+            assert!(matches!(refused, Err(DemoError::Name)), "{bad}");
+        }
+        let refused = rename("ut99", &place, "two", "final-2026");
+        assert!(matches!(refused, Err(DemoError::Taken)));
+        let refused = rename("ut99", &place, "none", "three");
+        assert!(matches!(refused, Err(DemoError::Gone)));
+        // Only its capitals may change, too.
+        assert_eq!(rename("ut99", &place, "two", "Two").unwrap(), "Two");
+        assert_eq!(fs::read_to_string(system.join("Two.dem")).unwrap(), "2");
+        assert_eq!(lacks("ut99", &place, "none"), None);
+        assert_eq!(lacks("ut99", &place, "Two"), Some(Vec::new()));
     }
 }

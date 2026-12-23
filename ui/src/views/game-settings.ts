@@ -7,7 +7,6 @@
 
 import type { App } from "../app.ts";
 import { controllerRows, LOOK_SPEED_GAMES } from "../components/controller.ts";
-import { DEMO_GAMES, demoRows } from "../components/demos.ts";
 import { MEASURE_GAMES, measureRows } from "../components/measure.ts";
 import { expertRows } from "../components/expert.ts";
 import { FINE_GAMES, fineGroups } from "../components/fine.ts";
@@ -186,8 +185,6 @@ export function gameSettingsView(app: App): View {
       fine && block(app.text("fine.title"), h("p", { class: "note" }, app.text("fine.lead")), fine.exact),
       installed && app.start.build.os === "macos" && MEASURE_GAMES.includes(game.id)
         && block(app.text("measure.title"), h("p", { class: "note" }, app.text("measure.lead")), measureRows(app, game.id)),
-      installed && DEMO_GAMES.includes(game.id)
-        && block(app.text("demos.title"), h("p", { class: "note" }, app.text("demos.lead")), demoRows(app, game.id)),
     ) as HTMLDetailsElement;
     const files = playable &&
       block(app.text("expert.files"), h("p", { class: "note" }, app.text("expert.lead")), expertRows(app, game.id));

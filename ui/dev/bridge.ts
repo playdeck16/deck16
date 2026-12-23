@@ -368,7 +368,15 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return [
         { name: "ctf-final", size: 4_812_000, time: 1_796_900_000, playable: true },
         { name: "duel morpheus", size: 1_204_000, time: 1_796_400_000, playable: false },
+        { name: "DM-Deck16][_12-19_11-40-39", size: 2_190_000, time: 1_797_680_000, playable: true },
       ] as T;
+    case "demo_lacks":
+      return (args["name"] === "ctf-final" ? [] : ["DM-Morpheus][.unr", "MorphTex.utx"]) as T;
+    case "rename_demo":
+      if (!/^[A-Za-z0-9_+()[\]][A-Za-z0-9_+()[\]-]*$/.test(String(args["to"]).trim())) throw { code: "demo-name", message: "recorded name" };
+      return String(args["to"]).trim() as T;
+    case "trash_demo":
+      return undefined as T;
     case "measured":
       return [
         { time: 1_797_000_000, remastered: true, average: 107.7, low: 65.7 },
@@ -476,6 +484,12 @@ const FINDS = [
           what: { kind: "additions", game: "ut99", maps: 12, files: 31, installed: true },
           needs: 131_400_000,
           target: "/Users/you/Library/Application Support/Unreal Tournament" },
+        { id: 17, name: "cup-final.dem", inside: "Demos 2004.zip", size: 3_412_000, more: 0, usable: true,
+          what: { kind: "recording", game: "ut99", map: "CTF-Coret", missing: [], installed: true, there: false },
+          needs: 3_412_000, target: "/Users/you/Library/Application Support/Unreal Tournament/System" },
+        { id: 18, name: "duel.demo4", size: 1_204_000, more: 0, usable: true,
+          what: { kind: "recording", game: "ut2004", map: "DM-1on1-Lea", missing: ["DM-1on1-Lea.ut2", "LeaTex.utx"], installed: true, there: false },
+          needs: 1_204_000, target: "/Users/you/Library/Application Support/UT2004/Demos" },
         { id: 4, name: "Halo.iso", size: 3_900_000_000, more: 0, usable: false,
           what: { kind: "other-game", console: "xbox", name: "Halo" } },
         { id: 5, name: "UT2004.ISO", size: 2_995_322_880, more: 0, usable: true,
@@ -555,7 +569,7 @@ export async function callAndFollow<T, P>(
     const last = inDrive === 2;
     inDrive = 0;
     if (!last) nextDisc();
-    const all = { mods: [], games: [args["game"]], titles: [], added: [], kept: 0, nothing: [], remembered: 0 };
+    const all = { mods: [], games: [args["game"]], titles: [], added: [], kept: 0, nothing: [], remembered: 0, recordings: [] };
     return (last ? { brought: all } : { next: 2 }) as T;
   }
   if (command === "look_dropped") {
@@ -576,7 +590,7 @@ export async function callAndFollow<T, P>(
       onProgress({ step: "unpack", total: 0, done: 0, overall: part * 50 } as P);
     }
     brought.add("ps2");
-    return { mods: [], games: wishes.has("setup") ? ["unreal2"] : [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [], remembered: 3 } as T;
+    return { mods: [], games: wishes.has("setup") ? ["unreal2"] : [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [], remembered: 3, recordings: [["ut99", 1]] } as T;
   }
   const game = args["game"] as string;
   stopped.delete(game);

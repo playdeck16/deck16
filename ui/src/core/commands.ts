@@ -354,6 +354,13 @@ export const quickStart = (game: string) => call<QuickStart | null>("quick_start
 
 export const demos = (game: string) => call<Demo[] | null>("demos", { game });
 export const showDemo = (game: string, name: string) => call<void>("show_demo", { game, name });
+/** The files a recorded match was made with that the game does not have:
+ *  without them the game cannot show it. `null` if it is not there. */
+export const demoLacks = (game: string, name: string) => call<string[] | null>("demo_lacks", { game, name });
+/** Answers with the name it has now. */
+export const renameDemo = (game: string, name: string, to: string) => call<string>("rename_demo", { game, name, to });
+/** Into the wastebasket of the system, from where it can be taken back. */
+export const trashDemo = (game: string, name: string) => call<void>("trash_demo", { game, name });
 
 /** The exact choices for one game; `null` leaves it to the game. */
 export interface FineChoice {

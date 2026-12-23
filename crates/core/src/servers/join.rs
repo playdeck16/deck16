@@ -196,13 +196,16 @@ fn response(challenge: i32) -> i32 {
 }
 
 /// The value of `KEY=value` among words with spaces between them.
-fn value<'a>(words: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn value<'a>(words: &'a str, key: &str) -> Option<&'a str> {
     words
         .split(' ')
         .find_map(|word| word.strip_prefix(key)?.strip_prefix('='))
 }
 
-fn piece(words: &str, generations: bool) -> Option<Piece> {
+/// One file of the list, as a server names it and as a recording does.
+/// `generations`: the game keeps such files with their generation in the
+/// name.
+pub(crate) fn piece(words: &str, generations: bool) -> Option<Piece> {
     let guid = value(words, "GUID")?;
     if guid.len() != 32 || !guid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;

@@ -703,6 +703,23 @@ pub(crate) fn can_place() -> bool {
     PLACER.get().is_some()
 }
 
+/// The helpers for games with Wine that were found, by name. For the log:
+/// without one of them a game opens another way, and nobody sees why.
+pub fn helpers() -> String {
+    let found = [
+        ("place", PLACER.get().is_some()),
+        ("near", NEARER.get().is_some()),
+        ("hand", HAND.get().is_some()),
+        ("key", LOCKER.get().is_some()),
+        ("hold", HOLDER.get().is_some()),
+    ];
+    let names: Vec<&str> = found
+        .iter()
+        .filter_map(|(name, there)| there.then_some(*name))
+        .collect();
+    names.join(" ")
+}
+
 /// Lays the window of a game that is starting over a whole screen, if
 /// `frame` says so: left, top, width and height. Also puts right what UT3
 /// gets wrong on a Mac, see packaging/wine/place.c, and lets a controller

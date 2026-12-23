@@ -1819,6 +1819,7 @@ impl Shell {
                 );
             }
         }
+        let told = more.join(" ");
         first.extend(more);
         // A mod with settings of its own needs this as much as the game.
         let place = match &own {
@@ -2043,6 +2044,16 @@ impl Shell {
                 installed.version.as_deref().unwrap_or("?"),
                 if remastered { " remastered" } else { "" },
                 server.map_or(String::new(), |address| format!(" at {address}"))
+            ),
+        );
+        // How the game was told to open, for whoever looks for a fault: a
+        // game on the wrong screen or in the wrong size began here.
+        self.write(
+            Level::Info,
+            "screen-chosen",
+            &format!(
+                "{game}: {screen:?} on {display:?}, laid at {frame:?}, told \"{told}\", helpers: {}",
+                wine::helpers()
             ),
         );
         if let Some(address) = server {

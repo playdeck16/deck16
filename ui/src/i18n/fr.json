@@ -299,6 +299,7 @@
   "finds.recordingLacks": "Pour la regarder, il manque encore au jeu {names}.",
   "finds.recordingLacksMore": "Pour la regarder, il manque encore au jeu {names} et {count} autres fichiers.",
   "finds.recordings": "Nouvelles démos pour {game} : {count}. Vous les trouvez sur la page du jeu, sous « Démos ».",
+  "finds.recordingsOfMore": "Nouvelles démos pour {games}. Vous les trouvez sur la page de chaque jeu, sous « Démos ».",
   "finds.nothing": "Finalement, il n’y avait rien que Deck16 connaisse : {names}",
   "finds.patch": "Patch pour {game}",
   "finds.discFile": "Fichier d’installation de {game}",

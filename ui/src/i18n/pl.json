@@ -299,6 +299,7 @@
   "finds.recordingLacks": "Do obejrzenia grze brakuje jeszcze: {names}.",
   "finds.recordingLacksMore": "Do obejrzenia grze brakuje jeszcze: {names} i {count} innych plików.",
   "finds.recordings": "Nowe dema dla {game}: {count}. Znajdziesz je na stronie gry, pod „Dema”.",
+  "finds.recordingsOfMore": "Nowe dema dla {games}. Znajdziesz je na stronie każdej z gier, pod „Dema”.",
   "finds.nothing": "Jednak nie było tam nic, co Deck16 zna: {names}",
   "finds.patch": "Łatka do {game}",
   "finds.discFile": "Plik instalacyjny {game}",

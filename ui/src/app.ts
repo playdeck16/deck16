@@ -554,18 +554,22 @@ export class App {
   async took(brought: Brought): Promise<void> {
     const { state } = this;
     const list = new Intl.ListFormat(state.i18n.language, { type: "conjunction" });
-    for (const [game, count] of brought.added) {
-      toast(this.text("finds.added", { count, game: this.nameOf(game) }));
-    }
-    for (const [game, count] of brought.recordings) {
-      toast(this.text("finds.recordings", { count, game: this.nameOf(game) }));
+    // All of it in one message: a second one takes the place of the first.
+    const said = brought.added.map(([game, count]) => this.text("finds.added", { count, game: this.nameOf(game) }));
+    const [only, ...more] = brought.recordings;
+    if (only && more.length === 0) {
+      said.push(this.text("finds.recordings", { count: only[1], game: this.nameOf(only[0]) }));
+    } else if (only) {
+      const games = brought.recordings.map(([game, count]) => `${this.nameOf(game)} (${count})`);
+      said.push(this.text("finds.recordingsOfMore", { games: list.format(games) }));
     }
     if (brought.recordings.length > 0) this.store.set({ demosBrought: this.state.demosBrought + 1 });
-    if (brought.kept > 0) toast(this.text("finds.kept", { count: brought.kept }));
-    if (brought.remembered > 0) toast(this.text("finds.remembered", { count: brought.remembered }));
+    if (brought.kept > 0) said.push(this.text("finds.kept", { count: brought.kept }));
+    if (brought.remembered > 0) said.push(this.text("finds.remembered", { count: brought.remembered }));
     if (brought.nothing.length > 0) {
-      toast(this.text("finds.nothing", { names: list.format(brought.nothing) }));
+      said.push(this.text("finds.nothing", { names: list.format(brought.nothing) }));
     }
+    if (said.length > 0) toast(said.join(" "));
     await this.#broughtMods(brought.mods);
     // Everything that came is set up at once, each with what it needs to
     // run, such as its emulator; the first is shown.

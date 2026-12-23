@@ -805,7 +805,9 @@ impl Consoles {
                 // wait once; it is switched on here, for that disc alone.
                 for (disc, patch) in PCSX2_EVERY_PICTURE {
                     let file = root.join("gamesettings").join(format!("{disc}.ini"));
-                    change(&file, "", &[("Patches", "Enable", patch.to_owned())])?;
+                    // Where that cannot be written, the game runs as the
+                    // disc has it.
+                    let _ = pcsx2_patch(&file, patch);
                 }
                 let file = root.join("inis").join("PCSX2.ini");
                 change(&file, PCSX2_CONTROLS, &values)?;
@@ -1410,6 +1412,56 @@ const PCSX2_EVERY_PICTURE: [(&str, &str); 2] = [
     ("SLES-50074_4A805DF1", "50 FPS"),
     ("SLUS-20034_5751CAC1", "60 FPS"),
 ];
+
+/// Switches a patch on in the settings PCSX2 keeps for one game. Each line
+/// there names one patch that is on, so the others stay as they are. It is
+/// done once: whoever takes the patch out again in PCSX2 keeps it out, for
+/// what Deck16 wrote is noted beside the file.
+fn pcsx2_patch(file: &Path, patch: &str) -> io::Result<()> {
+    const ID: &str = "Patches/Enable";
+    let mut written = Written::load(file);
+    if written.last(ID) == Some(patch) {
+        return Ok(());
+    }
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let line = format!("Enable = {patch}");
+    let is_on = |line: &&str| {
+        line.split_once('=')
+            .is_some_and(|(key, value)| key.trim() == "Enable" && value.trim() == patch)
+    };
+    let mut lines: Vec<&str> = text.lines().collect();
+    let section = lines
+        .iter()
+        .position(|line| line.trim().eq_ignore_ascii_case("[Patches]"));
+    match section {
+        Some(at) => {
+            let rest = &lines[at + 1..];
+            let end = rest.iter().position(|line| line.trim().starts_with('['));
+            if !rest[..end.unwrap_or(rest.len())].iter().any(is_on) {
+                lines.insert(at + 1, line.as_str());
+            }
+        }
+        None => {
+            if lines.last().is_some_and(|last| !last.trim().is_empty()) {
+                lines.push("");
+            }
+            lines.extend(["[Patches]", line.as_str()]);
+        }
+    }
+    let now = lines.join("\n") + "\n";
+    if now != text {
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(file, now)?;
+    }
+    written.note(ID, patch);
+    written.save()
+}
 
 /// Keys that press the pad, beside the USB keyboard that Unreal Tournament
 /// knows as well. With that one it moves by the arrow keys, jumps with the
@@ -2910,13 +2962,49 @@ mod tests {
         assert_eq!(text.matches("[Pad1]").count(), 1);
         // The patch that shows every picture, for each disc its own, once.
         for (disc, patch) in [
-            ("SLES-50074_4A805DF1", "Enable=50 FPS"),
-            ("SLUS-20034_5751CAC1", "Enable=60 FPS"),
+            ("SLES-50074_4A805DF1", "Enable = 50 FPS"),
+            ("SLUS-20034_5751CAC1", "Enable = 60 FPS"),
         ] {
             let file = data.join(format!("PCSX2/gamesettings/{disc}.ini"));
-            let text = fs::read_to_string(file).unwrap();
-            let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
-            assert_eq!(lines, ["[Patches]", patch]);
+            assert_eq!(
+                fs::read_to_string(file).unwrap(),
+                format!("[Patches]\n{patch}\n")
+            );
         }
+    }
+
+    #[test]
+    fn a_patch_of_pcsx2_goes_beside_the_others_and_stays_out_once_taken_out() {
+        let dir = tempfile::tempdir().unwrap();
+        // Somebody has switched on another patch and set something else.
+        let file = dir.path().join("gamesettings/SLES-50074_4A805DF1.ini");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let theirs = "[EmuCore/GS]\nupscale_multiplier = 2\n\n[Patches]\nEnable = Widescreen 16:9\n\n[Pad1]\nType = DualShock2\n";
+        fs::write(&file, theirs).unwrap();
+        pcsx2_patch(&file, "50 FPS").unwrap();
+        let both = theirs.replace("[Patches]\n", "[Patches]\nEnable = 50 FPS\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), both);
+        // Taken out again in PCSX2, it stays out; so does a file PCSX2
+        // threw away with it.
+        fs::write(&file, theirs).unwrap();
+        pcsx2_patch(&file, "50 FPS").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+        fs::remove_file(&file).unwrap();
+        pcsx2_patch(&file, "50 FPS").unwrap();
+        assert!(!file.exists());
+        // One that is on already is not written a second time.
+        let other = dir.path().join("gamesettings/SLUS-20034_5751CAC1.ini");
+        fs::write(&other, "[Patches]\nEnable=60 FPS\n").unwrap();
+        pcsx2_patch(&other, "60 FPS").unwrap();
+        assert_eq!(
+            fs::read_to_string(&other).unwrap(),
+            "[Patches]\nEnable=60 FPS\n"
+        );
+        // Where nothing can be written, that is said and nothing breaks.
+        let nowhere = dir
+            .path()
+            .join("gamesettings/SLES-50074_4A805DF1.ini/x.ini");
+        fs::write(dir.path().join("gamesettings/SLES-50074_4A805DF1.ini"), "").unwrap();
+        assert!(pcsx2_patch(&nowhere, "50 FPS").is_err());
     }
 }

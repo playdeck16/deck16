@@ -598,7 +598,10 @@ fn look_files(
         let named: Vec<String> = names.chain(labels).chain(folder).collect();
         // A disc nobody can name may be no game at all, but archives and
         // maps somebody put on a disc. Such a one is looked into like an
-        // archive. A disc of a game stays what it was.
+        // archive, without unpacking the whole of it, and counts as that
+        // only where maps or the like were found. A disc of a game stays
+        // what it was, and so do the discs beside one: the later discs of
+        // a game have no setup on them either.
         if !named.iter().any(|name| game_named(name).is_some()) {
             let at = |file: &Path| Looking {
                 file: files_in_all as u32,
@@ -606,15 +609,23 @@ fn look_files(
                 name: file_name(file),
                 overall: 999,
             };
-            let (packs, discs): (Vec<PathBuf>, Vec<PathBuf>) = loose_games
-                .into_iter()
-                .partition(|file| holds_packs(file, &mut || watch(&at(file))));
-            for pack in packs {
-                finds.extend(look_into(&pack, context, depth, &at(&pack), watch));
-            }
-            loose_games = discs;
-            if loose_games.is_empty() {
-                continue;
+            // The lists first: they cost little, and one disc with a
+            // setup among them settles it.
+            let all = loose_games
+                .iter()
+                .all(|file| holds_packs(file, &mut || watch(&at(file))));
+            if all {
+                let mut others = Vec::new();
+                for file in loose_games {
+                    match carried_on(&file, context, &mut || watch(&at(&file))) {
+                        Some(found) => finds.push(found),
+                        None => others.push(file),
+                    }
+                }
+                loose_games = others;
+                if loose_games.is_empty() {
+                    continue;
+                }
             }
         }
         let what = game_of(&named, &loose_games, context);
@@ -715,6 +726,19 @@ fn holds_packs(image: &Path, go_on: &mut dyn FnMut() -> bool) -> bool {
     };
     !listed.iter().any(|file| of_a_game(&file.path))
         && listed.iter().any(|file| carried(&file.path))
+}
+
+/// What a disc carries that only carries things, see [`holds_packs`]: the
+/// maps and the like in its archives and beside them, as one find. `None`
+/// where nothing of the kind is in it.
+fn carried_on(image: &Path, context: &Context, go_on: &mut dyn FnMut() -> bool) -> Option<Find> {
+    // Whatever would have to be unpacked as a whole to say more is left
+    // alone: a disc holds far more than an archive, and may be anything.
+    let Looked::Finds(found) = look_archive(image, context, go_on) else {
+        return None;
+    };
+    let [found] = <[Find; 1]>::try_from(found).ok()?;
+    matches!(found.what, What::Additions { .. } | What::Textures { .. }).then_some(found)
 }
 
 /// Whether a file is kept from this account.
@@ -2543,6 +2567,81 @@ mod tests {
         assert_eq!(what(&later), game);
         assert_eq!(what(&nameless), What::Unknown);
         assert_eq!(what(&console), What::Unknown);
+    }
+
+    #[test]
+    fn only_discs_that_carry_maps_are_taken_for_such() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context(dir.path(), None, &["ut2004"]);
+        let disc = |name: &str, files: &[(&str, &[u8])]| {
+            let from = dir.path().join("from").join(name);
+            for (file, bytes) in files {
+                put(&from.join(file), bytes);
+            }
+            let image = dir.path().join(name).with_extension("iso");
+            fs::create_dir_all(image.parent().unwrap()).unwrap();
+            pack(&from, &image, "iso9660");
+            image
+        };
+        let look_at = |files: &[PathBuf]| look(files, &context, &mut || true);
+        let maps = |maps| What::Additions {
+            game: "ut2004".to_owned(),
+            maps,
+            files: maps,
+            installed: true,
+        };
+        // Maps that lie on a disc as they are.
+        let loose = disc(
+            "loose/maps",
+            &[("Maps/DM-One.ut2", b"one"), ("Maps/DM-Two.ut2", b"two")],
+        );
+        let finds = look_at(std::slice::from_ref(&loose));
+        assert_eq!(finds.len(), 1, "{finds:#?}");
+        assert_eq!((&finds[0].what, finds[0].usable), (&maps(2), true));
+        // Two such discs in one folder are two finds.
+        let beside = disc("loose/more", &[("DM-Three.ut2", b"three")]);
+        let finds = look_at(&[loose.clone(), beside]);
+        assert_eq!(finds.len(), 2, "{finds:#?}");
+        assert!(finds.iter().any(|find| find.what == maps(2)));
+        assert!(finds.iter().any(|find| find.what == maps(1)));
+        // The later disc of a game nobody can name has no setup on it, and
+        // maps. Beside the first one it stays a disc of that game.
+        let first = disc("game/disc1", &[("Setup.exe", b"MZ"), ("data1.cab", b"x")]);
+        let second = disc("game/disc2", &[("Maps/DM-Four.ut2", b"four")]);
+        let finds = look_at(&[first, second.clone()]);
+        assert_eq!(finds.len(), 1, "{finds:#?}");
+        assert_eq!((&finds[0].what, finds[0].more), (&What::Unknown, 1));
+        // So does a list of tracks beside what it lists.
+        let track = dir.path().join("tracks/disc.bin");
+        fs::create_dir_all(track.parent().unwrap()).unwrap();
+        fs::copy(&second, &track).unwrap();
+        let list = track.with_extension("cue");
+        fs::write(&list, "FILE \"disc.bin\" BINARY\n  TRACK 01 MODE1/2048\n").unwrap();
+        let finds = look_at(&[list, track]);
+        assert_eq!(finds.len(), 1, "{finds:#?}");
+        assert_eq!((&finds[0].what, finds[0].more), (&What::Unknown, 1));
+        // A disc with archives that hold nothing of ours is a disc nobody
+        // knows, and is not unpacked to find that out.
+        fs::create_dir_all(dir.path().join("papers")).unwrap();
+        put(&dir.path().join("papers/in/letter.txt"), b"hello");
+        let zip = dir.path().join("papers/letters.zip");
+        pack(&dir.path().join("papers/in"), &zip, "zip");
+        let zip = fs::read(zip).unwrap();
+        let backup = disc(
+            "other/backup",
+            &[("letters.zip", &zip), ("photos/one.jpg", b"a picture")],
+        );
+        let finds = look_at(std::slice::from_ref(&backup));
+        assert_eq!(finds.len(), 1, "{finds:#?}");
+        assert_eq!(finds[0].what, What::Unknown);
+        // Beside a disc of maps it does not hide that one.
+        let beside = dir.path().join("other/maps.iso");
+        fs::copy(&loose, &beside).unwrap();
+        let finds = look_at(&[backup.clone(), beside]);
+        assert_eq!(finds.len(), 2, "{finds:#?}");
+        assert!(finds.iter().any(|find| find.what == maps(2) && find.usable));
+        assert!(finds.iter().any(|find| find.what == What::Unknown));
+        assert!(!context.data_dir.exists(), "nothing is unpacked to look");
     }
 
     #[test]

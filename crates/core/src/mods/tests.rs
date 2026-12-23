@@ -467,6 +467,51 @@ fn a_mod_of_the_users_own_comes_in_and_goes_again() {
 }
 
 #[test]
+fn maps_on_a_disc_come_into_the_library() {
+    let game = Game::new();
+    let before = game.files();
+    let pack = |kind: &str, from: &Path, to: &Path| {
+        let done = std::process::Command::new("tar")
+            .args(["--format", kind, "-cf"])
+            .arg(to)
+            .arg("-C")
+            .arg(from)
+            .arg(".")
+            .status();
+        assert!(done.is_ok_and(|status| status.success()));
+    };
+    // A map in a ZIP on a disc, and one that lies beside it as it is.
+    let dir = game.dir.path().join("disc");
+    fs::create_dir_all(dir.join("in/Maps")).unwrap();
+    fs::write(dir.join("in/Maps/DM-Packed.unr"), "packed").unwrap();
+    fs::create_dir_all(dir.join("on/More")).unwrap();
+    pack("zip", &dir.join("in"), &dir.join("on/More/packed.zip"));
+    fs::write(dir.join("on/DM-Loose.unr"), "loose").unwrap();
+    let image = game.dir.path().join("maps.iso");
+    pack("iso9660", &dir.join("on"), &image);
+    fs::remove_dir_all(&dir).unwrap();
+    let own = Own {
+        game: "ut99".into(),
+        name: "maps".into(),
+        files: vec![image.clone()],
+        packed: true,
+    };
+    let taken = game
+        .mods
+        .bring(&own, &["ut99"], &Cancel::default(), &mut |_| ())
+        .unwrap();
+    let shown = game.shown(&taken.id);
+    // Two maps are a pack of maps.
+    assert_eq!((shown.entry.kind, shown.maps.len()), (Kind::Pack, 2));
+    assert!(game.on(&taken.id).is_empty());
+    assert_eq!(game.file("Maps/DM-Packed.unr").as_deref(), Some("packed"));
+    assert_eq!(game.file("Maps/DM-Loose.unr").as_deref(), Some("loose"));
+    game.mods.remove(Some(&game.installed), &taken.id).unwrap();
+    assert_eq!(game.files(), before);
+    assert!(image.is_file(), "the disc stays");
+}
+
+#[test]
 fn a_library_that_names_a_game_twice_is_still_read() {
     let game = Game::new();
     let id = game.have("Twice", &[("Maps\\DM-Twice.unr", "map")]);

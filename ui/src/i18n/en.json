@@ -240,7 +240,7 @@
   "install.done": "{game} is installed. Have fun!",
   "activity.title": "Installations",
   "activity.lead": "You can keep browsing Deck16. The bottom right always shows how far everything is.",
-  "activity.over": "All done.",
+  "activity.over": "All finished.",
   "activity.nothing": "Nothing is running right now.",
   "activity.done": "Done",
   "activity.one": "Installing {game} · {percent} %",

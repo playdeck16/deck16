@@ -15,6 +15,8 @@ export interface Preferences {
   /** How games open, or null to ask each time. */
   screen: Screen | null;
   startScreen: StartScreen;
+  /** Whether Deck16 asks its own page once a day for newer versions. */
+  dailyVersions: boolean;
   lastGame: string | null;
   /** The chosen box edition per game. */
   boxes: Record<string, string>;
@@ -62,6 +64,7 @@ export function readPreferences(settings: Settings, os: Start["build"]["os"]): P
     effects: stored["effects"] === "full" || stored["effects"] === "light" ? stored["effects"] : effects,
     screen: settings.screen ?? null,
     startScreen: stored["start-screen"] === "last" ? "last" : "carousel",
+    dailyVersions: settings.daily_versions !== false,
     lastGame: typeof stored["last-game"] === "string" ? stored["last-game"] : null,
     boxes,
     gameScreens: byGame(stored, SCREEN, (value) =>
@@ -78,6 +81,7 @@ export const SETTING = {
   screen: "screen",
   effects: "interface.effects",
   startScreen: "interface.start-screen",
+  dailyVersions: "daily-versions",
   lastGame: "interface.last-game",
   firstStart: "interface.first-start",
   /** How often the way out of a game has been told. */

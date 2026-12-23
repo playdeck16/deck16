@@ -121,6 +121,10 @@ pub struct Start {
     pub server_games: Vec<&'static str>,
     /// The titles for consoles that can be played here.
     pub consoles: Vec<TitleState>,
+    /// A Deck16 newer than this one, if the list of versions that came with
+    /// the daily look knows of one: its version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer_version: Option<String>,
     /// Whether Deck16 can install games on this system.
     pub installs: bool,
     /// How well the versions run on this system.
@@ -410,6 +414,7 @@ impl Shell {
             art: self.art.names(),
             server_games: listed_games(),
             consoles: self.consoles(),
+            newer_version: listed::newer_app(),
             installs: install::POSSIBLE,
             ratings: ratings(Os::current()),
         };

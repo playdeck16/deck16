@@ -42,9 +42,11 @@ const INSTALL_CONNECTIONS: Connection[] = [
   ["OldUnreal", "connections.oldunreal"],
 ];
 
+/** Who is asked once a day, unless that is turned off. */
+const DAILY_CONNECTIONS: Connection[] = [["Deck16", "connections.catalog"]];
+
 /** Who comes on top with the features that need them. */
 const LATER_CONNECTIONS: Connection[] = [
-  ["Deck16", "connections.catalog"],
   ["Unreal Archive", "connections.unrealArchive"],
   ["UT Custom Content", "connections.utcc"],
 ];
@@ -150,7 +152,7 @@ export function versionButton(app: App, game: Game): HTMLElement {
 }
 
 function look(app: App): HTMLElement {
-  const { effects, screen, startScreen, language } = app.state;
+  const { effects, screen, startScreen, language, dailyVersions } = app.state;
   const screenRow = row(
     app.text("settings.screen"),
     app.text("settings.screenText"),
@@ -195,6 +197,19 @@ function look(app: App): HTMLElement {
         (value) => app.setStartScreen(value),
       ),
     ),
+    row(
+      app.text("settings.daily"),
+      app.text("settings.dailyText"),
+      segment<"on" | "off">(
+        app.text("settings.daily"),
+        [
+          { value: "on", label: app.text("settings.dailyOn") },
+          { value: "off", label: app.text("settings.dailyOff") },
+        ],
+        dailyVersions ? "on" : "off",
+        (value) => app.setDailyVersions(value === "on"),
+      ),
+    ),
     h(
       "div",
       { class: "row wide" },
@@ -232,6 +247,7 @@ function about(app: App): HTMLElement {
         "div",
         { class: "about-version" },
         h("b", {}, app.text("about.version", { version: build.app_version })),
+        newerBadge(app),
         build.accepts_test_key && testBadge(app),
         h(
           "span",
@@ -293,6 +309,25 @@ export function testBadge(app: App): HTMLElement {
   return h("span", { class: "badge test", tip: app.text("app.testBuildTip") }, app.text("app.testBuild"));
 }
 
+/**
+ * Says that there is a newer Deck16 and leads to its page. Nothing is
+ * fetched: the page is where a new version is got. Null if none is known.
+ */
+export function newerBadge(app: App): HTMLElement | null {
+  const version = app.start.newer_version;
+  if (!version) return null;
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "badge newer",
+      tip: app.text("app.newerTip", { version }),
+      on: { click: () => void app.openLink("deck16") },
+    },
+    app.text("app.newer"),
+  );
+}
+
 function connections(app: App): HTMLElement {
   const table = (connections: Connection[]) =>
     h(
@@ -307,6 +342,8 @@ function connections(app: App): HTMLElement {
     "div",
     { class: "glass connections" },
     h("p", {}, app.text("connections.text")),
+    h("p", {}, h("b", {}, app.text("connections.daily"))),
+    table(DAILY_CONNECTIONS),
     h("p", {}, h("b", {}, app.text("connections.now"))),
     table(CONNECTIONS),
     app.start.installs && h("p", {}, h("b", {}, app.text("connections.install"))),

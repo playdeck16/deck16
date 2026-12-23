@@ -90,10 +90,13 @@ test("nonsense in the settings falls back to the defaults", () => {
     settings({ effects: "sparkly", "start-screen": 7, "last-game": null, "box.ut99": {}, friends: "Xan" }), "macos",
   );
   assert.deepEqual(read, {
-    language: null, effects: "full", startScreen: "carousel", screen: null,
+    language: null, effects: "full", startScreen: "carousel", dailyVersions: true, screen: null,
     lastGame: null, boxes: {}, friends: [], interrupted: [], gameScreens: {}, rawInput: {}, voiceChat: {},
   });
   assert.deepEqual(readPreferences(settings({ line: ["ut99", 3, "ut2004"] }), "macos").interrupted, ["ut99", "ut2004"]);
+  // The daily look for versions is on until somebody turns it off.
+  assert.equal(readPreferences({ ...settings({}), daily_versions: false }, "macos").dailyVersions, false);
+  assert.equal(readPreferences({ ...settings({}), daily_versions: true }, "macos").dailyVersions, true);
 });
 
 test("Linux starts with light effects, but a choice counts", () => {

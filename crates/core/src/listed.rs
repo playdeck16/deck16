@@ -80,6 +80,16 @@ pub struct List {
     /// Where a newer catalog lies, as [`CatalogAt`].
     #[serde(default)]
     pub catalog: Option<serde_json::Value>,
+    /// The newest Deck16 there is, as [`AppAt`].
+    #[serde(default)]
+    pub deck16: Option<serde_json::Value>,
+}
+
+/// The newest Deck16. Only its version: where to get it is fixed in the
+/// program, which shows a link to its own page and fetches nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct AppAt {
+    version: String,
 }
 
 /// A catalog on Deck16's page.
@@ -91,6 +101,18 @@ pub struct CatalogAt {
 }
 
 impl List {
+    /// The newest Deck16 the list knows of. None if it names none, or
+    /// something that is no version.
+    pub fn app(&self) -> Option<semver::Version> {
+        let at: AppAt = serde_json::from_value(self.deck16.clone()?).ok()?;
+        semver::Version::parse(&at.version).ok()
+    }
+
+    /// That version, if it is newer than `app`.
+    pub fn newer_than(&self, app: &semver::Version) -> Option<semver::Version> {
+        self.app().filter(|listed| listed > app)
+    }
+
     /// The catalog the list points to. None if it names none, or one that
     /// is not on Deck16's own page.
     pub fn catalog(&self) -> Option<CatalogAt> {
@@ -119,6 +141,9 @@ impl List {
         }
         if self.catalog.is_some() && self.catalog().is_none() {
             problems.push(format!("the catalog is not a file with a number on {PAGE}"));
+        }
+        if self.deck16.is_some() && self.app().is_none() {
+            problems.push("the newest Deck16 has no version like 1.2.3".to_owned());
         }
         for (index, listed) in self.emulators.iter().enumerate() {
             let name = &listed.id;
@@ -442,6 +467,13 @@ pub(crate) fn in_force() -> Option<&'static List> {
     IN_FORCE.get().and_then(Option::as_ref)
 }
 
+/// A Deck16 newer than this one, if the list in force knows of one: its
+/// version. Nothing is asked for it; the list came with the daily look.
+pub fn newer_app() -> Option<String> {
+    let newer = in_force()?.newer_than(&crate::app_version())?;
+    Some(newer.to_string())
+}
+
 /// How asking for the list went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Checked {
@@ -556,6 +588,36 @@ pub fn chance() -> u64 {
         .finish()
 }
 
+/// Whether the page may be asked: not where somebody turned the daily look
+/// off, and not where nobody can read what they chose.
+fn wanted(data_dir: &Path) -> bool {
+    crate::settings::load(data_dir).is_ok_and(|settings| settings.asks_for_versions())
+}
+
+/// One look: asks the page if that is wanted and a day has passed, and
+/// then for the catalog the list points to. None where nobody was asked.
+/// `ask` and `fetch` as in [`check`] and [`newer_catalog`].
+pub fn look(
+    data_dir: &Path,
+    policy: &Policy,
+    now: u64,
+    chance: u64,
+    ask: impl FnOnce(Option<&str>) -> Result<Again, WebError>,
+    fetch: impl FnOnce(&str) -> Result<Vec<u8>, WebError>,
+) -> Option<(Checked, Option<CatalogChecked>)> {
+    // Turned off, nothing is written down either: turned on again, the
+    // page is asked as soon as the day it was last asked is over.
+    if !wanted(data_dir) {
+        return None;
+    }
+    let checked = check(data_dir, policy, now, chance, ask);
+    if checked == Checked::NotDue {
+        return None;
+    }
+    let catalog = newer_catalog(data_dir, policy, fetch);
+    Some((checked, catalog))
+}
+
 /// Asks for the list whenever a day has passed, for as long as the program
 /// runs. For a thread of its own; `tell` hears of every time the page was
 /// asked, and of the catalog if one was fetched with it.
@@ -568,13 +630,18 @@ pub fn watch(data_dir: &Path, mut tell: impl FnMut(&Checked, Option<&CatalogChec
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let checked = check(data_dir, &policy, now, chance(), |mark| {
-            web::fetch_again(LIST_ADDRESS, mark, MAX_LIST_BYTES as u64)
-        });
-        if checked != Checked::NotDue {
-            let catalog = newer_catalog(data_dir, &policy, |address| {
-                web::fetch(address, MAX_ENVELOPE_BYTES as u64)
-            });
+        // Both from Deck16's own page, both with its name alone.
+        let ask = |mark: Option<&str>| web::fetch_again(LIST_ADDRESS, mark, MAX_LIST_BYTES as u64);
+        let fetch = |address: &str| match web::fetch_again(address, None, MAX_ENVELOPE_BYTES as u64)
+        {
+            Ok(Again::New { bytes, .. }) => Ok(bytes),
+            Ok(Again::Same) => Err(WebError::Status {
+                host: web::host(address),
+                status: 304,
+            }),
+            Err(error) => Err(error),
+        };
+        if let Some((checked, catalog)) = look(data_dir, &policy, now, chance(), ask, fetch) {
             tell(&checked, catalog.as_ref());
         }
     }
@@ -1115,6 +1182,68 @@ mod tests {
     }
 
     #[test]
+    fn who_turned_the_daily_look_off_is_asked_nothing() {
+        use crate::settings::{set, settings_file, KEY_DAILY_VERSIONS};
+        let nobody = |_: Option<&str>| -> Result<Again, WebError> { panic!("asked") };
+        let none = |_: &str| -> Result<Vec<u8>, WebError> { panic!("fetched") };
+        let asked = Cell::new(0);
+        let same = |_: Option<&str>| {
+            asked.set(asked.get() + 1);
+            Ok(Again::Same)
+        };
+
+        let dir = due();
+        set(dir.path(), KEY_DAILY_VERSIONS, Some("off")).unwrap();
+        let before = fs::read(dir.path().join(STATE_FILE_NAME)).unwrap();
+        for days in 0..3 {
+            let now = NOON + days * DAY;
+            assert_eq!(look(dir.path(), &policy(), now, 7, nobody, none), None);
+        }
+        // Nothing was written down either.
+        assert_eq!(fs::read(dir.path().join(STATE_FILE_NAME)).unwrap(), before);
+
+        // Turned on again, the page is asked at once, the day being over.
+        set(dir.path(), KEY_DAILY_VERSIONS, Some("on")).unwrap();
+        let looked = look(dir.path(), &policy(), NOON, 7, same, none);
+        assert_eq!(looked, Some((Checked::Same, None)));
+        assert_eq!(
+            look(dir.path(), &policy(), NOON + 60, 7, nobody, none),
+            None
+        );
+        assert_eq!(asked.get(), 1);
+
+        // And where nobody can read what was chosen, nobody is asked.
+        fs::write(settings_file(dir.path()), "{ no settings").unwrap();
+        let later = NOON + 3 * DAY;
+        assert_eq!(look(dir.path(), &policy(), later, 7, nobody, none), None);
+    }
+
+    #[test]
+    fn a_newer_deck16_is_known_from_the_list_and_only_a_newer_one() {
+        let with = |app: serde_json::Value| -> List {
+            let mut document = document(3, "0.8.142");
+            document["deck16"] = app;
+            verify(&signed_as(CONTENT_TYPE_VERSIONS, &document), &policy(), 0).unwrap()
+        };
+        let this = semver::Version::new(0, 4, 2);
+        let newer = |version: &str| with(json!({ "version": version })).newer_than(&this);
+        assert_eq!(newer("0.5.0"), Some(semver::Version::new(0, 5, 0)));
+        assert_eq!(newer("1.0.0"), Some(semver::Version::new(1, 0, 0)));
+        assert_eq!(newer("0.4.2"), None);
+        assert_eq!(newer("0.4.1"), None);
+        // What is no version says nothing, and neither does a list without.
+        assert_eq!(newer("soon"), None);
+        assert_eq!(newer("https://elsewhere.example/Deck16.dmg"), None);
+        assert_eq!(with(json!("0.5.0")).newer_than(&this), None);
+        let plain = verify(&signed(3, "0.8.142"), &policy(), 0).unwrap();
+        assert_eq!(plain.newer_than(&this), None);
+        // A list says more than this program reads: where to get it is not
+        // taken from there.
+        let more = with(json!({ "version": "0.5.0", "url": "https://elsewhere.example/" }));
+        assert_eq!(more.newer_than(&this), Some(semver::Version::new(0, 5, 0)));
+    }
+
+    #[test]
     fn the_signer_hears_what_no_program_could_use() {
         let known = |id: &str| id == "xemu";
         let read = |document: &serde_json::Value| -> List {
@@ -1124,7 +1253,11 @@ mod tests {
             read(&document(3, "0.8.142")).problems(&known),
             Vec::<String>::new()
         );
-        let wrong: [&dyn Fn(&mut serde_json::Value); 7] = [
+        let mut newest = document(3, "0.8.142");
+        newest["deck16"] = json!({ "version": "0.5.0" });
+        assert_eq!(read(&newest).problems(&known), Vec::<String>::new());
+        let wrong: [&dyn Fn(&mut serde_json::Value); 8] = [
+            &|it| it["deck16"] = json!({ "version": "the next one" }),
             &|it| it["emulators"][0]["id"] = json!("xemuu"),
             &|it| it["emulators"][0]["to_app"] = json!("soon"),
             &|it| it["emulators"][0]["to_app"] = json!(null),

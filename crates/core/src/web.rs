@@ -2,7 +2,9 @@
 
 //! Fetching from the web. Encrypted connections only, with limits on time
 //! and size; the two exceptions are [`PLAIN_HOSTS`] and [`open_from_server`].
-//! Says "Deck16" and its version as its name and nothing else.
+//! Says "Deck16" and its version as its name and nothing else, and to
+//! Deck16's own page, which is asked every day, the name alone
+//! ([`fetch_again`]).
 
 use std::io::Read;
 use std::sync::Arc;
@@ -46,11 +48,22 @@ fn is_plain(address: &str) -> bool {
     address.starts_with("http://") && PLAIN_HOSTS.contains(&host(address).as_str())
 }
 
+/// What Deck16 calls itself where it fetches something.
+const NAME: &str = concat!("Deck16/", env!("CARGO_PKG_VERSION"));
+
+/// What it calls itself where it asks day after day: without its version,
+/// so that the question says nothing about who asks.
+const NAME_ALONE: &str = "Deck16";
+
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
     agent_for(timeout, false)
 }
 
 fn agent_for(timeout: Option<Duration>, plain: bool) -> ureq::Agent {
+    agent_as(NAME, timeout, plain)
+}
+
+fn agent_as(name: &str, timeout: Option<Duration>, plain: bool) -> ureq::Agent {
     ureq::Agent::config_builder()
         .https_only(!plain)
         .max_redirects(if plain { 0 } else { 5 })
@@ -58,7 +71,7 @@ fn agent_for(timeout: Option<Duration>, plain: bool) -> ureq::Agent {
         .timeout_global(timeout)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
-        .user_agent(concat!("Deck16/", env!("CARGO_PKG_VERSION")))
+        .user_agent(name)
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -113,13 +126,27 @@ pub enum Again {
 
 /// Fetches a small document unless it is still the one with `mark`, the
 /// mark its place gave it last time (the ETag). Asks once.
+///
+/// This is how Deck16's own page is asked, day after day, so the question
+/// carries as little as a question can: the address, the name "Deck16"
+/// without a version, and that mark, which the page itself made up for the
+/// file and gives to everybody alike.
 pub fn fetch_again(address: &str, mark: Option<&str>, limit: u64) -> Result<Again, WebError> {
+    ask_again(address, mark, limit, false)
+}
+
+fn ask_again(
+    address: &str,
+    mark: Option<&str>,
+    limit: u64,
+    plain: bool,
+) -> Result<Again, WebError> {
     let host = host(address);
     let unreachable = |message: String| WebError::Unreachable {
         host: host.clone(),
         message,
     };
-    let mut request = agent(Some(Duration::from_secs(30))).get(address);
+    let mut request = agent_as(NAME_ALONE, Some(Duration::from_secs(30)), plain).get(address);
     if let Some(mark) = mark {
         request = request.header("If-None-Match", mark);
     }
@@ -214,6 +241,88 @@ pub(crate) fn open_from_server(address: &str) -> Result<(Box<dyn Read + Send>, u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Listens on this machine for one question, answers it with `answer`
+    /// and gives back the question as it came, line by line.
+    fn overheard(answer: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!(
+            "http://{}/versions.signed.json",
+            listener.local_addr().unwrap()
+        );
+        let heard = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = Vec::new();
+            for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                lines.push(line);
+            }
+            stream.write_all(answer.as_bytes()).unwrap();
+            lines
+        });
+        (address, heard)
+    }
+
+    /// The lines of a question, names in small letters, in the order of the
+    /// alphabet: what the other side learns, whatever the order.
+    fn said(mut lines: Vec<String>) -> Vec<String> {
+        let mut said: Vec<String> = lines
+            .drain(1..)
+            .map(|line| match line.split_once(':') {
+                Some((name, value)) => format!("{}:{value}", name.to_ascii_lowercase()),
+                None => line,
+            })
+            .collect();
+        said.sort();
+        said.insert(0, lines.remove(0));
+        said
+    }
+
+    #[test]
+    fn the_daily_question_says_the_name_of_the_program_and_nothing_of_who_asks() {
+        let (address, heard) = overheard(
+            "HTTP/1.1 200 OK\r\nETag: \"a1\"\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        );
+        let host = host(&address);
+        let first = ask_again(&address, None, 100, true).unwrap();
+        assert_eq!(
+            first,
+            Again::New {
+                bytes: b"ok".to_vec(),
+                mark: Some("\"a1\"".to_owned())
+            }
+        );
+        assert_eq!(
+            said(heard.join().unwrap()),
+            [
+                "GET /versions.signed.json HTTP/1.1".to_owned(),
+                "accept: */*".to_owned(),
+                format!("host: {host}"),
+                "user-agent: Deck16".to_owned(),
+            ]
+        );
+
+        // With a list at hand, the mark the page gave it comes on top, and
+        // nothing else.
+        let (address, heard) = overheard("HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n");
+        let host = super::host(&address);
+        let again = ask_again(&address, Some("\"a1\""), 100, true).unwrap();
+        assert_eq!(again, Again::Same);
+        assert_eq!(
+            said(heard.join().unwrap()),
+            [
+                "GET /versions.signed.json HTTP/1.1".to_owned(),
+                "accept: */*".to_owned(),
+                format!("host: {host}"),
+                "if-none-match: \"a1\"".to_owned(),
+                "user-agent: Deck16".to_owned(),
+            ]
+        );
+    }
 
     #[test]
     fn the_host_is_named_in_messages() {

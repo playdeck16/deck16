@@ -240,6 +240,17 @@
   background: #ffbf47;
 }
 
+/* A newer Deck16: a word in the corner that leads to its page. */
+button.badge.newer {
+  border: 0;
+  cursor: pointer;
+}
+
+button.badge.newer:hover,
+button.badge.newer:focus-visible {
+  background: rgb(70 211 234 / 0.22);
+}
+
 /* ---------------------------------------------------------- small texts */
 
 .tip {

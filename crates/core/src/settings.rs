@@ -37,6 +37,9 @@ pub const MAX_INTERFACE_KEY_LENGTH: usize = 64;
 pub const KEY_LANGUAGE: &str = "language";
 /// The key for how games open, see [`Settings::screen`], for [`set`].
 pub const KEY_SCREEN: &str = "screen";
+/// The key for the daily look for newer versions, see
+/// [`Settings::daily_versions`], for [`set`].
+pub const KEY_DAILY_VERSIONS: &str = "daily-versions";
 /// Prefix of the keys in the front end's drawer for [`set`].
 pub const KEY_INTERFACE_PREFIX: &str = "interface.";
 
@@ -51,6 +54,10 @@ pub struct Settings {
     /// How games open. `None` as long as the user has not decided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<Screen>,
+    /// Whether Deck16 asks its own page once a day for newer versions.
+    /// `None` as long as nobody has said: then it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_versions: Option<bool>,
     /// Values a front end keeps for itself. Not interpreted by the core.
     #[serde(default)]
     pub interface: BTreeMap<String, serde_json::Value>,
@@ -62,8 +69,16 @@ impl Default for Settings {
             version: SETTINGS_VERSION,
             language: None,
             screen: None,
+            daily_versions: None,
             interface: BTreeMap::new(),
         }
+    }
+}
+
+impl Settings {
+    /// Whether Deck16's page may be asked for newer versions.
+    pub fn asks_for_versions(&self) -> bool {
+        self.daily_versions != Some(false)
     }
 }
 
@@ -203,7 +218,8 @@ pub fn save(data_directory: &Path, settings: &Settings) -> Result<(), SettingsEr
 /// its default (or removes it from the front end's drawer).
 ///
 /// Keys: [`KEY_LANGUAGE`] with a language tag, [`KEY_SCREEN`] with
-/// `fullscreen` or `window`, and `interface.<name>` with
+/// `fullscreen` or `window`, [`KEY_DAILY_VERSIONS`] with `on` or `off`,
+/// and `interface.<name>` with
 /// any JSON value (text that is not JSON is stored as a string).
 ///
 /// If the stored settings cannot be read, the change is applied to the
@@ -233,6 +249,19 @@ pub fn set(
                 })
             })
             .transpose()?;
+    } else if key == KEY_DAILY_VERSIONS {
+        settings.daily_versions = match value {
+            None => None,
+            Some("on") => Some(true),
+            Some("off") => Some(false),
+            Some(text) => {
+                return Err(SettingsError::InvalidValue {
+                    key: key.to_owned(),
+                    value: text.to_owned(),
+                    expected: "\"on\" or \"off\"",
+                })
+            }
+        };
     } else if let Some(name) = key.strip_prefix(KEY_INTERFACE_PREFIX) {
         match value {
             Some(text) => {
@@ -319,6 +348,24 @@ mod tests {
         let error = set(dir.path(), KEY_SCREEN, Some("half")).unwrap_err();
         assert_eq!(error.code(), "invalid-setting-value");
         assert_eq!(set(dir.path(), KEY_SCREEN, None).unwrap().screen, None);
+    }
+
+    #[test]
+    fn the_daily_look_for_versions_is_on_until_somebody_turns_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(load(dir.path()).unwrap().asks_for_versions());
+        let settings = set(dir.path(), KEY_DAILY_VERSIONS, Some("off")).unwrap();
+        assert!(!settings.asks_for_versions());
+        assert!(!load(dir.path()).unwrap().asks_for_versions());
+        let error = set(dir.path(), KEY_DAILY_VERSIONS, Some("weekly")).unwrap_err();
+        assert_eq!(error.code(), "invalid-setting-value");
+        assert!(!load(dir.path()).unwrap().asks_for_versions());
+        assert!(set(dir.path(), KEY_DAILY_VERSIONS, Some("on"))
+            .unwrap()
+            .asks_for_versions());
+        let settings = set(dir.path(), KEY_DAILY_VERSIONS, None).unwrap();
+        assert_eq!(settings.daily_versions, None);
+        assert!(settings.asks_for_versions());
     }
 
     #[test]

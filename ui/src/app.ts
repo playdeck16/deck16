@@ -245,6 +245,12 @@ export class App {
     void this.#save(SETTING.startScreen, startScreen);
   }
 
+  /** Whether Deck16's page is asked once a day for newer versions. */
+  setDailyVersions(dailyVersions: boolean): void {
+    this.store.set({ dailyVersions });
+    void this.#save(SETTING.dailyVersions, dailyVersions ? "on" : "off");
+  }
+
   /** How games open from now on; null asks before each start. */
   setScreen(screen: State["screen"]): void {
     this.store.set({ screen });

@@ -122,6 +122,8 @@ export interface Settings {
   language: string | null;
   /** Missing as long as the user has not decided. */
   screen?: Screen;
+  /** Missing as long as nobody has said: then Deck16 looks. */
+  daily_versions?: boolean;
   interface: Record<string, unknown>;
 }
 
@@ -135,6 +137,8 @@ export interface Start {
   /** The games whose servers can be listed. */
   server_games: string[];
   consoles: ConsoleTitle[];
+  /** A Deck16 newer than this one, if the list of versions knows of one. */
+  newer_version?: string;
   /** Whether Deck16 can install games on this system. */
   installs: boolean;
   /** How well the versions run on this system, as far as they were tried. */

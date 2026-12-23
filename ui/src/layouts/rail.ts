@@ -12,7 +12,7 @@ import type { Title } from "../data/titles.ts";
 import { h } from "../design/dom.ts";
 import { icon, symbol } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
-import { testBadge } from "../views/settings.ts";
+import { newerBadge, testBadge } from "../views/settings.ts";
 import { openThanks } from "../views/thanks.ts";
 import type { View } from "../views/view.ts";
 
@@ -206,6 +206,7 @@ export function railLayout(app: App): Layout {
           "div",
           { class: "top-right" },
           app.start.build.accepts_test_key && testBadge(app),
+          newerBadge(app),
           player.element,
           language,
           fullscreen,

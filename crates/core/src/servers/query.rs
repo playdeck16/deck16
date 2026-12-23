@@ -25,6 +25,8 @@ pub const PATIENCE: Duration = Duration::from_millis(1000);
 const MAX_PLAYERS: usize = 128;
 const MAX_RULES: usize = 200;
 const MAX_PACKETS: usize = 32;
+/// How often a server of the third engine is asked again for its answer.
+const MAX_QUESTIONS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
@@ -653,6 +655,7 @@ pub fn ask_details(
     }
     let mut packets: Vec<Vec<u8>> = Vec::new();
     let mut first = None;
+    let mut asked = 0;
     let mut end = started + PATIENCE;
     let mut buffer = [0; 65536];
     while packets.len() < MAX_PACKETS {
@@ -664,9 +667,12 @@ pub fn ask_details(
         match socket.recv_from(&mut buffer) {
             Ok((length, from)) if from == SocketAddr::V4(server) => {
                 first.get_or_insert_with(|| started.elapsed());
-                if protocol == Protocol::Unreal3 {
+                // A server answers the first question once. One that goes on
+                // answering it is not asked again and again without an end.
+                if protocol == Protocol::Unreal3 && asked < MAX_QUESTIONS {
                     if let Some(question) = unreal3_question(&buffer[..length]) {
                         socket.send_to(&question, server)?;
+                        asked += 1;
                         end = Instant::now() + PATIENCE;
                         continue;
                     }

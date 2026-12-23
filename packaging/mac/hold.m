@@ -26,6 +26,12 @@
 // Such a game also has the Dock and the menu bar hidden by Wine, as Wine
 // does by itself for a window over the whole screen: see covers_screen.
 //
+// And the pointer nobody is to see is not seen: see cover. macOS takes the
+// picture of a pointer from a program only once the mouse has been moved in
+// its window. A game that comes up below a pointer at rest, as when it is
+// played with a controller, had the arrow of macOS in its picture until
+// then, also in a fight, though it had Windows hide it.
+//
 // macOS keeps a pointer only for the program in front and its window that
 // has the keyboard. With Command and Tab, or any other change of program,
 // the pointer is free at once, and nothing has to be done for it here.
@@ -70,6 +76,15 @@ static SEL confine;
 /// The game asked Windows to keep the pointer, and where.
 static BOOL asked;
 static CGRect named;
+/// The game has no use for the system's pointer at all, Deck16 says.
+static BOOL never;
+/// What the driver did before for "hide the system's pointer", "show it
+/// again" and "the mouse was moved"; whether the game had it hidden last;
+/// and whether the mouse has not been moved since the game came up.
+static IMP hides, shows, moves;
+static BOOL unwanted, at_rest;
+/// The pointer is hidden from here.
+static BOOL covered;
 /// For looking at what happened: every change, if a file is named for it.
 static FILE *notes;
 static const char *noted;
@@ -118,10 +133,31 @@ static CGRect place_of(NSWindow *window) {
     return CGRectMake(frame.origin.x, top - NSMaxY(frame), frame.size.width, frame.size.height);
 }
 
-/// The window Wine keeps the pointer in: the one in front.
+/// The window the pointer is kept in: the one of the game that has the
+/// keyboard, since macOS keeps a pointer only in that one. Wine takes the
+/// one that lies on top of all. A game with two windows can have the
+/// keyboard in the lower one: then Wine's request went to a window in which
+/// macOS keeps nothing, and the pointer was free.
 static NSWindow *window_in_front(void) {
+    NSWindow *typed_in = [NSApp keyWindow];
+    if ([typed_in isKindOfClass:game_window] && [typed_in screen]) {
+        return typed_in;
+    }
     id window = ((id (*)(id, SEL))objc_msgSend)(driver, front);
     return [window isKindOfClass:game_window] ? window : nil;
+}
+
+/// Has macOS keep the pointer in the part of an area that lies in a window.
+/// The area is counted as the pointer is, the window is asked in its own
+/// way: from its lower left corner upwards.
+static void keep_within(NSWindow *window, CGRect area) {
+    CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
+    NSRect on_screen = NSMakeRect(area.origin.x, top - CGRectGetMaxY(area), area.size.width, area.size.height);
+    NSRect part = NSIntersectionRect([window frame], on_screen);
+    if (NSIsEmptyRect(part)) {
+        return;
+    }
+    ((void (*)(id, SEL, NSRect))objc_msgSend)(window, confine, [window convertRectFromScreen:part]);
 }
 
 /// Wine hides the Dock and the menu bar while a window of the game covers a
@@ -136,6 +172,61 @@ static BOOL covers_screen(NSWindow *self, SEL _cmd) {
     }
     BOOL cut = [self respondsToSelector:shaped] && ((BOOL (*)(id, SEL))objc_msgSend)(self, shaped);
     return !cut && fills(self);
+}
+
+/// Hides the pointer the plain way while nobody is to see it, and shows it
+/// again: only for the game in front, and only while its window fills a
+/// screen. A window with a title bar keeps the system's pointer, and so does
+/// a question of Windows in front of the game.
+///
+/// Two cases. A game that has no use for the system's pointer at all:
+/// Unreal II draws its own in its menus and, in a window, which is what it
+/// runs in here, has Windows show an arrow or a cross on the same spot; the
+/// port of Unreal Championship 2 is played with keys alone and never hides
+/// the arrow, which then stands in the picture of a fight.
+///
+/// And any game that had Windows hide the pointer while the mouse has not
+/// been moved since it came up: Wine hides a pointer by giving macOS an
+/// empty picture for it, and macOS takes no picture from a program before
+/// the mouse was moved in its window. From the first move on Wine's own way
+/// holds, and nothing is done here: hiding and showing the plain way costs
+/// a game a picture each time, and some do it with every click.
+static void cover(void) {
+    BOOL none = NO;
+    if (never || (at_rest && unwanted)) {
+        none = [NSApp isActive] && fills(window_in_front());
+    }
+    if (none == covered) {
+        return;
+    }
+    covered = none;
+    if (none) {
+        [NSCursor hide];
+    } else {
+        [NSCursor unhide];
+    }
+    note(none ? "pointer hidden" : "pointer shown", CGRectZero);
+}
+
+static void hide_it(id self, SEL _cmd) {
+    unwanted = YES;
+    ((void (*)(id, SEL))hides)(self, _cmd);
+    cover();
+}
+
+static void show_again(id self, SEL _cmd) {
+    unwanted = NO;
+    ((void (*)(id, SEL))shows)(self, _cmd);
+    cover();
+}
+
+/// Wine first: it gives macOS the picture, which counts from this move on.
+static void mouse_moved(id self, SEL _cmd, NSEvent *move) {
+    ((void (*)(id, SEL, NSEvent *))moves)(self, _cmd, move);
+    if (at_rest) {
+        at_rest = NO;
+        cover();
+    }
 }
 
 /// macOS is asked to keep the pointer in a part of a window of the game, or
@@ -179,6 +270,7 @@ static void bring_in(NSWindow *window) {
 /// window is like right now.
 static BOOL settle(void) {
     NSWindow *window = window_in_front();
+    cover();
     if (presents) {
         // Wine looks at that only when a window begins or ends to cover a
         // screen by its own count.
@@ -193,7 +285,13 @@ static BOOL settle(void) {
             }
         }
         note("asked", area);
-        return ((BOOL (*)(id, SEL, CGRect))keeps)(driver, keep, area);
+        BOOL done = ((BOOL (*)(id, SEL, CGRect))keeps)(driver, keep, area);
+        if (window) {
+            // Wine asked for its own window, and does not ask again while
+            // the area stays the same. This one is asked for in any case.
+            keep_within(window, area);
+        }
+        return done;
     }
     BOOL done = ((BOOL (*)(id, SEL))gives)(driver, give);
     if (window) {
@@ -302,6 +400,38 @@ static BOOL begin(void) {
         covers = in_place(game_window, covering, (IMP)covers_screen, "Bc", 2);
         presents = covers ? presenting : NULL;
     }
+    const char *none = getenv("DECK16_NO_POINTER");
+    never = none && *none;
+    SEL hide = NSSelectorFromString(@"hideCursor"), show = NSSelectorFromString(@"unhideCursor");
+    SEL move = NSSelectorFromString(@"handleMouseMove:");
+    // All three or none: half of it would hide a pointer nobody shows again.
+    if (class_getInstanceMethod(knows, hide) && class_getInstanceMethod(knows, show) &&
+        class_getInstanceMethod(knows, move)) {
+        hides = in_place(knows, hide, (IMP)hide_it, "v", 2);
+        shows = in_place(knows, show, (IMP)show_again, "v", 2);
+        moves = in_place(knows, move, (IMP)mouse_moved, "v", 3);
+        if (!hides || !shows || !moves) {
+            if (hides) {
+                method_setImplementation(class_getInstanceMethod(knows, hide), hides);
+            }
+            if (shows) {
+                method_setImplementation(class_getInstanceMethod(knows, show), shows);
+            }
+            if (moves) {
+                method_setImplementation(class_getInstanceMethod(knows, move), moves);
+            }
+            hides = shows = moves = NULL;
+        }
+    }
+    if (moves) {
+        // What the game asked for before this was loaded.
+        Ivar wish = class_getInstanceVariable(knows, "clientWantsCursorHidden");
+        const char *kind = wish ? ivar_getTypeEncoding(wish) : NULL;
+        if (kind && (kind[0] == 'c' || kind[0] == 'B') && !kind[1]) {
+            unwanted = *((BOOL *)((char *)(__bridge void *)driver + ivar_getOffset(wish)));
+        }
+        at_rest = YES;
+    }
     // The window comes, goes, is laid elsewhere or made larger; the game
     // comes to the front; a screen is plugged in or pulled out.
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
@@ -311,12 +441,29 @@ static BOOL begin(void) {
              NSApplicationDidBecomeActiveNotification,
              NSApplicationDidChangeScreenParametersNotification
          ]) {
+        // A window or the game that comes to the front does so below a
+        // pointer that macOS counts as another program's.
+        BOOL comes = change == NSWindowDidBecomeKeyNotification ||
+                     change == NSApplicationDidBecomeActiveNotification;
         [center addObserverForName:change
                             object:nil
                              queue:[NSOperationQueue mainQueue]
                         usingBlock:^(NSNotification *unused) {
                           (void)unused;
+                          at_rest = at_rest || (comes && moves);
                           settle();
+                        }];
+    }
+    // Leaving: the pointer belongs to whatever comes to the front. The area
+    // is not touched here, Wine and macOS let go of it by themselves.
+    for (NSNotificationName leave in
+         @[ NSApplicationDidResignActiveNotification, NSWindowDidResignKeyNotification ]) {
+        [center addObserverForName:leave
+                            object:nil
+                             queue:[NSOperationQueue mainQueue]
+                        usingBlock:^(NSNotification *unused) {
+                          (void)unused;
+                          cover();
                         }];
     }
     note("begun", CGRectZero);

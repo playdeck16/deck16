@@ -536,6 +536,16 @@ pub fn show_at_most(pictures: Option<u32>, each_beat: bool) {
     EACH_BEAT.store(each_beat, Ordering::Relaxed);
 }
 
+/// Games that have no use for the system's pointer. Unreal II draws its own
+/// in its menus and, in a window, has Windows show one as well; its XMP has
+/// not been looked at. The port of Unreal Championship 2 is played with keys
+/// alone in its menus and leaves the arrow standing in the picture, also in
+/// a fight. packaging/mac/hold.m is told, and hides the system's pointer
+/// while the game fills a screen.
+const NO_POINTER: &str = "DECK16_NO_POINTER";
+const OWN_POINTER: &str = "Unreal2";
+const PORT_WITHOUT_POINTER: &str = "uc2";
+
 /// How a program in one of our Windows folders is started.
 pub(crate) fn command(program: &Path) -> Option<Command> {
     let prefix = prefix_of(program)?;
@@ -551,6 +561,12 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     let mut command = wine(prefix);
     command.arg(program);
     count_pictures(&mut command);
+    if program
+        .file_stem()
+        .is_some_and(|name| name.eq_ignore_ascii_case(OWN_POINTER))
+    {
+        command.env(NO_POINTER, "1");
+    }
     if let Some(folder) = program.parent() {
         command.current_dir(folder);
         // Wine prefers its own file of that name to one beside the program.
@@ -1068,6 +1084,9 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
     command
         .env("WINEDLLOVERRIDES", format!("{QUIET};d3dcompiler_47=n,b"))
         .arg(program);
+    if game == PORT_WITHOUT_POINTER {
+        command.env(NO_POINTER, "1");
+    }
     Some(command)
 }
 

@@ -1459,6 +1459,10 @@ fn window_title() -> &'static str {
 }
 
 fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    // Newer versions than this Deck16 knows by itself, from the list its
+    // page gave it on an earlier day. First of all: whatever asks for an
+    // emulator from here on gets the same answer.
+    let listed = deck16_core::listed::start(&data_dir);
     let built_in_catalog = match development_path("DECK16_BUILT_IN_CATALOG") {
         Some(file) => Cow::Owned(std::fs::read(file)?),
         None => Cow::Borrowed(bundled_catalog()),
@@ -1486,6 +1490,9 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         }
         std::process::exit(0);
     }
+    if let Some(number) = listed {
+        shell.write(Level::Info, "versions-list-in-force", &number.to_string());
+    }
     app.manage(shell);
     // The start screen's title is fetched at once if it is missing, so that
     // it is there soon after the window.
@@ -1507,6 +1514,15 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(8));
         handle.state::<Shell>().update_components();
+    });
+    // Deck16's own page is asked for that list once a day at most, and
+    // nobody else. Without an answer everything stays as it is.
+    let handle = app.handle().clone();
+    let folder = data_dir.clone();
+    std::thread::spawn(move || {
+        deck16_core::listed::watch(&folder, |list, catalog| {
+            handle.state::<Shell>().note_list(list, catalog);
+        })
     });
 
     // Development only: opens the window with a page, such as "servers".

@@ -9,7 +9,8 @@
 //!   maintainer confirming in the macOS dialog. `keygen-offline` creates a key
 //!   that only ever exists in an encrypted backup file. Private keys are never
 //!   printed.
-//! * `sign` checks a catalog and wraps it in a signed envelope.
+//! * `sign` checks a catalog and wraps it in a signed envelope. With
+//!   `--versions` it does the same for a list of newer versions.
 //! * `backup`, `check-backup`, `change-passphrase` and `restore` handle the
 //!   backup, a file encrypted with a passphrase that is kept away from the
 //!   Mac. "Offline" in the command names means exactly that: not on the Mac.
@@ -31,6 +32,8 @@ use deck16_core::catalog::{
     key_id, sign_payload, trusted_catalog_keys, validate, verify_catalog, Catalog, SignedEnvelope,
     VerifyPolicy, CONTENT_TYPE_CATALOG,
 };
+use deck16_core::emulator::Emulator;
+use deck16_core::listed::{self, List, CONTENT_TYPE_VERSIONS};
 use ed25519_dalek::SigningKey;
 use std::fs;
 use std::path::PathBuf;
@@ -110,6 +113,9 @@ enum Command {
         /// Only accepted for sequence number 1.
         #[arg(long)]
         first: bool,
+        /// The document is a list of newer versions, not a catalog.
+        #[arg(long)]
+        versions: bool,
     },
     /// Write an encrypted offline backup of Keychain keys (macOS asks first).
     Backup {
@@ -182,7 +188,11 @@ fn run(cli: Cli) -> Result<(), String> {
             test_key,
             previous,
             first,
-        } => sign(input, output, keys, offline_keys, test_key, previous, first),
+            versions,
+        } => {
+            let (keys, kind) = (Keys::new(keys, offline_keys, test_key), Kind::of(versions));
+            sign(kind, input, output, keys, previous, first)
+        }
         Command::Backup { names, output } => backup::write(&names, &output),
         Command::CheckBackup { input } => backup::check(&input),
         Command::ChangePassphrase { input, output } => backup::change_passphrase(&input, &output),
@@ -290,75 +300,164 @@ fn print_public(name: &str, public: &[u8; 32]) {
     println!("    }},");
 }
 
+/// What `sign` was told to sign with.
+struct Keys {
+    names: Vec<String>,
+    offline: Vec<PathBuf>,
+    test: Option<PathBuf>,
+}
+
+impl Keys {
+    fn new(names: Vec<String>, offline: Vec<PathBuf>, test: Option<PathBuf>) -> Self {
+        Self {
+            names,
+            offline,
+            test,
+        }
+    }
+
+    fn load(&self) -> Result<Vec<SigningKey>, String> {
+        let mut keys: Vec<SigningKey> = Vec::new();
+        if let Some(path) = &self.test {
+            let text = fs::read_to_string(path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            keys.push(signing_key_from_hex(&text)?);
+        } else {
+            for name in &self.names {
+                keys.push(load_from_keychain(name)?);
+            }
+            for path in &self.offline {
+                for (_name, key) in backup::load_keys(path)? {
+                    keys.push(key);
+                }
+            }
+        }
+        if keys.is_empty() {
+            return Err(
+                "give --key <name>, --offline-key <backup> or --test-key <file>".to_owned(),
+            );
+        }
+        Ok(keys)
+    }
+}
+
+/// The two documents Deck16 takes signed.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Catalog,
+    Versions,
+}
+
+/// All that is read of the document published before: its number.
+#[derive(serde::Deserialize)]
+struct Numbered {
+    sequence: u64,
+}
+
+impl Kind {
+    fn of(versions: bool) -> Self {
+        match versions {
+            true => Kind::Versions,
+            false => Kind::Catalog,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Catalog => "catalog",
+            Kind::Versions => "list of versions",
+        }
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            Kind::Catalog => CONTENT_TYPE_CATALOG,
+            Kind::Versions => CONTENT_TYPE_VERSIONS,
+        }
+    }
+
+    /// The number of a document that an app would take. Never sign
+    /// something the app would reject.
+    fn check(self, payload: &[u8], input: &std::path::Path) -> Result<u64, String> {
+        let name = self.name();
+        let not_one = |e: serde_json::Error| format!("{} is not a {name}: {e}", input.display());
+        let (sequence, problems) = match self {
+            Kind::Catalog => {
+                let catalog: Catalog = serde_json::from_slice(payload).map_err(not_one)?;
+                (catalog.sequence, validate(&catalog))
+            }
+            Kind::Versions => {
+                let list: List = serde_json::from_slice(payload).map_err(not_one)?;
+                let known = |id: &str| Emulator::by_id(id).is_some();
+                (list.sequence, list.problems(&known))
+            }
+        };
+        if !problems.is_empty() {
+            return Err(format!(
+                "the {name} is inconsistent, nothing was signed:\n  - {}",
+                problems.join("\n  - ")
+            ));
+        }
+        Ok(sequence)
+    }
+
+    /// Checks the signed result the way an app would.
+    fn verify(self, envelope: &[u8]) -> Result<(), String> {
+        match self {
+            Kind::Catalog => verify_catalog(envelope, &VerifyPolicy::for_this_build(0))
+                .map(drop)
+                .map_err(|e| e.to_string()),
+            Kind::Versions => listed::verify(envelope, &listed::Policy::for_this_build(), 0)
+                .map(drop)
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
 fn sign(
+    kind: Kind,
     input: PathBuf,
     output: PathBuf,
-    key_names: Vec<String>,
-    offline_keys: Vec<PathBuf>,
-    test_key: Option<PathBuf>,
+    keys: Keys,
     previous: Option<PathBuf>,
     first: bool,
 ) -> Result<(), String> {
+    let name = kind.name();
     let payload = fs::read(&input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
-
-    // Never sign something the app would reject.
-    let catalog: Catalog = serde_json::from_slice(&payload)
-        .map_err(|e| format!("{} is not a catalog: {e}", input.display()))?;
-    let problems = validate(&catalog);
-    if !problems.is_empty() {
+    let sequence = kind.check(&payload, &input)?;
+    if first && sequence != 1 {
         return Err(format!(
-            "the catalog is inconsistent, nothing was signed:\n  - {}",
-            problems.join("\n  - ")
-        ));
-    }
-    if first && catalog.sequence != 1 {
-        return Err(format!(
-            "--first is only for the very first catalog (sequence 1); this one has sequence {}. \
-             Give the last published envelope with --previous.",
-            catalog.sequence
+            "--first is only for the very first {name} (sequence 1); this one has sequence \
+             {sequence}. Give the last published envelope with --previous."
         ));
     }
     // A guard against the maintainer's own mistakes, not a security check:
-    // only the sequence number of the previous file is read.
+    // only the kind and the sequence number of the previous file are read.
     if let Some(previous) = &previous {
         let bytes =
             fs::read(previous).map_err(|e| format!("cannot read {}: {e}", previous.display()))?;
         let envelope: SignedEnvelope = serde_json::from_slice(&bytes)
             .map_err(|e| format!("{} is not a signed envelope: {e}", previous.display()))?;
+        if envelope.content_type != kind.content_type() {
+            return Err(format!("{} is not a {name}", previous.display()));
+        }
         let old_payload = envelope
             .decode_payload()
             .map_err(|e| format!("{}: {e}", previous.display()))?;
-        let old: Catalog = serde_json::from_slice(&old_payload)
+        let old: Numbered = serde_json::from_slice(&old_payload)
             .map_err(|e| format!("{}: {e}", previous.display()))?;
-        if catalog.sequence <= old.sequence {
+        if sequence <= old.sequence {
             return Err(format!(
-                "sequence {} is not higher than the previous catalog's {}; apps would reject it",
-                catalog.sequence, old.sequence
+                "sequence {sequence} is not higher than the previous {name}'s {}; apps would \
+                 reject it",
+                old.sequence
             ));
         }
     }
 
-    let mut signing_keys: Vec<SigningKey> = Vec::new();
-    if let Some(path) = &test_key {
-        let text =
-            fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        signing_keys.push(signing_key_from_hex(&text)?);
-    } else {
-        for name in &key_names {
-            signing_keys.push(load_from_keychain(name)?);
-        }
-        for path in &offline_keys {
-            for (_name, key) in backup::load_keys(path)? {
-                signing_keys.push(key);
-            }
-        }
-    }
-    if signing_keys.is_empty() {
-        return Err("give --key <name>, --offline-key <backup> or --test-key <file>".to_owned());
-    }
-
+    let signing_keys = keys.load()?;
     let key_refs: Vec<&SigningKey> = signing_keys.iter().collect();
-    let envelope = sign_payload(CONTENT_TYPE_CATALOG, &payload, &key_refs);
+    let envelope = sign_payload(kind.content_type(), &payload, &key_refs);
     let text = envelope.to_json();
 
     // Check the result the way an app would, when this build knows the key.
@@ -368,14 +467,13 @@ fn sign(
         .iter()
         .any(|s| trusted.iter().any(|k| k.key_id() == s.key_id));
     if known {
-        verify_catalog(text.as_bytes(), &VerifyPolicy::for_this_build(0))
+        kind.verify(text.as_bytes())
             .map_err(|e| format!("the signed result does not verify: {e}"))?;
     }
 
     fs::write(&output, &text).map_err(|e| format!("cannot write {}: {e}", output.display()))?;
     println!(
-        "Signed catalog sequence {} with {} key(s): {}",
-        catalog.sequence,
+        "Signed {name} sequence {sequence} with {} key(s): {}",
         envelope.signatures.len(),
         envelope
             .signatures
@@ -384,7 +482,7 @@ fn sign(
             .collect::<Vec<_>>()
             .join(", ")
     );
-    if test_key.is_some() {
+    if keys.test.is_some() {
         println!("This is a TEST signature. Release builds of Deck16 reject it.");
     } else if !known {
         println!("Note: this build of deck16-sign does not list the key as trusted yet.");
@@ -412,6 +510,87 @@ mod tests {
         );
         let all = access_list_problem("k", SilentAccess::Everybody).unwrap_err();
         assert!(all.contains("EVERY program"), "{all}");
+    }
+
+    const TEST_KEY: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/keys/TEST-ONLY-catalog-signing.key"
+    );
+
+    fn list(sequence: u64, id: &str) -> String {
+        let version = deck16_core::APP_VERSION;
+        format!(
+            r#"{{ "schema_version": 1, "sequence": {sequence}, "emulators": [ {{
+                "id": "{id}", "version": "9.9", "to_app": "{version}", "builds": [ {{
+                    "os": "macos", "arch": ["arm64"], "size": 20000000,
+                    "url": "https://github.com/flyinghead/flycast/releases/download/v9.9/f-9.9.zip",
+                    "sha256": "{}", "program": "Flycast.app/Contents/MacOS/Flycast" }} ] }} ] }}"#,
+            "ab".repeat(32)
+        )
+    }
+
+    #[test]
+    fn a_list_of_versions_is_signed_only_if_an_app_would_take_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let keys = || Keys::new(Vec::new(), Vec::new(), Some(PathBuf::from(TEST_KEY)));
+        let sign_list = |from: &str, to: &str, previous: Option<&str>| {
+            let previous = previous.map(file);
+            let first = previous.is_none();
+            sign(
+                Kind::Versions,
+                file(from),
+                file(to),
+                keys(),
+                previous,
+                first,
+            )
+        };
+        fs::write(file("one.json"), list(1, "flycast")).unwrap();
+        fs::write(file("two.json"), list(2, "flycast")).unwrap();
+        fs::write(file("unknown.json"), list(3, "flycastt")).unwrap();
+
+        sign_list("one.json", "one.signed.json", None).unwrap();
+        let signed = fs::read(file("one.signed.json")).unwrap();
+        let policy = listed::Policy {
+            trusted_keys: vec![deck16_core::catalog::TrustedKey {
+                name: "test",
+                public_key: signing_key_from_hex(&fs::read_to_string(TEST_KEY).unwrap())
+                    .unwrap()
+                    .verifying_key()
+                    .to_bytes(),
+            }],
+            built_in: 0,
+        };
+        let taken = listed::verify(&signed, &policy, 0).unwrap();
+        assert_eq!(
+            (taken.sequence, taken.emulators[0].id.as_str()),
+            (1, "flycast")
+        );
+        // As a catalog it is nothing.
+        let error = sign(
+            Kind::Catalog,
+            file("one.json"),
+            file("x"),
+            keys(),
+            None,
+            true,
+        );
+        assert!(error.unwrap_err().contains("is not a catalog"));
+
+        // Not the first without the one before, not below it, and nothing
+        // an app would refuse.
+        let error = sign_list("two.json", "two.signed.json", None).unwrap_err();
+        assert!(
+            error.contains("--first is only for the very first"),
+            "{error}"
+        );
+        sign_list("two.json", "two.signed.json", Some("one.signed.json")).unwrap();
+        let error = sign_list("one.json", "x", Some("two.signed.json")).unwrap_err();
+        assert!(error.contains("is not higher"), "{error}");
+        let error = sign_list("unknown.json", "x", Some("two.signed.json")).unwrap_err();
+        assert!(error.contains("is no emulator of Deck16"), "{error}");
+        assert!(!file("x").exists());
     }
 
     /// Uses a throwaway item in the real login Keychain, so it only runs on

@@ -39,4 +39,5 @@ pub use store::{
 };
 pub(crate) use validate::is_language_tag;
 pub use validate::validate;
+pub(crate) use verify::open_envelope;
 pub use verify::{verify_catalog, CatalogError, VerifiedCatalog, VerifyPolicy, MAX_ENVELOPE_BYTES};

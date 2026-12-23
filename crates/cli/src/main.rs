@@ -169,6 +169,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Take a signed list of newer versions from a file, as the app takes
+    /// the one its page gives it. It counts from the next run
+    VersionsList {
+        /// The signed list
+        file: PathBuf,
+    },
     /// Take a game off this machine again. Only what Deck16 installed itself
     Remove {
         /// Its id, for example `ut99`
@@ -434,6 +440,11 @@ fn main() -> ExitCode {
         data_dir: cli.data_dir,
         built_in_catalog: cli.built_in_catalog,
     };
+    // The versions the app would use: those of the list its page gave it,
+    // if one is at hand.
+    if let Ok(folder) = app.data_dir() {
+        deck16_core::listed::start(&folder);
+    }
     let code = match cli.command {
         Command::Version { json } => version(json),
         Command::Catalog {
@@ -493,6 +504,7 @@ fn main() -> ExitCode {
             update,
             json,
         } => versions_command(&app, back, forward, update, json),
+        Command::VersionsList { file } => versions_list(&app, &file),
         Command::Mods { command } => {
             let json = command.json();
             let work = || {
@@ -1515,6 +1527,30 @@ fn versions_command(
             );
         }
     })
+}
+
+fn versions_list(app: &App, file: &Path) -> u8 {
+    use deck16_core::listed;
+    let folder = match app.data_dir() {
+        Ok(folder) => folder,
+        Err(error) => return fail(error, false, EXIT_FAILURE),
+    };
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) => return fail(io_error("read", file, error), false, EXIT_FAILURE),
+    };
+    match listed::accept(&folder, &listed::Policy::for_this_build(), &bytes) {
+        Ok(number) => {
+            println!(
+                "Took the list of versions with number {number}. It counts from the next run."
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("List of versions REFUSED [{}]: {error}", error.code());
+            EXIT_FAILURE
+        }
+    }
 }
 
 fn remove_command(app: &App, game: &str, keep_settings: bool, plan: bool, json: bool) -> u8 {

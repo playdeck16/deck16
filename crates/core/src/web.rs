@@ -99,6 +99,59 @@ pub fn fetch(address: &str, limit: u64) -> Result<Vec<u8>, WebError> {
     Ok(bytes)
 }
 
+/// What a place answered that was asked for a document again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Again {
+    /// It is the one from last time, and was not sent.
+    Same,
+    /// The document, and the mark the place gives it, to ask with next time.
+    New {
+        bytes: Vec<u8>,
+        mark: Option<String>,
+    },
+}
+
+/// Fetches a small document unless it is still the one with `mark`, the
+/// mark its place gave it last time (the ETag). Asks once.
+pub fn fetch_again(address: &str, mark: Option<&str>, limit: u64) -> Result<Again, WebError> {
+    let host = host(address);
+    let unreachable = |message: String| WebError::Unreachable {
+        host: host.clone(),
+        message,
+    };
+    let mut request = agent(Some(Duration::from_secs(30))).get(address);
+    if let Some(mark) = mark {
+        request = request.header("If-None-Match", mark);
+    }
+    let mut response = request
+        .call()
+        .map_err(|error| unreachable(error.to_string()))?;
+    let status = response.status().as_u16();
+    if status == 304 {
+        return Ok(Again::Same);
+    }
+    if status != 200 {
+        return Err(WebError::Status { host, status });
+    }
+    let mark = response
+        .headers()
+        .get("ETag")
+        .and_then(|mark| mark.to_str().ok())
+        .filter(|mark| !mark.is_empty() && mark.len() <= 256)
+        .map(str::to_owned);
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| unreachable(error.to_string()))?;
+    if bytes.len() as u64 > limit {
+        return Err(WebError::TooLarge { host, limit });
+    }
+    Ok(Again::New { bytes, mark })
+}
+
 /// Opens a large file from byte `from` on. The second value is false if the
 /// server sends it from the beginning instead.
 pub fn open(address: &str, from: u64) -> Result<(Box<dyn Read + Send>, bool), WebError> {

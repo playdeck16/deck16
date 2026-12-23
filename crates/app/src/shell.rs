@@ -23,6 +23,7 @@ use deck16_core::install::own::{self, Brought};
 use deck16_core::install::packs;
 use deck16_core::install::{self, Cancel, InstallError, Plan, Progress, Step};
 use deck16_core::known;
+use deck16_core::listed;
 use deck16_core::log::{Level, Log};
 use deck16_core::measure;
 use deck16_core::mods::{self, Mods};
@@ -2551,6 +2552,31 @@ impl Shell {
                     let message = format!("{name}: {error}");
                     self.write(Level::Warning, "component-not-updated", &message);
                 }
+            }
+        }
+    }
+
+    /// Writes down how asking Deck16's page for newer versions went. Nothing
+    /// of it is shown: what came counts from the next start, and what did
+    /// not come is asked for again another day.
+    pub fn note_list(&self, list: &listed::Checked, catalog: Option<&listed::CatalogChecked>) {
+        use listed::{CatalogChecked, Checked};
+        match list {
+            Checked::NotDue => {}
+            Checked::Same => self.write(Level::Info, "versions-list-same", ""),
+            Checked::Taken(number) => {
+                self.write(Level::Info, "versions-list-taken", &number.to_string());
+            }
+            Checked::Refused(why) => self.write(Level::Warning, "versions-list-refused", why),
+            Checked::Unreachable(why) => self.write(Level::Info, "versions-list-not-there", why),
+        }
+        match catalog {
+            None => {}
+            Some(CatalogChecked::Taken(number)) => {
+                self.write(Level::Info, "catalog-taken", &number.to_string());
+            }
+            Some(CatalogChecked::Refused(why)) => {
+                self.write(Level::Warning, "catalog-not-taken", why);
             }
         }
     }

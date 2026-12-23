@@ -69,6 +69,7 @@ pub mod extract;
 pub mod fine;
 pub mod install;
 pub mod known;
+pub mod listed;
 pub mod log;
 pub mod measure;
 pub mod mods;

@@ -119,39 +119,12 @@ pub fn verify_catalog(
     envelope_bytes: &[u8],
     policy: &VerifyPolicy,
 ) -> Result<VerifiedCatalog, CatalogError> {
-    if envelope_bytes.len() > MAX_ENVELOPE_BYTES {
-        return Err(CatalogError::TooLarge {
-            size: envelope_bytes.len(),
-            limit: MAX_ENVELOPE_BYTES,
-        });
-    }
-
-    let envelope: SignedEnvelope = serde_json::from_slice(envelope_bytes)
-        .map_err(|e| CatalogError::MalformedEnvelope(e.to_string()))?;
-    if envelope.format != ENVELOPE_FORMAT {
-        return Err(CatalogError::UnsupportedEnvelope {
-            found: envelope.format,
-        });
-    }
-    if envelope.content_type != CONTENT_TYPE_CATALOG {
-        return Err(CatalogError::WrongContentType {
-            found: envelope.content_type,
-        });
-    }
-    if envelope.signatures.is_empty() {
-        return Err(CatalogError::NoTrustedSignature);
-    }
-    if envelope.signatures.len() > MAX_SIGNATURES {
-        return Err(CatalogError::MalformedEnvelope(format!(
-            "{} signatures (at most {MAX_SIGNATURES} are allowed)",
-            envelope.signatures.len()
-        )));
-    }
-    let payload = envelope.decode_payload().map_err(|e| {
-        CatalogError::MalformedEnvelope(format!("payload is not valid base64: {e}"))
-    })?;
-
-    let signer = check_signatures(&envelope, &payload, &policy.trusted_keys)?;
+    let (payload, signer) = open_envelope(
+        envelope_bytes,
+        CONTENT_TYPE_CATALOG,
+        &policy.trusted_keys,
+        MAX_ENVELOPE_BYTES,
+    )?;
 
     // From here on the payload is known to come from a holder of a trusted key.
     let header: CatalogHeader = serde_json::from_slice(&payload)
@@ -199,6 +172,53 @@ pub fn verify_catalog(
         signed_by: signer.name,
         key_id: signer.key_id(),
     })
+}
+
+/// Opens a signed envelope of one kind and answers with what it carries and
+/// the trusted key that signed it: the size limit, the layout, the kind, and
+/// a signature by a trusted key over exactly the payload. Nothing in the
+/// payload is believed before that, by the catalog or by any other document
+/// that travels this way.
+pub(crate) fn open_envelope(
+    envelope_bytes: &[u8],
+    content_type: &str,
+    trusted_keys: &[TrustedKey],
+    limit: usize,
+) -> Result<(Vec<u8>, TrustedKey), CatalogError> {
+    if envelope_bytes.len() > limit {
+        return Err(CatalogError::TooLarge {
+            size: envelope_bytes.len(),
+            limit,
+        });
+    }
+
+    let envelope: SignedEnvelope = serde_json::from_slice(envelope_bytes)
+        .map_err(|e| CatalogError::MalformedEnvelope(e.to_string()))?;
+    if envelope.format != ENVELOPE_FORMAT {
+        return Err(CatalogError::UnsupportedEnvelope {
+            found: envelope.format,
+        });
+    }
+    if envelope.content_type != content_type {
+        return Err(CatalogError::WrongContentType {
+            found: envelope.content_type,
+        });
+    }
+    if envelope.signatures.is_empty() {
+        return Err(CatalogError::NoTrustedSignature);
+    }
+    if envelope.signatures.len() > MAX_SIGNATURES {
+        return Err(CatalogError::MalformedEnvelope(format!(
+            "{} signatures (at most {MAX_SIGNATURES} are allowed)",
+            envelope.signatures.len()
+        )));
+    }
+    let payload = envelope.decode_payload().map_err(|e| {
+        CatalogError::MalformedEnvelope(format!("payload is not valid base64: {e}"))
+    })?;
+
+    let signer = check_signatures(&envelope, &payload, trusted_keys)?;
+    Ok((payload, signer))
 }
 
 /// Returns the trusted key that signed the payload.

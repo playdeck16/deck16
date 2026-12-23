@@ -1740,7 +1740,7 @@ impl Shell {
                 "rpcs3" if port.is_none() => PATIENCE_DEAF,
                 _ => PATIENCE_EMULATOR,
             };
-            self.follow(game, child, patience, None);
+            self.follow(game, child, patience, None, None);
             self.session.may_pause();
             if let Some(port) = consoles.port_of(game).filter(|_| cfg!(target_os = "macos")) {
                 self.session.goes_on_anew(|| port.process());
@@ -1912,6 +1912,8 @@ impl Shell {
         }
         // The recording a game is asked for once its picture stands.
         let mut later = None;
+        // The recording it is to show, and when it is told of it.
+        let mut shown = None;
         if let Some(demo) = &demo {
             let told = demos::prepare(game, &installed.place, demo, &mut first);
             let told = told.map_err(|error| {
@@ -1925,6 +1927,7 @@ impl Shell {
                 )
             })?;
             later = (told == demos::Told::Later).then_some(demo.as_str());
+            shown = Some((told, demo.clone()));
         }
         if ready && !apart {
             let wish = fine::Wish {
@@ -2121,7 +2124,7 @@ impl Shell {
             let _ = self.servers.joined(game, address);
         }
         let rescue = (!apart).then(|| (installed.place.clone(), remastered));
-        self.follow(game, child, PATIENCE, rescue);
+        self.follow(game, child, PATIENCE, rescue, shown);
         Ok(())
     }
 
@@ -2258,13 +2261,15 @@ impl Shell {
     }
 
     /// `rescue`: where the game is and whether it is "Remastered", if another
-    /// renderer may help it up.
+    /// renderer may help it up. `shown`: the recording it is to show, and when
+    /// it is told of it.
     fn follow(
         &self,
         game: &str,
         child: Child,
         patience: Duration,
         rescue: Option<(play::Place, bool)>,
+        shown: Option<(demos::Told, String)>,
     ) {
         let log = Log::in_data_dir(&self.data_dir);
         let data_dir = self.data_dir.clone();
@@ -2291,6 +2296,14 @@ impl Shell {
                     let message = format!("{} is drawn by {next:?} from now on", end.game);
                     let _ = log.write(Level::Warning, "renderer-changed", &message);
                 }
+            }
+            // Left that soon, its picture may have stayed black.
+            end.again = shown
+                .filter(|(told, _)| demos::worth_again(*told, end.seconds, end.clean))
+                .map(|(_, recording)| recording);
+            if end.again.is_some() {
+                let message = format!("{} was to show a recording", end.game);
+                let _ = log.write(Level::Info, "left-soon", &message);
             }
         });
     }

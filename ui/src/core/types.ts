@@ -421,6 +421,9 @@ export interface GameEnd {
   back?: VersionOffer;
   /** It fell over right at its start, and this draws it next time. */
   drawn_by?: Renderer;
+  /** The demo it was to show, where it was left so soon that its picture
+   *  may have stayed black. */
+  again?: string;
 }
 
 /** How much room Deck16's own folder takes, in bytes. */

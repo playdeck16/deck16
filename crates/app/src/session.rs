@@ -29,6 +29,10 @@ pub struct GameEnd {
     /// It fell over right at its start, and next time this draws it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawn_by: Option<deck16_core::style::Renderer>,
+    /// The recording it was to show, where it was left so soon that its
+    /// picture may have stayed black: worth one more start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub again: Option<String>,
 }
 
 #[derive(Default)]
@@ -117,6 +121,7 @@ impl Session {
                 clean,
                 back: None,
                 drawn_by: None,
+                again: None,
             };
             at_end(&mut end);
             let mut inner = session.lock();

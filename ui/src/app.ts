@@ -10,7 +10,7 @@ import { type Preferences, readPreferences, SETTING } from "./core/preferences.t
 import { type Finished, type Install, type Installs, inLine, nextInLine, toFront, without } from "./core/queue.ts";
 import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
-import type { Brought, BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
+import type { Brought, BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Screen, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
 import { isPort, listTitles, type Title } from "./data/titles.ts";
@@ -22,6 +22,7 @@ import { showFinds } from "./components/finds.ts";
 import { refreshMods } from "./components/mod-work.ts";
 import { RENDERERS } from "./components/remastered.ts";
 import { hasHint, tellBefore } from "./components/before.ts";
+import { askAgain } from "./components/demo-again.ts";
 import { askKey } from "./components/key.ts";
 import { askForPad, lacksPad } from "./components/pad-on.ts";
 import { ratingOf } from "./components/rating.ts";
@@ -369,10 +370,11 @@ export class App {
   }
 
   /** Starts a game, if wanted on a server, and waits for its end. `first`
-   *  can be a mod that is a game of its own; `called` is its name then. */
+   *  can be a mod that is a game of its own; `called` is its name then.
+   *  `chosen`: how it opens, where that was answered already. */
   async play(
     game: string, server: string | null = null, watch = false, extra: Extra | null = null,
-    first: commands.First = {}, called?: string,
+    first: commands.First = {}, called?: string, chosen?: Screen,
   ): Promise<void> {
     // A second click while the first is still at its questions starts nothing.
     if (!this.canPlay(game) || this.#asking) return;
@@ -393,9 +395,8 @@ export class App {
     }
     const name = called ?? (extra ? EXTRAS[extra] : this.nameOf(game));
     // From a full screen straight to a full screen.
-    const screen = this.state.fullscreen
-      ? "fullscreen"
-      : (this.screenOf(game) ?? (await askScreen(this, name)));
+    const screen = chosen
+      ?? (this.state.fullscreen ? "fullscreen" : (this.screenOf(game) ?? (await askScreen(this, name))));
     // Meanwhile the question may have been closed or another game started.
     if (!screen || !this.canPlay(game)) return;
     this.#waiting = true;
@@ -413,6 +414,8 @@ export class App {
       if ((thrown as { code?: string }).code !== "install-cancelled") toast(this.text("game.newWineFailed", { game: name }));
     }
     tell(null);
+    // The demo the game was to show and may not have shown.
+    let again: string | undefined;
     try {
       const rawInput = this.state.rawInput[game] === true;
       const voiceChat = this.state.voiceChat[game] === true;
@@ -427,6 +430,7 @@ export class App {
       } else if (end && !end.clean && end.seconds < TOO_SHORT) {
         toast(this.text("game.endedAtOnce", { game: name }));
       }
+      again = end?.again;
     } catch (thrown) {
       toast(this.errorText(thrown));
     }
@@ -434,6 +438,10 @@ export class App {
     this.#waiting = false;
     this.store.set({ playing: null });
     await this.refreshInstalled();
+    // Once more, opened the same way, without asking for that again.
+    if (again !== undefined && (await askAgain(this, name))) {
+      await this.play(game, server, watch, extra, { ...first, demo: again }, called, screen);
+    }
   }
 
   /** A question before a start is open. */

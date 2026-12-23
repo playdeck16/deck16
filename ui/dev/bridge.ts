@@ -393,15 +393,20 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     case "cancel_install":
       stopped.add(game);
       return undefined as T;
-    case "play":
+    case "play": {
       if (args["server"]) servers.joined(game, args["server"] as string);
+      // Left that soon, the one game that is asked for a demo later may not
+      // have shown it.
+      const demo = (args["how"] as { demo?: string }).demo;
+      const again = game === "ut2004" && demo !== undefined ? { again: demo } : {};
       // ?crash: the game falls over with an emulator that has just been updated.
       running = wait(6000).then(() =>
         wishes.has("crash")
           ? { game, seconds: 6, clean: false, back: { id: "xenia", name: "Xenia", from: "2.3.5-build-12326", to: "2.3.4-build-12100" } }
-          : { game, seconds: 6, clean: true },
+          : { game, seconds: 6, clean: true, ...again },
       );
       return undefined as T;
+    }
     case "mods_search": {
       await wait(350);
       const wish = args["wish"] as ModWish;

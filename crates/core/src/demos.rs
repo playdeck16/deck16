@@ -106,6 +106,19 @@ pub fn shows(game: &str, place: &Place) -> Option<Told> {
     }
 }
 
+/// A game that was asked for a recording later and is left again within so
+/// many seconds of its start may not have shown it: of 131 such starts of
+/// Unreal Tournament 2004 on a Mac, 5 stayed black to the end, with the
+/// recording playing behind. Why was not found; the next start showed it.
+pub const LEFT_SOON: u64 = 30;
+
+/// Whether a recording is worth offering once more: the game that was to
+/// show it ran for `seconds` and ended as it should. One that fell over has
+/// another story to tell.
+pub fn worth_again(told: Told, seconds: u64, clean: bool) -> bool {
+    told == Told::Later && clean && seconds < LEFT_SOON
+}
+
 /// The folder a game keeps its recordings in. `None` for a game without.
 pub fn folder(game: &str, place: &Place) -> Option<PathBuf> {
     kept(game, place).map(|(folder, _)| folder)
@@ -828,5 +841,18 @@ mod tests {
         assert_eq!(fs::read_to_string(system.join("Two.dem")).unwrap(), "2");
         assert_eq!(lacks("ut99", &place, "none"), None);
         assert_eq!(lacks("ut99", &place, "Two"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_recording_is_offered_again_only_where_its_picture_may_have_stayed_black() {
+        // Asked for later, left soon, ended as it should.
+        assert!(worth_again(Told::Later, 12, true));
+        assert!(worth_again(Told::Later, LEFT_SOON - 1, true));
+        // Watched for a while.
+        assert!(!worth_again(Told::Later, LEFT_SOON, true));
+        // It fell over, and that is told in another way.
+        assert!(!worth_again(Told::Later, 3, false));
+        // Told at its start, a game shows it.
+        assert!(!worth_again(Told::AtStart, 3, true));
     }
 }

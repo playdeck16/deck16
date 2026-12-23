@@ -9,9 +9,28 @@ blocks by whoever is awake and run a block at a time, an input the program
 never reads is not fetched, a run of 16-bit indices is taken at once, and the
 triangle that goes to a back end is no longer cleared first.
 
+On top of that, measured in the lobby of a duel on Acid Rain, the heaviest
+scene found (476 draws, 163,000 vertices a frame), on an M1 Pro under Wine:
+35 pictures a second before, 60 after.
+
+- The pool tests, clips and culls a batch's triangles as well, a run of 128
+  each, and writes them straight into vertex memory the back end lends out
+  (uc2-triangles-into-lent-memory-header.patch,
+  uc2-lent-memory-and-calm-textures.patch). Before, one thread did that into
+  the executor's own memory and the back end copied 20 MB a frame from there.
+  RECOMP_LENT_CHECK=1 does every batch the old way too and compares bit for
+  bit; RECOMP_NO_LENT_VERTICES=1 turns it off.
+- A worker that still looks at its flag is handed work through the flag alone.
+  The lock and the wake cost about 5 microseconds a worker under Wine, 640
+  times a frame.
+- Workers look for work for 100 microseconds before they sleep
+  (RECOMP_POOL_SPIN_US): with 170 shared batches a frame they are needed
+  again before a sleeping thread is awake.
+
 --- a/third_party/xboxrecomp/src/kernel/nv2a_pb_exec.c
 +++ b/third_party/xboxrecomp/src/kernel/nv2a_pb_exec.c
-@@ -42,6 +42,7 @@
+@@ -41,8 +41,9 @@
+ #include "nv2a_combiner.h"
  #include "nv2a_backend.h"
  #if defined(_WIN32)
  #include <windows.h>
@@ -19,7 +38,41 @@ triangle that goes to a back end is no longer cleared first.
  #define NV_TLS __declspec(thread)
  #else
  #define NV_TLS __thread
-@@ -2592,19 +2593,119 @@
+ #endif
+@@ -2057,9 +2058,14 @@
+     o->v = v->tex[0][1] * sv;
+ }
+ 
+ /* `textured`: the batch carried texture coordinates, so the bound texture is
+- * part of it. */
++ * part of it. With `spans`, the outputs lie in the memory the back end lent
++ * out at `lent`, `room` vertices of it, and the triangles are those runs. */
++static const Nv2aSpan *s_bspans;
++static uint32_t s_bnspans, s_broom;
++static const Nv2aVshOutput *s_blent;
++
+ static void backend_flush(int textured)
+ {
+     Nv2aSurface surf;
+     Nv2aRenderState rs;
+@@ -2106,8 +2112,15 @@
+         sh.other_stage_input = s_reg[0x1E78 / 4];
+         batch.vertices = NULL;
+         batch.outputs = s_boutputs;
+         batch.shading = &sh;
++        if (s_bspans) {
++            batch.outputs = s_blent;
++            batch.count = s_broom;
++            batch.spans = s_bspans;
++            batch.nspans = s_bnspans;
++            s_bspans = NULL;
++        }
+         s_backend->draw(&surf, &batch);
+         s_gpu.tris_drawn += s_bcount / 3;
+         s_bcount = 0;
+         note_drawn();
+@@ -2591,22 +2604,140 @@
+ 
  #if defined(_WIN32)
  static struct {
      int n;                                  /* threads incl. the caller */
@@ -27,6 +80,7 @@ triangle that goes to a back end is no longer cleared first.
 +    /* What wakes worker k, and the caller when the last worker is done. */
 +    struct { SRWLOCK lock; CONDITION_VARIABLE cv; } gate[NV_RASTER_MAX_THREADS], done_gate;
 +    volatile LONG go[NV_RASTER_MAX_THREADS];        /* POOL_ROWS or POOL_XF: a job for worker k */
++    volatile LONG asleep[NV_RASTER_MAX_THREADS];    /* worker k waits on its gate, or is about to */
 +    uint64_t spin;                                  /* cycle counts a wait looks before it sleeps */
      volatile LONG pending;
      const XfTri *tris;
@@ -41,6 +95,10 @@ triangle that goes to a back end is no longer cleared first.
 -    int xf_n;
 +    volatile LONG xf_next, xf_open, xf_active;
      volatile LONG xf_failed;
++    /* The same for any work that comes in pieces: xf_run does the pieces
++     * from..to of xf_unique, xf_chunk of them at a time. */
++    uint32_t xf_chunk;
++    int (*xf_run)(uint32_t from, uint32_t to);
  } s_pool;
  
 -static int xf_transform_share(uint32_t unique, int k, int n);
@@ -60,8 +118,18 @@ triangle that goes to a back end is no longer cleared first.
 + * wait look at its flag for so many microseconds before it sleeps. */
 +static void pool_wake(int k, LONG job)
 +{
++    /* A worker that still looks at its flag needs no more than the flag: the
++     * lock and the wake are for one that sleeps, and cost under Wine about
++     * five microseconds a worker, 3.5 ms of a frame of the UC2 lobby. The
++     * worker says that it goes to sleep before it looks at the flag a last
++     * time, and both writes are full barriers, so one of the two always sees
++     * the other. Only for work that is shared out from a counter: nobody
++     * waits there for a worker that did not come, while the rows of the
++     * software rasteriser wait for every one of them. */
++    InterlockedExchange(&s_pool.go[k], job);
++    if (job == POOL_XF && !InterlockedCompareExchange(&s_pool.asleep[k], 0, 0))
++        return;
 +    AcquireSRWLockExclusive(&s_pool.gate[k].lock);
-+    s_pool.go[k] = job;
 +    ReleaseSRWLockExclusive(&s_pool.gate[k].lock);
 +    WakeConditionVariable(&s_pool.gate[k].cv);
 +}
@@ -89,15 +157,18 @@ triangle that goes to a back end is no longer cleared first.
 +    LONG job;
 +
 +    pool_spin(&s_pool.go[k], 0);
-+    AcquireSRWLockExclusive(&s_pool.gate[k].lock);
-+    while (!s_pool.go[k])
-+        SleepConditionVariableSRW(&s_pool.gate[k].cv, &s_pool.gate[k].lock, INFINITE, 0);
-+    job = s_pool.go[k];
-+    s_pool.go[k] = 0;
-+    ReleaseSRWLockExclusive(&s_pool.gate[k].lock);
++    if (!s_pool.go[k]) {
++        AcquireSRWLockExclusive(&s_pool.gate[k].lock);
++        InterlockedExchange(&s_pool.asleep[k], 1);
++        while (!s_pool.go[k])
++            SleepConditionVariableSRW(&s_pool.gate[k].cv, &s_pool.gate[k].lock, INFINITE, 0);
++        InterlockedExchange(&s_pool.asleep[k], 0);
++        ReleaseSRWLockExclusive(&s_pool.gate[k].lock);
++    }
++    job = InterlockedExchange(&s_pool.go[k], 0);
 +    return job;
 +}
-+
+ 
 +static void pool_finished(void)
 +{
 +    if (InterlockedDecrement(&s_pool.pending) != 0)
@@ -120,7 +191,7 @@ triangle that goes to a back end is no longer cleared first.
 +
 +/* How long a wait looks before it sleeps, in cycle counts: RECOMP_POOL_SPIN_US
 + * microseconds (unset: POOL_SPIN_US), measured against the clock once. */
-+#define POOL_SPIN_US 0
++#define POOL_SPIN_US 100
 +static uint64_t pool_spin_cycles(void)
 +{
 +    const char *e = getenv("RECOMP_POOL_SPIN_US");
@@ -141,10 +212,13 @@ triangle that goes to a back end is no longer cleared first.
 +    return (uint64_t)((double)(c1 - c0) * (double)f.QuadPart / (double)(q1.QuadPart - q0.QuadPart)
 +                      / 1e6 * (double)us);
 +}
- 
++
  /* Worker k owns the rows y with y % n == k, for every triangle of the run,
   * in submission order. Each pixel therefore sees its triangles in the order
-@@ -2623,18 +2724,21 @@
+  * the title drew them, whichever thread draws it. */
+ static void xf_rows_owned(const XfTri *tris, int ntris, int k, int n,
+@@ -2622,20 +2753,23 @@
+ static DWORD WINAPI raster_worker(LPVOID arg)
  {
      int k = (int)(intptr_t)arg;
      for (;;) {
@@ -173,7 +247,9 @@ triangle that goes to a back end is no longer cleared first.
      }
      return 0;
  }
-@@ -2653,9 +2757,12 @@
+ 
+@@ -2652,11 +2786,14 @@
+         if (n < 1) n = 1;
          if (n > NV_RASTER_MAX_THREADS) n = NV_RASTER_MAX_THREADS;
          s_pool.n = n;
          if (n > 1) {
@@ -188,7 +264,9 @@ triangle that goes to a back end is no longer cleared first.
                  CloseHandle(CreateThread(NULL, 0, raster_worker,
                                           (LPVOID)(intptr_t)k, 0, NULL));
              }
-@@ -2678,11 +2785,11 @@
+         }
+@@ -2677,13 +2814,13 @@
+     s_pool.tris = T;
      s_pool.ntris = ntris;
      s_pool.pending = n - 1;
      for (k = 0; k < n - 1; k++)
@@ -202,7 +280,9 @@ triangle that goes to a back end is no longer cleared first.
          total->depth_fail += mine.depth_fail;
          total->pixels += mine.pixels;
          total->zpass += mine.zpass;
-@@ -2771,7 +2878,10 @@
+     }
+@@ -2770,9 +2907,12 @@
+     static int no_rc = -1;
  
      if (no_rc < 0)
          no_rc = getenv("RECOMP_NO_COMBINERS") != NULL;
@@ -214,7 +294,9 @@ triangle that goes to a back end is no longer cleared first.
      T.mem = (uint8_t *)xbox_GetMemoryOffset();
      T.bpp = surface_bpp();
      T.textured = s_gpu.texs[0].valid && !s_xf_no_tex;
-@@ -3028,6 +3138,10 @@
+     T.use_rc = s_gpu.rc_seen && !no_rc;
+@@ -3027,16 +3167,24 @@
+         no_vsh = getenv("RECOMP_NO_VSH") != NULL;
      return (s_gpu.xf_mode & 3) == 2 && !no_vsh;
  }
  
@@ -225,7 +307,8 @@ triangle that goes to a back end is no longer cleared first.
  static int transform_vertex(uint32_t index, Nv2aVshOutput *out)
  {
      float in[NV2A_VSH_INPUTS][4];
-@@ -3036,6 +3150,10 @@
+     uint32_t a;
+ 
      if (!batch_uses_program())
          return ffp_vertex(index, out);
      for (a = 0; a < NV2A_VSH_INPUTS; a++) {
@@ -236,7 +319,9 @@ triangle that goes to a back end is no longer cleared first.
          /* An attribute with no array (size 0) reads its current value, the
           * one the SET_VERTEX_DATA* methods left -- as the hardware does --
           * not a fixed 0,0,0,1. SSX 3's sprite program passes its 4x4
-@@ -3082,6 +3200,8 @@
+          * transforms in v8..v15 this way, set per batch with
+@@ -3081,15 +3229,21 @@
+ /* Vertices per thread at the least. Waking every worker for any batch over the
   * minimum gave each of 16 about 8 vertices: in a UC2 match the walker spent a
   * fifth of its time in SetEvent and the wait for them, and the workers 3 cores. */
  #define XF_PER_THREAD 64
@@ -245,7 +330,7 @@ triangle that goes to a back end is no longer cleared first.
  #define XF_MAP_SLOTS    (NV_MAX_INDICES * 2)
  
  static Nv2aVshOutput *s_xf_unique;
-@@ -3089,6 +3209,10 @@
+ static uint32_t s_xf_unique_idx[NV_MAX_INDICES];
  static uint32_t s_xf_slot_of[NV_MAX_INDICES];       /* batch position -> unique slot */
  static uint32_t s_xf_map_key[XF_MAP_SLOTS], s_xf_map_val[XF_MAP_SLOTS], s_xf_map_gen[XF_MAP_SLOTS];
  static uint32_t s_xf_gen;
@@ -256,7 +341,9 @@ triangle that goes to a back end is no longer cleared first.
  
  static uint32_t xf_dedupe(uint32_t n)
  {
-@@ -3099,6 +3223,15 @@
+     uint32_t i, unique = 0;
+@@ -3098,8 +3252,17 @@
+     for (i = 0; i < n; i++) {
          uint32_t index = s_gpu.idx[i];
          uint32_t h = (index * 2654435761u) >> 15;          /* 17 bits: XF_MAP_SLOTS */
  
@@ -272,7 +359,9 @@ triangle that goes to a back end is no longer cleared first.
          for (;;) {
              if (s_xf_map_gen[h] != s_xf_gen) {
                  s_xf_map_gen[h] = s_xf_gen;
-@@ -3116,17 +3249,71 @@
+                 s_xf_map_key[h] = index;
+@@ -3115,28 +3278,118 @@
+     }
      return unique;
  }
  
@@ -321,19 +410,23 @@ triangle that goes to a back end is no longer cleared first.
 +    return ok;
 +}
 +
++static int xf_transform_span_job(uint32_t i, uint32_t end)
++{
++    return xf_transform_span(i, end);
++}
++
  #if defined(_WIN32)
 -/* Worker k's share of a transform job; 0 if a vertex had no program to run. */
 -static int xf_transform_share(uint32_t unique, int k, int n)
--{
--    uint32_t i;
 +/* Transforms vertices of the open job, a few at a time, until none is left;
 + * 0 if a vertex had no program to run. The caller and the workers all take
 + * from the one counter, so a worker that wakes late finds less to do and the
 + * caller never waits for it: with a fixed share for each thread, the batch
 + * was as slow as its slowest waking. */
 +static int xf_transform_claim(void)
-+{
-+    uint32_t unique = s_pool.xf_unique, chunk = XF_CHUNK;
+ {
+-    uint32_t i;
++    uint32_t unique = s_pool.xf_unique, chunk = s_pool.xf_chunk;
      int ok = 1;
  
 -    for (i = (uint32_t)k; i < unique; i += (uint32_t)n)
@@ -344,14 +437,46 @@ triangle that goes to a back end is no longer cleared first.
 +        if (i >= unique)
 +            return ok;
 +        end = unique - i > chunk ? i + chunk : unique;
-+        if (!xf_transform_span(i, end))
++        if (!s_pool.xf_run(i, end))
              ok = 0;
 -    return ok;
 +    }
  }
++
++/* Work in `total` pieces, `chunk` at a time, by this thread and up to
++ * threads - 1 of the pool; 0 if a piece failed. */
++static int pool_run(uint32_t total, uint32_t chunk, int (*run)(uint32_t, uint32_t), int threads)
++{
++    unsigned spins = 0;
++    int k, ok;
++
++    if (threads > s_pool.n)
++        threads = s_pool.n;
++    s_pool.xf_unique = total;
++    s_pool.xf_chunk = chunk;
++    s_pool.xf_run = run;
++    s_pool.xf_failed = 0;
++    s_pool.xf_next = 0;
++    InterlockedExchange(&s_pool.xf_open, 1);
++    for (k = 0; k < threads - 1; k++)
++        pool_wake(k, POOL_XF);
++    ok = xf_transform_claim();
++    /* Closed, then those who are in finish what they claimed: one chunk
++     * each, so this looks rather than sleeps. */
++    InterlockedExchange(&s_pool.xf_open, 0);
++    while (InterlockedCompareExchange(&s_pool.xf_active, 0, 0)) {
++        if (++spins & 0xFF)
++            YieldProcessor();
++        else
++            SwitchToThread();
++    }
++    return ok && !s_pool.xf_failed;
++}
  #endif
  
-@@ -3136,6 +3323,7 @@
+ static int xf_transform_batch(uint32_t n)
+ {
+     uint32_t i, unique;
  
      /* Decoded here, before any worker runs it. */
      nv2a_vsh_prepare();
@@ -359,39 +484,30 @@ triangle that goes to a back end is no longer cleared first.
      /* A program that writes constants (_CXT_WRITE_EN) depends on the order: as it was. */
      if (s_reg[0x1E98 / 4]) {
          for (i = 0; i < n; i++) {
-@@ -3152,27 +3340,34 @@
+             if (!transform_vertex(s_gpu.idx[i], &s_xf[i]))
+@@ -3150,35 +3403,325 @@
+         return 0;
+     unique = xf_dedupe(n);
  #if defined(_WIN32)
      if (unique >= XF_PARALLEL_MIN && raster_pool_size() > 1) {
-         int k, pool = (int)(unique / XF_PER_THREAD), ok;
-+        unsigned spins = 0;
+-        int k, pool = (int)(unique / XF_PER_THREAD), ok;
++        int pool = (int)(unique / XF_PER_THREAD);
  
-         if (pool > s_pool.n)
-             pool = s_pool.n;
+-        if (pool > s_pool.n)
+-            pool = s_pool.n;
          if (pool < 2)
              pool = 2;
-         s_pool.xf_unique = unique;
+-        s_pool.xf_unique = unique;
 -        s_pool.xf_n = pool;
-         s_pool.xf_failed = 0;
+-        s_pool.xf_failed = 0;
 -        s_pool.pending = pool - 1;
-+        s_pool.xf_next = 0;
-+        InterlockedExchange(&s_pool.xf_open, 1);
-         for (k = 0; k < pool - 1; k++)
+-        for (k = 0; k < pool - 1; k++)
 -            SetEvent(s_pool.start[k]);
 -        ok = xf_transform_share(unique, pool - 1, pool);
 -        WaitForSingleObject(s_pool.done, INFINITE);
 -        s_pool.xf_unique = 0;
-+            pool_wake(k, POOL_XF);
-+        ok = xf_transform_claim();
-+        /* Closed, then those who are in finish what they claimed: at most
-+         * XF_CHUNK vertices each, so this looks rather than sleeps. */
-+        InterlockedExchange(&s_pool.xf_open, 0);
-+        while (InterlockedCompareExchange(&s_pool.xf_active, 0, 0)) {
-+            if (++spins & 0xFF)
-+                YieldProcessor();
-+            else
-+                SwitchToThread();
-+        }
-         if (!ok || s_pool.xf_failed)
+-        if (!ok || s_pool.xf_failed)
++        if (!pool_run(unique, XF_CHUNK, xf_transform_span_job, pool))
              return 0;
      } else
  #endif
@@ -403,7 +519,370 @@ triangle that goes to a back end is no longer cleared first.
      for (i = 0; i < n; i++)
          s_xp[i] = &s_xf_unique[s_xf_slot_of[i]];
      return 1;
-@@ -4030,6 +4225,24 @@
+ }
+ 
++
++/* A batch's triangles for a back end that takes the outputs and lends its
++ * vertex memory (reserve): tested, clipped, culled and written there by this
++ * thread and the pool, a run of triangles each. What comes out is what
++ * raster_xf_clipped and raster_xf_triangle hand to backend_output_slot one
++ * triangle at a time, in the same order; only the copy through the
++ * executor's own memory is gone, and the work is spread.
++ *
++ * Every run of TRI_CHUNK triangles has its own stretch of the lent memory,
++ * with room for a quarter more than it holds: a triangle the near plane cuts
++ * comes out as up to three. A run that still needs more says so, and the
++ * batch is done again the old way. */
++#define TRI_CHUNK 128u
++#define TRI_ROOM(t) (((t) + (t) / 4u + 3u) * 3u)
++#define TRI_PARALLEL_MIN 96u            /* triangles worth waking the pool for */
++#define TRI_PER_THREAD 64u
++
++static struct {
++    Nv2aVshOutput *out;
++    uint32_t tris, prim;
++    int cull_on, cull_all, cull_front, cull_back, front_ccw, planes;
++    Nv2aSpan span[NV_MAX_INDICES / TRI_CHUNK + 2];
++    volatile LONG behind, degenerate;
++} s_tj;
++
++/* One triangle into o: 3 if it is drawn, 0 if not. */
++static uint32_t tri_out(const Nv2aVshOutput *va, const Nv2aVshOutput *vb, const Nv2aVshOutput *vc,
++                        Nv2aVshOutput *o, uint32_t *behind, uint32_t *degenerate)
++{
++    const float *a = va->pos, *b = vb->pos, *c = vc->pos;
++    float area;
++
++    if (a[3] <= 0.0f || b[3] <= 0.0f || c[3] <= 0.0f) {
++        (*behind)++;
++        return 0;
++    }
++    area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
++    if (area == 0.0f || area != area) {
++        (*degenerate)++;
++        return 0;
++    }
++    if (s_tj.cull_on) {
++        int front = (area > 0.0f) == s_tj.front_ccw;
++        if (s_tj.cull_all || (s_tj.cull_front && front) || (s_tj.cull_back && !front))
++            return 0;
++    }
++    o[0] = *va; o[1] = *vb; o[2] = *vc;
++    o[0].fog[0] = fog_factor(va->fog[0]);
++    o[1].fog[0] = fog_factor(vb->fog[0]);
++    o[2].fog[0] = fog_factor(vc->fog[0]);
++    return 3;
++}
++
++/* As raster_xf_clipped: the vertices written, or -1 if `room` is too small. */
++static int tri_out_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b, const Nv2aVshOutput *c,
++                           Nv2aVshOutput *o, uint32_t room, uint32_t *behind, uint32_t *degenerate)
++{
++    const Nv2aVshOutput *in[3];
++    Nv2aVshOutput p0[8], p1[8];
++    int n = 3, i, j, pl, planes = s_tj.planes, inside = 1;
++    uint32_t w = 0;
++
++    in[0] = a; in[1] = b; in[2] = c;
++    for (i = 0; i < 3; i++) {
++        float wv = in[i]->pos[3];
++        for (pl = 0; pl < planes; pl++) {
++            float d = pl == 0 ? wv - NV_CLIP_W : in[i]->pos[2] * wv - s_xf_o[2] * wv;
++            if (d != d || d - d != 0.0f)
++                return 0;                     /* not finite: no position at all */
++            if (d < 0.0f)
++                inside = 0;
++        }
++    }
++    if (inside)
++        return room < 3 ? -1 : (int)tri_out(a, b, c, o, behind, degenerate);
++    for (i = 0; i < 3; i++) {
++        p0[i] = *in[i];
++        for (j = 0; j < 3; j++)
++            p0[i].pos[j] = in[i]->pos[j] * in[i]->pos[3];
++    }
++    n = xf_clip_poly(p0, n, 0, p1);
++    if (planes > 1 && n)
++        n = xf_clip_poly(p1, n, 1, p0);
++    else
++        memcpy(p0, p1, sizeof p1);
++    if (n < 3) {
++        (*behind)++;                          /* wholly clipped away */
++        return 0;
++    }
++    if (room < (uint32_t)(n - 2) * 3)
++        return -1;
++    for (i = 0; i < n; i++)
++        for (j = 0; j < 3; j++)
++            p0[i].pos[j] /= p0[i].pos[3];
++    for (i = 1; i + 1 < n; i++)
++        w += tri_out(&p0[0], &p0[i], &p0[i + 1], o + w, behind, degenerate);
++    return (int)w;
++}
++
++/* The runs from..to of the open batch; 0 if one had too little room. */
++static int tri_runs(uint32_t from, uint32_t to)
++{
++    uint32_t behind = 0, degenerate = 0, r;
++    int ok = 1;
++
++    for (r = from; r < to; r++) {
++        uint32_t t = r * TRI_CHUNK, end = t + TRI_CHUNK < s_tj.tris ? t + TRI_CHUNK : s_tj.tris;
++        uint32_t first = r * TRI_ROOM(TRI_CHUNK), room = TRI_ROOM(end - t), w = 0;
++        Nv2aVshOutput *o = s_tj.out + first;
++
++        for (; t < end; t++) {
++            const Nv2aVshOutput *a, *b, *c;
++            int got;
++
++            switch (s_tj.prim) {
++            case NV_PRIM_TRIANGLES:
++                a = s_xp[t * 3]; b = s_xp[t * 3 + 1]; c = s_xp[t * 3 + 2];
++                break;
++            case NV_PRIM_TRIANGLE_STRIP:
++                /* Every other triangle of a strip runs the other way round. */
++                if (t & 1) { a = s_xp[t + 1]; b = s_xp[t]; }
++                else       { a = s_xp[t];     b = s_xp[t + 1]; }
++                c = s_xp[t + 2];
++                break;
++            case NV_PRIM_QUADS: {
++                uint32_t i = (t >> 1) * 4;
++                a = s_xp[i];
++                if (t & 1) { b = s_xp[i + 2]; c = s_xp[i + 3]; }
++                else       { b = s_xp[i + 1]; c = s_xp[i + 2]; }
++                break;
++            }
++            case NV_PRIM_QUAD_STRIP: {
++                uint32_t i = t & ~1u;
++                a = s_xp[i];
++                if (t & 1) { b = s_xp[i + 3]; c = s_xp[i + 2]; }
++                else       { b = s_xp[i + 1]; c = s_xp[i + 3]; }
++                break;
++            }
++            default:                          /* fan, polygon */
++                a = s_xp[0]; b = s_xp[t + 1]; c = s_xp[t + 2];
++                break;
++            }
++            got = tri_out_clipped(a, b, c, o + w, room - w, &behind, &degenerate);
++            if (got < 0) {
++                ok = 0;
++                break;
++            }
++            w += (uint32_t)got;
++        }
++        s_tj.span[r].first = first;
++        s_tj.span[r].count = w;
++    }
++    if (behind)
++        InterlockedExchangeAdd(&s_tj.behind, (LONG)behind);
++    if (degenerate)
++        InterlockedExchangeAdd(&s_tj.degenerate, (LONG)degenerate);
++    return ok;
++}
++
++/* The batch of n transformed vertices, straight into the back end's memory
++ * and drawn; 0 if it has to go the old way (nothing is drawn then). */
++static int raster_batch_lent(uint32_t n)
++{
++    static int near_z = -1, off = -1;
++    uint32_t tris, runs, room, r, m = 0, total = 0, bpp;
++
++    if (off < 0)
++        off = getenv("RECOMP_NO_LENT_VERTICES") != NULL;
++    if (off || !s_backend->reserve)
++        return 0;
++    switch (s_gpu.prim) {
++    case NV_PRIM_TRIANGLES:      tris = n / 3; break;
++    case NV_PRIM_TRIANGLE_STRIP:
++    case NV_PRIM_TRIANGLE_FAN:
++    case NV_PRIM_POLYGON:        tris = n >= 3 ? n - 2 : 0; break;
++    case NV_PRIM_QUADS:          tris = n / 4 * 2; break;
++    case NV_PRIM_QUAD_STRIP:     tris = n >= 4 ? ((n - 4) / 2 + 1) * 2 : 0; break;
++    default:                     return 1;                 /* nothing to draw */
++    }
++    if (!tris)
++        return 1;
++    /* As raster_xf_triangle: the surfaces a back end takes. */
++    bpp = surface_bpp();
++    if (bpp != 4 && bpp != 2 && bpp != 1)
++        return 1;
++    if (near_z < 0) {
++        const char *e = getenv("RECOMP_CLIP_NEAR_Z");
++        near_z = !(e && e[0] == '0');
++    }
++    runs = (tris + TRI_CHUNK - 1) / TRI_CHUNK;
++    room = (runs - 1) * TRI_ROOM(TRI_CHUNK) + TRI_ROOM(tris - (runs - 1) * TRI_CHUNK);
++    s_tj.out = s_backend->reserve(room);
++    if (!s_tj.out)
++        return 0;
++    s_tj.tris = tris;
++    s_tj.prim = s_gpu.prim;
++    s_tj.planes = near_z ? 2 : 1;
++    s_tj.cull_on = s_reg[0x0308 / 4] != 0;                 /* SET_CULL_FACE_ENABLE */
++    s_tj.front_ccw = s_reg[0x03A0 / 4] == 0x0900;
++    s_tj.cull_all = s_reg[0x039C / 4] == 0x0408;
++    s_tj.cull_front = s_reg[0x039C / 4] == 0x0404;
++    s_tj.cull_back = s_reg[0x039C / 4] == 0x0405;
++    s_tj.behind = s_tj.degenerate = 0;
++#if defined(_WIN32)
++    if (tris >= TRI_PARALLEL_MIN && raster_pool_size() > 1) {
++        int pool = (int)(tris / TRI_PER_THREAD);
++        if (pool < 2)
++            pool = 2;
++        if (!pool_run(runs, 1, tri_runs, pool))
++            return 0;
++    } else
++#endif
++    if (!tri_runs(0, runs))
++        return 0;
++    s_gpu.tris_behind += (uint32_t)s_tj.behind;
++    s_gpu.xf_degenerate += (uint32_t)s_tj.degenerate;
++    /* The runs that hold anything, in order; neighbours that touch are one. */
++    for (r = 0; r < runs; r++) {
++        if (!s_tj.span[r].count)
++            continue;
++        total += s_tj.span[r].count;
++        if (m && s_tj.span[m - 1].first + s_tj.span[m - 1].count == s_tj.span[r].first)
++            s_tj.span[m - 1].count += s_tj.span[r].count;
++        else
++            s_tj.span[m++] = s_tj.span[r];
++    }
++    if (!total)
++        return 1;
++    s_bcount = total;
++    s_bspans = s_tj.span;
++    s_bnspans = m;
++    s_broom = room;
++    s_blent = s_tj.out;
++    return 1;
++}
++
++/* The batch's triangles one at a time, on this thread. */
++static void raster_batch_one_by_one(uint32_t n)
++{
++    uint32_t i;
++
++    switch (s_gpu.prim) {
++    case NV_PRIM_TRIANGLES:
++        for (i = 0; i + 2 < n; i += 3)
++            raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+2]);
++        break;
++    case NV_PRIM_TRIANGLE_STRIP:
++        /* Every other triangle of a strip runs the other way round; culling
++         * goes by the order the vertices arrive in. */
++        for (i = 0; i + 2 < n; i++) {
++            if (i & 1)
++                raster_xf_clipped(s_xp[i+1], s_xp[i], s_xp[i+2]);
++            else
++                raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+2]);
++        }
++        break;
++    case NV_PRIM_TRIANGLE_FAN:
++    case NV_PRIM_POLYGON:
++        for (i = 1; i + 1 < n; i++)
++            raster_xf_clipped(s_xp[0], s_xp[i], s_xp[i+1]);
++        break;
++    case NV_PRIM_QUADS:
++        for (i = 0; i + 3 < n; i += 4) {
++            raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+2]);
++            raster_xf_clipped(s_xp[i], s_xp[i+2], s_xp[i+3]);
++        }
++        break;
++    case NV_PRIM_QUAD_STRIP:
++        for (i = 0; i + 3 < n; i += 2) {
++            raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+3]);
++            raster_xf_clipped(s_xp[i], s_xp[i+3], s_xp[i+2]);
++        }
++        break;
++    default:
++        break;
++    }
++}
++
++/* RECOMP_LENT_CHECK: the triangles written into lent memory against what the
++ * one-at-a-time way puts into the executor's own, bit for bit. */
++static void raster_batch_lent_check(uint32_t n)
++{
++    static unsigned long checked, differ;
++    uint32_t total = s_bcount, at = 0, k;
++    int same;
++
++    s_bcount = 0;
++    raster_batch_one_by_one(n);
++    same = s_bcount == total;
++    for (k = 0; same && k < s_bnspans; k++) {
++        if (memcmp(s_blent + s_bspans[k].first, s_boutputs + at, s_bspans[k].count * sizeof *s_boutputs))
++            same = 0;
++        at += s_bspans[k].count;
++    }
++    if (!same && differ++ < 16)
++        fprintf(stderr, "[LENT] check: a batch of %u (prim %u) differs: %u vertices against %u\n",
++                n, s_gpu.prim, total, s_bcount);
++    if ((++checked & 0x3FFF) == 0)
++        fprintf(stderr, "[LENT] check: %lu batches, %lu differ\n", checked, differ);
++    s_bcount = total;
++}
++
+ static void raster_batch_program(void)
+ {
+     uint32_t i, n = s_gpu.idx_count;
+ 
+@@ -3283,43 +3826,19 @@
+     }
+     if (s_gpu.texs[0].valid)
+         note_texture_use();
+ 
+-    switch (s_gpu.prim) {
+-    case NV_PRIM_TRIANGLES:
+-        for (i = 0; i + 2 < n; i += 3)
+-            raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+2]);
+-        break;
+-    case NV_PRIM_TRIANGLE_STRIP:
+-        /* Every other triangle of a strip runs the other way round; culling
+-         * goes by the order the vertices arrive in. */
+-        for (i = 0; i + 2 < n; i++) {
+-            if (i & 1)
+-                raster_xf_clipped(s_xp[i+1], s_xp[i], s_xp[i+2]);
+-            else
+-                raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+2]);
+-        }
+-        break;
+-    case NV_PRIM_TRIANGLE_FAN:
+-    case NV_PRIM_POLYGON:
+-        for (i = 1; i + 1 < n; i++)
+-            raster_xf_clipped(s_xp[0], s_xp[i], s_xp[i+1]);
+-        break;
+-    case NV_PRIM_QUADS:
+-        for (i = 0; i + 3 < n; i += 4) {
+-            raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+2]);
+-            raster_xf_clipped(s_xp[i], s_xp[i+2], s_xp[i+3]);
+-        }
+-        break;
+-    case NV_PRIM_QUAD_STRIP:
+-        for (i = 0; i + 3 < n; i += 2) {
+-            raster_xf_clipped(s_xp[i], s_xp[i+1], s_xp[i+3]);
+-            raster_xf_clipped(s_xp[i], s_xp[i+3], s_xp[i+2]);
+-        }
+-        break;
+-    default:
+-        break;
++    if (backend_draws() && s_backend->wants_outputs && !s_bcount && raster_batch_lent(n)) {
++        static int check = -1;
++
++        if (check < 0)
++            check = getenv("RECOMP_LENT_CHECK") != NULL;
++        if (check && s_bspans)
++            raster_batch_lent_check(n);
++        backend_flush(!s_xf_no_tex);
++        return;
+     }
++    raster_batch_one_by_one(n);
+     /* The batch's triangles, all at once (see xf_queue_push). */
+     xf_queue_flush();
+     if (backend_draws())
+         backend_flush(!s_xf_no_tex);
+@@ -4029,8 +4548,26 @@
+     h->iv[0] = h->iv[1] = h->iv[2] = h->iv[3] = 0;
      h->held_ns = 0;
  }
  
@@ -428,3 +907,4 @@ triangle that goes to a back end is no longer cleared first.
  void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
  {
      static int inited;
+ 

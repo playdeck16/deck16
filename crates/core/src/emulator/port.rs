@@ -275,6 +275,19 @@ Port {
             "third_party/xboxrecomp/src/input/mkb_input.c",
             include_str!("patches/uc2-mouse-and-keys.patch"),
         ),
+        // The lobby of a duel, its heaviest scene, still stood at 35: one
+        // thread put the triangles together and the back end copied them, 20
+        // MB a frame. The pool does that now, straight into the back end's
+        // memory, and gets its work without being woken for each batch (in
+        // the executor's patch above, which these two complete).
+        (
+            "third_party/xboxrecomp/src/kernel/nv2a_backend.h",
+            include_str!("patches/uc2-triangles-into-lent-memory-header.patch"),
+        ),
+        (
+            "src/gpu_d3d11.c",
+            include_str!("patches/uc2-lent-memory-and-calm-textures.patch"),
+        ),
     ],
 }];
 

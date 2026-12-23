@@ -1,0 +1,228 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port before it builds it.
+
+- The back end lends its vertex buffer to the executor, mapped, and draws the
+  runs of triangles written there (uc2-executor-without-kernel-events.patch).
+- A small texture that was found unchanged 120 times in a row is hashed once
+  a frame and no longer with every draw: a frame of the lobby hashed 540
+  textures, 450 of them again. RECOMP_TEX_CHECK=1 hashes those as well and
+  tells how many had changed.
+
+--- a/src/gpu_d3d11.c
++++ b/src/gpu_d3d11.c
+@@ -779,11 +779,22 @@
+     uint32_t va, color, w, h, pitch, levels, palette, cube;
+     uint32_t bytes;
+     uint64_t hash;
+     uint32_t checked_flip, last_flip;
++    uint32_t calm;                  /* checks in a row, a frame apart or more, that found it as it was */
+     ID3D11ShaderResourceView *srv;
+ } TexEntry;
+ 
++/* A small texture is hashed with every draw that uses it, because a title may
++ * write one anew between two draws of a frame. Most never change at all, and
++ * a frame of the UC2 lobby hashed 540 textures, 450 of them for the second
++ * time or more: 2 ms of the 16 a frame has. One that was found unchanged
++ * TEX_CALM times in a row, each a frame or more after the last, is therefore
++ * hashed once a frame, like a large one. Whatever changes it, between frames
++ * or within one, starts the count again. RECOMP_TEX_CHECK hashes the ones
++ * left out as well and tells how many of them had changed. */
++#define TEX_CALM 120u
++
+ static TexEntry *s_tex;
+ static uint64_t s_tex_bytes;
+ 
+ static uint64_t hash_span(const uint8_t *p, size_t n, uint64_t h)
+@@ -993,12 +1004,36 @@
+     e->last_flip = s_flip;
+     bytes = pitch ? pitch * t->height : e->bytes;
+     if (e->checked_flip == s_flip && (e->srv || bytes > TEX_LARGE) && bytes > TEX_LARGE)
+         return e->srv;
+-    h = hash_texture(mem + t->offset, bytes);
+-    if (t->color == 0x0B && t->palette)
+-        h = hash_span(mem + t->palette, 1024, h);
++    if (e->checked_flip == s_flip && e->srv && e->calm >= TEX_CALM) {
++        static int check = -1;
++        static unsigned long left_out, changed;
++
++        if (check < 0)
++            check = getenv("RECOMP_TEX_CHECK") != NULL;
++        if (!check)
++            return e->srv;
++        h = hash_texture(mem + t->offset, bytes);
++        if (t->color == 0x0B && t->palette)
++            h = hash_span(mem + t->palette, 1024, h);
++        if (h != e->hash && changed++ < 40)
++            fprintf(stderr, "[TEX] check: texture %08X %ux%u format %02X changed within a frame after %u calm checks\n",
++                    t->offset, t->width, t->height, t->color, e->calm);
++        if ((++left_out & 0x1FFFF) == 0)
++            fprintf(stderr, "[TEX] check: %lu lookups left out, %lu of them had changed\n", left_out, changed);
++        if (h == e->hash)
++            return e->srv;
++    } else {
++        h = hash_texture(mem + t->offset, bytes);
++        if (t->color == 0x0B && t->palette)
++            h = hash_span(mem + t->palette, 1024, h);
++    }
+     s_stats.hashes++;
++    if (!e->srv || e->hash != h)
++        e->calm = 0;
++    else if (e->checked_flip != s_flip && e->calm < TEX_CALM)
++        e->calm++;
+     e->checked_flip = s_flip;
+     if (e->srv && e->hash == h)
+         return e->srv;
+     if (e->srv) {
+@@ -1918,8 +1953,45 @@
+     zeta_decode(z);
+     return z;
+ }
+ 
++/* Vertex memory lent to the executor (Nv2aBackend.reserve): mapped from
++ * s_vb_lent on, until the draw that uses it or whatever comes instead. */
++static int      s_vb_mapped;
++static uint32_t s_vb_lent;
++
++static void vb_unlend(void)
++{
++    if (s_vb_mapped) {
++        ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_vb, 0);
++        s_vb_mapped = 0;
++    }
++}
++
++static Nv2aVshOutput *d3d11_reserve(uint32_t max)
++{
++    D3D11_MAPPED_SUBRESOURCE m;
++    uint64_t bytes = (uint64_t)max * sizeof(Nv2aVshOutput);
++    HRESULT hr;
++
++    /* A logged frame reads the vertices back after the draw. */
++    if (s_drawlog || !device_up() || bytes > VB_BYTES)
++        return NULL;
++    vb_unlend();
++    if (s_vb_used + bytes > VB_BYTES) {
++        hr = ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
++        if (SUCCEEDED(hr))
++            s_vb_used = 0;
++    } else {
++        hr = ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vb, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m);
++    }
++    if (FAILED(hr) || !m.pData)
++        return NULL;
++    s_vb_mapped = 1;
++    s_vb_lent = s_vb_used;
++    return (Nv2aVshOutput *)((uint8_t *)m.pData + s_vb_used);
++}
++
+ static void d3d11_draw_inner(const Nv2aSurface *s, const Nv2aBatch *b)
+ {
+     static DrawConstants c;
+     const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+@@ -1933,8 +2005,14 @@
+     ID3D11SamplerState *samps[4];
+     D3D11_RECT sc;
+     int st, i;
+ 
++    int lent = b->spans && s_vb_mapped;
++
++    /* Written or not, the lent memory is closed before anything is drawn. */
++    vb_unlend();
++    if (b->spans && !lent)
++        return;
+     if (!sh || !b->outputs || !device_up() || bytes > VB_BYTES)
+         return;
+     t = target_for(s);
+     if (!t)
+@@ -1946,16 +2024,21 @@
+         z = zeta_get(s, r->zeta_va, t);
+     bind_targets(t, z);
+ 
+     /* Vertices. */
+-    if (s_vb_used + bytes > VB_BYTES) {
+-        ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+-        s_vb_used = 0;
++    if (lent) {
++        /* Already there: the executor wrote them into what reserve lent. */
++        s_vb_used = s_vb_lent;
+     } else {
+-        ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vb, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m);
++        if (s_vb_used + bytes > VB_BYTES) {
++            ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
++            s_vb_used = 0;
++        } else {
++            ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_vb, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m);
++        }
++        memcpy((uint8_t *)m.pData + s_vb_used, b->outputs, bytes);
++        ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_vb, 0);
+     }
+-    memcpy((uint8_t *)m.pData + s_vb_used, b->outputs, bytes);
+-    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_vb, 0);
+     first = s_vb_used / (uint32_t)sizeof(Nv2aVshOutput);
+     s_vb_used += bytes;
+ 
+     /* Textures. */
+@@ -2092,9 +2175,13 @@
+             ID3D11Device_CreateQuery(s_dev, &qd, &passed_q);
+         }
+         if (s_drawlog && passed_q && !s_vis_open)
+             ID3D11DeviceContext_Begin(s_ctx, (ID3D11Asynchronous *)passed_q);
+-        if (!skip)
++        if (!skip && lent) {
++            uint32_t k;
++            for (k = 0; k < b->nspans; k++)
++                ID3D11DeviceContext_Draw(s_ctx, b->spans[k].count, first + b->spans[k].first);
++        } else if (!skip)
+             ID3D11DeviceContext_Draw(s_ctx, b->count, first);
+         if (s_drawlog && passed_q && !s_vis_open) {
+             ID3D11DeviceContext_End(s_ctx, (ID3D11Asynchronous *)passed_q);
+             while (ID3D11DeviceContext_GetData(s_ctx, (ID3D11Asynchronous *)passed_q, &s_passed, sizeof s_passed, 0) == S_FALSE)
+@@ -2182,9 +2269,14 @@
+             fprintf(stderr, "[DRAW]   rc%d %08X %08X %08X %08X k %08X %08X\n", i, sh->rc.color_icw[i], sh->rc.color_ocw[i],
+                     sh->rc.alpha_icw[i], sh->rc.alpha_ocw[i], sh->rc.factor0[i], sh->rc.factor1[i]);
+     }
+     s_stats.draws++;
+-    s_stats.tris += b->count / 3;
++    if (lent) {
++        uint32_t k;
++        for (k = 0; k < b->nspans; k++)
++            s_stats.tris += b->spans[k].count / 3;
++    } else
++        s_stats.tris += b->count / 3;
+ }
+ 
+ static void d3d11_draw(const Nv2aSurface *s, const Nv2aBatch *b)
+ {
+@@ -2286,8 +2378,9 @@
+ static void d3d11_clear(const Nv2aSurface *s, const Nv2aRenderState *r, uint32_t flags,
+                         uint32_t argb, uint32_t zstencil)
+ {
+     LONGLONG t = ft_qpc();
++    vb_unlend();
+     d3d11_clear_inner(s, r, flags, argb, zstencil);
+     if (s_ft.qms)
+         s_ft.d3d += (double)(ft_qpc() - t) / s_ft.qms;
+ }
+@@ -3074,8 +3167,10 @@
+     LONGLONG t0;
+     uint32_t y;
+     int i;
+ 
++    if (s_dev)
++        vb_unlend();
+     ft_frame();
+     t0 = ft_qpc();
+     s_flip++;
+     s_stats.presents++;
+@@ -3365,9 +3460,9 @@
+ void gpu_d3d11_register(void)
+ {
+     static const Nv2aBackend backend = {
+         d3d11_clear, d3d11_draw, NULL, d3d11_present, 1,
+-        d3d11_zpass_clear, d3d11_zpass_enable, d3d11_zpass_report
++        d3d11_zpass_clear, d3d11_zpass_enable, d3d11_zpass_report, d3d11_reserve
+     };
+     const char *e = getenv("RECOMP_GPU");
+ 
+     if (e && !strcmp(e, "sw"))

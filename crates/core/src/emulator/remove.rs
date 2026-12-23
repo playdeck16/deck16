@@ -55,10 +55,14 @@ impl Job {
                 None => stays.extend(consoles.place_of(title)),
             }
         }
+        // A game on a disk that is not plugged in is still a game: its file
+        // is missing, and so is the folder it lies in. Only one whose folder
+        // is there without it has gone. What is not known, stays.
+        let there = |file: &Path| file.is_file() || !file.parent().is_some_and(Path::is_dir);
         let last = !emulator
             .titles
             .iter()
-            .any(|other| other != title && consoles.game_file(other).is_some_and(Path::is_file));
+            .any(|other| other != title && consoles.game_file(other).is_some_and(there));
         let mut programs = Vec::new();
         let mut saves = None;
         if last {
@@ -282,6 +286,32 @@ mod tests {
         assert_eq!(remove(&own, &data, false).unwrap(), 20);
         assert!(!saves.exists());
         assert!(plan(&own, &data).is_err());
+    }
+
+    #[test]
+    fn a_game_on_a_disk_that_is_away_keeps_its_emulator_and_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let disk = dir.path().join("disk");
+        let (copied, own, emulator) = two_titles(&data, &disk.join("games/own.iso"));
+        let program = data.join(format!("emulators/{}-1.0/program", emulator.id));
+        let save = data.join(format!("emulators/{}-data/save", emulator.id));
+
+        // The disk with the other game is pulled out.
+        let away = dir.path().join("away");
+        fs::rename(&disk, &away).unwrap();
+        let first = plan(&copied, &data).unwrap();
+        assert_eq!(first.places, [data.join("emulators/games/pack")]);
+        assert_eq!(first.frees_all, 1000);
+
+        // A game the user threw away is gone: then this one is the last.
+        fs::rename(&away, &disk).unwrap();
+        fs::remove_file(disk.join("games/own.iso")).unwrap();
+        let last = plan(&copied, &data).unwrap();
+        assert_eq!(last.frees_all, 1320);
+        assert_eq!(remove(&copied, &data, false).unwrap(), 1320);
+        assert!(!program.exists() && !save.exists());
+        let _ = own;
     }
 
     #[test]

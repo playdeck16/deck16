@@ -798,6 +798,15 @@ impl Consoles {
                     }
                     super::ps2_card::ensure(&card)?;
                 }
+                // Unreal Tournament waits for the screen twice before it
+                // shows a new picture: 25 a second on a disc from Europe,
+                // 30 on one from America, on a machine that could do twice
+                // as many. PCSX2 brings a patch for each disc that lets it
+                // wait once; it is switched on here, for that disc alone.
+                for (disc, patch) in PCSX2_EVERY_PICTURE {
+                    let file = root.join("gamesettings").join(format!("{disc}.ini"));
+                    change(&file, "", &[("Patches", "Enable", patch.to_owned())])?;
+                }
                 let file = root.join("inis").join("PCSX2.ini");
                 change(&file, PCSX2_CONTROLS, &values)?;
                 pcsx2_second(&file, crate::controls::pcsx2_jump(profile))
@@ -1393,6 +1402,14 @@ Type = DualShock2
 LargeMotor = SDL-0/LargeMotor
 SmallMotor = SDL-0/SmallMotor
 ";
+
+/// The discs of Unreal Tournament as PCSX2 names their settings, by serial
+/// and checksum of the program, and the patch among those PCSX2 brings for
+/// each that shows a picture every time the screen is drawn.
+const PCSX2_EVERY_PICTURE: [(&str, &str); 2] = [
+    ("SLES-50074_4A805DF1", "50 FPS"),
+    ("SLUS-20034_5751CAC1", "60 FPS"),
+];
 
 /// Keys that press the pad, beside the USB keyboard that Unreal Tournament
 /// knows as well. With that one it moves by the arrow keys, jumps with the
@@ -2891,5 +2908,15 @@ mod tests {
         let text = fs::read_to_string(data.join("PCSX2/inis/PCSX2.ini")).unwrap();
         assert!(text.contains("BIOS=SCPH.bin"));
         assert_eq!(text.matches("[Pad1]").count(), 1);
+        // The patch that shows every picture, for each disc its own, once.
+        for (disc, patch) in [
+            ("SLES-50074_4A805DF1", "Enable=50 FPS"),
+            ("SLUS-20034_5751CAC1", "Enable=60 FPS"),
+        ] {
+            let file = data.join(format!("PCSX2/gamesettings/{disc}.ini"));
+            let text = fs::read_to_string(file).unwrap();
+            let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+            assert_eq!(lines, ["[Patches]", patch]);
+        }
     }
 }

@@ -18,6 +18,12 @@ export const followWindow = (heard: (news: News) => void) =>
 
 export const setFullscreen = (full: boolean) => call<void>("set_fullscreen", { full });
 
+/**
+ * Says that the first picture is put together. The window was out of sight
+ * until now, and comes with it; later calls change nothing.
+ */
+export const windowReady = (): void => void call<void>("window_ready").catch(() => {});
+
 /** Moves the window with the mouse. To be called while a button is held. */
 export const dragWindow = () => call<void>("drag_window");
 

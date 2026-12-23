@@ -1147,6 +1147,40 @@ fn set_fullscreen(window: WebviewWindow, full: bool) {
     window_mode::set_fullscreen(&window, full);
 }
 
+/// The window before anybody has seen it. It is made out of sight, and the
+/// interface in it first fetches what its first picture needs: shown at
+/// once, it would be a dark pane for that long, which looks like a fault.
+struct Opening {
+    /// It covered the screen last time.
+    fullscreen: bool,
+    opened: AtomicBool,
+}
+
+/// Longer than this nobody waits for a window: should the interface never
+/// say that it has drawn itself, the window comes as it is.
+const OPENS_AT_LATEST: Duration = Duration::from_secs(3);
+
+/// Shows the window, once. One that covers the screen does so before it is
+/// seen, so that it does not come small and jump.
+fn open_window(window: &WebviewWindow) {
+    let Some(opening) = window.try_state::<Opening>() else {
+        return;
+    };
+    if opening.opened.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if opening.fullscreen {
+        window_mode::set_fullscreen(window, true);
+    }
+    let _ = window.show();
+}
+
+/// The interface has put its first picture together.
+#[tauri::command(async)]
+fn window_ready(window: WebviewWindow) {
+    open_window(&window);
+}
+
 /// The interface's own buttons for a window that covers the screen and has
 /// no title bar: "minimize" puts Deck16 out of sight, "close" ends it.
 #[tauri::command(async)]
@@ -1502,10 +1536,16 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     frame_rate::follow_the_display(&window);
     pick::warm(&window);
     let fullscreen = window_place::restore(&window, &data_dir);
-    window.show()?;
-    if fullscreen {
-        window_mode::set_fullscreen(&window, true);
-    }
+    // Shown when the interface says it has drawn itself (`window_ready`).
+    window.manage(Opening {
+        fullscreen,
+        opened: AtomicBool::new(false),
+    });
+    let late = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(OPENS_AT_LATEST);
+        open_window(&late);
+    });
     let asked = window.clone();
     game_window::on_keys(move || ask_to_leave(&asked));
     pad::prepare();
@@ -1645,6 +1685,7 @@ pub fn run() {
             end_game,
             follow_window,
             set_fullscreen,
+            window_ready,
             drag_window,
             window_action,
             warm_pictures,

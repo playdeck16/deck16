@@ -78,6 +78,7 @@
     "allow-end-game",
     "allow-follow-window",
     "allow-set-fullscreen",
+    "allow-window-ready",
     "allow-drag-window",
     "allow-window-action",
     "allow-warm-pictures",

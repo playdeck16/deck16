@@ -335,6 +335,7 @@ async function main(): Promise<void> {
     start = await commands.start();
   } catch (thrown) {
     showFailure(await loadLanguage(pickLanguage(navigator.languages)), thrown);
+    commands.windowReady();
     return;
   }
   const i18n = await loadLanguage(pickLanguage([start.settings.language, ...navigator.languages]));
@@ -357,6 +358,9 @@ async function main(): Promise<void> {
   new Window(app);
   document.body.append(windowControls(app));
   showActivity(app);
+  // Everything above was done out of sight: the window comes with its first
+  // picture in it, and not as a dark pane that fills a moment later.
+  commands.windowReady();
   // One that was in the drive before Deck16 was opened.
   lookAtDisc(app);
   // The pictures of The Vault and of the picks come from far away; a little

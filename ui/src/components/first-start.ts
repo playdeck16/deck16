@@ -69,6 +69,8 @@ export async function firstStart(app: App): Promise<void> {
     boxes.forEach((box, at) => box.classList.toggle("lit", at < (boxes.length * done) / all));
   };
   document.body.append(curtain);
+  // The very first window is this one.
+  commands.windowReady();
 
   const next = async (): Promise<void> => {
     for (let name = names.shift(); name; name = names.shift()) {

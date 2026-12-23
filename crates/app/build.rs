@@ -81,6 +81,7 @@ const COMMANDS: &[&str] = &[
     "end_game",
     "follow_window",
     "set_fullscreen",
+    "window_ready",
     "drag_window",
     "window_action",
     "warm_pictures",

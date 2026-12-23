@@ -35,6 +35,8 @@ mod iscab;
 pub(crate) mod iso;
 mod safe_path;
 
+#[cfg(test)]
+pub(crate) use archive::tests::stored_rar;
 pub use archive::{
     extract_archive, extract_archive_watched, extract_some, is_later_volume, libarchive_version,
     list_archive, volumes, Listed,

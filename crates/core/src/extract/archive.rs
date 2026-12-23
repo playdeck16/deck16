@@ -67,7 +67,14 @@ impl Reader {
             ("rar5", sys::archive_read_support_format_rar5),
             ("tar", sys::archive_read_support_format_tar),
         ];
+        // An archive of the RAR kind that holds a ZIP as it is ends like
+        // that ZIP, and the library would take it for the ZIP: what else is
+        // in it would be gone. How a file begins says more than how it ends.
+        let rar = is_rar(path);
         for (name, function) in enable {
+            if rar && name == "zip" {
+                continue;
+            }
             // SAFETY: `raw` is a valid reader that has not been opened yet.
             if unsafe { function(raw) } != sys::ARCHIVE_OK {
                 return Err(ExtractError::Read(format!(
@@ -308,6 +315,14 @@ fn list_with_library(
         }
     }
     Ok(listed)
+}
+
+/// Whether a file is an archive of the RAR kind, by its first bytes.
+fn is_rar(archive: &Path) -> bool {
+    let mut start = [0u8; 6];
+    fs::File::open(archive)
+        .and_then(|mut file| io::Read::read_exact(&mut file, &mut start))
+        .is_ok_and(|()| start == *b"Rar!\x1a\x07")
 }
 
 /// Whether a file is a 7z archive, by its first bytes.
@@ -621,4 +636,88 @@ fn write_entry(
     }
     file.flush().map_err(write_error)?;
     Ok((size, hex(&hasher.finalize())))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    fn checksum(bytes: &[u8]) -> u32 {
+        let mut sum = u32::MAX;
+        for byte in bytes {
+            sum ^= u32::from(*byte);
+            for _ in 0..8 {
+                sum = (sum >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(sum & 1));
+            }
+        }
+        !sum
+    }
+
+    /// An archive of the RAR kind as its fourth version writes it, with the
+    /// files as they are, not made smaller: what "store" gives.
+    pub(crate) fn stored_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let block = |kind: u8, flags: u16, rest: &[u8]| {
+            let mut body = vec![kind];
+            body.extend(flags.to_le_bytes());
+            body.extend((7 + rest.len() as u16).to_le_bytes());
+            body.extend(rest);
+            let sum = (checksum(&body) & 0xffff) as u16;
+            [sum.to_le_bytes().to_vec(), body].concat()
+        };
+        let mut all = b"Rar!\x1a\x07\x00".to_vec();
+        all.extend(block(0x73, 0, &[0; 6]));
+        for (name, bytes) in files {
+            let mut file = Vec::new();
+            file.extend((bytes.len() as u32).to_le_bytes());
+            file.extend((bytes.len() as u32).to_le_bytes());
+            // Written under MS-DOS.
+            file.push(0);
+            file.extend(checksum(bytes).to_le_bytes());
+            file.extend(0x5a21_0000u32.to_le_bytes());
+            // To be read from version 2.0 on, and stored.
+            file.extend([20, 0x30]);
+            file.extend((name.len() as u16).to_le_bytes());
+            file.extend(0x20u32.to_le_bytes());
+            file.extend(name.as_bytes());
+            all.extend(block(0x74, 0x8000, &file));
+            all.extend(*bytes);
+        }
+        all.extend(block(0x7b, 0x4000, &[]));
+        all
+    }
+
+    #[test]
+    fn a_rar_that_ends_with_a_zip_is_still_that_rar() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("in");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("DM-One.ut2"), b"a map").unwrap();
+        let zip = dir.path().join("one.zip");
+        let packed = std::process::Command::new("tar")
+            .args(["--format", "zip", "-cf"])
+            .arg(&zip)
+            .arg("-C")
+            .arg(&folder)
+            .arg("DM-One.ut2")
+            .status();
+        assert!(packed.is_ok_and(|status| status.success()));
+        let zip = fs::read(&zip).unwrap();
+        let rar = dir.path().join("both.rar");
+        fs::write(
+            &rar,
+            stored_rar(&[("notes.txt", b"hello"), ("one.zip", &zip)]),
+        )
+        .unwrap();
+
+        let limits = ExtractLimits::default();
+        let listed = list_archive(&rar, &limits, &mut |_, _| 0, &mut || true).unwrap();
+        let names: Vec<&str> = listed.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(names, ["notes.txt", "one.zip"]);
+
+        let out = dir.path().join("out");
+        let report = extract_archive(&rar, &out, &limits).unwrap();
+        assert_eq!(report.files.len(), 2);
+        assert_eq!(fs::read(out.join("notes.txt")).unwrap(), b"hello");
+        assert_eq!(fs::read(out.join("one.zip")).unwrap(), zip);
+    }
 }

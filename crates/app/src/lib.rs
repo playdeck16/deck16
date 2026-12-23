@@ -989,13 +989,6 @@ fn play(
                 )
             });
         }
-        #[cfg(target_os = "macos")]
-        {
-            let window = window.clone();
-            std::thread::spawn(move || {
-                sound::watch(|| window.state::<Mode>().send(News::Sound));
-            });
-        }
         std::thread::spawn(move || {
             pad::watch(
                 || session.process().is_some(),
@@ -1486,6 +1479,15 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     let asked = window.clone();
     game_window::on_keys(move || ask_to_leave(&asked));
     pad::prepare();
+    // Where the sound goes may change at any time, with a game or without:
+    // one watcher for as long as Deck16 runs.
+    #[cfg(target_os = "macos")]
+    {
+        let window = window.clone();
+        std::thread::spawn(move || {
+            sound::watch(|| window.state::<Mode>().send(News::Sound));
+        });
+    }
     // A disc somebody puts into the drive. Development only: an image that
     // was opened counts too.
     let images = cfg!(debug_assertions) && std::env::var_os("DECK16_DISC_IMAGES").is_some();

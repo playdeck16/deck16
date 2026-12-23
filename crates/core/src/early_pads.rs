@@ -13,7 +13,9 @@
 //! installed lie elsewhere and are the same for both.
 //!
 //! The same library keeps the pointer of the two oldest games on their
-//! screen while a menu is open, see [`lets_go`].
+//! screen while a menu is open, see [`lets_go`]. And it asks Unreal
+//! Tournament 2004 for a recording once its picture stands, see
+//! [`asks_later`].
 
 use std::ffi::OsString;
 use std::fs;
@@ -46,6 +48,23 @@ static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 static AREA: Mutex<(Option<Area>, bool)> = Mutex::new((None, true));
 /// Whether the library is to keep the pointer of the game started next.
 static KEEPS: AtomicBool = AtomicBool::new(false);
+/// The recording the library is to ask the game started next for.
+static LATER: Mutex<Option<String>> = Mutex::new(None);
+/// The names the library reaches Unreal Tournament 2004 by, as the files
+/// beside its program list them: its running engine and the command that
+/// takes what the console takes, and its notes.
+const REACHED_BY: [(&str, &[&[u8]]); 2] = [
+    (
+        "Engine.dylib",
+        &[
+            b"\0__ZN7UEngine7GEngineE\0",
+            b"\0__ZN11UGameEngine4ExecEPKwR13FOutputDevice\0",
+        ],
+    ),
+    ("Core.dylib", &[b"\0_GLog\0"]),
+];
+/// What was found the last time, and for which files: their sizes and times.
+static REACHED: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
 /// The games that give the pointer back in their menus, also where they
 /// fill a screen: beside a second screen it walks over there. In a fight
@@ -53,6 +72,63 @@ static KEEPS: AtomicBool = AtomicBool::new(false);
 /// its menus as well and draws a pointer of its own.
 fn lets_go(game: &str) -> bool {
     matches!(game, "unreal" | "ut99")
+}
+
+/// Whether a game can be asked for a recording after its start, by the
+/// library, instead of being told at its start.
+///
+/// Unreal Tournament 2004, told at its start, loads the map in the moment
+/// its window has opened. On a Mac that window stayed black to the end in
+/// about every third start through Deck16 (12 of 37), with the game drawing
+/// on behind it; without a recording none of twenty starts did. Its settings
+/// and its log were the same in a black start and in a good one. Asked while
+/// a match was running, it showed the recording in ten starts of ten. From
+/// outside it takes one only at its start: it has no address for one, and
+/// the file it runs at its start cannot wait. So the library asks from
+/// inside, once the window has stood for a while, with the command the
+/// console takes. That needs a version of the game whose engine is reached
+/// by the names the library uses; for another one Deck16 does not offer it.
+pub fn asks_later(game: &str, place: &Place) -> bool {
+    cfg!(target_os = "macos")
+        && game == "ut2004"
+        && LIBRARY.get().is_some()
+        && reached(&place.executable)
+}
+
+/// Whether the files beside a program list the names in [`REACHED_BY`].
+/// They are read once and again after a patch.
+fn reached(program: &Path) -> bool {
+    let Some(folder) = program.parent() else {
+        return false;
+    };
+    let mut stamp = String::new();
+    for (file, _) in REACHED_BY {
+        let Ok(about) = fs::metadata(folder.join(file)) else {
+            return false;
+        };
+        let time = about.modified().ok().and_then(|time| {
+            let since = time.duration_since(UNIX_EPOCH).ok()?;
+            Some(since.as_nanos())
+        });
+        stamp.push_str(&format!(
+            "{} {} {time:?}\n",
+            folder.join(file).display(),
+            about.len()
+        ));
+    }
+    let mut last = REACHED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, found)) = last.as_ref().filter(|(of, _)| *of == stamp) {
+        return *found;
+    }
+    let found = REACHED_BY.iter().all(|(file, names)| {
+        fs::read(folder.join(file)).is_ok_and(|all| {
+            names
+                .iter()
+                .all(|name| all.windows(name.len()).any(|part| part == *name))
+        })
+    });
+    *last = Some((stamp, found));
+    found
 }
 
 /// Whether a game that would open on the main screen can be sent to another.
@@ -111,8 +187,9 @@ pub(crate) fn catching(emulator: &str) -> Option<(&'static str, OsString)> {
 /// games. `pad` is the wish for the controller and the names of its buttons,
 /// see [`crate::classic::button_names`], if there is one. `area` is the
 /// screen to open on if that is not the main one. `beside`: there is more
-/// than one screen, so a pointer could leave the one the game is on. Not to
-/// be called while the game is running.
+/// than one screen, so a pointer could leave the one the game is on.
+/// `later` is the recording to ask the game for once its picture stands,
+/// see [`asks_later`]. Not to be called while the game is running.
 pub fn program(
     game: &str,
     place: &Place,
@@ -120,11 +197,13 @@ pub fn program(
     pad: Option<(&Profile, &[String])>,
     area: Option<Area>,
     beside: bool,
+    later: Option<&str>,
 ) -> io::Result<Option<PathBuf>> {
     let pad = pad.filter(|_| matches!(game, "ut99" | "ut2004"));
     let area = area.filter(|_| can_move(game));
     let keeps = beside && lets_go(game);
-    let wanted = pad.is_some() || area.is_some() || keeps;
+    let later = later.filter(|_| asks_later(game, place));
+    let wanted = pad.is_some() || area.is_some() || keeps || later.is_some();
     if !cfg!(target_os = "macos") || LIBRARY.get().is_none() || !wanted {
         return Ok(None);
     }
@@ -135,6 +214,7 @@ pub fn program(
     };
     *AREA.lock().unwrap_or_else(PoisonError::into_inner) = (area, pad.is_some());
     KEEPS.store(keeps, Ordering::Relaxed);
+    *LATER.lock().unwrap_or_else(PoisonError::into_inner) = later.map(str::to_owned);
     *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) =
         pad.and_then(|(_, pad)| crate::classic::within_reach(pad));
     if let Some((profile, pad)) = pad {
@@ -234,6 +314,10 @@ pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
     }
     if KEEPS.load(Ordering::Relaxed) {
         environment.push(("DECK16_KEEP", "1".into()));
+    }
+    let later = LATER.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(recording) = later.as_ref() {
+        environment.push(("DECK16_DEMO", recording.into()));
     }
     environment
 }
@@ -373,10 +457,45 @@ mod tests {
             folder,
             Some((&Profile::default(), &[])),
             None,
-            true
+            true,
+            Some("final")
         )
         .unwrap()
         .is_none());
+    }
+
+    #[test]
+    fn a_game_is_asked_later_only_where_its_engine_is_reached() {
+        let home = tempfile::tempdir().unwrap();
+        let program = home.path().join("Game");
+        // No such files: not reached.
+        assert!(!reached(&program));
+        fs::write(
+            home.path().join("Engine.dylib"),
+            b"x\0__ZN7UEngine7GEngineE\0__ZN11UGameEngine4ExecEPKwR13FOutputDevice\0y",
+        )
+        .unwrap();
+        fs::write(home.path().join("Core.dylib"), b"x\0_GLogs\0y").unwrap();
+        // A longer name is another name.
+        assert!(!reached(&program));
+        fs::write(home.path().join("Core.dylib"), b"xx\0_GLog\0yy").unwrap();
+        assert!(reached(&program));
+        // After a patch that calls it otherwise, no more.
+        fs::write(
+            home.path().join("Engine.dylib"),
+            b"x\0__ZN7UEngine7GEngineE\0__ZN11UGameEngine4ExecEPKc\0y",
+        )
+        .unwrap();
+        assert!(!reached(&program));
+        // Such a version is not asked, and no other game ever.
+        let place = Place {
+            install_dir: home.path().to_owned(),
+            data_dir: home.path().to_owned(),
+            executable: program,
+            settings: None,
+        };
+        assert!(!asks_later("ut99", &place));
+        assert!(!asks_later("ut2004", &place));
     }
 
     #[test]

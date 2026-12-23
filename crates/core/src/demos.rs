@@ -12,6 +12,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
+use crate::early_pads;
 use crate::play::Place;
 use crate::servers::ahead;
 use crate::servers::join::{self, Needs};
@@ -78,18 +79,31 @@ fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
     }
 }
 
-/// Whether a game shows a recording it is started with. Unreal Tournament
-/// 2004 does not, not reliably: told at its start to show one, it loads the
-/// map right after its window has opened, and in about every third start
-/// on a Mac that window stayed black to the end, with the game drawing on
-/// behind it. Its settings and its log were the same in a black start and
-/// in a good one, and neither its start on its empty level nor SDL's
-/// waiting for the window changed that. It has no address for a recording
-/// and no waiting in the file it runs at its start; from its own menu
-/// ("Community", then "Demos") it shows them. Measured on a Mac only, so
-/// it is not offered elsewhere either.
-pub fn shows(game: &str) -> bool {
-    game != "ut2004"
+/// When a game is told of the recording it is to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// In the file it runs at its start.
+    AtStart,
+    /// Once its picture stands, by what Deck16 loads into it, see
+    /// [`early_pads::asks_later`].
+    Later,
+}
+
+/// How Deck16 has a game show a recording, if it can. Unreal Tournament
+/// 2004 is not told at its start, not reliably: it loads the map right
+/// after its window has opened, and in about every third start on a Mac
+/// that window stayed black to the end, with the game drawing on behind it.
+/// Its settings and its log were the same in a black start and in a good
+/// one, and neither its start on its empty level nor SDL's waiting for the
+/// window changed that. It is asked later instead, where that can be done;
+/// elsewhere its own menu ("Community", then "Demos") shows them. Measured
+/// on a Mac only, so telling it at its start is not offered on another
+/// system either.
+pub fn shows(game: &str, place: &Place) -> Option<Told> {
+    match game {
+        "ut2004" => early_pads::asks_later(game, place).then_some(Told::Later),
+        _ => Some(Told::AtStart),
+    }
 }
 
 /// The folder a game keeps its recordings in. `None` for a game without.
@@ -100,6 +114,7 @@ pub fn folder(game: &str, place: &Place) -> Option<PathBuf> {
 /// The recordings of a game, the newest first. `None` for a game without.
 pub fn list(game: &str, place: &Place) -> Option<Vec<Demo>> {
     let (folder, ending) = kept(game, place)?;
+    let shown = shows(game, place).is_some();
     let mut demos: Vec<Demo> = fs::read_dir(folder)
         .into_iter()
         .flatten()
@@ -114,7 +129,7 @@ pub fn list(game: &str, place: &Place) -> Option<Vec<Demo>> {
             let name = path.file_stem()?.to_string_lossy().into_owned();
             let time = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
             Some(Demo {
-                playable: shows(game) && is_plain(&name),
+                playable: shown && is_plain(&name),
                 name,
                 path,
                 size: meta.len(),
@@ -161,24 +176,29 @@ fn fitting(name: &str) -> String {
 
 /// Lets the game begin with a recording: puts the command into the file it
 /// runs at its start, one that is already among the arguments or its own.
+/// A game that is asked later gets nothing here, and the one who starts it
+/// names the recording to [`early_pads::program`].
 pub fn prepare(
     game: &str,
     place: &Place,
     name: &str,
     arguments: &mut Vec<String>,
-) -> io::Result<()> {
+) -> io::Result<Told> {
     let known = list(game, place)
         .into_iter()
         .flatten()
         .any(|demo| demo.playable && demo.name == name);
     let system = place.settings.as_ref().and_then(|file| file.parent());
-    let Some(system) = system.filter(|_| known) else {
+    let (Some(system), Some(told)) = (system.filter(|_| known), shows(game, place)) else {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "there is no such recording",
         ));
     };
-    run_at_start(system, &format!("demoplay {name}\n"), arguments)
+    if told == Told::AtStart {
+        run_at_start(system, &format!("demoplay {name}\n"), arguments)?;
+    }
+    Ok(told)
 }
 
 /// Lets the game record the match it is started with, where it does not do

@@ -35,6 +35,14 @@
 // other change of program, it is free at once. Deck16 asks for this by name,
 // for the games that need it; packaging/mac/hold.m does it for those that
 // run with Wine.
+//
+// And a recording in Unreal Tournament 2004. Told at its start to show one,
+// it loads the map in the moment its window has opened, and in about every
+// third start through Deck16 that window stayed black to the end, with the
+// game drawing on behind it. Asked while a match was running, it showed the
+// recording in ten starts of ten; that is also how its own menu asks. So
+// Deck16 names the recording here, and the game is asked once its picture
+// has stood for a while. Nothing of this happens in a start without one.
 
 #import <AppKit/AppKit.h>
 #import <GameController/GameController.h>
@@ -565,9 +573,77 @@ static void keep_pointer(void) {
     note("begun", NSZeroRect);
 }
 
+// How long the window of the game has to be there before it is asked for a
+// recording, and how often that is looked at.
+static const CFTimeInterval STANDS = 2.0;
+static const CFTimeInterval LOOKS = 0.1;
+// No name of a recording is longer: the game keeps them in files.
+enum { LONGEST_NAME = 255 };
+
+// The command the console of the game takes, given to its engine: both are
+// found by name, as are the notes of the game, where an answer goes. Deck16
+// offers this only for a game that has the three names, see
+// crates/core/src/early_pads.rs; without them the game is as it was.
+static void show_recording(CFRunLoopTimerRef timer, void *info) {
+    static CFAbsoluteTime since;
+    const char *name = info;
+    BOOL stands = NO;
+    @autoreleasepool {
+        for (NSWindow *window in NSApp.windows) {
+            // Not the strip macOS keeps above a full screen.
+            stands |= window.visible && window.frame.size.height >= 200;
+        }
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (!stands) {
+        since = 0;
+        return;
+    }
+    if (since == 0) {
+        since = now;
+    }
+    if (now - since < STANDS) {
+        return;
+    }
+    uintptr_t engine = 0, notes_of_game = 0;
+    uintptr_t engine_at = (uintptr_t)dlsym(RTLD_DEFAULT, "_ZN7UEngine7GEngineE");
+    uintptr_t notes_at = (uintptr_t)dlsym(RTLD_DEFAULT, "GLog");
+    int (*ask)(void *, const wchar_t *, void *) = (int (*)(void *, const wchar_t *, void *))dlsym(
+        RTLD_DEFAULT, "_ZN11UGameEngine4ExecEPKwR13FOutputDevice");
+    if (!engine_at || !notes_at || !ask) {
+        CFRunLoopTimerInvalidate(timer);
+        return;
+    }
+    // The engine is made a moment after the window; then it is looked again.
+    if (!read_safely(engine_at, &engine, sizeof engine) || !engine
+        || !read_safely(notes_at, &notes_of_game, sizeof notes_of_game) || !notes_of_game) {
+        return;
+    }
+    CFRunLoopTimerInvalidate(timer);
+    // The game takes its commands in wide letters.
+    wchar_t command[16 + LONGEST_NAME];
+    size_t at = 0;
+    for (const char *letter = "demoplay "; *letter; letter++) {
+        command[at++] = (wchar_t)*letter;
+    }
+    for (const char *letter = name; *letter && at < 15 + LONGEST_NAME; letter++) {
+        command[at++] = (wchar_t)(unsigned char)*letter;
+    }
+    command[at] = 0;
+    ask((void *)engine, command, (void *)notes_of_game);
+}
+
 __attribute__((constructor)) static void begin(void) {
     // The game's own children have no use for it.
     unsetenv("DYLD_INSERT_LIBRARIES");
+    const char *recording = getenv("DECK16_DEMO");
+    size_t letters = recording ? strlen(recording) : 0;
+    if (letters > 0 && letters <= LONGEST_NAME) {
+        CFRunLoopTimerContext named = { 0, strdup(recording), NULL, NULL, NULL };
+        CFRunLoopTimerRef looks = CFRunLoopTimerCreate(
+            NULL, CFAbsoluteTimeGetCurrent() + LOOKS, LOOKS, 0, 0, show_recording, &named);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), looks, kCFRunLoopCommonModes);
+    }
     const char *kept = getenv("DECK16_KEEP");
     if (kept && *kept) {
         keep_pointer();

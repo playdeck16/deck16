@@ -1910,8 +1910,11 @@ impl Shell {
         {
             online::voice_chat(&installed.place, voice_chat);
         }
+        // The recording a game is asked for once its picture stands.
+        let mut later = None;
         if let Some(demo) = &demo {
-            demos::prepare(game, &installed.place, demo, &mut first).map_err(|error| {
+            let told = demos::prepare(game, &installed.place, demo, &mut first);
+            let told = told.map_err(|error| {
                 self.logged(
                     "game-not-started",
                     ErrorInfo {
@@ -1921,6 +1924,7 @@ impl Shell {
                     },
                 )
             })?;
+            later = (told == demos::Told::Later).then_some(demo.as_str());
         }
         if ready && !apart {
             let wish = fine::Wish {
@@ -2043,8 +2047,24 @@ impl Shell {
             let beside = crate::fence::beside();
             #[cfg(not(target_os = "macos"))]
             let beside = false;
-            match early_pads::program(game, &installed.place, &self.data_dir, pad, area, beside) {
+            let place = &installed.place;
+            match early_pads::program(game, place, &self.data_dir, pad, area, beside, later) {
                 Ok(Some(program)) => started.place.executable = program,
+                // The game was to show a recording, and only the copy is
+                // asked for it: better no game than one that shows nothing.
+                not_ready if later.is_some() => {
+                    let why = not_ready
+                        .err()
+                        .map_or_else(String::new, |error| format!(": {error}"));
+                    return Err(self.logged(
+                        "game-not-started",
+                        ErrorInfo {
+                            code: "io-error",
+                            message: format!("{game} cannot be asked for the recording{why}"),
+                            details: Vec::new(),
+                        },
+                    ));
+                }
                 Ok(None) => {}
                 // Better without the controller than no game.
                 Err(error) => self.write(

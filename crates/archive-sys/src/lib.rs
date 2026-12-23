@@ -98,6 +98,17 @@ extern "C" {
         filename: *const u16,
         block_size: usize,
     ) -> c_int;
+    // For an archive that lies inside another file.
+    pub fn archive_read_set_read_callback(
+        a: *mut archive,
+        read: unsafe extern "C" fn(*mut archive, *mut c_void, *mut *const c_void) -> isize,
+    ) -> c_int;
+    pub fn archive_read_set_seek_callback(
+        a: *mut archive,
+        seek: unsafe extern "C" fn(*mut archive, *mut c_void, i64, c_int) -> i64,
+    ) -> c_int;
+    pub fn archive_read_set_callback_data(a: *mut archive, data: *mut c_void) -> c_int;
+    pub fn archive_read_open1(a: *mut archive) -> c_int;
     pub fn archive_read_next_header(a: *mut archive, entry: *mut *mut archive_entry) -> c_int;
     pub fn archive_read_data(a: *mut archive, buffer: *mut c_void, size: usize) -> isize;
     pub fn archive_read_free(a: *mut archive) -> c_int;
@@ -206,6 +217,70 @@ pub fn unpack_lzma(properties: [u8; 5], data: &[u8], most: usize) -> Option<Vec<
         };
         lzma::lzma_end(&mut stream);
         whole.then_some(out)
+    }
+}
+
+/// Unpacks LZMA data that comes without a size, piece by piece, as a setup of
+/// the Nullsoft kind holds it. `properties` are the five bytes in front of
+/// it. An error of `sink` ends the work and is handed back.
+pub fn unpack_lzma_stream(
+    properties: [u8; 5],
+    from: &mut dyn std::io::Read,
+    sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use liblzma_sys as lzma;
+    use std::io::{Error, ErrorKind};
+
+    struct Stream(lzma::lzma_stream);
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            // SAFETY: ending a stream that was never begun is allowed.
+            unsafe { lzma::lzma_end(&mut self.0) }
+        }
+    }
+    let damaged = || Error::new(ErrorKind::InvalidData, "the packed data is damaged");
+
+    // SAFETY: an empty stream is all zeros.
+    let mut stream = Stream(unsafe { std::mem::zeroed() });
+    // SAFETY: the stream is empty and lives on this stack frame.
+    if unsafe { lzma::lzma_alone_decoder(&mut stream.0, 512 * 1024 * 1024) } != lzma::LZMA_OK {
+        return Err(Error::from(ErrorKind::OutOfMemory));
+    }
+    let mut input = vec![0xff; 64 * 1024];
+    input[..5].copy_from_slice(&properties);
+    // The properties, and all ones for a size nobody knows.
+    let (mut at, mut filled, mut ended) = (0, 13, false);
+    let mut out = vec![0u8; 256 * 1024];
+    loop {
+        if at == filled && !ended {
+            at = 0;
+            filled = loop {
+                match from.read(&mut input) {
+                    Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                    read => break read?,
+                }
+            };
+            ended = filled == 0;
+        }
+        stream.0.next_in = input[at..filled].as_ptr();
+        stream.0.avail_in = filled - at;
+        stream.0.next_out = out.as_mut_ptr();
+        stream.0.avail_out = out.len();
+        // SAFETY: the pointers are those of `input` and `out` with their
+        // lengths, set just now, and both outlive the call.
+        let state = unsafe { lzma::lzma_code(&mut stream.0, lzma::LZMA_RUN) };
+        at = filled - stream.0.avail_in;
+        let written = out.len() - stream.0.avail_out;
+        sink(&out[..written])?;
+        match state {
+            lzma::LZMA_STREAM_END => return Ok(()),
+            // Everything is read, and there was no mark for the end.
+            lzma::LZMA_OK | lzma::LZMA_BUF_ERROR if ended && written == 0 => {
+                return Err(damaged());
+            }
+            lzma::LZMA_OK | lzma::LZMA_BUF_ERROR => {}
+            _ => return Err(damaged()),
+        }
     }
 }
 

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use super::iso;
+use super::program;
 use super::safe_path::{safe_relative_path, UnsafePath};
 use super::{
     hex, prepare_destination, ExtractError, ExtractLimits, ExtractReport, ExtractedFile,
@@ -31,13 +32,77 @@ pub fn libarchive_version() -> String {
 }
 
 /// An open libarchive reader, closed when dropped.
-struct Reader(*mut sys::archive);
+struct Reader(*mut sys::archive, Option<ptr::NonNull<Within>>);
+
+/// An archive that lies inside another file, behind a program for example:
+/// for the library it is a file of its own.
+struct Within {
+    file: fs::File,
+    start: u64,
+    length: u64,
+    at: u64,
+    buffer: Vec<u8>,
+}
+
+/// Hands the library the next bytes. An error counts as the end of the
+/// file, and the library then says that the archive is broken off.
+unsafe extern "C" fn read_within(
+    _: *mut sys::archive,
+    data: *mut c_void,
+    out: *mut *const c_void,
+) -> isize {
+    // SAFETY: `data` is the `Within` that the reader keeps as long as it is
+    // open, and the library calls this from no other thread.
+    let within = unsafe { &mut *data.cast::<Within>() };
+    let left = within.length.saturating_sub(within.at);
+    let most = left.min(within.buffer.len() as u64) as usize;
+    let place = io::SeekFrom::Start(within.start + within.at);
+    let read = io::Seek::seek(&mut within.file, place)
+        .and_then(|_| io::Read::read(&mut within.file, &mut within.buffer[..most]))
+        .unwrap_or(0);
+    within.at += read as u64;
+    // SAFETY: the library gives a place to write the address of the bytes
+    // to, and reads them before it asks for the next.
+    unsafe { *out = within.buffer.as_ptr().cast() };
+    read as isize
+}
+
+unsafe extern "C" fn seek_within(
+    _: *mut sys::archive,
+    data: *mut c_void,
+    offset: i64,
+    from: c_int,
+) -> i64 {
+    // SAFETY: as in `read_within`.
+    let within = unsafe { &mut *data.cast::<Within>() };
+    let base = match from {
+        0 => 0,
+        1 => within.at,
+        _ => within.length,
+    };
+    within.at = base.saturating_add_signed(offset).min(within.length);
+    within.at as i64
+}
+
+/// Archives that programs for Windows carry behind them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Zip,
+    SevenZip,
+    Rar,
+    Cab,
+}
 
 impl Drop for Reader {
     fn drop(&mut self) {
         // SAFETY: the pointer came from archive_read_new and is freed exactly once.
         unsafe {
             sys::archive_read_free(self.0);
+        }
+        if let Some(within) = self.1.take() {
+            // SAFETY: it came from a box, and the only other one who knew
+            // it was the library, which is done with it.
+            drop(unsafe { Box::from_raw(within.as_ptr()) });
         }
     }
 }
@@ -49,7 +114,7 @@ impl Reader {
         if raw.is_null() {
             return Err(ExtractError::Read("out of memory".to_owned()));
         }
-        let reader = Reader(raw);
+        let reader = Reader(raw, None);
 
         // Each call must return ARCHIVE_OK. ARCHIVE_WARN would mean the filter
         // is not compiled in and libarchive would run an external program.
@@ -85,6 +150,56 @@ impl Reader {
 
         let result = open_files(raw, &volumes(path))?;
         if result != sys::ARCHIVE_OK {
+            return Err(ExtractError::Open {
+                path: path.to_owned(),
+                message: reader.error(),
+            });
+        }
+        Ok(reader)
+    }
+
+    /// Opens the archive of this kind that begins at `start` in a file.
+    fn within(path: &Path, kind: Kind, start: u64) -> Result<Reader, ExtractError> {
+        let unreadable = |error: io::Error| ExtractError::Open {
+            path: path.to_owned(),
+            message: error.to_string(),
+        };
+        let file = fs::File::open(path).map_err(unreadable)?;
+        let length = file.metadata().map_err(unreadable)?.len();
+        let within = Box::new(Within {
+            file,
+            start,
+            length: length.saturating_sub(start),
+            at: 0,
+            buffer: vec![0; READ_BLOCK],
+        });
+        // SAFETY: archive_read_new has no preconditions.
+        let raw = unsafe { sys::archive_read_new() };
+        if raw.is_null() {
+            return Err(ExtractError::Read("out of memory".to_owned()));
+        }
+        // From here on it belongs to the reader, which frees it.
+        let data = ptr::NonNull::from(Box::leak(within));
+        let reader = Reader(raw, Some(data));
+        // SAFETY: `raw` is a valid reader that is not open yet. `data` is
+        // freed after it.
+        let states = unsafe {
+            let formats = match kind {
+                Kind::Zip => sys::archive_read_support_format_zip(raw),
+                Kind::SevenZip => sys::archive_read_support_format_7zip(raw),
+                Kind::Cab => sys::archive_read_support_format_cab(raw),
+                Kind::Rar => sys::archive_read_support_format_rar(raw)
+                    .min(sys::archive_read_support_format_rar5(raw)),
+            };
+            [
+                formats,
+                sys::archive_read_set_read_callback(raw, read_within),
+                sys::archive_read_set_seek_callback(raw, seek_within),
+                sys::archive_read_set_callback_data(raw, data.as_ptr().cast()),
+                sys::archive_read_open1(raw),
+            ]
+        };
+        if states.iter().any(|state| *state != sys::ARCHIVE_OK) {
             return Err(ExtractError::Open {
                 path: path.to_owned(),
                 message: reader.error(),
@@ -260,6 +375,9 @@ pub fn list_archive(
     peek: &mut dyn FnMut(&str, u64) -> usize,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<Listed>, ExtractError> {
+    if let Some(carried) = program::carried(archive) {
+        return carried.list(archive, limits, peek, go_on);
+    }
     let listed = list_with_library(archive, limits, peek, go_on);
     if found_nothing(&listed, |files| files.is_empty()) && iso::is_image(archive) {
         return iso::list(archive, limits, peek, go_on);
@@ -278,15 +396,38 @@ fn found_nothing<T>(result: &Result<T, ExtractError>, is_empty: impl Fn(&T) -> b
     }
 }
 
+/// The same for an archive inside another file.
+pub(super) fn list_within(
+    (archive, kind, start): (&Path, Kind, u64),
+    limits: &ExtractLimits,
+    peek: &mut dyn FnMut(&str, u64) -> usize,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Vec<Listed>, ExtractError> {
+    let reader = || Reader::within(archive, kind, start);
+    list_opened(&reader, kind == Kind::SevenZip, limits, peek, go_on)
+}
+
 fn list_with_library(
     archive: &Path,
     limits: &ExtractLimits,
     peek: &mut dyn FnMut(&str, u64) -> usize,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<Listed>, ExtractError> {
-    if !packs_files_together(archive) {
+    let reader = || Reader::open(archive);
+    let together = packs_files_together(archive);
+    list_opened(&reader, together, limits, peek, go_on)
+}
+
+fn list_opened(
+    open: &dyn Fn() -> Result<Reader, ExtractError>,
+    together: bool,
+    limits: &ExtractLimits,
+    peek: &mut dyn FnMut(&str, u64) -> usize,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Vec<Listed>, ExtractError> {
+    if !together {
         return walk(
-            archive,
+            open,
             limits,
             &mut |_, path, size| peek(path, size),
             go_on,
@@ -298,7 +439,7 @@ fn list_with_library(
     // was read, every one after it has to be unpacked to get past it, which
     // takes minutes for a few gigabytes. So the names come first, and then
     // the stream is read only as far as the last file that is wanted.
-    let mut listed = walk(archive, limits, &mut |_, _, _| 0, go_on, None)?;
+    let mut listed = walk(open, limits, &mut |_, _, _| 0, go_on, None)?;
     let wanted: Vec<usize> = listed
         .iter()
         .map(|file| peek(&file.path, file.size))
@@ -307,7 +448,7 @@ fn list_with_library(
         return Ok(listed);
     };
     let mut want = |index: usize, _: &str, _: u64| wanted.get(index).copied().unwrap_or(0);
-    let read = walk(archive, limits, &mut want, go_on, Some(last + 1))?;
+    let read = walk(open, limits, &mut want, go_on, Some(last + 1))?;
     for (file, read) in listed.iter_mut().zip(read) {
         // The same file both times, or the archive changed meanwhile.
         if file.path == read.path {
@@ -336,13 +477,13 @@ fn packs_files_together(archive: &Path) -> bool {
 /// Goes through the files of an archive, at most `until` of them. `peek`
 /// is asked for each, with its place in the list.
 fn walk(
-    archive: &Path,
+    open: &dyn Fn() -> Result<Reader, ExtractError>,
     limits: &ExtractLimits,
     peek: &mut dyn FnMut(usize, &str, u64) -> usize,
     go_on: &mut dyn FnMut() -> bool,
     until: Option<usize>,
 ) -> Result<Vec<Listed>, ExtractError> {
-    let reader = Reader::open(archive)?;
+    let reader = open()?;
     let mut listed = Vec::new();
     while until.is_none_or(|until| listed.len() < until) {
         let mut entry: *mut sys::archive_entry = ptr::null_mut();
@@ -439,7 +580,11 @@ pub fn extract_some(
     wanted: &mut dyn FnMut(&str) -> bool,
     watch: &mut dyn FnMut(u64) -> bool,
 ) -> Result<ExtractReport, ExtractError> {
-    let done = extract_with_library(archive, dest, limits, wanted, watch);
+    if let Some(carried) = program::carried(archive) {
+        return carried.extract(archive, dest, limits, wanted, watch);
+    }
+    let reader = || Reader::open(archive);
+    let done = extract_with_library(&reader, dest, limits, wanted, watch);
     let nothing = found_nothing(&done, |report| report.files.is_empty());
     if nothing && iso::is_image(archive) {
         return iso::extract(archive, dest, limits, wanted, watch);
@@ -447,14 +592,26 @@ pub fn extract_some(
     done
 }
 
-fn extract_with_library(
-    archive: &Path,
+/// The same for an archive inside another file.
+pub(super) fn extract_within(
+    (archive, kind, start): (&Path, Kind, u64),
     dest: &Path,
     limits: &ExtractLimits,
     wanted: &mut dyn FnMut(&str) -> bool,
     watch: &mut dyn FnMut(u64) -> bool,
 ) -> Result<ExtractReport, ExtractError> {
-    let reader = Reader::open(archive)?;
+    let reader = || Reader::within(archive, kind, start);
+    extract_with_library(&reader, dest, limits, wanted, watch)
+}
+
+fn extract_with_library(
+    open: &dyn Fn() -> Result<Reader, ExtractError>,
+    dest: &Path,
+    limits: &ExtractLimits,
+    wanted: &mut dyn FnMut(&str) -> bool,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<ExtractReport, ExtractError> {
+    let reader = open()?;
     prepare_destination(dest)?;
 
     let mut report = ExtractReport {

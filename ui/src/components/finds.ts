@@ -42,7 +42,10 @@ const SYSTEM: Record<string, TextKey> = {
 /** What a find is, in the words of the user. */
 function whatText(app: App, { what, note }: Find): string {
   if (note?.kind === "closed") return app.text("finds.closed");
-  if (what.kind === "unknown" && note) return app.text("finds.notThis");
+  if (note?.kind === "setup" || note?.kind === "program" || note?.kind === "broken") {
+    return app.text("finds.windowsProgram");
+  }
+  if (what.kind === "unknown" && note && note.kind !== "nothing") return app.text("finds.notThis");
   switch (what.kind) {
     case "game":
       return app.text(what.sure ? "finds.game" : "finds.gameGuess", { game: app.nameOf(what.game) });
@@ -121,6 +124,18 @@ function noteText(app: App, { note, copy, what }: Find): string {
       return app.text("finds.crack");
     case "closed":
       return app.text("finds.closedText");
+    case "setup":
+      return app.text("finds.setup", { maker: note.maker });
+    case "program":
+      return app.text("finds.program");
+    case "broken":
+      return app.text("finds.broken");
+    case "nothing":
+      return app.text("finds.nothingInside");
+    case "not-for":
+      return what.kind === "additions"
+        ? app.text("finds.notFor", { game: app.nameOf(what.game), view: app.nameOf(note.game) })
+        : "";
     default:
       return "";
   }

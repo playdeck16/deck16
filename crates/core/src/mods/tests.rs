@@ -512,6 +512,50 @@ fn maps_on_a_disc_come_into_the_library() {
 }
 
 #[test]
+fn a_mod_in_a_setup_for_windows_comes_in_and_goes_again() {
+    let setups = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/setups");
+    for setup in ["lzma-ansi.exe", "bzip2-solid-unicode.exe"] {
+        let mut game = Game::new();
+        game.installed.game = "ut2004".into();
+        let before = game.files();
+        // By itself, and in an archive beside something else.
+        let file = game.dir.path().join("cool24w.exe");
+        fs::copy(setups.join(setup), &file).unwrap();
+        let packed = game.dir.path().join("cool.umod");
+        let bytes = fs::read(&file).unwrap();
+        fs::write(&packed, umod::tests::package(&[("cool24w.exe", &bytes)])).unwrap();
+        for file in [file, packed] {
+            let own = Own {
+                game: "ut2004".into(),
+                name: "cool24w".into(),
+                files: vec![file.clone()],
+                packed: true,
+            };
+            let taken = game
+                .mods
+                .bring(&own, &["ut2004"], &Cancel::default(), &mut |_| ())
+                .unwrap();
+            let shown = game.shown(&taken.id);
+            // It says itself what it is called.
+            assert_eq!(shown.entry.name, "Cool", "{setup}");
+            assert_eq!(shown.entry.kind, Kind::Gametype, "{setup}");
+            assert!(shown.own_start, "{setup}");
+            assert!(game.on(&taken.id).is_empty());
+            assert!(game.file("Cool/Maps/DM-Cool.ut2").is_none(), "no text");
+            let data = &game.installed.place.data_dir;
+            let there = |name: &str| data.join(name).is_file();
+            assert!(there("Cool/Maps/DM-Cool.ut2") && there("Cool/System/Cool.u"));
+            // Neither the plugin of the setup nor what it lays elsewhere.
+            assert!(!there("System/junk.u") && !there("System/skin.dll"));
+            game.mods.remove(Some(&game.installed), &taken.id).unwrap();
+            assert_eq!(game.files(), before, "{setup}");
+            assert!(!data.join("Cool").exists(), "{setup}");
+            assert!(file.is_file(), "the setup stays");
+        }
+    }
+}
+
+#[test]
 fn a_library_that_names_a_game_twice_is_still_read() {
     let game = Game::new();
     let id = game.have("Twice", &[("Maps\\DM-Twice.unr", "map")]);

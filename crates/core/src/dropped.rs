@@ -18,6 +18,7 @@ use crate::emulator::recognise::{self, Console, Found, SystemFile};
 use crate::emulator::set_up::GAMES_DIR_NAME;
 use crate::emulator::set_up::{with_folders, with_folders_and_closed};
 use crate::emulator::{Consoles, Taken, DIR_NAME};
+use crate::extract::program::{self, Kinds};
 use crate::extract::{extract_some, is_later_volume, list_archive, volumes, ExtractLimits, Listed};
 use crate::install::common::write_error;
 use crate::install::{free_space, own, same_drive, Cancel, InstallError, Progress, Ready, Step};
@@ -159,6 +160,17 @@ pub enum Note {
     /// A folder or a file this account may not read: Deck16 could not look
     /// at it, and says so instead of passing it over.
     Closed,
+    /// A setup for Windows of a kind Deck16 cannot look into.
+    Setup { maker: program::Maker },
+    /// A program for Windows, and none of the setups Deck16 knows.
+    Program,
+    /// A setup that is broken off or damaged.
+    Broken,
+    /// Deck16 could look into the setup, but nothing in it is for a game.
+    Nothing,
+    /// Made for this other game than the one the user is looking at, whose
+    /// engine cannot read it.
+    NotFor { game: String },
 }
 
 /// One thing among the dropped ones.
@@ -427,6 +439,7 @@ fn look_files(
         }
     }
     let files_in_all = all.len().max(1) as u64;
+    let marked = marked_for(all.iter().filter_map(|file| file.file_name()?.to_str()));
     for (index, file) in all.into_iter().enumerate() {
         let now = Looking {
             file: index as u32 + 1,
@@ -514,6 +527,12 @@ fn look_files(
             finds.extend(look_into(&file, context, depth, &now, watch));
             continue;
         }
+        if has(&name, &["exe"]) {
+            if let Some(found) = look_program(&file, context, depth, &now, watch) {
+                finds.extend(found);
+                continue;
+            }
+        }
         if let Ok(Some((found, start))) = recognise::identify(&file) {
             // A list of tracks and its tracks are one game.
             if seen.contains(&start) {
@@ -542,8 +561,9 @@ fn look_files(
             if let Ok(items) = umod::list(&file) {
                 names.extend(items.iter().map(|item| last_name(&item.name)));
             }
+            let sure = marked_for(names.iter().map(String::as_str));
             names.retain(|one| is_part(one));
-            let mut what = parts_of(&names, context);
+            let mut what = parts_of(&names, sure, context);
             if let What::Additions { files, .. } = &mut what {
                 *files = (*files - 1).max(1);
             }
@@ -551,7 +571,9 @@ fn look_files(
                 archive: file,
                 entries: Vec::new(),
             };
-            finds.push(find(name, size, what, source));
+            let mut found = find(name, size, what, source);
+            found.note = not_for(&found.what, context);
+            finds.push(found);
         } else if has(&name, demos::ENDINGS) {
             let what = recording(&file, context);
             finds.push(find(name, size, what, Source::Files(vec![file])));
@@ -657,18 +679,35 @@ fn look_files(
         found.entire = loose_games
             .iter()
             .any(|file| has(&file_name(file), &["exe"]));
+        if let (What::Unknown, [file]) = (&found.what, loose_games.as_slice()) {
+            found.note = program::kind(file).and_then(note_of);
+        }
         found.source = Source::Files(loose_games);
         finds.push(found);
     }
     if !loose_parts.is_empty() {
         let names: Vec<String> = loose_parts.iter().map(|file| file_name(file)).collect();
         let size = size_of(&loose_parts);
-        let mut found = find(
-            names[0].clone(),
-            size,
-            parts_of(&names, context),
-            Source::Files(Vec::new()),
-        );
+        let mut what = parts_of(&names, marked, context);
+        if matches!(&what, What::Additions { game, .. } if game == "ut2003") && marked.is_none() {
+            let packages = loose_parts
+                .iter()
+                .filter(|file| has(&file_name(file), PACKAGES));
+            let start = |file: &PathBuf| {
+                let mut start = Vec::new();
+                let read =
+                    fs::File::open(file).and_then(|file| file.take(8).read_to_end(&mut start));
+                read.map(|_| start).unwrap_or_default()
+            };
+            if packages
+                .take(ASKED)
+                .any(|file| made_with_2004(&start(file)))
+            {
+                what = parts_of(&names, Some("ut2004"), context);
+            }
+        }
+        let mut found = find(names[0].clone(), size, what, Source::Files(Vec::new()));
+        found.note = not_for(&found.what, context);
         found.more = names.len() as u32 - 1;
         found.source = Source::Files(loose_parts);
         finds.push(found);
@@ -707,6 +746,73 @@ fn look_into(
                 None => found,
             }
         }
+    }
+}
+
+/// Looks into a program for Windows that carries files, as many mods were
+/// given out. It is read like an archive and never started. `None`: it says
+/// nothing this way, or it is the setup of a game itself, which goes the way
+/// those go.
+fn look_program(
+    file: &Path,
+    context: &Context,
+    depth: usize,
+    now: &Looking,
+    watch: &mut dyn FnMut(&Looking) -> bool,
+) -> Option<Vec<Find>> {
+    if program::kind(file)? != Kinds::Readable {
+        return None;
+    }
+    let ours = |find: &Find| {
+        matches!(
+            find.what,
+            What::Additions { .. } | What::Textures { .. } | What::Recording { .. }
+        )
+    };
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let mut nothing = Vec::new();
+    let mut found = match look_archive(file, context, &mut || watch(now)) {
+        Looked::Finds(found) => {
+            // The program of a game is in it, or its name says it is one.
+            if found
+                .iter()
+                .any(|find| matches!(&find.what, What::Game { sure: true, .. }))
+            {
+                return None;
+            }
+            nothing.extend(found.iter().take(1).cloned());
+            found
+        }
+        Looked::Open(found, unpacked) => {
+            nothing.extend(found.into_iter().take(1));
+            if game_named(&stem).is_some() || depth >= DEEP {
+                return None;
+            }
+            let size = size_of(std::slice::from_ref(&file.to_owned()));
+            let small = size.max(unpacked) <= WITHIN;
+            let folder = small
+                .then(|| open(file, unpacked, context, now, watch))
+                .flatten()?;
+            look_files(&[folder], context, depth + 1, watch)
+        }
+    };
+    found.retain(ours);
+    if found.is_empty() {
+        let mut find = nothing.pop()?;
+        find.what = What::Unknown;
+        find.note = Some(Note::Nothing);
+        found.push(find);
+    }
+    Some(found)
+}
+
+/// What to say about a program Deck16 can do nothing with.
+fn note_of(kind: Kinds) -> Option<Note> {
+    match kind {
+        Kinds::Setup(maker) => Some(Note::Setup { maker }),
+        Kinds::Program => Some(Note::Program),
+        Kinds::Broken => Some(Note::Broken),
+        Kinds::Readable => None,
     }
 }
 
@@ -819,8 +925,77 @@ fn what_of(found: Found) -> What {
     }
 }
 
+/// Which of the two games of the second engine a mod says it is for: by the
+/// file that marks one with a start of its own, or by its kind of package.
+fn marked_for<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    let (mut third, mut fourth) = (false, false);
+    for name in names {
+        let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        third |= last.eq_ignore_ascii_case("ut2k3mod.ini");
+        fourth |= last.eq_ignore_ascii_case("ut2k4mod.ini") || has(last, &["ut4mod"]);
+    }
+    match (third, fourth) {
+        (true, false) => Some("ut2003"),
+        (false, true) => Some("ut2004"),
+        _ => None,
+    }
+}
+
+/// Files that begin with the number of the engine they were made with.
+const PACKAGES: &[&str] = &["ut2", "u", "utx", "uax", "usx", "ukx"];
+/// How many of them are asked, and how much is unpacked for that at most.
+const ASKED: usize = 12;
+const ASKED_WITHIN: u64 = 300 * 1024 * 1024;
+
+/// Whether a file was made with Unreal Tournament 2004. The packages of
+/// 2003 go up to 121, all of its own and those of its last patch; from 122
+/// on they are of 2004.
+fn made_with_2004(start: &[u8]) -> bool {
+    start.starts_with(&[0xc1, 0x83, 0x2a, 0x9e])
+        && start.get(4..6).is_some_and(|version| {
+            (122..=128).contains(&u16::from_le_bytes([version[0], version[1]]))
+        })
+}
+
+/// The same for what is in an archive. Asked only where it matters: for
+/// what would go to Unreal Tournament 2003.
+fn packed_for_2004(
+    archive: &Path,
+    listed: &[Listed],
+    unpacked: u64,
+    go_on: &mut dyn FnMut() -> bool,
+) -> bool {
+    let packages = listed.iter().filter(|file| has(&file.path, PACKAGES));
+    let asked: Vec<&str> = packages
+        .map(|file| file.path.as_str())
+        .take(ASKED)
+        .collect();
+    if asked.is_empty() || unpacked > ASKED_WITHIN {
+        return false;
+    }
+    let mut peek = |path: &str, _: u64| if asked.contains(&path) { 8 } else { 0 };
+    list_archive(archive, &ExtractLimits::default(), &mut peek, go_on)
+        .is_ok_and(|listed| listed.iter().any(|file| made_with_2004(&file.start)))
+}
+
+/// Says so where a find is for the other one of two games that are easily
+/// mixed up than the one the user is looking at.
+fn not_for(what: &What, context: &Context) -> Option<Note> {
+    let (What::Additions { game, .. }, Some(view)) = (what, context.in_view.as_deref()) else {
+        return None;
+    };
+    let mixed_up = matches!(
+        (view, game.as_str()),
+        ("ut2003", "ut2004") | ("ut2004", "ut2003")
+    );
+    (mixed_up && context.place(view).is_some()).then(|| Note::NotFor {
+        game: view.to_owned(),
+    })
+}
+
 /// Maps and the like: which game they are for and how many there are.
-fn parts_of(names: &[String], context: &Context) -> What {
+/// `sure` is the game where that is known already.
+fn parts_of(names: &[String], sure: Option<&'static str>, context: &Context) -> What {
     let is = |game: &str| context.place(game).is_some();
     let in_view = context.in_view.as_deref();
     let maps = names
@@ -837,6 +1012,8 @@ fn parts_of(names: &[String], context: &Context) -> What {
         "ut3"
     } else if names.iter().any(|name| has(name, &["un2"])) {
         "unreal2"
+    } else if let Some(game) = sure {
+        game
     } else if names.iter().any(|name| has(name, SECOND_ENGINE)) {
         match in_view {
             Some(game @ ("ut2003" | "ut2004")) if is(game) => game,
@@ -912,7 +1089,10 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     };
     listed.retain(|file| !own::is_crack(&file.path));
     // Now it is known how much is in it.
-    let unpacked: u64 = listed.iter().map(|file| file.size).sum();
+    let mut unpacked: u64 = listed.iter().map(|file| file.size).sum();
+    if unpacked == 0 && has(&name, &["exe"]) {
+        unpacked = program::announced(archive).unwrap_or(0);
+    }
     let whole = |what: What| Find {
         unpacked,
         ..whole(what)
@@ -1053,6 +1233,10 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         let images = names.iter().filter(|name| has(name, IMAGES));
         named.extend(images.map(|name| stem(name)));
     }
+    // A mod in a setup in an archive: the setup says what it is.
+    if packages.is_empty() && discs == 0 && inner(&["exe"]) > 0 {
+        packages.extend(packages_within(archive, &listed, ROUNDS, go_on));
+    }
     if let Some(game) = named.iter().find_map(|name| game_named(name)) {
         if discs > 0 || packages.is_empty() {
             let (game, sure) = (game.to_owned(), true);
@@ -1075,10 +1259,22 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         let hd = context.in_view.as_ref().filter(|game| {
             only_textures && context.hd_textures.contains(game) && context.place(game).is_some()
         });
-        return Looked::Finds(vec![whole(match hd {
-            Some(game) => What::Textures { game: game.clone() },
-            None => parts_of(&packages, context),
-        })]);
+        if let Some(game) = hd {
+            return Looked::Finds(vec![whole(What::Textures { game: game.clone() })]);
+        }
+        let marked = marked_for(names.iter().copied());
+        let mut what = parts_of(&packages, marked, context);
+        if matches!(&what, What::Additions { game, .. } if game == "ut2003")
+            && marked.is_none()
+            && packed_for_2004(archive, &listed, unpacked, go_on)
+        {
+            what = parts_of(&packages, Some("ut2004"), context);
+        }
+        let note = not_for(&what, context);
+        return Looked::Finds(vec![Find {
+            note,
+            ..whole(what)
+        }]);
     }
     // Archives in it that were too large to look into, discs nobody could
     // name, setups: unpacked, each of them says more.
@@ -1248,7 +1444,7 @@ fn packages_within(
     static LOOKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let size: u64 = listed
         .iter()
-        .filter(|file| has(&file.path, ARCHIVES))
+        .filter(|file| has(&file.path, ARCHIVES) || has(&file.path, &["exe"]))
         .map(|file| file.size)
         .sum();
     let room = std::env::temp_dir();
@@ -1267,14 +1463,26 @@ fn packages_within(
         ..ExtractLimits::default()
     };
     let mut found = Vec::new();
-    let mut inner = |path: &str| has(path, ARCHIVES);
+    let mut inner = |path: &str| has(path, ARCHIVES) || has(path, &["exe"]);
     if let Ok(report) = extract_some(archive, &work, &limits, &mut inner, &mut |_| go_on()) {
         for file in &report.files {
             let inner = work.join(&file.path);
+            let is_program = has(&file.path, &["exe"]);
+            if is_program && program::kind(&inner) != Some(Kinds::Readable) {
+                continue;
+            }
             let Ok(mut listed) = list_archive(&inner, &limits, &mut |_, _| 0, go_on) else {
                 continue;
             };
             listed.retain(|file| !own::is_crack(&file.path));
+            // The setup or the patch of a game is no mod for it.
+            if is_program
+                && listed
+                    .iter()
+                    .any(|file| game_with_program(&file.path).is_some())
+            {
+                continue;
+            }
             let parts = listed.iter().filter(|file| is_part(&file.path));
             found.extend(parts.map(|file| last_name(&file.path)));
             found.extend(packages_within(&inner, &listed, rounds - 1, go_on));
@@ -1915,15 +2123,18 @@ fn add_parts(
             Source::Packed { archive, .. } => {
                 let _ = fs::remove_dir_all(work);
                 enough_space(work, &volumes(archive))?;
-                let mut wanted = |path: &str| is_part(path) || has(path, ARCHIVES);
+                let mut wanted =
+                    |path: &str| is_part(path) || has(path, ARCHIVES) || has(path, &["exe"]);
                 let limits = ExtractLimits::default();
                 extract_some(archive, work, &limits, &mut wanted, watch)?;
                 // The archives that were in it, and those in them: each is
                 // unpacked beside the others and then gone.
                 for round in 1..=ROUNDS {
-                    let inner = files_below(work)
-                        .into_iter()
-                        .filter(|file| has(&file_name(file), ARCHIVES));
+                    let inner = files_below(work).into_iter().filter(|file| {
+                        has(&file_name(file), ARCHIVES)
+                            || (has(&file_name(file), &["exe"])
+                                && program::kind(file) == Some(Kinds::Readable))
+                    });
                     for (i, inner) in inner.enumerate() {
                         let into = work.join(format!("{round}-{i}"));
                         enough_space(work, std::slice::from_ref(&inner))?;
@@ -3094,5 +3305,168 @@ mod tests {
         bring(&finds, &[0, 1], true, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(place("dc"), list);
         assert_eq!(files_below(&context.brought_dir()), before);
+    }
+
+    fn setup(name: &str) -> Vec<u8> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/setups");
+        fs::read(folder.join(name)).unwrap()
+    }
+
+    fn look_at(file: &Path, context: &Context) -> Vec<Find> {
+        look(&[file.to_owned()], context, &mut || true)
+    }
+
+    #[test]
+    fn a_mod_in_a_setup_is_told_and_goes_to_its_own_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mine/cool24w.exe");
+        put(&file, &setup("lzma-ansi.exe"));
+        // It is for 2004, whichever game the user is looking at.
+        for view in [None, Some("ut2003"), Some("ut2004")] {
+            let mut context = context(dir.path(), view, &["ut2003", "ut2004"]);
+            context.library = true;
+            let finds = look_at(&file, &context);
+            assert_eq!(finds.len(), 1);
+            let What::Additions { game, maps, .. } = &finds[0].what else {
+                panic!("{:?}", finds[0].what);
+            };
+            assert_eq!((game.as_str(), *maps), ("ut2004", 1));
+            assert!(finds[0].usable && finds[0].needs > 36_000);
+            let note = (view == Some("ut2003")).then(|| Note::NotFor {
+                game: "ut2003".to_owned(),
+            });
+            assert_eq!(finds[0].note, note);
+            let brought = bring(
+                &finds,
+                &[0],
+                false,
+                &context,
+                &Cancel::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(brought.mods.len(), 1);
+            assert_eq!(brought.mods[0].game, "ut2004");
+            assert!(brought.mods[0].packed);
+        }
+        // Without that game it is said which one is missing.
+        let context = context(dir.path(), Some("ut2003"), &["ut2003"]);
+        let finds = look_at(&file, &context);
+        assert!(matches!(
+            &finds[0].what,
+            What::Additions { game, installed: false, .. } if game == "ut2004"
+        ));
+        assert!(!finds[0].usable);
+    }
+
+    #[test]
+    fn a_setup_in_an_archive_is_looked_into_as_well() {
+        let dir = tempfile::tempdir().unwrap();
+        for (at, name) in ["Cool.zip", "UT2004 Cool.zip"].into_iter().enumerate() {
+            let folder = dir.path().join(format!("in{at}"));
+            put(&folder.join("setup.exe"), &setup("zlib-solid-unicode.exe"));
+            put(&folder.join("readme.txt"), b"hello");
+            let archive = dir.path().join(name);
+            pack(&folder, &archive, "zip");
+            let context = context(dir.path(), None, &["ut2004"]);
+            let finds = look_at(&archive, &context);
+            assert_eq!(finds.len(), 1, "{name}");
+            assert!(
+                matches!(&finds[0].what, What::Additions { game, .. } if game == "ut2004"),
+                "{name}: {:?}",
+                finds[0].what
+            );
+            assert!(finds[0].usable, "{name}");
+            // Also where the files go right into the game.
+            let brought = bring(
+                &finds,
+                &[0],
+                false,
+                &context,
+                &Cancel::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(brought.added["ut2004"] > 0, "{name}");
+            let map = dir.path().join("ut2004/Maps/DM-Cool.ut2");
+            assert!(map.is_file(), "{name}");
+            assert!(files_below(&dir.path().join("ut2004"))
+                .iter()
+                .all(|file| !has(&file_name(file), &["exe", "dll"])));
+            fs::remove_dir_all(dir.path().join("ut2004")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_program_deck16_can_do_nothing_with_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context(dir.path(), Some("ut2003"), &["ut2003"]);
+        let file = dir.path().join("mine/some.exe");
+        let note = |bytes: &[u8]| {
+            put(&file, bytes);
+            let finds = look_at(&file, &context);
+            assert_eq!(finds.len(), 1);
+            assert_eq!((&finds[0].what, finds[0].usable), (&What::Unknown, false));
+            finds[0].note.clone()
+        };
+        let front = program::tests::front();
+        assert_eq!(note(&front), Some(Note::Program));
+        let maker = program::Maker::Inno;
+        assert_eq!(
+            note(&[&front[..], b"Inno Setup"].concat()),
+            Some(Note::Setup { maker })
+        );
+        let whole = setup("lzma-ansi.exe");
+        assert_eq!(note(&whole[..whole.len() / 2]), Some(Note::Broken));
+        let nothing = stored_rar(&[("notes.txt", b"hello")]);
+        assert_eq!(note(&[&front[..], &nothing].concat()), Some(Note::Nothing));
+        // The interface reads them by these names.
+        let told = serde_json::to_value(Note::Setup { maker }).unwrap();
+        assert_eq!(
+            told,
+            serde_json::json!({"kind": "setup", "maker": "Inno Setup"})
+        );
+        let told = serde_json::to_value(Note::NotFor { game: "x".into() }).unwrap();
+        assert_eq!(told, serde_json::json!({"kind": "not-for", "game": "x"}));
+    }
+
+    #[test]
+    fn the_setup_of_a_game_stays_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context(dir.path(), Some("ut3"), &[]);
+        let front = program::tests::front();
+        let game = stored_rar(&[("Binaries/UT3.exe", b"MZ"), ("UTGame/a.upk", b"x")]);
+        let file = dir.path().join("mine/UT3 setup.exe");
+        put(&file, &[&front[..], &game].concat());
+        let finds = look_at(&file, &context);
+        assert_eq!(finds.len(), 1);
+        assert!(matches!(&finds[0].what, What::Game { game, .. } if game == "ut3"));
+    }
+
+    #[test]
+    fn files_made_with_2004_do_not_go_to_2003() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context(dir.path(), Some("ut2003"), &["ut2003", "ut2004"]);
+        for (version, wanted) in [
+            (120u8, "ut2003"),
+            (121, "ut2003"),
+            (122, "ut2004"),
+            (128, "ut2004"),
+        ] {
+            let map = [0xc1, 0x83, 0x2a, 0x9e, version, 0, 29, 0, 1, 2];
+            let folder = dir.path().join(format!("v{version}"));
+            put(&folder.join("DM-Mine.ut2"), &map);
+            let zip = dir.path().join(format!("v{version}.zip"));
+            pack(&folder, &zip, "zip");
+            for file in [folder.join("DM-Mine.ut2"), zip] {
+                let finds = look_at(&file, &context);
+                assert!(
+                    matches!(&finds[0].what, What::Additions { game, .. } if game == wanted),
+                    "{version}: {:?}",
+                    finds[0].what
+                );
+                assert_eq!(finds[0].note.is_some(), wanted == "ut2004", "{version}");
+            }
+        }
     }
 }

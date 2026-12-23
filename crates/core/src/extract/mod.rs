@@ -14,6 +14,9 @@
 //! [`VerifiedCabinetSet`], and the only way to get one is
 //! [`VerifiedCabinetSet::verify`].
 //!
+//! A program for Windows that carries files behind it, as mods were often
+//! given out, is read like an archive and never started, see [`program`].
+//!
 //! This module proves that both libraries build and unpack on every target.
 //! It already refuses the classic archive attacks that are cheap to refuse
 //! (paths that leave the destination, absolute paths, links, overwriting,
@@ -33,6 +36,9 @@
 mod archive;
 mod iscab;
 pub(crate) mod iso;
+mod nsis;
+mod packed;
+pub mod program;
 mod safe_path;
 
 #[cfg(test)]

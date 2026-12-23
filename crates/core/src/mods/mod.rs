@@ -43,7 +43,8 @@ use md5::Md5;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::extract::{extract_archive_watched, hex, ExtractError, ExtractLimits};
+use crate::extract::program::{self, Kinds};
+use crate::extract::{extract_archive_watched, hex, list_archive, ExtractError, ExtractLimits};
 use crate::install::download::{read_aside, PATIENCE};
 use crate::install::{Cancel, DOWNLOADS_DIR_NAME};
 use crate::online;
@@ -896,7 +897,7 @@ impl Mods {
         }
         let entry = known.unwrap_or_else(|| Entry {
             page: format!("{OWN_PAGE}{id}"),
-            name: own.name.clone(),
+            name: sort::title(&unpacked).unwrap_or_else(|| own.name.clone()),
             kind: sort::kind(&game, &unpacked),
             author: String::new(),
             date: String::new(),
@@ -1502,6 +1503,7 @@ fn unpack(
             if umod::is_package(&name)
                 || ["zip", "rar", "7z"].contains(&ending.as_str())
                 || bonus::is_setup(&name)
+                || (ending == "exe" && carries_mod(path))
             {
                 inner.push(path.to_owned());
             }
@@ -1518,6 +1520,20 @@ fn unpack(
         }
     }
     Ok(())
+}
+
+/// Whether a program beside or around a mod carries more of it. It is read
+/// like an archive and not started; other programs are left alone.
+fn carries_mod(program: &Path) -> bool {
+    let Some(Kinds::Readable) = program::kind(program) else {
+        return false;
+    };
+    let ours = |name: &str| {
+        let ending = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+        umod::is_package(name) || sort::is_for_a_game(&ending) || ending == "zip"
+    };
+    list_archive(program, &LIMITS, &mut |_, _| 0, &mut || true)
+        .is_ok_and(|files| files.iter().any(|file| ours(&file.path)))
 }
 
 fn unpack_one(

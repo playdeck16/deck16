@@ -94,6 +94,15 @@ fn folder(game: &str, ending: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether files with this ending are packages or maps of one of the games.
+pub(super) fn is_for_a_game(ending: &str) -> bool {
+    !matches!(ending, "ini")
+        && !TEXTS.contains(&ending)
+        && ["ut99", "ut2004"]
+            .iter()
+            .any(|game| folder(game, ending).is_some())
+}
+
 /// Every file below a folder, in a fixed order.
 pub fn walk(folder: &Path, each: &mut dyn FnMut(&Path)) {
     let mut entries: Vec<_> = fs::read_dir(folder)
@@ -254,6 +263,29 @@ fn own_folder(unpacked: &Path, file: &Path) -> Option<(PathBuf, String)> {
         _ => here.to_owned(),
     };
     is_plain(&name).then(|| (folder.to_owned(), name))
+}
+
+/// What a mod with a start of its own calls itself, in the file that marks
+/// it: `ModTitle=Deathball`.
+pub fn title(unpacked: &Path) -> Option<String> {
+    let mut found = None;
+    walk(unpacked, &mut |path| {
+        if found.is_some() || own_folder(unpacked, path).is_none() {
+            return;
+        }
+        let Ok((text, _)) = crate::screen::read(path) else {
+            return;
+        };
+        found = text.lines().find_map(|line| {
+            let (key, title) = line.split_once('=')?;
+            let title = title.trim().trim_matches('"').trim();
+            let right = key.trim().eq_ignore_ascii_case("modtitle")
+                && (1..=60).contains(&title.chars().count())
+                && !title.chars().any(char::is_control);
+            right.then(|| title.to_owned())
+        });
+    });
+    found
 }
 
 /// It is told to the game, so there must be nothing in it to misread.

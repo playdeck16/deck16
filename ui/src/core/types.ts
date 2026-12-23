@@ -287,7 +287,12 @@ export type FindNote =
   | { kind: "other-system"; systems: ("macos" | "windows" | "linux")[] }
   | { kind: "from-japan" }
   | { kind: "crack" }
-  | { kind: "closed" };
+  | { kind: "closed" }
+  | { kind: "setup"; maker: string }
+  | { kind: "program" }
+  | { kind: "broken" }
+  | { kind: "nothing" }
+  | { kind: "not-for"; game: string };
 
 /** What removing a game would take away. */
 export interface RemovalPlan {

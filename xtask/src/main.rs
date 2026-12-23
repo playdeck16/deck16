@@ -765,6 +765,8 @@ fn header_rule(relative: &str) -> HeaderRule {
         "bmp" => HeaderRule::Exempt,
         // Chakra Petch, under the SIL Open Font License, which it names itself.
         "ttf" => HeaderRule::Exempt,
+        // Setups for the tests, made by testdata/gen/make_setups.py.
+        "exe" if relative.starts_with("testdata/setups/") => HeaderRule::Exempt,
         _ => HeaderRule::Unknown,
     }
 }

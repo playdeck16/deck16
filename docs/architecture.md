@@ -410,6 +410,12 @@ in them. That game takes no map from its command line, so Deck16 writes the
 map it is to begin on into its `Engine.ini` and takes the line out again at
 the next start.
 
+An installer for Windows (`.exe`) is read like an archive where that is
+possible, and never run either: `extract/program.rs` finds what lies behind
+the program, `nsis.rs` reads those made with NSIS 2 and later, libarchive the
+self-extracting ones (ZIP, 7Z, RAR, CAB). The others (Inno Setup,
+InstallShield, Wise, Setup Factory) are named to the user, with the reason.
+
 Which mods Deck16 recommends is in `ui/src/data/picks.ts`. Only what has been
 seen running out of the library goes onto that list.
 

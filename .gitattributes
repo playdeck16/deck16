@@ -3,6 +3,7 @@
 * text=auto eol=lf
 *.iso binary
 *.cab binary
+*.exe binary
 *.hdr binary
 *.zip binary
 *.7z binary

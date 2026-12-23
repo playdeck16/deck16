@@ -613,9 +613,15 @@ fn menus_2004(text: &str, height: u32) -> String {
             .filter(|usual| *usual > 0);
         match largest {
             Some(usual) => {
-                // The bar of a window has a fixed height.
+                // The bar of a window has a fixed height. So has the one
+                // above a box, 22 pixels: its letters stand whole in it up
+                // to 18, at 20 they lose what hangs below the line, and
+                // larger ones are cut through. The lists of maps and of
+                // mutators are written in that font as well.
                 let most = if section.eq_ignore_ascii_case("fntUT2k4Default") {
                     14
+                } else if section.eq_ignore_ascii_case("fntUT2k4Small") {
+                    18
                 } else {
                     *SIZES.end()
                 };
@@ -1048,13 +1054,18 @@ mod tests {
         let text = format!(
             "[fntUT2k4Default]\r\nFontArrayNames=(\"2K4Fonts.Verdana10\")\r\n\
             [fntUT2k4MidGame]\r\nFontArrayNames=(\"UT2003Fonts.FontEurostile17\")\r\n{main}\
-            [fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.FontSmallText\",\"2K4Fonts.Verdana14\")\r\n"
+            [fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.FontSmallText\",\"2K4Fonts.Verdana14\")\r\n\
+            [fntUT2k4Menu]\r\nFontArrayNames=(\"2K4Fonts.Verdana8\",\"2K4Fonts.Verdana16\")\r\n"
         );
         assert_eq!(menus_2004(&text, 1080), text);
         let large = menus_2004(&text, 2160);
         // One for every width the game asks for, as before.
         assert!(large.contains(
-            "[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.Verdana24\",\"2K4Fonts.Verdana24\")\r\n"
+            "[fntUT2k4Menu]\r\nFontArrayNames=(\"2K4Fonts.Verdana28\",\"2K4Fonts.Verdana28\")\r\n"
+        ));
+        // The headings of the boxes stand in a bar of a fixed height.
+        assert!(large.contains(
+            "[fntUT2k4Small]\r\nFontArrayNames=(\"2K4Fonts.Verdana18\",\"2K4Fonts.Verdana18\")\r\n"
         ));
         assert!(large.contains("(\"2K4Fonts.Verdana14\")") && large.contains("FontEurostile17"));
         // The game stretches the main menu itself.
@@ -1081,7 +1092,7 @@ mod tests {
         let own = place.data_dir.join("SystemLocalized/int/GUI2K4.int");
         // Ours comes and goes with the screen.
         lay_menus_2004(&place, 2160).unwrap();
-        assert!(fs::read_to_string(&own).unwrap().contains("Verdana2"));
+        assert!(fs::read_to_string(&own).unwrap().contains("Verdana18"));
         lay_menus_2004(&place, 1440).unwrap();
         lay_menus_2004(&place, 0).unwrap();
         assert!(!own.exists());

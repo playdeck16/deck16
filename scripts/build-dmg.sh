@@ -71,7 +71,7 @@ else
 fi
 # The library that shows the controllers to games that look only once.
 clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
-    -mmacosx-version-min=13.0 -framework Foundation -framework GameController \
+    -mmacosx-version-min=13.0 -framework AppKit -framework GameController \
     -Wl,-U,_SDL_JoystickGetAxis -Wl,-U,_SDL_GetJoystickAxis \
     -Wl,-U,_SDL_JoystickGetButton -Wl,-U,_SDL_GetJoystickButton \
     -Wl,-U,_SDL_CreateWindow -Wl,-U,_SDL_SetWindowFullscreen \

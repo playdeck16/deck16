@@ -2023,7 +2023,11 @@ impl Shell {
             let pad = pad.as_deref().map(|pad| (controls.for_game(game), pad));
             let away = screens.filter(|screens| screens.here.origin != screens.main.origin);
             let area = away.and_then(|screens| screens.here.area());
-            match early_pads::program(game, &installed.place, &self.data_dir, pad, area) {
+            #[cfg(target_os = "macos")]
+            let beside = crate::fence::beside();
+            #[cfg(not(target_os = "macos"))]
+            let beside = false;
+            match early_pads::program(game, &installed.place, &self.data_dir, pad, area, beside) {
                 Ok(Some(program)) => started.place.executable = program,
                 Ok(None) => {}
                 // Better without the controller than no game.

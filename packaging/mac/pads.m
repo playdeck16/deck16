@@ -23,12 +23,25 @@
 // And those built on the second SDL open on the main screen whatever they are
 // told. Deck16 says where the screen lies that it is on, and their window is
 // made there and is there when it becomes a full screen.
+//
+// And the pointer. Unreal and Unreal Tournament take the mouse for themselves
+// in a fight and give it back in their menus, also where they fill a screen.
+// With a second screen beside that one the pointer walked over there from a
+// menu, into whatever the user has laid on its corners, and a click there
+// took the keyboard from the game. A window that fills its screen keeps the
+// pointer inside while the game asks for nothing, as a game in full screen
+// does on Windows. macOS itself keeps it there, so it is not out for a moment
+// either, and only for the program in front: with Command and Tab, or any
+// other change of program, it is free at once. Deck16 asks for this by name,
+// for the games that need it; packaging/mac/hold.m does it for those that
+// run with Wine.
 
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <GameController/GameController.h>
 #import <dlfcn.h>
 #import <mach/mach.h>
 #import <mach/mach_vm.h>
+#import <objc/runtime.h>
 
 // Deck16 only loads this when it sees a controller. One that is switched off
 // at the wrong moment must not hold the game.
@@ -436,9 +449,129 @@ static void in_menu(CFRunLoopTimerRef timer, void *info) {
     }
 }
 
+// How much of its screen a window has to cover to count as filling it: the
+// strip beside the camera of a MacBook stays free above a game.
+static const CGFloat FILLS[2] = { 0.98, 0.93 };
+// How far from the edges of the window the pointer stays. At the last row of
+// a screen the Dock comes out of hiding, also over a game.
+static const CGFloat WALL = 1;
+
+// How macOS is asked to keep the pointer in a part of a window, and what it
+// did for that before this was loaded.
+static SEL confine;
+static IMP confined;
+// What the game itself last asked for, kept with its window.
+static const char ASKED;
+// For looking at what happened: every change, if a file is named for it.
+static FILE *notes;
+
+static void note(const char *what, NSRect area) {
+    static const char *noted;
+    static NSRect noted_area;
+    if (!notes || (what == noted && NSEqualRects(area, noted_area))) {
+        return;
+    }
+    noted = what;
+    noted_area = area;
+    fprintf(notes, "%.3f %d %s %.0f,%.0f %.0fx%.0f\n", NSProcessInfo.processInfo.systemUptime,
+        (int)getpid(), what, area.origin.x, area.origin.y, area.size.width, area.size.height);
+    fflush(notes);
+}
+
+// Whether a window fills its screen the way a game in full screen does: in a
+// space of its own, or over the whole screen without a title bar. A window
+// made as large as it goes has one.
+static BOOL fills(NSWindow *window) {
+    NSScreen *screen = window.screen;
+    if (!screen || !window.visible) {
+        return NO;
+    }
+    if (window.styleMask & NSWindowStyleMaskFullScreen) {
+        return YES;
+    }
+    if (window.styleMask & NSWindowStyleMaskTitled) {
+        return NO;
+    }
+    NSSize has = window.frame.size, whole = screen.frame.size;
+    return has.width >= whole.width * FILLS[0] && has.height >= whole.height * FILLS[1];
+}
+
+// Has macOS keep the pointer where it belongs for this window: where the
+// game asked, and in all of the window if the game asked for nothing, the
+// window fills its screen and there is another screen to get to.
+static void keep(NSWindow *window) {
+    if (!window) {
+        return;
+    }
+    NSValue *asked = objc_getAssociatedObject(window, &ASKED);
+    NSRect part = asked ? asked.rectValue : NSZeroRect;
+    NSView *all = window.contentView;
+    BOOL ours = NSIsEmptyRect(part) && all && NSScreen.screens.count >= 2 && fills(window);
+    if (ours) {
+        part = NSInsetRect(all.frame, WALL, WALL);
+    }
+    ((void (*)(id, SEL, NSRect))confined)(window, confine, part);
+    note(ours ? "window" : NSIsEmptyRect(part) ? "free" : "asked", ours ? window.frame : part);
+}
+
+// Every such request of the game comes through here, so there is no moment
+// in which the pointer of a window that fills its screen is free.
+static void confine_to(NSWindow *self, SEL _cmd, NSRect part) {
+    (void)_cmd;
+    NSValue *asked = NSIsEmptyRect(part) ? nil : [NSValue valueWithRect:part];
+    objc_setAssociatedObject(self, &ASKED, asked, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    keep(self);
+}
+
+// Nothing here looks at the pointer or moves it. It only chooses the area,
+// whenever the game asks or its window changes. All of it or nothing: on a
+// system that does not know the request as it is expected here, the game is
+// as it was.
+static void keep_pointer(void) {
+    confine = NSSelectorFromString(@"setMouseConfinementRect:");
+    Method method = class_getInstanceMethod([NSWindow class], confine);
+    if (!method || method_getNumberOfArguments(method) != 3) {
+        return;
+    }
+    char *back = method_copyReturnType(method), *takes = method_copyArgumentType(method, 2);
+    BOOL fits = back && back[0] == 'v' && !back[1] && takes && !strncmp(takes, "{CGRect=", 8);
+    free(back);
+    free(takes);
+    if (!fits) {
+        return;
+    }
+    const char *file = getenv("DECK16_HOLD_NOTES");
+    if (file && *file) {
+        notes = fopen(file, "a");
+    }
+    confined = method_setImplementation(method, (IMP)confine_to);
+    // The window gets the keyboard, goes into a space of its own or comes
+    // out of it, is laid elsewhere or made larger; the game comes to the
+    // front; a screen is plugged in or pulled out.
+    for (NSNotificationName change in @[
+            NSWindowDidBecomeKeyNotification, NSWindowDidResizeNotification,
+            NSWindowDidMoveNotification, NSWindowDidChangeScreenNotification,
+            NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
+            NSApplicationDidBecomeActiveNotification,
+            NSApplicationDidChangeScreenParametersNotification ]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:change object:nil queue:nil
+            usingBlock:^(NSNotification *unused) {
+                (void)unused;
+                if (NSThread.isMainThread) {
+                    keep(NSApp.keyWindow);
+                }
+            }];
+    }
+    note("begun", NSZeroRect);
+}
+
 __attribute__((constructor)) static void begin(void) {
     // The game's own children have no use for it.
     unsetenv("DYLD_INSERT_LIBRARIES");
+    const char *kept = getenv("DECK16_KEEP");
+    if (kept && *kept) {
+        keep_pointer();
+    }
     const char *where = getenv("DECK16_AREA");
     if (where && sscanf(where, "%d %d %d %d", &area.left, &area.top, &area.width, &area.height) != 4) {
         area.width = 0;

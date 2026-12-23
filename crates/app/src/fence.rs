@@ -146,6 +146,11 @@ fn screens() -> Vec<CGRect> {
     ids.iter().map(|id| CGDisplayBounds(*id)).collect()
 }
 
+/// Whether there is a screen beside the one a game is on.
+pub fn beside() -> bool {
+    screens().len() >= 2
+}
+
 /// The largest window of a program that can be seen. Asking where windows
 /// are needs no permission, only their names and pictures do.
 fn window_of(process: u32) -> Option<CGRect> {

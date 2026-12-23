@@ -11,12 +11,16 @@
 //! plain seal. On the disks of today's Macs the copy shares the room of the
 //! original and is made in a moment. Saved games, settings and everything
 //! installed lie elsewhere and are the same for both.
+//!
+//! The same library keeps the pointer of the two oldest games on their
+//! screen while a menu is open, see [`lets_go`].
 
 use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
 
@@ -40,6 +44,16 @@ static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 /// The screen the game started next is to open on, and whether there is a
 /// controller to wait for.
 static AREA: Mutex<(Option<Area>, bool)> = Mutex::new((None, true));
+/// Whether the library is to keep the pointer of the game started next.
+static KEEPS: AtomicBool = AtomicBool::new(false);
+
+/// The games that give the pointer back in their menus, also where they
+/// fill a screen: beside a second screen it walks over there. In a fight
+/// they take the mouse for themselves. Unreal Tournament 2004 holds it in
+/// its menus as well and draws a pointer of its own.
+fn lets_go(game: &str) -> bool {
+    matches!(game, "unreal" | "ut99")
+}
 
 /// Whether a game that would open on the main screen can be sent to another.
 pub fn can_move(game: &str) -> bool {
@@ -96,18 +110,22 @@ pub(crate) fn catching(emulator: &str) -> Option<(&'static str, OsString)> {
 /// The program to start in place of the game's own, if it is one of those
 /// games. `pad` is the wish for the controller and the names of its buttons,
 /// see [`crate::classic::button_names`], if there is one. `area` is the
-/// screen to open on if that is not the main one. Not to be called while the
-/// game is running.
+/// screen to open on if that is not the main one. `beside`: there is more
+/// than one screen, so a pointer could leave the one the game is on. Not to
+/// be called while the game is running.
 pub fn program(
     game: &str,
     place: &Place,
     data_dir: &Path,
     pad: Option<(&Profile, &[String])>,
     area: Option<Area>,
+    beside: bool,
 ) -> io::Result<Option<PathBuf>> {
     let pad = pad.filter(|_| matches!(game, "ut99" | "ut2004"));
     let area = area.filter(|_| can_move(game));
-    if !cfg!(target_os = "macos") || LIBRARY.get().is_none() || (pad.is_none() && area.is_none()) {
+    let keeps = beside && lets_go(game);
+    let wanted = pad.is_some() || area.is_some() || keeps;
+    if !cfg!(target_os = "macos") || LIBRARY.get().is_none() || !wanted {
         return Ok(None);
     }
     let program = copy(place, &data_dir.join(FOLDER).join(game))?;
@@ -116,6 +134,7 @@ pub fn program(
         ..place.clone()
     };
     *AREA.lock().unwrap_or_else(PoisonError::into_inner) = (area, pad.is_some());
+    KEEPS.store(keeps, Ordering::Relaxed);
     *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) =
         pad.and_then(|(_, pad)| crate::classic::within_reach(pad));
     if let Some((profile, pad)) = pad {
@@ -212,6 +231,9 @@ pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
     }
     if !with_pad {
         environment.push(("DECK16_NO_PAD", "1".into()));
+    }
+    if KEEPS.load(Ordering::Relaxed) {
+        environment.push(("DECK16_KEEP", "1".into()));
     }
     environment
 }
@@ -350,9 +372,20 @@ mod tests {
             &place,
             folder,
             Some((&Profile::default(), &[])),
-            None
+            None,
+            true
         )
         .unwrap()
         .is_none());
+    }
+
+    #[test]
+    fn the_two_oldest_games_get_their_pointer_kept() {
+        assert!(lets_go("unreal"));
+        assert!(lets_go("ut99"));
+        // Holds the mouse in its menus by itself.
+        assert!(!lets_go("ut2004"));
+        // With Wine: see packaging/mac/hold.m.
+        assert!(!lets_go("ut2003"));
     }
 }

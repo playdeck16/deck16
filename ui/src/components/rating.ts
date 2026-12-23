@@ -24,8 +24,10 @@ function pictures(app: App, { fps }: Rated): string {
   const [fewest, most] = fps;
   // Held to the screen, nobody sees how many more there could be.
   if (fewest > 60) return app.text("rating.over", { count: 60 });
-  return fewest === most
-    ? app.text("rating.fps", { count: fewest })
+  // One short of what it is held to is that number: nobody sees the one
+  // picture. A wider span stays as it was measured.
+  return most - fewest <= 1
+    ? app.text("rating.fps", { count: most })
     : app.text("rating.between", { fewest, most });
 }
 

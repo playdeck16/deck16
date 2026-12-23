@@ -1260,6 +1260,7 @@
   "demos.isOn": "Nagrywanie jest włączone.",
   "demos.none": "Nie ma jeszcze dem.",
   "demos.watch": "Obejrzyj",
+  "demos.inGame": "Ta gra pokazuje swoje dema z własnego menu: Community, potem Demos. Uruchomiona z zewnątrz czasem pokazuje tylko czarny obraz.",
   "demos.more": "Pokaż jeszcze {count}",
   "demos.rename": "Zmień nazwę",
   "demos.newName": "Nowa nazwa",

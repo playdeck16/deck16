@@ -12,8 +12,12 @@ import { h } from "../design/dom.ts";
 import { button, segment } from "./controls.ts";
 import { toast } from "./toast.ts";
 
-/** The games whose recordings Deck16 can start. */
+/** The games whose recordings Deck16 lists, and lets them record. */
 export const DEMO_GAMES: readonly string[] = ["ut99", "ut2004"];
+/** Of those, the one that shows its recordings only from its own menu:
+ *  started with one it sometimes shows a black picture, so the core does
+ *  not offer that, and the card says where to go instead. */
+const SHOWN_IN_GAME: readonly string[] = ["ut2004"];
 
 /** The list opens with this many, so that the card keeps its size; the rest
  *  comes after a click, and is leafed through inside the card. */
@@ -206,6 +210,7 @@ export function demoRows(app: App, game: string): HTMLElement {
             draw();
           })
         : "",
+      SHOWN_IN_GAME.includes(game) && demos.length > 0 ? h("p", { class: "note" }, app.text("demos.inGame")) : "",
       h("p", { class: "note others" }, app.text("demos.others")),
     );
   };

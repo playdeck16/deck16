@@ -1260,6 +1260,7 @@
   "demos.isOn": "Recording is on.",
   "demos.none": "No demos yet.",
   "demos.watch": "Watch",
+  "demos.inGame": "This game shows its demos from its own menu: Community, then Demos. Started from outside, its picture sometimes stays black.",
   "demos.more": "Show {count} more",
   "demos.rename": "Rename",
   "demos.newName": "New name",

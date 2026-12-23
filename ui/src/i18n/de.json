@@ -1260,6 +1260,7 @@
   "demos.isOn": "Aufnahme ist an.",
   "demos.none": "Noch keine Demos.",
   "demos.watch": "Ansehen",
+  "demos.inGame": "Dieses Spiel zeigt seine Demos aus dem eigenen Menü: Community, dann Demos. Von außen gestartet bleibt sein Bild manchmal schwarz.",
   "demos.more": "{count} weitere zeigen",
   "demos.rename": "Umbenennen",
   "demos.newName": "Neuer Name",

@@ -366,9 +366,9 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       } as T;
     case "demos":
       return [
-        { name: "ctf-final", size: 4_812_000, time: 1_796_900_000, playable: true },
+        { name: "ctf-final", size: 4_812_000, time: 1_796_900_000, playable: args["game"] !== "ut2004" },
         { name: "duel morpheus", size: 1_204_000, time: 1_796_400_000, playable: false },
-        { name: "DM-Deck16][_12-19_11-40-39", size: 2_190_000, time: 1_797_680_000, playable: true },
+        { name: "DM-Deck16][_12-19_11-40-39", size: 2_190_000, time: 1_797_680_000, playable: args["game"] !== "ut2004" },
       ] as T;
     case "demo_lacks":
       return (args["name"] === "ctf-final" ? [] : ["DM-Morpheus][.unr", "MorphTex.utx"]) as T;

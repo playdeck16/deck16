@@ -49,8 +49,9 @@ pub struct Demo {
     pub size: u64,
     /// When it was recorded, in seconds since 1970.
     pub time: u64,
-    /// The game can be started with it: its name says nothing the console
-    /// would take for something else.
+    /// Deck16 can start the game with it: its name says nothing the
+    /// console would take for something else, and the game shows a
+    /// recording it is started with, see [`shows`].
     pub playable: bool,
 }
 
@@ -77,6 +78,20 @@ fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
     }
 }
 
+/// Whether a game shows a recording it is started with. Unreal Tournament
+/// 2004 does not, not reliably: told at its start to show one, it loads the
+/// map right after its window has opened, and in about every third start
+/// on a Mac that window stayed black to the end, with the game drawing on
+/// behind it. Its settings and its log were the same in a black start and
+/// in a good one, and neither its start on its empty level nor SDL's
+/// waiting for the window changed that. It has no address for a recording
+/// and no waiting in the file it runs at its start; from its own menu
+/// ("Community", then "Demos") it shows them. Measured on a Mac only, so
+/// it is not offered elsewhere either.
+pub fn shows(game: &str) -> bool {
+    game != "ut2004"
+}
+
 /// The folder a game keeps its recordings in. `None` for a game without.
 pub fn folder(game: &str, place: &Place) -> Option<PathBuf> {
     kept(game, place).map(|(folder, _)| folder)
@@ -99,7 +114,7 @@ pub fn list(game: &str, place: &Place) -> Option<Vec<Demo>> {
             let name = path.file_stem()?.to_string_lossy().into_owned();
             let time = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
             Some(Demo {
-                playable: is_plain(&name),
+                playable: shows(game) && is_plain(&name),
                 name,
                 path,
                 size: meta.len(),
@@ -597,6 +612,13 @@ mod tests {
             .collect();
         assert_eq!(names, [("final", true), ("two words", false)]);
         assert_eq!(list("ut3", &place), None);
+        // Unreal Tournament 2004 has its recordings listed, but is not
+        // started with one.
+        fs::create_dir_all(dir.path().join("Demos")).unwrap();
+        fs::write(dir.path().join("Demos/final.demo4"), "x").unwrap();
+        let theirs = list("ut2004", &place).unwrap();
+        assert_eq!((theirs.len(), theirs[0].playable), (1, false));
+        assert!(prepare("ut2004", &place, "final", &mut Vec::new()).is_err());
 
         let mut arguments = Vec::new();
         prepare("ut99", &place, "final", &mut arguments).unwrap();

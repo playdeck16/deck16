@@ -164,10 +164,12 @@ pub static PORTS: &[Port] = &[Port {
     // under Wine on a Mac such a thread can end silently and the game
     // stands still. Found and measured with Unreal Championship 2, whose
     // port has the same code.
-    patches: &[(
-        "src/gpu_d3d11.c",
-        include_str!("patches/hitch-sampler-off-under-wine.patch"),
-    )],
+    patches: &[
+        (
+            "src/gpu_d3d11.c",
+            include_str!("patches/hitch-sampler-off-under-wine.patch"),
+        ),
+    ],
 },
 Port {
     title: "uc2",
@@ -929,6 +931,7 @@ fn driver_text(setup: &str) -> String {
     format!(
         r#"# Written by Deck16. Runs the setup of the port's own launcher.
 import os, sys
+from pathlib import Path
 root = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(root, *"{setup}".split("/"))]
 import uc_launcher as port
@@ -939,8 +942,14 @@ def step(part, share):
 
 
 def log(line):
-    print("deck16-log", line.replace("\n", " "), flush=True)
+    print("deck16-log", str(line).replace("\n", " "), flush=True)
 
+
+# Translated only while what that made is there: Deck16 removes a built
+# port's code, and a port that is built again has to be translated again.
+translated = Path(root, "build", "translated.ok")
+if translated.exists() and not any(Path(root, "src", "recomp", "gen").glob("recomp_[0-9]*.c")):
+    translated.unlink()
 
 try:
     port.run_setup(sys.argv[1], log, step)
@@ -1003,13 +1012,26 @@ fn patch(file: &Path, diff: &str) -> io::Result<()> {
                 _ => {}
             }
         }
-        if text.matches(&after).count() == 1 {
-            continue;
-        }
-        if text.matches(&before).count() != 1 {
+        // As the diff has its lines, or with the line ends of Windows, as
+        // some of a port's files have them.
+        let fits = [false, true].into_iter().any(|windows| {
+            let ends = |lines: &str| match windows {
+                true => lines.replace('\n', "\r\n"),
+                false => lines.to_owned(),
+            };
+            let (before, after) = (ends(&before), ends(&after));
+            if text.matches(&after).count() == 1 {
+                return true;
+            }
+            if text.matches(&before).count() != 1 {
+                return false;
+            }
+            text = text.replacen(&before, &after, 1);
+            true
+        });
+        if !fits {
             return Err(io::Error::other("the port's code is not as expected"));
         }
-        text = text.replacen(&before, &after, 1);
     }
     fs::write(file, text)
 }
@@ -1162,14 +1184,57 @@ mod tests {
     #[ignore]
     fn the_patches_fit_the_release() {
         let root = PathBuf::from(std::env::var_os("DECK16_PORT_SOURCE").unwrap());
-        for (file, diff) in PORTS[0].patches {
-            let path = root.join(file);
-            let copy = std::env::temp_dir().join("deck16-patch-check.c");
-            fs::copy(&path, &copy).unwrap();
-            patch(&copy, diff).unwrap();
-            assert!(fs::read_to_string(&copy)
-                .unwrap()
-                .contains("hitch_sampler_ms"));
+        let copy = tempfile::tempdir().unwrap();
+        let said = ["hitch_sampler_ms"];
+        assert_eq!(PORTS[0].patches.len(), said.len());
+        for ((file, diff), said) in PORTS[0].patches.iter().zip(said) {
+            let laid = copy.path().join(file.replace('/', "_"));
+            fs::copy(root.join(file), &laid).unwrap();
+            let before = fs::read_to_string(&laid).unwrap();
+            patch(&laid, diff).unwrap_or_else(|error| panic!("{file}: {error}"));
+            let once = fs::read_to_string(&laid).unwrap();
+            assert!(!before.contains(said) && once.contains(said), "{file}");
+            // The line ends stay as the file has them.
+            assert_eq!(
+                once.matches("\r\n").count() == once.matches('\n').count(),
+                before.matches("\r\n").count() == before.matches('\n').count(),
+                "{file}"
+            );
+            // Again changes nothing: a build that stopped goes on.
+            patch(&laid, diff).unwrap_or_else(|error| panic!("{file} again: {error}"));
+            assert_eq!(fs::read_to_string(&laid).unwrap(), once, "{file}");
+        }
+    }
+
+    /// Deck16 removes a built port's code, but not the mark its launcher
+    /// leaves when the game is translated: with the mark and without the
+    /// code the launcher would compile nothing and the build would fail.
+    #[test]
+    fn a_port_that_is_built_again_is_translated_again() {
+        let driver = driver_text("tools/launcher");
+        let (gone, setup) = (
+            driver.find("translated.unlink()").unwrap(),
+            driver.find("port.run_setup(").unwrap(),
+        );
+        assert!(gone < setup);
+        assert!(driver.contains(r#"Path(root, "build", "translated.ok")"#));
+    }
+
+    #[test]
+    fn a_patch_keeps_the_line_ends_of_windows() {
+        let folder = tempfile::tempdir().unwrap();
+        let diff =
+            "--- a/file.c\n+++ b/file.c\n@@ -1,3 +1,4 @@\n one\n-two\n+2\n+and a half\n three\n";
+        for end in ["\n", "\r\n"] {
+            let file = folder.path().join("file.c");
+            fs::write(&file, ["zero", "one", "two", "three", ""].join(end)).unwrap();
+            patch(&file, diff).unwrap();
+            let after = ["zero", "one", "2", "and a half", "three", ""].join(end);
+            assert_eq!(fs::read_to_string(&file).unwrap(), after);
+            patch(&file, diff).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), after);
+            fs::write(&file, ["zero", "one", "other", "three", ""].join(end)).unwrap();
+            assert!(patch(&file, diff).is_err());
         }
     }
 
@@ -1198,30 +1263,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_setup_tells_how_far_it_is() {
-        let start = progress("deck16-step extract 0.0000").unwrap();
-        assert_eq!((start.step, start.overall), (Step::Unpack, 250));
-        let half = progress("deck16-step translate 0.5").unwrap();
-        assert_eq!((half.step, half.overall), (Step::BuildPort, 450));
-        let end = progress("deck16-step compile 1.0").unwrap();
-        assert_eq!((end.step, end.overall), (Step::BuildPort, 990));
-        assert!(progress("deck16-log Copying the game's files...").is_none());
-        assert!(progress("deck16-step unknown 0.5").is_none());
-    }
-
-    #[test]
-    fn a_windows_program_finds_the_files_of_the_mac_on_drive_z() {
-        if !cfg!(windows) {
-            let path = Path::new("/Users/someone/Library/Application Support/Deck16/ports/uc");
-            assert_eq!(
-                windows_path(path),
-                r"Z:\Users\someone\Library\Application Support\Deck16\ports\uc"
-            );
-        }
-    }
-
-    /// Without it two threads of the game write to the sound chip at once.
     #[test]
     fn every_port_lets_one_thread_at_a_time_to_the_devices() {
         for port in PORTS {

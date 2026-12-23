@@ -2853,7 +2853,19 @@ mod tests {
         std::fs::create_dir_all(&left).unwrap();
         drop(first);
         drop(second);
-        assert_eq!(shell(&dir).set_aside_in(&nowhere).len(), 1);
+        // A program that another test starts at this very moment holds what
+        // the first one held until it has become that program.
+        let next = (0..150)
+            .find_map(|_| {
+                let next = shell(&dir);
+                if next.other_deck16().is_some() {
+                    std::thread::sleep(Duration::from_millis(20));
+                    return None;
+                }
+                Some(next)
+            })
+            .unwrap();
+        assert_eq!(next.set_aside_in(&nowhere).len(), 1);
     }
 
     fn shell(dir: &tempfile::TempDir) -> Shell {

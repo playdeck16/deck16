@@ -841,13 +841,55 @@ fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
 
 pub(crate) fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     match encoding {
-        // Only what `decode` made from bytes and plain ASCII gets here.
-        Encoding::Bytes => text.chars().map(|c| c as u8).collect(),
+        Encoding::Bytes => text.chars().map(byte_of).collect(),
         Encoding::Utf16Le => [0xff, 0xfe]
             .into_iter()
             .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
             .collect(),
     }
+}
+
+/// The byte for a character in a file that has one byte for each. What
+/// `decode` made from bytes comes back as it was. What somebody typed or
+/// pasted into such a file since may have no byte at all. The signs of the
+/// western code page of Windows get the one they have there, where these
+/// games come from; for the rest a question mark stands in, as Windows does
+/// it. Never a part of the character's number: that could be a zero or the
+/// end of a line.
+fn byte_of(c: char) -> u8 {
+    const WESTERN: [(char, u8); 27] = [
+        ('\u{20ac}', 0x80),
+        ('\u{201a}', 0x82),
+        ('\u{0192}', 0x83),
+        ('\u{201e}', 0x84),
+        ('\u{2026}', 0x85),
+        ('\u{2020}', 0x86),
+        ('\u{2021}', 0x87),
+        ('\u{02c6}', 0x88),
+        ('\u{2030}', 0x89),
+        ('\u{0160}', 0x8a),
+        ('\u{2039}', 0x8b),
+        ('\u{0152}', 0x8c),
+        ('\u{017d}', 0x8e),
+        ('\u{2018}', 0x91),
+        ('\u{2019}', 0x92),
+        ('\u{201c}', 0x93),
+        ('\u{201d}', 0x94),
+        ('\u{2022}', 0x95),
+        ('\u{2013}', 0x96),
+        ('\u{2014}', 0x97),
+        ('\u{02dc}', 0x98),
+        ('\u{2122}', 0x99),
+        ('\u{0161}', 0x9a),
+        ('\u{203a}', 0x9b),
+        ('\u{0153}', 0x9c),
+        ('\u{017e}', 0x9e),
+        ('\u{0178}', 0x9f),
+    ];
+    u8::try_from(u32::from(c)).unwrap_or_else(|_| {
+        let known = WESTERN.iter().find(|(sign, _)| *sign == c);
+        known.map_or(b'?', |(_, byte)| *byte)
+    })
 }
 
 fn has_section(text: &str, section: &str) -> bool {
@@ -917,6 +959,21 @@ pub(crate) fn with_value(text: &str, section: &str, key: &str, value: &str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_character_without_a_byte_never_breaks_a_file() {
+        // Every byte comes back as it was.
+        let all: Vec<u8> = (1..=255).collect();
+        let (text, encoding) = decode(&all).unwrap();
+        assert_eq!(encode(&text, encoding), all);
+        // What was pasted from a page: quotes and dashes as Windows has
+        // them, a question mark for what it has not. The number of a
+        // character cut to a byte would be a zero or the end of a line.
+        let pasted = "Name=\u{201c}A\u{201d}\u{2026}\u{2013}\u{0142}\u{0100}\u{010a}\u{1f600}\n";
+        let bytes = encode(pasted, Encoding::Bytes);
+        assert_eq!(bytes, b"Name=\x93A\x94\x85\x96????\n");
+        assert!(decode(&bytes).is_some(), "it can be read again");
+    }
 
     #[test]
     fn of_two_lines_with_one_key_the_last_counts() {

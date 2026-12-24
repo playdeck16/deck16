@@ -13,6 +13,7 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use crate::early_pads;
+use crate::online;
 use crate::play::Place;
 use crate::servers::ahead;
 use crate::servers::join::{self, Needs};
@@ -20,23 +21,22 @@ use crate::servers::join::{self, Needs};
 /// The line of console commands the game runs at its start.
 const FILE: &str = "deck16-demo.txt";
 /// How the recordings of the games end.
-pub const ENDINGS: &[&str] = &["dem", "demo4"];
+pub const ENDINGS: &[&str] = &["dem", "demo4", "demo"];
 /// The games that end their recordings in one way, each with the package
 /// that only its own recordings name; a game without one is told by the
-/// ending alone.
+/// ending alone. The game that has the packages of another one as well
+/// stands before it: Unreal Tournament was built on those of Unreal.
 ///
 /// All of them begin a recording with the list of their packages, in the
-/// words Unreal Tournament uses for it. Seen with recordings of Unreal
-/// Tournament and of Unreal Tournament 2003.
+/// words Unreal Tournament uses for it. Seen with recordings of each of
+/// the five games.
 const OWN: &[(&str, &str, Option<&str>)] = &[
     ("dem", "ut99", Some("Botpack")),
     ("dem", "ut2003", Some("UnrealGame")),
+    ("dem", "unreal", Some("UnrealShare")),
     ("demo4", "ut2004", None),
+    ("demo", "ut3", Some("UTGame")),
 ];
-/// A game Deck16 shows no recordings of, told the same way: Unreal ends
-/// its recordings like those two. Unreal Tournament was built on Unreal's
-/// packages and names them as well, so its own package is asked for first.
-const OTHERS: &[(&str, &str)] = &[("dem", "UnrealShare")];
 /// As much of a recording as is read for what it names: that comes first.
 const START: usize = 8 * 1024 * 1024;
 /// It is read in pieces of this size, until the map is named.
@@ -57,6 +57,15 @@ const BEGINNINGS: [&[u8]; 2] = [b"USES GUID=", b"WELCOME LEVEL="];
 /// `DM-Rankin-2026-12-23-38467123`. So each match gets a file of its own,
 /// and none is written over by the next.
 const PATTERN: &str = "%m-%td";
+/// What Unreal Tournament 3 is told after the name of the map: the day and
+/// the thousandths of a second since midnight, which the game fills in, as
+/// in `DM-Sentinel-12-24-2026-17263000`. The map Deck16 writes itself: the
+/// game's own word for it names the level of its menus, where a game that
+/// is started on a map still is when it runs the command. Its pattern with
+/// the time of day puts dots into the name, and this one has none.
+const PATTERN_3: &str = "%d-%t";
+/// Where Unreal Tournament 3 keeps what is the user's, in their documents.
+const OWN_3: &str = "My Games/Unreal Tournament 3/UTGame";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Demo {
@@ -85,23 +94,43 @@ pub enum DemoError {
     Io(#[from] io::Error),
 }
 
-/// Where a game keeps its recordings, and how they end. Unreal Tournament
-/// and Unreal Tournament 2003 write them where they run, beside their
-/// settings.
+/// Where a game keeps its recordings, and how they end.
+///
+/// Unreal Tournament and Unreal Tournament 2003 write them where they run,
+/// beside their settings. Unreal writes them into `../Demo`, a folder
+/// beside that one, and Unreal Tournament 3 into `Demos` in its folder in
+/// the user's documents.
 fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
-    let system = place.settings.as_ref()?.parent()?;
+    let system = || place.settings.as_ref().and_then(|file| file.parent());
     match game {
-        "ut99" | "ut2003" => Some((system.to_owned(), "dem")),
-        "ut2004" => Some((system.parent()?.join("Demos"), "demo4")),
+        "ut99" | "ut2003" => Some((system()?.to_owned(), "dem")),
+        "ut2004" => Some((system()?.parent()?.join("Demos"), "demo4")),
+        "unreal" => Some((system()?.parent()?.join("Demo"), "dem")),
+        "ut3" => {
+            let own = online::documents(place)
+                .into_iter()
+                .map(|documents| documents.join(OWN_3))
+                .find(|own| own.is_dir())?;
+            Some((own.join("Demos"), "demo"))
+        }
         _ => None,
     }
 }
 
-/// One line of the file a game runs at its start. A program for Windows
-/// gets the line ending of Windows, wherever it runs.
+/// The folder a game looks in for the file it runs at its start: the one
+/// it is run in. Unreal Tournament 3 has its settings elsewhere.
+fn run_in<'a>(game: &str, place: &'a Place) -> Option<&'a Path> {
+    match game {
+        "ut3" => place.executable.parent(),
+        _ => place.settings.as_ref()?.parent(),
+    }
+}
+
+/// One line of that file. The programs for Windows get the line ending of
+/// Windows, wherever they run.
 fn line(game: &str, command: &str) -> String {
     match game {
-        "ut2003" => format!("{command}\r\n"),
+        "ut2003" | "ut3" => format!("{command}\r\n"),
         _ => format!("{command}\n"),
     }
 }
@@ -126,9 +155,22 @@ pub enum Told {
 /// elsewhere its own menu ("Community", then "Demos") shows them. Measured
 /// on a Mac only, so telling it at its start is not offered on another
 /// system either.
+///
+/// Unreal cannot be told at its start at all, not on a Mac: its starter
+/// there keeps the line it was started with in a place the engine hands
+/// out again while it starts, and has lost the name of the file by the
+/// time it looks for it. Read in the program of version 227k; started with
+/// such a file, its notes had no word of it. It is asked later as well.
+///
+/// Unreal Tournament 3 shows its table of scores first where a recording
+/// begins before its match, and holds the recording until "READY" is
+/// pressed there; one made by [`record`] begins that way. The game counts
+/// the one command that would keep the table away as a cheat, and after it
+/// neither keeps awards nor opens a match for others until it is started
+/// again. So it is left as the game has it.
 pub fn shows(game: &str, place: &Place) -> Option<Told> {
     match game {
-        "ut2004" => early_pads::asks_later(game, place).then_some(Told::Later),
+        "ut2004" | "unreal" => early_pads::asks_later(game, place).then_some(Told::Later),
         _ => Some(Told::AtStart),
     }
 }
@@ -141,9 +183,9 @@ pub const LEFT_SOON: u64 = 30;
 
 /// Whether a recording is worth offering once more: the game that was to
 /// show it ran for `seconds` and ended as it should. One that fell over has
-/// another story to tell.
-pub fn worth_again(told: Told, seconds: u64, clean: bool) -> bool {
-    told == Told::Later && clean && seconds < LEFT_SOON
+/// another story to tell. Only the game such a start was seen with.
+pub fn worth_again(game: &str, told: Told, seconds: u64, clean: bool) -> bool {
+    game == "ut2004" && told == Told::Later && clean && seconds < LEFT_SOON
 }
 
 /// The folder a game keeps its recordings in. `None` for a game without.
@@ -228,15 +270,20 @@ pub fn prepare(
         .into_iter()
         .flatten()
         .any(|demo| demo.playable && demo.name == name);
-    let system = place.settings.as_ref().and_then(|file| file.parent());
-    let (Some(system), Some(told)) = (system.filter(|_| known), shows(game, place)) else {
+    let folder = run_in(game, place);
+    let (Some(folder), Some(told)) = (folder.filter(|_| known), shows(game, place)) else {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "there is no such recording",
         ));
     };
     if told == Told::AtStart {
-        run_at_start(system, &line(game, &format!("demoplay {name}")), arguments)?;
+        run_at_start(folder, &line(game, &format!("demoplay {name}")), arguments)?;
+        if game == "ut3" {
+            // Straight to the recording, past the films of those who made
+            // the game, as on the way to a map.
+            arguments.push("-nomoviestartup".to_owned());
+        }
     }
     Ok(told)
 }
@@ -257,9 +304,11 @@ pub fn prepare(
 /// a recording too, with `?DemoRec=`. That is meant for servers: a game
 /// with a player of its own ends at once with it.)
 ///
-/// Unreal Tournament 2003 does not record by itself at all. The match it
-/// begins on a map is recorded by the same command. It fills in no pattern
-/// as the one of 2004 does, and gets a name that is free.
+/// Unreal Tournament 2003 and Unreal Tournament 3 do not record by
+/// themselves at all. The match they begin on a map is recorded by the same
+/// command. The one of 2003 fills in no pattern as the one of 2004 does,
+/// and gets a name that is free; the third game gets the map and a pattern
+/// for the rest, see [`PATTERN_3`].
 pub fn record(
     game: &str,
     place: &Place,
@@ -269,14 +318,15 @@ pub fn record(
     let command = match (game, map) {
         ("ut99", _) => "ShowObjectives".to_owned(),
         ("ut2004", Some(_)) => format!("demorec {PATTERN}"),
+        ("ut3", Some(map)) => format!("demorec {}-{PATTERN_3}", fitting(map)),
         ("ut2003", Some(map)) => match fresh(game, place, map) {
             Some(name) => format!("demorec {name}"),
             None => return Ok(()),
         },
         _ => return Ok(()),
     };
-    match place.settings.as_ref().and_then(|file| file.parent()) {
-        Some(system) => run_at_start(system, &line(game, &command), arguments),
+    match run_in(game, place) {
+        Some(folder) => run_at_start(folder, &line(game, &command), arguments),
         None => Ok(()),
     }
 }
@@ -456,13 +506,12 @@ pub enum Whose {
 /// The game a recording from somewhere else is of, and what it names.
 /// `None`: none of a game Deck16 shows recordings of.
 ///
-/// The ending does not tell: Unreal Tournament and Unreal Tournament 2003
-/// end their recordings the same way, and so does Unreal. What a recording
+/// The ending does not tell: Unreal, Unreal Tournament and Unreal
+/// Tournament 2003 end their recordings the same way. What a recording
 /// names does, see [`OWN`].
 pub fn of_game(file: &Path) -> Option<(Whose, Inside)> {
     let ending = file.extension()?.to_str()?.to_ascii_lowercase();
     let alike = || OWN.iter().filter(|(theirs, ..)| *theirs == ending);
-    let others = || OTHERS.iter().filter(|(theirs, _)| *theirs == ending);
     alike().next()?;
     let inside = inside(file, ending == "demo4").ok()?;
     if inside.packages.is_empty() {
@@ -475,8 +524,6 @@ pub fn of_game(file: &Path) -> Option<(Whose, Inside)> {
     let said = alike().find(|(_, _, own)| own.is_none_or(has));
     let whose = match said {
         Some((_, game, _)) => Whose::Game(game),
-        // Another game's, one Deck16 shows no recordings of.
-        None if others().any(|(_, own)| has(own)) => return None,
         // Where there is only one to choose from, it is another game's.
         None if alike().count() < 2 => return None,
         None => Whose::OneOf(alike().map(|(_, game, _)| *game).collect()),
@@ -711,7 +758,7 @@ mod tests {
             .map(|d| (d.name.as_str(), d.playable))
             .collect();
         assert_eq!(names, [("final", true), ("two words", false)]);
-        assert_eq!(list("ut3", &place), None);
+        assert_eq!(list("ut4", &place), None);
         // Unreal Tournament 2004 has its recordings listed, but is not
         // started with one.
         fs::create_dir_all(dir.path().join("Demos")).unwrap();
@@ -793,16 +840,12 @@ mod tests {
         fs::write(dir.path().join("Maps/DM-Far][.unr"), package(MAP)).unwrap();
         assert_eq!(missing(&place, &inside), ["Odd.utx"]);
 
-        // A recording of Unreal ends the same way and is none of this game.
-        let unreal = dir.path().join("unreal.dem");
-        let files = [(MAP, "UnrealShare", "UnrealShare.u")];
-        fs::write(&unreal, sample("Vortex2", &files)).unwrap();
-        assert_eq!(of_game(&unreal), None);
-        // Nor is what only ends like one.
+        // What only ends like a recording is none.
         let other = dir.path().join("other.dem");
         fs::write(&other, [7; 5_000]).unwrap();
         assert_eq!(of_game(&other), None);
         // A dot in the name of a map belongs to the name.
+        let files = [(MAP, "UnrealShare", "UnrealShare.u")];
         let later = dir.path().join("later.demo4");
         fs::write(&later, sample("DM-1on1-Lea-v1.1", &files)).unwrap();
         let (game, inside) = of_game(&later).unwrap();
@@ -813,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn two_games_end_their_recordings_alike_and_each_says_whose_it_is() {
+    fn three_games_end_their_recordings_alike_and_each_says_whose_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let whose = |name: &str, map: &str, packages: &[&str]| {
             let files: Vec<(&str, &str, &str)> = packages
@@ -831,37 +874,62 @@ mod tests {
             whose("a.dem", "DM-Deck16][", &first),
             Some((game("ut99"), 5))
         );
+        // The newest Unreal puts the names in quotes.
+        let unreal = ["Core", "Engine", "\"UnrealShare\"", "\"UnrealI\""];
+        assert_eq!(
+            whose("b.DEM", "DmDeck16", &unreal),
+            Some((game("unreal"), 4))
+        );
         let second = ["Core", "Engine", "UnrealGame", "XGame"];
         assert_eq!(
-            whose("b.DEM", "DM-Antalus", &second),
+            whose("c.dem", "DM-Antalus", &second),
             Some((game("ut2003"), 4))
         );
         // The game of 2004 has those too, and another ending.
         assert_eq!(
-            whose("c.demo4", "DM-Rankin", &second),
+            whose("d.demo4", "DM-Rankin", &second),
             Some((game("ut2004"), 4))
         );
-        // Unreal ends its recordings like the first two, and Deck16 shows
-        // none of them. The newest Unreal puts the names in quotes.
-        let unreal = ["Core", "Engine", "\"UnrealShare\"", "\"UnrealI\""];
-        assert_eq!(whose("d.dem", "DmDeck16", &unreal), None);
-        // One that names none of them is one of the two, or none.
+        let third = ["Core", "Engine", "UTGame"];
+        assert_eq!(whose("e.demo", "DM-Deck", &third), Some((game("ut3"), 3)));
+        // A recording of another game with that ending is none of it.
+        assert_eq!(whose("f.demo", "Map", &["Core", "Engine"]), None);
+        // And one that names none of the three is one of them, or none.
         assert_eq!(
-            whose("e.dem", "Map", &["Core", "Engine", "Own"]),
-            Some((Whose::OneOf(vec!["ut99", "ut2003"]), 3))
+            whose("g.dem", "Map", &["Core", "Engine", "Own"]),
+            Some((Whose::OneOf(vec!["ut99", "ut2003", "unreal"]), 3))
         );
-        // Another ending is no recording Deck16 knows.
-        assert_eq!(whose("f.demo", "DM-Deck", &["Core", "UTGame"]), None);
-        assert_eq!(whose("g.txt", "Map", &first), None);
+        assert_eq!(whose("h.txt", "Map", &first), None);
     }
 
     #[test]
-    fn the_game_of_2003_keeps_shows_and_records_where_it_runs() {
+    fn unreal_and_the_game_of_2003_keep_and_show_their_recordings() {
         let dir = tempfile::tempdir().unwrap();
         let place = place(dir.path());
         let system = dir.path().join("System");
 
-        // Where it runs, like the first one.
+        // Unreal: in a folder beside the one of its settings.
+        assert_eq!(folder("unreal", &place), Some(dir.path().join("Demo")));
+        assert_eq!(list("unreal", &place), Some(Vec::new()));
+        let from = dir.path().join("from/Nali Castle.dem");
+        fs::create_dir_all(from.parent().unwrap()).unwrap();
+        fs::write(&from, "x").unwrap();
+        assert_eq!(take("unreal", &place, &from).unwrap().name, "Nali_Castle");
+        assert!(dir.path().join("Demo/Nali_Castle.dem").is_file());
+        // Told at its start it would not listen. Without what Deck16 loads
+        // into it on a Mac, it is not started with a recording, and is
+        // given no file for one.
+        assert!(!list("unreal", &place).unwrap()[0].playable);
+        let mut arguments = Vec::new();
+        assert!(prepare("unreal", &place, "Nali_Castle", &mut arguments).is_err());
+        assert_eq!(arguments, [] as [&str; 0]);
+        assert!(!system.join(FILE).exists());
+        // Deck16 starts it on missions only, not on a match: nothing is recorded.
+        let mut arguments = Vec::new();
+        record("unreal", &place, Some("DmDeck16"), &mut arguments).unwrap();
+        assert_eq!(arguments, [] as [&str; 0]);
+
+        // The game of 2003: where it runs, like the first one.
         assert_eq!(folder("ut2003", &place), Some(system.clone()));
         fs::write(system.join("DM-Antalus-1.dem"), "x").unwrap();
         fs::write(system.join("dm-antalus-2.DEM"), "x").unwrap();
@@ -886,8 +954,53 @@ mod tests {
         assert_eq!(arguments, ["-exec=deck16-demo.txt"]);
         let text = fs::read_to_string(system.join(FILE)).unwrap();
         assert_eq!(text, "demoplay DM-Antalus-1\r\n");
-        // Unreal keeps its recordings elsewhere; Deck16 lists none of them.
-        assert_eq!(list("unreal", &place), None);
+    }
+
+    /// Unreal Tournament 3 as Deck16 keeps it on a Mac: on a Windows drive
+    /// of its own, with the user's part in the documents there.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_third_game_keeps_its_recordings_in_the_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let drive = dir.path().join("windows/ut3/drive_c");
+        let game = drive.join("Games/UT3");
+        let binaries = game.join("Binaries");
+        fs::create_dir_all(&binaries).unwrap();
+        let place = Place {
+            install_dir: game.clone(),
+            data_dir: game.clone(),
+            executable: binaries.join("UT3.exe"),
+            settings: None,
+        };
+        // Before its first start it has no folder there yet.
+        assert_eq!(list("ut3", &place), None);
+        let own = drive.join("users/somebody/Documents").join(OWN_3);
+        fs::create_dir_all(own.join("Config")).unwrap();
+        assert_eq!(folder("ut3", &place), Some(own.join("Demos")));
+        assert_eq!(list("ut3", &place), Some(Vec::new()));
+
+        let from = dir.path().join("cup.demo");
+        fs::write(&from, "x").unwrap();
+        assert_eq!(take("ut3", &place, &from).unwrap().name, "cup");
+        assert!(own.join("Demos/cup.demo").is_file());
+        // The file it runs at its start lies beside its program, and it is
+        // taken past its films.
+        let mut arguments = Vec::new();
+        prepare("ut3", &place, "cup", &mut arguments).unwrap();
+        assert_eq!(arguments, ["-exec=deck16-demo.txt", "-nomoviestartup"]);
+        let text = fs::read_to_string(binaries.join(FILE)).unwrap();
+        assert_eq!(text, "demoplay cup\r\n");
+        let mut arguments = vec!["DM-Deck?game=UTGame.UTDeathmatch".to_owned()];
+        record("ut3", &place, Some("DM-Deck"), &mut arguments).unwrap();
+        assert_eq!(arguments[1], "-exec=deck16-demo.txt");
+        // The map by its name, the rest as the game fills it in.
+        let text = fs::read_to_string(binaries.join(FILE)).unwrap();
+        assert_eq!(text, "demorec DM-Deck-%d-%t\r\n");
+        // What the game makes of it can be told to it again, and Deck16
+        // would give such a name itself.
+        assert!(fits("DM-Deck-12-23-2026-38467123"));
+        assert_eq!(rename("ut3", &place, "cup", "final").unwrap(), "final");
+        assert!(own.join("Demos/final.demo").is_file());
     }
 
     #[test]
@@ -959,7 +1072,7 @@ mod tests {
         fs::write(&later, b"cup").unwrap();
         assert_eq!(take("ut2004", &place, &later).unwrap().name, "cup");
         assert!(dir.path().join("Demos/cup.demo4").is_file());
-        assert!(take("ut3", &place, &later).is_err());
+        assert!(take("ut4", &place, &later).is_err());
     }
 
     #[test]
@@ -991,13 +1104,15 @@ mod tests {
     #[test]
     fn a_recording_is_offered_again_only_where_its_picture_may_have_stayed_black() {
         // Asked for later, left soon, ended as it should.
-        assert!(worth_again(Told::Later, 12, true));
-        assert!(worth_again(Told::Later, LEFT_SOON - 1, true));
+        assert!(worth_again("ut2004", Told::Later, 12, true));
+        assert!(worth_again("ut2004", Told::Later, LEFT_SOON - 1, true));
         // Watched for a while.
-        assert!(!worth_again(Told::Later, LEFT_SOON, true));
+        assert!(!worth_again("ut2004", Told::Later, LEFT_SOON, true));
         // It fell over, and that is told in another way.
-        assert!(!worth_again(Told::Later, 3, false));
+        assert!(!worth_again("ut2004", Told::Later, 3, false));
         // Told at its start, a game shows it.
-        assert!(!worth_again(Told::AtStart, 3, true));
+        assert!(!worth_again("ut2004", Told::AtStart, 3, true));
+        // No other game was seen to keep its picture black.
+        assert!(!worth_again("unreal", Told::Later, 3, true));
     }
 }

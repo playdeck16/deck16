@@ -579,10 +579,14 @@ static const CFTimeInterval STANDS = 2.0;
 static const CFTimeInterval LOOKS = 0.1;
 // No name of a recording is longer: the game keeps them in files.
 enum { LONGEST_NAME = 255 };
+// Whether the game is asked only once it says that it runs. Unreal does:
+// its starter sets that word when it enters the loop it runs in, after its
+// first map is there. Deck16 says which game waits for it.
+static bool waits_for_loop;
 
 // The command the console of the game takes, given to its engine: both are
 // found by name, as are the notes of the game, where an answer goes. Deck16
-// offers this only for a game that has the three names, see
+// offers this only for a game that has the names, see
 // crates/core/src/early_pads.rs; without them the game is as it was.
 static void show_recording(CFRunLoopTimerRef timer, void *info) {
     static CFAbsoluteTime since;
@@ -619,6 +623,18 @@ static void show_recording(CFRunLoopTimerRef timer, void *info) {
         || !read_safely(notes_at, &notes_of_game, sizeof notes_of_game) || !notes_of_game) {
         return;
     }
+    if (waits_for_loop) {
+        int runs = 0;
+        uintptr_t runs_at = (uintptr_t)dlsym(RTLD_DEFAULT, "GIsRunning");
+        if (!runs_at) {
+            CFRunLoopTimerInvalidate(timer);
+            return;
+        }
+        // Still starting, or already leaving: then it is looked again.
+        if (!read_safely(runs_at, &runs, sizeof runs) || !runs) {
+            return;
+        }
+    }
     CFRunLoopTimerInvalidate(timer);
     // The game takes its commands in wide letters.
     wchar_t command[16 + LONGEST_NAME];
@@ -639,6 +655,7 @@ __attribute__((constructor)) static void begin(void) {
     const char *recording = getenv("DECK16_DEMO");
     size_t letters = recording ? strlen(recording) : 0;
     if (letters > 0 && letters <= LONGEST_NAME) {
+        waits_for_loop = getenv("DECK16_DEMO_LOOP") != NULL;
         CFRunLoopTimerContext named = { 0, strdup(recording), NULL, NULL, NULL };
         CFRunLoopTimerRef looks = CFRunLoopTimerCreate(
             NULL, CFAbsoluteTimeGetCurrent() + LOOKS, LOOKS, 0, 0, show_recording, &named);

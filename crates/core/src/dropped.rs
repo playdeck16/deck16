@@ -881,7 +881,7 @@ fn is_closed(file: &Path) -> bool {
 
 /// The game a disc or a setup is for, by the names around it.
 /// A recorded match, told by its ending and by what it names: which game
-/// it is of, and what that game lacks to show it. Two of the games end
+/// it is of, and what that game lacks to show it. Three of the games end
 /// their recordings alike; one that does not say whose it is goes to the
 /// one of them whose page the user is on, and is asked about otherwise.
 fn recording(file: &Path, context: &Context) -> (What, Option<Note>) {
@@ -2799,7 +2799,7 @@ mod tests {
         };
         let sure = |game: &str| Some((game.to_owned(), true));
 
-        // Two of them end alike, and each goes where it belongs: by what it
+        // All three end alike, and each goes where it belongs: by what it
         // names, not by the page somebody is on.
         context.in_view = Some("ut99".to_owned());
         context.on_page = true;
@@ -2810,12 +2810,13 @@ mod tests {
             (sure("ut99"), true, folder("ut99", "System"))
         );
         assert_eq!(
+            of(&finds, "older.dem"),
+            (sure("unreal"), true, folder("unreal", "Demo"))
+        );
+        assert_eq!(
             of(&finds, "second.dem"),
             (sure("ut2003"), true, folder("ut2003", "System"))
         );
-        // Unreal ends its recordings the same way. Deck16 shows none of
-        // them, and takes it for no other game's.
-        assert_eq!(of(&finds, "older.dem"), (None, false, None));
         // The one that does not say goes to the game whose page is open.
         assert_eq!(
             of(&finds, "whose.dem"),
@@ -2831,16 +2832,17 @@ mod tests {
         let brought = bring(&finds, &chosen, false, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(brought.recordings.get("ut99"), Some(&2));
         assert_eq!(brought.recordings.get("ut2003"), Some(&1));
-        assert_eq!(brought.recordings.get("unreal"), None);
+        assert_eq!(brought.recordings.get("unreal"), Some(&1));
+        assert!(dir.path().join("unreal/Demo/older.dem").is_file());
         assert!(dir.path().join("ut2003/System/second.dem").is_file());
 
         // Among the boxes of all games the one in the middle is no word
-        // for it, and neither is the page of a third game: Deck16 asks
+        // for it, and neither is the page of another game: Deck16 asks
         // instead of guessing.
         let asked = |context: &Context| {
             let finds = look(&dropped[3..], context, &mut || true);
             assert_eq!(finds[0].what, What::Unknown);
-            let games = ["ut99", "ut2003"].map(str::to_owned).to_vec();
+            let games = ["ut99", "ut2003", "unreal"].map(str::to_owned).to_vec();
             assert_eq!(finds[0].note, Some(Note::WhoseRecording { games }));
             assert!(!finds[0].usable);
         };

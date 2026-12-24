@@ -654,7 +654,7 @@ pub fn start(
         command.arg("-nomoviestartup");
     }
     if game == "ut3" && cfg!(target_os = "macos") {
-        command.args(without_questions(&place.executable));
+        command.args(without_questions(&place.executable, more));
     }
     if game == "ut4" && !to_server {
         // Straight to the menu instead of the window that asks for a
@@ -701,10 +701,20 @@ fn forget_a_bad_end(place: &Place) {
 /// Mac the asking costs more than drawing them would. There is no setting
 /// for it, only a command, which a file beside the program gives at the
 /// start. Only in a Windows folder of Deck16's own.
-fn without_questions(program: &Path) -> Option<String> {
+///
+/// The game runs one such file, the first it is given. Where it is given
+/// one already, for a recording, the command goes into that one, in front.
+fn without_questions(program: &Path, more: &[String]) -> Option<String> {
     const FILE: &str = "deck16-start.txt";
+    const COMMAND: &str = "toggleocclusion\r\n";
     wine::prefix(program)?;
-    fs::write(program.with_file_name(FILE), "toggleocclusion\r\n").ok()?;
+    if let Some(given) = more.iter().find_map(|one| one.strip_prefix("-exec=")) {
+        let file = program.with_file_name(given);
+        let others = fs::read_to_string(&file).ok()?;
+        fs::write(file, format!("{COMMAND}{others}")).ok()?;
+        return None;
+    }
+    fs::write(program.with_file_name(FILE), COMMAND).ok()?;
     Some(format!("-exec={FILE}"))
 }
 
@@ -967,6 +977,37 @@ mod tests {
         put(&own.join(program_path("UT3")), "program");
         let found = find_on(&catalog(), "ut3", Os::Macos, Arch::Arm64, &env).unwrap();
         assert_eq!(found.place.install_dir, own);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_third_game_is_given_one_file_with_all_it_is_to_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir
+            .path()
+            .join("windows/ut3/drive_c/Games/UT3/Binaries/UT3.exe");
+        put(&program, "program");
+        // Alone, the command has a file of its own.
+        assert_eq!(
+            without_questions(&program, &[]),
+            Some("-exec=deck16-start.txt".to_owned())
+        );
+        let own = program.with_file_name("deck16-start.txt");
+        assert_eq!(fs::read_to_string(own).unwrap(), "toggleocclusion\r\n");
+        // Given a file for a recording, the game would not read a second:
+        // the command goes into that one.
+        let given = program.with_file_name("deck16-demo.txt");
+        fs::write(&given, "demoplay cup\r\n").unwrap();
+        let more = ["-exec=deck16-demo.txt", "-nomoviestartup"].map(str::to_owned);
+        assert_eq!(without_questions(&program, &more), None);
+        assert_eq!(
+            fs::read_to_string(given).unwrap(),
+            "toggleocclusion\r\ndemoplay cup\r\n"
+        );
+        // Not outside a Windows folder of Deck16's own.
+        let elsewhere = dir.path().join("UT3/Binaries/UT3.exe");
+        put(&elsewhere, "program");
+        assert_eq!(without_questions(&elsewhere, &[]), None);
     }
 
     #[test]

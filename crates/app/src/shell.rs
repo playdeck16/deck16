@@ -2317,7 +2317,7 @@ impl Shell {
             }
             // Left that soon, its picture may have stayed black.
             end.again = shown
-                .filter(|(told, _)| demos::worth_again(*told, end.seconds, end.clean))
+                .filter(|(told, _)| demos::worth_again(&end.game, *told, end.seconds, end.clean))
                 .map(|(_, recording)| recording);
             if end.again.is_some() {
                 let message = format!("{} was to show a recording", end.game);

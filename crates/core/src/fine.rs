@@ -366,6 +366,7 @@ fn exact(game: &str) -> Can {
             line: true,
             straight: true,
             turn: true,
+            record: true,
             ..Can::default()
         },
         "ut4" => Can {
@@ -1265,8 +1266,8 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
                     add(game, "Engine.DemoRecDriver", key, RECORDING_PACE.into());
                 }
             }
-            // The game of 2003 has no setting for it: the command is all
-            // there is, and its pace of recording stays as it has it.
+            // The others have no setting for it: the command is all there
+            // is, and their pace of recording stays as they have it.
             _ => {}
         }
     }

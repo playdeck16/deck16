@@ -12,11 +12,22 @@ import { h } from "../design/dom.ts";
 import { button, segment } from "./controls.ts";
 import { toast } from "./toast.ts";
 
-/** The games whose recordings Deck16 lists, and lets them record. */
-export const DEMO_GAMES: readonly string[] = ["ut99", "ut2003", "ut2004"];
-/** Of those, the one that has a menu of its own for its recordings. Where
- *  the core cannot have it show one, the card says where to go instead. */
-const SHOWN_IN_GAME: readonly string[] = ["ut2004"];
+/** The games whose recordings Deck16 lists. */
+export const DEMO_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3"];
+/** Of those, the ones Deck16 can have record: the match it starts. Unreal it
+ *  starts only on the missions of its story, so there is none to record. */
+const RECORDING_GAMES: readonly string[] = ["ut99", "ut2003", "ut2004", "ut3"];
+/** The word that ends a recording in the console, where it is another. */
+const STOPS: Readonly<Record<string, string>> = { ut3: "demostop" };
+/** Where the core cannot have a game show a recording, the card says where
+ *  to go instead: one has a menu of its own for them, one its console. */
+const SHOWN_IN_GAME: Readonly<Record<string, "demos.inGame" | "demos.inConsole">> = {
+  ut2004: "demos.inGame",
+  unreal: "demos.inConsole",
+};
+/** The game that may hold a recording behind its table of scores until its
+ *  button for being ready is pressed: one that begins before the match. */
+const WAITS_FOR_READY: readonly string[] = ["ut3"];
 
 /** The list opens with this many, so that the card keeps its size; the rest
  *  comes after a click, and is leafed through inside the card. */
@@ -25,8 +36,8 @@ const FIRST = 3;
 const NAMED = 3;
 
 /** What a game records once it is told to. Unreal Tournament records
- *  everything, the one of 2004 also on servers, the one of 2003 only the
- *  match Deck16 starts. */
+ *  everything, the one of 2004 also on servers, the others only the match
+ *  Deck16 starts. */
 const recordsText = (app: App, game: string): string =>
   app.text(game === "ut99" ? "demos.autoAll" : game === "ut2004" ? "demos.autoStarted" : "demos.autoMatch");
 
@@ -203,9 +214,10 @@ export function demoRows(app: App, game: string): HTMLElement {
   const draw = () => {
     const shown = all ? demos : demos.slice(0, FIRST);
     const more = demos.length - shown.length;
+    const elsewhere = SHOWN_IN_GAME[game];
     card.replaceChildren(
       h("p", { class: "note" }, app.text("demos.lead")),
-      auto(),
+      RECORDING_GAMES.includes(game) ? auto() : "",
       demos.length
         ? h("div", { class: all ? "demo-list all" : "demo-list" }, ...shown.map(row))
         : h("p", { class: "note none" }, app.text("demos.none")),
@@ -215,10 +227,13 @@ export function demoRows(app: App, game: string): HTMLElement {
             draw();
           })
         : "",
-      SHOWN_IN_GAME.includes(game) && demos.length > 0 && !demos.some((demo) => demo.playable)
-        ? h("p", { class: "note" }, app.text("demos.inGame"))
+      elsewhere && demos.length > 0 && !demos.some((demo) => demo.playable)
+        ? h("p", { class: "note" }, app.text(elsewhere))
         : "",
-      h("p", { class: "note others" }, app.text("demos.others")),
+      WAITS_FOR_READY.includes(game) && demos.some((demo) => demo.playable)
+        ? h("p", { class: "note" }, app.text("demos.readyFirst"))
+        : "",
+      h("p", { class: "note others" }, app.text("demos.others", { stop: STOPS[game] ?? "stopdemo" })),
     );
   };
   const load = async () => {

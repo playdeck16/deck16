@@ -13,8 +13,8 @@
 //! installed lie elsewhere and are the same for both.
 //!
 //! The same library keeps the pointer of the two oldest games on their
-//! screen while a menu is open, see [`lets_go`]. And it asks Unreal
-//! Tournament 2004 for a recording once its picture stands, see
+//! screen while a menu is open, see [`lets_go`]. And it asks Unreal and
+//! Unreal Tournament 2004 for a recording once their picture stands, see
 //! [`asks_later`].
 
 use std::ffi::OsString;
@@ -48,23 +48,62 @@ static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 static AREA: Mutex<(Option<Area>, bool)> = Mutex::new((None, true));
 /// Whether the library is to keep the pointer of the game started next.
 static KEEPS: AtomicBool = AtomicBool::new(false);
-/// The recording the library is to ask the game started next for.
-static LATER: Mutex<Option<String>> = Mutex::new(None);
-/// The names the library reaches Unreal Tournament 2004 by, as the files
-/// beside its program list them: its running engine and the command that
-/// takes what the console takes, and its notes.
-const REACHED_BY: [(&str, &[&[u8]]); 2] = [
-    (
-        "Engine.dylib",
-        &[
-            b"\0__ZN7UEngine7GEngineE\0",
-            b"\0__ZN11UGameEngine4ExecEPKwR13FOutputDevice\0",
-        ],
-    ),
-    ("Core.dylib", &[b"\0_GLog\0"]),
+/// The recording the library is to ask the game started next for, and
+/// whether it is to wait for that game's word that it runs, see [`waits`].
+static LATER: Mutex<Option<(String, bool)>> = Mutex::new(None);
+/// The names the library reaches a game by, as its files list them: its
+/// running engine, the command that takes what the console takes, its
+/// notes, and its word that it runs.
+const ENGINE: &[u8] = b"\0__ZN7UEngine7GEngineE\0";
+const ASKED_BY: &[u8] = b"\0__ZN11UGameEngine4ExecEPKwR13FOutputDevice\0";
+const NOTES: &[u8] = b"\0_GLog\0";
+const RUNS: &[u8] = b"\0_GIsRunning\0";
+/// The files of one game and the names each of them has to list.
+type Names = [(Listed, &'static [&'static [u8]])];
+/// What was found, and for which files: their sizes and times. One line
+/// for each program that was asked about.
+static REACHED: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+
+/// The file that lists a name.
+#[derive(Clone, Copy)]
+enum Listed {
+    /// One beside the program, by its name.
+    Beside(&'static str),
+    /// The program itself.
+    Program,
+}
+
+/// The engine of Unreal Tournament 2004 lies in files of its own beside
+/// its program.
+const OF_2004: &Names = &[
+    (Listed::Beside("Engine.dylib"), &[ENGINE, ASKED_BY]),
+    (Listed::Beside("Core.dylib"), &[NOTES]),
 ];
-/// What was found the last time, and for which files: their sizes and times.
-static REACHED: Mutex<Option<(String, bool)>> = Mutex::new(None);
+/// Unreal is one program.
+const OF_UNREAL: &Names = &[(Listed::Program, &[ENGINE, ASKED_BY, NOTES, RUNS])];
+/// As many programs as are remembered, more than there are such games.
+const REMEMBERED: usize = 8;
+
+/// Where the names are listed that the library reaches a game by. `None`:
+/// not a game that is asked.
+fn reached_by(game: &str) -> Option<&'static Names> {
+    match game {
+        "ut2004" => Some(OF_2004),
+        "unreal" => Some(OF_UNREAL),
+        _ => None,
+    }
+}
+
+/// Whether the library waits for a game's word that it runs before it asks.
+///
+/// Unreal says so itself, and gets what it is asked for from the level it
+/// is in: its starter sets the word when it enters the loop it runs in,
+/// after the first map is there, and takes it back when it leaves. Read in
+/// the program of version 227k. Unreal Tournament 2004 was measured without
+/// that wait and is left as it was measured.
+fn waits(game: &str) -> bool {
+    game == "unreal"
+}
 
 /// The games that give the pointer back in their menus, also where they
 /// fill a screen: beside a second screen it walks over there. In a fight
@@ -88,47 +127,67 @@ fn lets_go(game: &str) -> bool {
 /// inside, once the window has stood for a while, with the command the
 /// console takes. That needs a version of the game whose engine is reached
 /// by the names the library uses; for another one Deck16 does not offer it.
+///
+/// Unreal cannot be told at its start on a Mac, see [`crate::demos::shows`],
+/// and has no address for a recording either. Its level takes the same
+/// command, and its engine hands it on. Read in the program of version
+/// 227k; the library is in that game already where it keeps the pointer.
 pub fn asks_later(game: &str, place: &Place) -> bool {
-    cfg!(target_os = "macos")
-        && game == "ut2004"
-        && LIBRARY.get().is_some()
-        && reached(&place.executable)
+    cfg!(target_os = "macos") && LIBRARY.get().is_some() && reached(game, &place.executable)
 }
 
-/// Whether the files beside a program list the names in [`REACHED_BY`].
-/// They are read once and again after a patch.
-fn reached(program: &Path) -> bool {
-    let Some(folder) = program.parent() else {
+/// Whether the files of a game list the names in [`reached_by`]. They are
+/// read once and again after a patch.
+fn reached(game: &str, program: &Path) -> bool {
+    let (Some(lists), Some(folder)) = (reached_by(game), program.parent()) else {
         return false;
     };
+    let file = |listed: Listed| match listed {
+        Listed::Beside(name) => folder.join(name),
+        Listed::Program => program.to_owned(),
+    };
     let mut stamp = String::new();
-    for (file, _) in REACHED_BY {
-        let Ok(about) = fs::metadata(folder.join(file)) else {
+    for (listed, _) in lists {
+        let file = file(*listed);
+        let Ok(about) = fs::metadata(&file) else {
             return false;
         };
         let time = about.modified().ok().and_then(|time| {
             let since = time.duration_since(UNIX_EPOCH).ok()?;
             Some(since.as_nanos())
         });
-        stamp.push_str(&format!(
-            "{} {} {time:?}\n",
-            folder.join(file).display(),
-            about.len()
-        ));
+        stamp.push_str(&format!("{} {} {time:?}\n", file.display(), about.len()));
     }
-    let mut last = REACHED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, found)) = last.as_ref().filter(|(of, _)| *of == stamp) {
+    let mut known = REACHED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, found)) = known.iter().find(|(of, _)| *of == stamp) {
         return *found;
     }
-    let found = REACHED_BY.iter().all(|(file, names)| {
-        fs::read(folder.join(file)).is_ok_and(|all| {
-            names
-                .iter()
-                .all(|name| all.windows(name.len()).any(|part| part == *name))
-        })
-    });
-    *last = Some((stamp, found));
+    let found = lists
+        .iter()
+        .all(|(listed, names)| fs::read(file(*listed)).is_ok_and(|all| lists_all(&all, names)));
+    // What a patch has replaced is of no use any more, and falls out.
+    if known.len() >= REMEMBERED {
+        known.remove(0);
+    }
+    known.push((stamp, found));
     found
+}
+
+/// Whether a file lists each of these names. Each begins and ends with the
+/// byte that parts the names of such a list, so the file is gone through
+/// once, from one such byte to the next. Such files are full of that byte:
+/// the letter after it is looked at before the rest.
+fn lists_all(all: &[u8], names: &[&[u8]]) -> bool {
+    let mut found = vec![false; names.len()];
+    let mut from = 0;
+    while let Some(next) = all[from..].iter().position(|byte| *byte == 0) {
+        let rest = &all[from + next..];
+        for (name, found) in names.iter().zip(&mut found) {
+            *found = *found || (rest.get(1) == name.get(1) && rest.starts_with(name));
+        }
+        from += next + 1;
+    }
+    found.iter().all(|found| *found)
 }
 
 /// Whether a game that would open on the main screen can be sent to another.
@@ -214,7 +273,8 @@ pub fn program(
     };
     *AREA.lock().unwrap_or_else(PoisonError::into_inner) = (area, pad.is_some());
     KEEPS.store(keeps, Ordering::Relaxed);
-    *LATER.lock().unwrap_or_else(PoisonError::into_inner) = later.map(str::to_owned);
+    *LATER.lock().unwrap_or_else(PoisonError::into_inner) =
+        later.map(|recording| (recording.to_owned(), waits(game)));
     *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) =
         pad.and_then(|(_, pad)| crate::classic::within_reach(pad));
     if let Some((profile, pad)) = pad {
@@ -316,8 +376,11 @@ pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
         environment.push(("DECK16_KEEP", "1".into()));
     }
     let later = LATER.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(recording) = later.as_ref() {
+    if let Some((recording, waits)) = later.as_ref() {
         environment.push(("DECK16_DEMO", recording.into()));
+        if *waits {
+            environment.push(("DECK16_DEMO_LOOP", "1".into()));
+        }
     }
     environment
 }
@@ -468,6 +531,7 @@ mod tests {
     fn a_game_is_asked_later_only_where_its_engine_is_reached() {
         let home = tempfile::tempdir().unwrap();
         let program = home.path().join("Game");
+        let reached = |program: &Path| reached("ut2004", program);
         // No such files: not reached.
         assert!(!reached(&program));
         fs::write(
@@ -496,6 +560,55 @@ mod tests {
         };
         assert!(!asks_later("ut99", &place));
         assert!(!asks_later("ut2004", &place));
+        assert!(!super::reached("ut99", &place.executable));
+    }
+
+    #[test]
+    fn unreal_is_asked_where_its_one_program_lists_the_names() {
+        let home = tempfile::tempdir().unwrap();
+        let program = home.path().join("Unreal");
+        let reached = |program: &Path| reached("unreal", program);
+        // No program: not reached.
+        assert!(!reached(&program));
+        // The files beside it are of no account, it is one program: with
+        // all but its word that it runs, it is not reached, whatever they
+        // list.
+        fs::write(
+            home.path().join("Engine.dylib"),
+            b"x\0__ZN7UEngine7GEngineE\0__ZN11UGameEngine4ExecEPKwR13FOutputDevice\0y",
+        )
+        .unwrap();
+        fs::write(
+            home.path().join("Core.dylib"),
+            b"xx\0_GLog\0_GIsRunning\0yy",
+        )
+        .unwrap();
+        let most: &[u8] = b"x\0_GLog\0__ZN7UEngine7GEngineE\0more\0\0\
+            __ZN11UGameEngine4ExecEPKwR13FOutputDevice\0_GIsRunningNow\0y";
+        fs::write(&program, most).unwrap();
+        assert!(!reached(&program));
+        // All four, in any order, one right after the other.
+        let all: &[u8] = b"_GIsRunning\0_GLog\0__ZN7UEngine7GEngineE\0\
+            __ZN11UGameEngine4ExecEPKwR13FOutputDevice\0_GIsRunning\0";
+        fs::write(&program, [all, &b"longer than before"[..]].concat()).unwrap();
+        assert!(reached(&program));
+        // It waits for the game's word, and the other game does not.
+        assert!(waits("unreal") && !waits("ut2004"));
+        // The other game's names are looked for where that one has them.
+        assert!(!super::reached("ut2004", &home.path().join("Missing/Game")));
+    }
+
+    #[test]
+    fn names_are_found_whole_between_the_bytes_that_part_them() {
+        let names: [&[u8]; 2] = [b"\0_one\0", b"\0_two\0"];
+        assert!(lists_all(b"\0_two\0_one\0", &names));
+        assert!(lists_all(b"x\0\0_one\0y\0_two\0", &names));
+        // A part of a longer name is another name, and one at the very
+        // start has nothing in front of it.
+        assert!(!lists_all(b"\0_one\0_twofold\0", &names));
+        assert!(!lists_all(b"_one\0_two\0", &names));
+        assert!(!lists_all(b"", &names));
+        assert!(lists_all(b"anything", &[]));
     }
 
     #[test]

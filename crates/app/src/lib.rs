@@ -51,7 +51,7 @@ use deck16_core::settings::Settings;
 use deck16_core::style::{Profile, Style, Tuning};
 use deck16_core::vault::VaultError;
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -1473,6 +1473,55 @@ fn window_title() -> &'static str {
     }
 }
 
+/// The little programs and libraries a Mac build carries for the games.
+const HELPERS: [&str; 9] = [
+    "place.exe",
+    "near.dll",
+    "hand.exe",
+    "key.exe",
+    "hold.dylib",
+    "pads.dylib",
+    "catch.dylib",
+    "centre.dylib",
+    "meter.dylib",
+];
+
+/// The folder with what came with the app. Tauri gives none where the path
+/// the app was started by holds a link, because it guards a restart that
+/// way; the helpers for the games would then all be missing without a word.
+/// On a Mac the folder is found from the program that really runs instead.
+fn resources(app: &tauri::App) -> Option<PathBuf> {
+    app.path().resource_dir().ok().or_else(|| {
+        let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+        resources_beside(&program)
+    })
+}
+
+/// The resources of a Mac app, from its program with every link resolved:
+/// `Deck16.app/Contents/MacOS/deck16` has them in `Contents/Resources`.
+fn resources_beside(program: &Path) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let contents = program
+        .parent()
+        .filter(|folder| folder.ends_with("MacOS"))?;
+    let resources = contents.parent()?.join("Resources");
+    resources.is_dir().then_some(resources)
+}
+
+/// The helpers of [`HELPERS`] that are not in `resources`, for the log.
+/// Other systems get none of them, and miss none.
+fn missing_helpers(resources: Option<&Path>) -> Vec<&'static str> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    HELPERS
+        .into_iter()
+        .filter(|name| !resources.is_some_and(|folder| folder.join(name).is_file()))
+        .collect()
+}
+
 fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     // Newer versions than this Deck16 knows by itself, from the list its
     // page gave it on an earlier day. First of all: whatever asks for an
@@ -1484,7 +1533,8 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     };
     let mut art_folders: Vec<PathBuf> = development_path("DECK16_ART_DIR").into_iter().collect();
     art_folders.push(data_dir.join(ART_DIR_NAME));
-    if let Ok(resources) = app.path().resource_dir() {
+    let resources = resources(app);
+    if let Some(resources) = &resources {
         art_folders.push(resources.join(ART_DIR_NAME));
         deck16_core::wine::set_placer(resources.join("place.exe"));
         deck16_core::wine::set_nearer(resources.join("near.dll"));
@@ -1496,6 +1546,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         deck16_core::early_pads::set_centre(resources.join("centre.dylib"));
         deck16_core::measure::set_library(resources.join("meter.dylib"));
     }
+    let missing = missing_helpers(resources.as_deref());
     deck16_core::mods::index::open_in(&art_folders);
     let shell = Shell::new(data_dir.clone(), built_in_catalog, art_folders);
     // Deck16 runs once: a second start brings the first to the front.
@@ -1507,6 +1558,11 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     }
     if let Some(number) = listed {
         shell.write(Level::Info, "versions-list-in-force", &number.to_string());
+    }
+    // Without them games open in another size, the pointer is not held and
+    // a controller does less. Nothing on the screen says so: the log does.
+    if !missing.is_empty() {
+        shell.write(Level::Warning, "helpers-missing", &missing.join(" "));
     }
     app.manage(shell);
     // The start screen's title is fetched at once if it is missing, so that
@@ -1761,6 +1817,58 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Mac app in a folder of its own, with one helper in it.
+    #[cfg(target_os = "macos")]
+    fn app_in(folder: &Path) -> PathBuf {
+        let contents = folder.join("Deck16.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::create_dir_all(contents.join("Resources")).unwrap();
+        std::fs::write(contents.join("MacOS/deck16"), "").unwrap();
+        std::fs::write(contents.join("Resources/place.exe"), "").unwrap();
+        contents
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_app_started_through_a_link_finds_what_came_with_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let contents = app_in(&folder.path().join("real"));
+        let link = folder.path().join("link");
+        std::os::unix::fs::symlink(folder.path().join("real"), &link).unwrap();
+        let started = link.join("Deck16.app/Contents/MacOS/deck16");
+        let found = resources_beside(&started.canonicalize().unwrap()).unwrap();
+        assert_eq!(found, contents.join("Resources").canonicalize().unwrap());
+        assert!(found.join("place.exe").is_file());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_program_outside_an_app_has_no_resources_beside_it() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(folder.path().join("debug")).unwrap();
+        std::fs::create_dir_all(folder.path().join("Resources")).unwrap();
+        assert_eq!(resources_beside(&folder.path().join("debug/deck16")), None);
+        // An app whose resources are gone gives none either.
+        let contents = app_in(folder.path());
+        std::fs::remove_dir_all(contents.join("Resources")).unwrap();
+        assert_eq!(resources_beside(&contents.join("MacOS/deck16")), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_log_gets_every_helper_that_is_not_there() {
+        assert_eq!(missing_helpers(None), HELPERS.to_vec());
+        let folder = tempfile::tempdir().unwrap();
+        let resources = app_in(folder.path()).join("Resources");
+        let missing = missing_helpers(Some(&resources));
+        assert_eq!(missing.len(), HELPERS.len() - 1);
+        assert!(!missing.contains(&"place.exe"));
+        for name in HELPERS {
+            std::fs::write(resources.join(name), "").unwrap();
+        }
+        assert!(missing_helpers(Some(&resources)).is_empty());
+    }
 
     #[test]
     fn the_window_stays_on_its_own_pages() {

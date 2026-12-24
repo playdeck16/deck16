@@ -460,6 +460,24 @@ impl Port {
         built
     }
 
+    /// What of a port stays where it is when a release is laid over it, from
+    /// the port's folder: the marks of the build to play, that build's own
+    /// folder (the program, the copy of it kept aside while it is built again,
+    /// what Deck16 laid beside it) and the game's files from the disc. A
+    /// setup copies only those of them that are missing.
+    fn stays_over_releases(&self) -> Vec<PathBuf> {
+        let root = Path::new(self.root);
+        let mut stays = vec![
+            PathBuf::from(READY),
+            PathBuf::from(KEPT),
+            root.join("assets"),
+        ];
+        if let Some(beside) = Path::new(self.program).parent() {
+            stays.push(root.join(beside));
+        }
+        stays
+    }
+
     /// Removes code that a build left which never came to its end, when it
     /// is not of this state of the port: it was unpacked for another release,
     /// or for other changes of Deck16's, and the changes of now would not fit
@@ -503,22 +521,36 @@ impl Port {
         let root = self.root(data_dir);
         let python = in_folder(&root, self.python);
         let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
-        if !in_folder(&root, self.release_mark()).is_file() {
+        // A port that brings its own setup is laid anew whenever what lies
+        // there is not of this state: a build that was stopped under another
+        // release, or under other changes of Deck16's, left code that the
+        // setup would go on with.
+        let of_this = fs::read_to_string(root.join(CODE_OF)).is_ok_and(|made| made == self.made());
+        let anew = matches!(self.build, Build::OwnSetup { .. }) && !of_this;
+        if anew || !in_folder(&root, self.release_mark()).is_file() {
             let mark = format!("{}/{}", self.root, self.release_mark());
             let from = [(self.top, folder.as_path())];
-            unpack(self.file, &from, &mark, &downloads, cancel, &mut |now| {
-                tell(Progress {
-                    overall: 100 + now.overall / 20,
-                    ..now
-                });
-            })?;
+            let stays = self.stays_over_releases();
+            let stays: Vec<&Path> = stays.iter().map(PathBuf::as_path).collect();
+            unpack(
+                self.file,
+                &from,
+                &mark,
+                &stays,
+                &downloads,
+                cancel,
+                &mut |now| {
+                    tell(Progress {
+                        overall: 100 + now.overall / 20,
+                        ..now
+                    });
+                },
+            )?;
         } else {
             self.clear_code_of_before(&root);
         }
-        if matches!(self.build, Build::FromCode { .. }) {
-            let code_of = root.join(CODE_OF);
-            fs::write(&code_of, self.made()).map_err(write_error(&code_of))?;
-        }
+        let code_of = root.join(CODE_OF);
+        fs::write(&code_of, self.made()).map_err(write_error(&code_of))?;
         if let Build::FromCode {
             toolkit: (file, top, into),
             tools_from,
@@ -547,6 +579,7 @@ impl Port {
                     self.file,
                     &parts,
                     "main.c",
+                    &[],
                     &downloads,
                     cancel,
                     &mut |now| {
@@ -563,6 +596,7 @@ impl Port {
                     file,
                     &[(top, &kit)],
                     "CMakeLists.txt",
+                    &[],
                     &downloads,
                     cancel,
                     &mut |now| {
@@ -591,6 +625,7 @@ impl Port {
                     tools.file,
                     &from,
                     "python/python.exe",
+                    &[],
                     &downloads,
                     cancel,
                     &mut |now| {
@@ -792,6 +827,7 @@ fn unpack(
     file: (u64, &'static str, &'static str),
     parts: &[(&str, &Path)],
     mark: &str,
+    stays: &[&Path],
     downloads: &Path,
     cancel: &Cancel,
     tell: &mut dyn FnMut(Progress),
@@ -822,6 +858,10 @@ fn unpack(
         if content.symlink_metadata().is_err() {
             return Err(wrong());
         }
+        if to.is_dir() && index == 0 && !stays.is_empty() {
+            lay_over(&content, to, stays).map_err(write_error(to))?;
+            continue;
+        }
         if to.is_dir() {
             fs::remove_dir_all(to).map_err(write_error(to))?;
         } else if to.symlink_metadata().is_ok() {
@@ -833,6 +873,45 @@ fn unpack(
         fs::rename(&content, to).map_err(write_error(to))?;
     }
     let _ = fs::remove_file(archive);
+    Ok(())
+}
+
+/// Lays a release over a port that is there. Every part the release brings
+/// takes the place of the part of that name, and of what else is there only
+/// `stays` stays, in its place the whole time: the build to play, with the
+/// game's files, must not be gone for a moment, or a build that fails or is
+/// stopped would leave nothing to go back to.
+fn lay_over(release: &Path, to: &Path, stays: &[&Path]) -> io::Result<()> {
+    for entry in fs::read_dir(to)? {
+        let entry = entry?;
+        let (name, there) = (entry.file_name(), entry.path());
+        if stays.iter().any(|stay| stay.as_os_str() == name) {
+            continue;
+        }
+        // Something that stays lies further in: only around it is cleared.
+        let within: Vec<&Path> = stays
+            .iter()
+            .filter_map(|stay| stay.strip_prefix(&name).ok())
+            .collect();
+        let is_folder = there.symlink_metadata().is_ok_and(|kind| kind.is_dir());
+        if !within.is_empty() && is_folder {
+            let brought = release.join(&name);
+            fs::create_dir_all(&brought)?;
+            lay_over(&brought, &there, &within)?;
+        } else if is_folder {
+            fs::remove_dir_all(&there)?;
+        } else {
+            fs::remove_file(&there)?;
+        }
+    }
+    for entry in fs::read_dir(release)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        // What is still there stays, or was laid over further in.
+        if target.symlink_metadata().is_err() {
+            fs::rename(entry.path(), target)?;
+        }
+    }
     Ok(())
 }
 
@@ -1273,6 +1352,80 @@ mod tests {
         fs::write(&kept, "x").unwrap();
         first.clear_code_of_before(&root);
         assert!(kept.is_file());
+    }
+
+    #[test]
+    fn a_release_laid_over_a_port_leaves_the_build_to_play() {
+        let port = Port::known("uc").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (to, release) = (dir.path().join("port"), dir.path().join("release"));
+        let lay = |under: &Path, files: &[(&str, &str)]| {
+            for (file, text) in files {
+                let file = in_folder(under, file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+        };
+        lay(
+            &to,
+            &[
+                (READY, "1.0.1 with 1 changes"),
+                ("Setup.exe", "old"),
+                ("files/assets/System/User.ini", "the player's"),
+                ("files/build/game/uc_recomp.exe", "to play"),
+                ("files/build/game/uc_recomp.before", "kept aside"),
+                ("files/build/game/d3dcompiler_47.dll", "laid beside"),
+                ("files/build/translated.ok", "ok"),
+                ("files/play_log.txt", "a log"),
+                ("files/src/old.c", "of the release before"),
+                (&format!("files/{CODE_OF}"), "1.0.1 with 1 changes"),
+            ],
+        );
+        lay(
+            &release,
+            &[
+                ("Setup.exe", "new"),
+                ("files/src/new.c", "of this release"),
+                ("files/runtime/python/python.exe", "python"),
+            ],
+        );
+        let stays = port.stays_over_releases();
+        let stays: Vec<&Path> = stays.iter().map(PathBuf::as_path).collect();
+        lay_over(&release, &to, &stays).unwrap();
+        let read = |file: &str| fs::read_to_string(in_folder(&to, file)).ok();
+        // The build to play, its marks and the game's files never left.
+        assert_eq!(read(READY).as_deref(), Some("1.0.1 with 1 changes"));
+        assert_eq!(
+            read("files/build/game/uc_recomp.exe").as_deref(),
+            Some("to play")
+        );
+        assert_eq!(
+            read("files/build/game/uc_recomp.before").as_deref(),
+            Some("kept aside")
+        );
+        assert!(read("files/build/game/d3dcompiler_47.dll").is_some());
+        assert_eq!(
+            read("files/assets/System/User.ini").as_deref(),
+            Some("the player's")
+        );
+        // The release is there, and nothing of the one before beside it.
+        assert_eq!(read("Setup.exe").as_deref(), Some("new"));
+        assert!(read("files/src/new.c").is_some());
+        assert!(read("files/runtime/python/python.exe").is_some());
+        for gone in [
+            "files/src/old.c",
+            "files/build/translated.ok",
+            "files/play_log.txt",
+            &format!("files/{CODE_OF}"),
+        ] {
+            assert!(read(gone).is_none(), "{gone}");
+        }
+        // And the port counts as one that can be played and is to be built.
+        let data = dir.path().join("data");
+        let folder = port.folder(&data);
+        fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        fs::rename(&to, &folder).unwrap();
+        assert!(port.is_playable(&data) && port.is_older(&data));
     }
 
     #[test]

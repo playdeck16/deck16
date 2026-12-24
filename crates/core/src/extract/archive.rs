@@ -495,6 +495,8 @@ fn walk(
     go_on: &mut dyn FnMut() -> bool,
     until: Option<usize>,
 ) -> Result<Vec<Listed>, ExtractError> {
+    #[cfg(unix)]
+    let _names = sys::Utf8Names::begin();
     let reader = open()?;
     let mut listed = Vec::new();
     while until.is_none_or(|until| listed.len() < until) {
@@ -623,6 +625,8 @@ fn extract_with_library(
     wanted: &mut dyn FnMut(&str) -> bool,
     watch: &mut dyn FnMut(u64) -> bool,
 ) -> Result<ExtractReport, ExtractError> {
+    #[cfg(unix)]
+    let _names = sys::Utf8Names::begin();
     let reader = open()?;
     prepare_destination(dest)?;
 
@@ -738,10 +742,26 @@ fn entry_name(entry: *mut sys::archive_entry) -> Result<String, ExtractError> {
     if pointer.is_null() {
         return Err(ExtractError::Read("an entry has no name".to_owned()));
     }
-    unsafe { CStr::from_ptr(pointer) }
+    // SAFETY: as above, and it is not null.
+    let name = unsafe { CStr::from_ptr(pointer) };
+    Ok(name
         .to_str()
-        .map(str::to_owned)
-        .map_err(|_| ExtractError::Read("an entry name is not valid UTF-8".to_owned()))
+        .map_or_else(|_| from_dos(name.to_bytes()), str::to_owned))
+}
+
+/// The upper half of the letters of MS-DOS, code page 437.
+const DOS: &str = "\
+ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐\
+└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}";
+
+/// A name as the programs of the time wrote it into a ZIP or a RAR. Neither
+/// says which letters are meant; this is what ZIP lays down for it.
+fn from_dos(name: &[u8]) -> String {
+    let letter = |byte: &u8| match byte {
+        0..=0x7f => char::from(*byte),
+        _ => DOS.chars().nth(usize::from(byte - 0x80)).unwrap_or('_'),
+    };
+    name.iter().map(letter).collect()
 }
 
 /// Writes the data of the current entry to `target` and returns its size and SHA-256.
@@ -825,15 +845,60 @@ pub(crate) mod tests {
     /// An archive of the RAR kind as its fourth version writes it, with the
     /// files as they are, not made smaller: what "store" gives.
     pub(crate) fn stored_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
-        rar(files, false)
+        rar(&plain(files), false)
     }
 
     /// One that says its files were packed in one go.
     pub(crate) fn solid_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
-        rar(files, true)
+        rar(&plain(files), true)
     }
 
-    fn rar(files: &[(&str, &[u8])], solid: bool) -> Vec<u8> {
+    fn plain<'a>(files: &[(&'a str, &'a [u8])]) -> Vec<(&'a [u8], &'a [u8])> {
+        let files = files.iter();
+        files
+            .map(|(name, bytes)| (name.as_bytes(), *bytes))
+            .collect()
+    }
+
+    /// A ZIP with the files as they are. `utf8`: it says of the names that
+    /// they are UTF-8.
+    fn stored_zip(files: &[(&[u8], &[u8])], utf8: bool) -> Vec<u8> {
+        let (mut all, mut list) = (Vec::new(), Vec::new());
+        let flags: u16 = if utf8 { 0x800 } else { 0 };
+        for (name, bytes) in files {
+            let at = all.len() as u32;
+            let mut about = Vec::new();
+            for part in [20, flags, 0, 0, 0x5a21] {
+                about.extend(part.to_le_bytes());
+            }
+            let size = (bytes.len() as u32).to_le_bytes();
+            about.extend(checksum(bytes).to_le_bytes());
+            about.extend(size);
+            about.extend(size);
+            about.extend((name.len() as u16).to_le_bytes());
+            about.extend([0; 2]);
+            all.extend(b"PK\x03\x04");
+            all.extend(&about);
+            all.extend(*name);
+            all.extend(*bytes);
+            list.extend(b"PK\x01\x02\x14\x00");
+            list.extend(&about);
+            list.extend([0; 10]);
+            list.extend(at.to_le_bytes());
+            list.extend(*name);
+        }
+        let (at, long) = (all.len() as u32, list.len() as u32);
+        let count = (files.len() as u16).to_le_bytes();
+        all.extend(list);
+        all.extend(b"PK\x05\x06\0\0\0\0");
+        all.extend([count, count].concat());
+        all.extend(long.to_le_bytes());
+        all.extend(at.to_le_bytes());
+        all.extend([0; 2]);
+        all
+    }
+
+    fn rar(files: &[(&[u8], &[u8])], solid: bool) -> Vec<u8> {
         let block = |kind: u8, flags: u16, rest: &[u8]| {
             let mut body = vec![kind];
             body.extend(flags.to_le_bytes());
@@ -856,7 +921,7 @@ pub(crate) mod tests {
             file.extend([20, 0x30]);
             file.extend((name.len() as u16).to_le_bytes());
             file.extend(0x20u32.to_le_bytes());
-            file.extend(name.as_bytes());
+            file.extend(*name);
             // From the second on it goes on with what came before.
             let goes_on = if solid && at > 0 { 0x10 } else { 0 };
             all.extend(block(0x74, 0x8000 | goes_on, &file));
@@ -899,5 +964,37 @@ pub(crate) mod tests {
         assert_eq!(report.files.len(), 2);
         assert_eq!(fs::read(out.join("notes.txt")).unwrap(), b"hello");
         assert_eq!(fs::read(out.join("one.zip")).unwrap(), zip);
+    }
+
+    #[test]
+    fn names_with_letters_of_other_languages_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        // The same two maps as MS-DOS wrote their names and as UTF-8.
+        let dos: [(&[u8], &[u8]); 2] = [(b"DM-Gro\xe1.unr", b"one"), (b"DK\xabDark.unr", b"two")];
+        let utf8 = ["DM-Groß.unr", "DK½Dark.unr"];
+        let new = [
+            (utf8[0].as_bytes(), dos[0].1),
+            (utf8[1].as_bytes(), dos[1].1),
+        ];
+        let archives = [
+            ("dos.zip", stored_zip(&dos, false)),
+            ("new.zip", stored_zip(&new, true)),
+            ("unsaid.zip", stored_zip(&new, false)),
+            ("dos.rar", rar(&dos, false)),
+        ];
+        let limits = ExtractLimits::default();
+        for (name, bytes) in archives {
+            let file = dir.path().join(name);
+            fs::write(&file, bytes).unwrap();
+            let listed = list_archive(&file, &limits, &mut |_, _| 3, &mut || true).unwrap();
+            let names: Vec<&str> = listed.iter().map(|file| file.path.as_str()).collect();
+            assert_eq!(names, utf8, "{name}");
+            assert_eq!(listed[1].start, b"two", "{name}");
+            let out = dir.path().join(format!("{name} out"));
+            extract_archive(&file, &out, &limits).unwrap();
+            assert_eq!(fs::read(out.join(utf8[0])).unwrap(), b"one", "{name}");
+        }
+        assert_eq!(DOS.chars().count(), 128);
+        assert_eq!(from_dos(b"Sch\x94n \x81ber \x8e"), "Schön über Ä");
     }
 }

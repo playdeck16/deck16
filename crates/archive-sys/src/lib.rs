@@ -284,6 +284,55 @@ pub fn unpack_lzma_stream(
     }
 }
 
+/// While it lives, names in archives are read as UTF-8 on this thread. The
+/// library turns names around by the language settings of the program, and a
+/// program for the Mac or Linux begins with none: all but the plainest
+/// letters would then be an error. Nothing outside of this thread changes.
+/// Windows does without: names are wide there.
+#[cfg(unix)]
+pub struct Utf8Names {
+    ours: libc::locale_t,
+    before: libc::locale_t,
+    /// It belongs to the thread it was made on.
+    _here: core::marker::PhantomData<*const ()>,
+}
+
+#[cfg(unix)]
+impl Utf8Names {
+    /// `None` if the system has no such setting; names are then read as ever.
+    pub fn begin() -> Option<Self> {
+        let known = [c"UTF-8", c"C.UTF-8", c"en_US.UTF-8"];
+        known.iter().find_map(|name| {
+            // SAFETY: the name is NUL-terminated, and no base is given.
+            let ours = unsafe {
+                libc::newlocale(libc::LC_CTYPE_MASK, name.as_ptr(), core::ptr::null_mut())
+            };
+            if ours.is_null() {
+                return None;
+            }
+            // SAFETY: `ours` is valid and is freed only after it is put back.
+            let before = unsafe { libc::uselocale(ours) };
+            Some(Utf8Names {
+                ours,
+                before,
+                _here: core::marker::PhantomData,
+            })
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Utf8Names {
+    fn drop(&mut self) {
+        // SAFETY: on the same thread as the start, as the type cannot leave
+        // it; `ours` is in use nowhere else once the former one is back.
+        unsafe {
+            libc::uselocale(self.before);
+            libc::freelocale(self.ours);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

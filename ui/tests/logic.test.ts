@@ -178,6 +178,14 @@ test("the carousel is even and a swipe stays inside the row", () => {
   assert.equal(swipeTarget(3, -900, -5, 312, 3), 3);
 });
 
+test("every language says what building a port once more takes, beside a button for it", () => {
+  for (const language of ["de", "en", "es", "fr", "it", "pl"]) {
+    const texts = JSON.parse(readFileSync(new URL(`../src/i18n/${language}.json`, import.meta.url), "utf8"));
+    assert.match(texts["console.portAgainText"], /20\D+40/, language);
+    assert.ok(texts["console.portAgain"]?.length > 0, language);
+  }
+});
+
 test("one sign says where the whole line of installations is", () => {
   const installs: Installs = { ut99: { overall: 500 }, unreal: { overall: 100 }, ut2004: { waiting: true } };
   // Two have ended before these three: the one at work is the third of five.

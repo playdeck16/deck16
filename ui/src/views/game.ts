@@ -458,6 +458,22 @@ export function gameView(app: App): View {
       }
       if (title?.port && !running) notes.push(app.text("console.portKeys"));
       if (title?.kept && !running) notes.push(app.text("console.portKept"));
+      // Built before Deck16 improved it: it plays as it is, and whoever wants
+      // the better one has it built when there is time for that.
+      if (title?.again && !running) {
+        notes.push(
+          h(
+            "span",
+            {},
+            `${app.text("console.portAgainText")} `,
+            h(
+              "button",
+              { type: "button", class: "link", on: { click: () => app.install(game.id) } },
+              app.text("console.portAgain"),
+            ),
+          ),
+        );
+      }
       // What the game was made for, and nothing else.
       // Who starts it should know, without having to ask the rating for it.
       if (!running && ratingOf(app, game)?.note === "falls-over") notes.push(app.text("rating.note.falls-over"));
@@ -551,8 +567,7 @@ export function gameView(app: App): View {
           onClick: () => app.install(game.id),
         }),
       );
-      const setUp = title.again ? "console.portAgainText" : title.port ? "console.portSetUpText" : "console.setUpText";
-      notes.push(app.text(setUp, program));
+      notes.push(app.text(title.port ? "console.portSetUpText" : "console.setUpText", program));
       if (title.system_software) notes.push(app.text("console.systemSoftware"));
     } else if (availability.kind === "available") {
       const { build } = availability;

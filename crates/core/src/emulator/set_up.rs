@@ -188,8 +188,8 @@ pub struct TitleState {
     /// It runs as a port for Windows, built from the user's disc.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub port: bool,
-    /// The port is built already, but before Deck16 improved it: setting it
-    /// up builds it once more.
+    /// The port is built already, but before Deck16 improved it: it plays,
+    /// and setting it up builds it once more.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub again: bool,
     /// The port in use is the build from before: the improved one could not
@@ -503,7 +503,8 @@ impl Consoles {
                         Some(port) => TitleState {
                             emulator: port.name,
                             files: Vec::new(),
-                            ready: port.is_ready(data_dir),
+                            // One from before Deck16 improved it plays too.
+                            ready: port.is_playable(data_dir),
                             again: port.is_older(data_dir),
                             kept: port.is_kept(data_dir),
                             system_software: false,
@@ -1899,7 +1900,7 @@ pub(crate) fn update(id: &str, data_dir: &Path, cancel: &Cancel) -> Result<(), I
 /// name, and the room that takes. Nothing where it is set up already.
 pub(crate) fn to_fetch(title: &str, data_dir: &Path) -> Option<(String, u64)> {
     if let Some(port) = Consoles::load(data_dir).port_of(title) {
-        return (!port.is_ready(data_dir)).then(|| (port.name.to_owned(), port.space()));
+        return (!port.is_playable(data_dir)).then(|| (port.name.to_owned(), port.space()));
     }
     let emulator = Emulator::for_title(title)?;
     let build = emulator.build(Os::current(), Arch::current())?;

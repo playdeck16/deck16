@@ -355,6 +355,43 @@ impl Port {
             && !self.is_ready(data_dir)
     }
 
+    /// There is a build to play: the one of this Deck16, or one from before
+    /// it changed more of the port's code. A game that ran yesterday runs
+    /// today, and nobody has to wait for a build to play it.
+    pub fn is_playable(&self, data_dir: &Path) -> bool {
+        let program = self.program(data_dir);
+        self.folder(data_dir).join(READY).is_file()
+            && (program.is_file() || program.with_extension(BEFORE).is_file())
+    }
+
+    /// What only one does at a time: building it.
+    fn turn(&self) -> String {
+        format!("port-{}", self.title)
+    }
+
+    /// It is being built right now, and its program with it.
+    fn is_building(&self) -> bool {
+        Turn::taken(&self.turn())
+    }
+
+    /// Puts the program back as it was before a build that never came to an
+    /// end, because Deck16 was closed in the middle of it. Only for whoever
+    /// knows that no build is underway.
+    fn bring_back(&self, data_dir: &Path) {
+        let program = self.program(data_dir);
+        let before = program.with_extension(BEFORE);
+        if !before.is_file() {
+            return;
+        }
+        let made = fs::read_to_string(self.folder(data_dir).join(READY));
+        if program.is_file() && made.is_ok_and(|made| made == self.made()) {
+            // The build did come to its end: only the copy was left lying.
+            let _ = fs::remove_file(&before);
+        } else {
+            let _ = fs::rename(&before, &program);
+        }
+    }
+
     /// The build in use is an older one, because the newer one could not be
     /// made here.
     pub fn is_kept(&self, data_dir: &Path) -> bool {
@@ -406,7 +443,7 @@ impl Port {
         if self.is_ready(data_dir) {
             return Ok(());
         }
-        let _turn = Turn::wait(&format!("port-{}", self.title), cancel)?;
+        let _turn = Turn::wait(&self.turn(), cancel)?;
         self.keeping(data_dir, || self.build_all(disc, data_dir, cancel, tell))
     }
 
@@ -417,6 +454,9 @@ impl Port {
         data_dir: &Path,
         build: impl FnOnce() -> Result<(), InstallError>,
     ) -> Result<(), InstallError> {
+        // What a build that was cut off left aside is the program to keep,
+        // not the half of one that may lie in its place.
+        self.bring_back(data_dir);
         if !self.is_older(data_dir) {
             return build();
         }
@@ -697,11 +737,17 @@ impl Port {
     /// follows lasts until the last of them is over.
     pub fn play(&self, data_dir: &Path, screen: Screen) -> Result<Child, PlayError> {
         let missing = || PlayError::NotInstalled(self.title.to_owned());
-        if !self.is_ready(data_dir) {
+        // While it is built its program is not whole; the build of before
+        // comes back when that ends badly, and is played then.
+        if !self.is_playable(data_dir) || self.is_building() {
             return Err(missing());
         }
+        self.bring_back(data_dir);
         let root = self.root(data_dir);
         let program = self.program(data_dir);
+        if !program.is_file() {
+            return Err(missing());
+        }
         let log = root.join("play_log.txt");
         let mut command = game_command(self.title, &program).ok_or_else(missing)?;
         command.current_dir(&root);
@@ -1119,6 +1165,91 @@ mod tests {
         );
         assert!(!port.is_ready(dir.path()) && port.is_older(dir.path()));
         assert!(!port.is_kept(dir.path()));
+    }
+
+    #[test]
+    fn a_port_of_before_is_played_until_the_new_one_is_built() {
+        let port = Port::known("uc2").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!port.is_playable(dir.path()));
+        let program = built_before(port, dir.path());
+        // Deck16 has changed more of it since: it still plays.
+        assert!(port.is_playable(dir.path()) && port.is_older(dir.path()));
+        // Stopped: as before, and asked for again.
+        let stopped = port.keeping(dir.path(), || {
+            fs::write(&program, "half a pro").unwrap();
+            Err(InstallError::Cancelled)
+        });
+        assert!(matches!(stopped, Err(InstallError::Cancelled)));
+        assert!(port.is_playable(dir.path()) && port.is_older(dir.path()));
+        assert_eq!(
+            fs::read_to_string(&program).unwrap(),
+            "the program of before"
+        );
+        // Failed: as before, and not asked for again.
+        let failed = port.keeping(dir.path(), || {
+            fs::remove_file(&program).unwrap();
+            Err(InstallError::NotSetUp(program.clone()))
+        });
+        assert!(failed.is_err());
+        assert!(port.is_playable(dir.path()) && !port.is_older(dir.path()));
+        assert_eq!(
+            fs::read_to_string(&program).unwrap(),
+            "the program of before"
+        );
+    }
+
+    #[test]
+    fn a_port_is_not_started_while_it_is_built() {
+        let port = Port::known("uc2").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        built_before(port, dir.path());
+        assert!(!port.is_building());
+        let turn = Turn::wait(&port.turn(), &Cancel::default()).unwrap();
+        assert!(port.is_building());
+        let refused = port.play(dir.path(), Screen::Window);
+        assert!(matches!(refused, Err(PlayError::NotInstalled(_))));
+        drop(turn);
+        assert!(!port.is_building());
+    }
+
+    #[test]
+    fn a_build_cut_off_by_closing_deck16_leaves_the_program_of_before() {
+        let port = Port::known("uc2").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let program = built_before(port, dir.path());
+        let before = program.with_extension(BEFORE);
+        // As a build leaves it that nobody could end: the program of before
+        // aside, and half a new one in its place, or none.
+        for half in [Some("half a pro"), None] {
+            fs::rename(&program, &before).unwrap();
+            if let Some(half) = half {
+                fs::write(&program, half).unwrap();
+            }
+            assert!(port.is_playable(dir.path()));
+            port.bring_back(dir.path());
+            assert_eq!(
+                fs::read_to_string(&program).unwrap(),
+                "the program of before"
+            );
+            assert!(!before.exists() && port.is_older(dir.path()));
+        }
+        // The next build keeps that one aside, not the half.
+        fs::rename(&program, &before).unwrap();
+        fs::write(&program, "half a pro").unwrap();
+        let stopped = port.keeping(dir.path(), || Err(InstallError::Cancelled));
+        assert!(matches!(stopped, Err(InstallError::Cancelled)));
+        assert_eq!(
+            fs::read_to_string(&program).unwrap(),
+            "the program of before"
+        );
+        // A copy left lying beside a build that did end is only removed.
+        fs::write(&program, "the new program").unwrap();
+        fs::write(port.folder(dir.path()).join(READY), port.made()).unwrap();
+        fs::write(&before, "the program of before").unwrap();
+        port.bring_back(dir.path());
+        assert_eq!(fs::read_to_string(&program).unwrap(), "the new program");
+        assert!(!before.exists() && port.is_ready(dir.path()));
     }
 
     #[test]

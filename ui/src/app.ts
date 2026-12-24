@@ -376,7 +376,8 @@ export class App {
   }
 
   canPlay(game: string): boolean {
-    return this.state.installed[game]?.complete === true && this.state.playing === null;
+    // Not while it is being built or added to: its files are not whole then.
+    return this.state.installed[game]?.complete === true && this.state.playing === null && !this.state.installing[game];
   }
 
   /** Starts a game, if wanted on a server, and waits for its end. `first`
@@ -762,7 +763,9 @@ export class App {
 
   /** Installs a game and keeps `installing` up to date on the way. */
   async #install(game: string): Promise<void> {
-    const textures = Boolean(this.state.installed[game]);
+    // A game that is there gets textures, but a port that is there is built
+    // once more.
+    const textures = Boolean(this.state.installed[game]) && !this.state.consoles[game]?.again;
     let end: Finished | null = null;
     try {
       const done = await commands.install(game, (progress) => this.#installing(game, progress));

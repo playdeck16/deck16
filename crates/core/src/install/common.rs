@@ -122,6 +122,14 @@ impl Turn {
         taken.insert(what.to_owned());
         Ok(Turn(what.to_owned()))
     }
+
+    /// Whether somebody is at `what` right now.
+    pub fn taken(what: &str) -> bool {
+        TAKEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(what)
+    }
 }
 
 impl Drop for Turn {

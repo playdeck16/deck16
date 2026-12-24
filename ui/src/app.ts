@@ -400,7 +400,9 @@ export class App {
       }
       // Without it nothing in such a game can be pressed.
       if ((await lacksPad(this, game)) && !(await askForPad(this, called ?? this.nameOf(game)))) return;
-      if (!(await completeMods(this, game, first))) return;
+      // On a server, in a demo or a measurement nothing of it is played.
+      const elsewhere = server || extra || first.demo || first.measure;
+      if (!elsewhere && !(await completeMods(this, game, first))) return;
     } finally {
       this.#asking = false;
     }
@@ -430,8 +432,12 @@ export class App {
     try {
       const rawInput = this.state.rawInput[game] === true;
       const voiceChat = this.state.voiceChat[game] === true;
-      await commands.play(game, server, watch, screen, this.styleOf(game), extra, { ...first, rawInput, voiceChat });
-      toast(this.text("game.starting", { game: name }));
+      const without = await commands.play(
+        game, server, watch, screen, this.styleOf(game), extra, { ...first, rawInput, voiceChat },
+      );
+      toast(without.length > 0
+        ? this.text("game.startingWithout", { game: name, names: without.join(", ") })
+        : this.text("game.starting", { game: name }));
       const end = await commands.waitForGame();
       if (end?.back) {
         offerWayBack(this, name, end.back);

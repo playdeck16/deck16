@@ -12,9 +12,19 @@ import { button } from "./controls.ts";
 import { type Dialog, openWorkDialog } from "./dialog.ts";
 import { fetchMod, refreshMods } from "./mod-work.ts";
 
-/** Fetches one and shows how far it is. Whether the start may go on, or
- *  `null` if it could not be had. */
-async function fetchPart(app: App, game: string, name: string, { entry, sha1 }: ModBringer): Promise<boolean | null> {
+/** What became of one: it is on, the user stopped it, a question about it is
+ *  open, or it could not be had. */
+type Outcome = "on" | "stopped" | "asked" | "none";
+
+/** What the user did not want to wait for when the game was to open in its
+ *  menu. It is not asked again on such a start while the app runs. */
+const declined = new Set<string>();
+
+/** Fetches one and shows how far it is. `goesOn`: the game starts without it
+ *  too, and the button says so. */
+async function fetchPart(
+  app: App, game: string, name: string, { entry, sha1 }: ModBringer, goesOn: boolean,
+): Promise<Outcome> {
   const { page } = entry;
   let stopped = false;
   const stop = () => {
@@ -30,7 +40,7 @@ async function fetchPart(app: App, game: string, name: string, { entry, sha1 }: 
     h("p", { class: "lead" }, app.text("modParts.lead", { name, mod: entry.name })),
     h("div", { class: "install-bar" }, fill),
     line,
-    h("div", { class: "find-buttons" }, button({ label: app.text("install.cancel"), onClick: stop })),
+    h("div", { class: "find-buttons" }, button({ label: app.text(goesOn ? "modParts.without" : "install.cancel"), onClick: stop })),
   );
   const steps = { ask: "mods.stepAsk", load: "mods.stepLoad", unpack: "mods.stepUnpack", place: "mods.stepPlace" } as const;
   const draw = () => {
@@ -47,16 +57,16 @@ async function fetchPart(app: App, game: string, name: string, { entry, sha1 }: 
   try {
     // Someone else may be at it already: then it is theirs to finish.
     if (app.state.fetching[page]) await gone(app, page, () => stopped);
-    else if (await fetchMod(app, game, entry, sha1)) return true;
+    else if (await fetchMod(app, game, entry, sha1)) return "on";
   } finally {
     quiet();
     dialog.close();
   }
-  if (stopped) return false;
+  if (stopped) return "stopped";
   const here = app.state.mods?.mods.find(({ id }) => id === sha1);
   // In the library and still off: it stands against another one, and that
   // question is open now.
-  return here ? here.on : null;
+  return !here ? "none" : here.on ? "on" : "asked";
 }
 
 /** Waits until something that is being fetched is there or given up. */
@@ -93,22 +103,27 @@ const askWithout = (app: App, name: string, missing: string[]): Promise<boolean>
     );
   });
 
-/** Gets what a start on this map, or of this mod, would miss. Answers
- *  whether to go on with it. */
+/** Gets what a start on this map, of this mod or in the menu of the game
+ *  would miss. Answers whether to go on with it. The menu always opens: what
+ *  cannot be had, or is not wanted, is left out of that start by the core. */
 export async function completeMods(app: App, game: string, first: commands.First): Promise<boolean> {
   const { own, map } = first;
-  if (!own && !map) return true;
-  const ours = app.state.mods?.mods.filter((mod) => mod.game === game && mod.on) ?? [];
-  const mod = ours.find(({ id, maps }) => id === own || (map && maps.includes(map.map)));
-  const name = mod?.name ?? app.nameOf(game);
+  const inMenu = !own && !map;
   const tried = new Set<string>();
   for (;;) {
     // Not knowing is no reason to hold anybody up.
-    const missing = await commands.modLacks(game, own ?? null, map?.map ?? null).catch(() => []);
+    const missing: string[] = await commands.modLacks(game, own ?? null, map ?? null).catch(() => []);
     if (missing.length === 0) return true;
+    // Nobody may have looked at the mods yet.
+    if (!app.state.mods) await refreshMods(app);
+    const ours = app.state.mods?.mods.filter((mod) => mod.game === game && mod.on) ?? [];
+    const mod = inMenu
+      ? ours.find(({ needs }) => needs.some((need) => missing.includes(need)))
+      : ours.find(({ id, maps }) => id === own || (map && maps.includes(map.map)));
+    const name = mod?.name ?? app.nameOf(game);
     const from = await commands.modsBringing(game, missing).catch(() => []);
-    const next = from.find(({ sha1 }) => !tried.has(sha1));
-    if (!next) return askWithout(app, name, missing);
+    const next = from.find(({ sha1 }) => !tried.has(sha1) && !(inMenu && declined.has(sha1)));
+    if (!next) return inMenu || askWithout(app, name, missing);
     tried.add(next.sha1);
     const owned = app.state.mods?.mods.find(({ id }) => id === next.sha1);
     if (owned && !owned.on) {
@@ -116,7 +131,15 @@ export async function completeMods(app: App, game: string, first: commands.First
       const outcome = await commands.modSwitch(game, owned.id, true, false).catch(() => null);
       await refreshMods(app);
       if (outcome?.conflicts.length === 0) continue;
+      // It stands against another one: known since it was fetched, and no
+      // reason to ask at every start.
+      if (inMenu) continue;
     }
-    if ((await fetchPart(app, game, name, next)) === false) return false;
+    const became = await fetchPart(app, game, name, next, inMenu);
+    if (became === "asked") return false;
+    if (became === "stopped") {
+      if (inMenu) declined.add(next.sha1);
+      return inMenu;
+    }
   }
 }

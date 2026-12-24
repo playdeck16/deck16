@@ -722,75 +722,61 @@ impl Mods {
     }
 
     /// The packages a start would look for in vain: those that the map, the
-    /// mod with this name in the library, and the mutators chosen in the
-    /// game name, and what of other mods these need in turn. Nothing for the
-    /// later games, which tell their packages apart in other ways.
-    pub fn lacks(&self, installed: &Installed, id: Option<&str>, map: Option<&str>) -> Vec<String> {
+    /// mod with this name in the library, the kind of match and the mutators
+    /// name, and what of other mods these need in turn. A start in the menu
+    /// of the game can come to anything that is on, except for the mods that
+    /// are games of their own. Nothing for the later games, which tell their
+    /// packages apart in other ways.
+    pub fn lacks(
+        &self,
+        installed: &Installed,
+        id: Option<&str>,
+        first: Option<&Beginning>,
+    ) -> Vec<String> {
         if later::is(&installed.game) {
             return Vec::new();
         }
         let mods = self.load().mods;
-        let there = Contents::of(&installed.game, &installed.place, &mods);
-        let stem = |name: &str| {
-            let name = name.to_lowercase();
-            let (stem, ending) = name.rsplit_once('.')?;
-            (!sort::is_text(ending)).then(|| stem.to_owned())
-        };
-        let files: HashMap<String, &PathBuf> = there
-            .files
-            .iter()
-            .filter_map(|((_, name), path)| Some((stem(name)?, path)))
-            .collect();
-        let on = mods
-            .iter()
-            .filter(|owned| owned.on && owned.game == installed.game);
-        let on: Vec<&Owned> = on.collect();
-        // The game's own packages are complete.
-        let brought: HashSet<String> = on
-            .iter()
-            .flat_map(|owned| owned.pieces.iter().filter_map(|piece| stem(&piece.name)))
-            .collect();
+        let there = There::of(installed, &mods);
         let mut wanted: Vec<String> = Vec::new();
-        for owned in &on {
-            let has_map = map.is_some_and(|map| {
+        for owned in &there.on {
+            let has_map = first.is_some_and(|first| {
                 let mut maps = owned.map_names().into_iter();
-                maps.any(|one| one.eq_ignore_ascii_case(map))
+                maps.any(|one| one.eq_ignore_ascii_case(&first.map))
             });
-            if has_map || id == Some(owned.id.as_str()) {
+            let is_own = owned.start.is_some() || self.own_settings(owned).is_some();
+            let in_menu = id.is_none() && first.is_none() && !is_own;
+            if has_map || in_menu || id == Some(owned.id.as_str()) {
                 let code = owned.pieces.iter().filter(|piece| {
                     let name = piece.name.to_lowercase();
                     name.ends_with(".u")
                 });
-                wanted.extend(code.filter_map(|piece| stem(&piece.name)));
+                wanted.extend(code.filter_map(|piece| package_in(&piece.name)));
             }
         }
-        if let Some(map) = map {
-            wanted.push(map.to_lowercase());
-            let data = self.folder.parent().unwrap_or(&self.folder);
-            wanted.extend(quick::mutator_packages(installed, data, map));
+        if let Some(first) = first {
+            wanted.push(first.map.to_lowercase());
+            wanted.extend(quick::packages_for(installed, &self.data_dir, first));
         }
-        wanted.retain(|package| brought.contains(package));
-        let mut seen: HashSet<String> = wanted.iter().cloned().collect();
-        let mut lacks: Vec<String> = Vec::new();
-        while let Some(package) = wanted.pop() {
-            let Some(needs) = files.get(&package).and_then(|one| package::needs(one).ok()) else {
-                continue;
-            };
-            for need in needs {
-                let small = need.to_lowercase();
-                // The level itself, whatever its file is called.
-                if small == "mylevel" || !seen.insert(small.clone()) {
-                    continue;
-                }
-                if !files.contains_key(&small) {
-                    lacks.push(need);
-                } else if brought.contains(&small) {
-                    wanted.push(small);
-                }
-            }
+        there.lacking(wanted)
+    }
+
+    /// Leaves the mutators chosen in the game that lack something out of a
+    /// start in its menu: a match begun there would end with an error.
+    /// Answers with their names; [`quick::put_back`] puts them back.
+    pub fn set_broken_aside(&self, installed: &Installed) -> io::Result<Vec<String>> {
+        if later::is(&installed.game) {
+            return Ok(Vec::new());
         }
-        lacks.sort_by_key(|one| one.to_lowercase());
-        lacks
+        let chosen = quick::chosen_packages(installed, &self.data_dir);
+        if chosen.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mods = self.load().mods;
+        let there = There::of(installed, &mods);
+        let lacks = |package: &String| !there.lacking(vec![package.clone()]).is_empty();
+        let broken: Vec<String> = chosen.into_iter().filter(lacks).collect();
+        quick::set_aside(installed, &self.data_dir, &broken)
     }
 
     /// Gets a game ready to begin on a map, or in its menu as always. What
@@ -1552,6 +1538,76 @@ struct Contents {
     /// The packages of a later game itself, which it tells apart by their
     /// names alone, wherever they are.
     packages: HashMap<String, PathBuf>,
+}
+
+/// What the packages of a game and of the mods that are on need of each
+/// other.
+struct There<'a> {
+    files: HashMap<String, PathBuf>,
+    on: Vec<&'a Owned>,
+    brought: HashSet<String>,
+}
+
+impl<'a> There<'a> {
+    fn of(installed: &Installed, mods: &'a [Owned]) -> Self {
+        let contents = Contents::of(&installed.game, &installed.place, mods);
+        let files = contents
+            .files
+            .into_iter()
+            .filter_map(|((_, name), path)| Some((package_in(&name)?, path)))
+            .collect();
+        let on: Vec<&Owned> = mods
+            .iter()
+            .filter(|owned| owned.on && owned.game == installed.game)
+            .collect();
+        let brought = on
+            .iter()
+            .flat_map(|owned| {
+                owned
+                    .pieces
+                    .iter()
+                    .filter_map(|piece| package_in(&piece.name))
+            })
+            .collect();
+        There { files, on, brought }
+    }
+
+    /// What is missing of all that these packages need, directly or by way
+    /// of others.
+    fn lacking(&self, mut wanted: Vec<String>) -> Vec<String> {
+        // The game's own packages are complete.
+        wanted.retain(|package| self.brought.contains(package));
+        let mut seen: HashSet<String> = wanted.iter().cloned().collect();
+        let mut lacks: Vec<String> = Vec::new();
+        while let Some(package) = wanted.pop() {
+            let file = self.files.get(&package);
+            let Some(needs) = file.and_then(|one| package::needs(one).ok()) else {
+                continue;
+            };
+            for need in needs {
+                let small = need.to_lowercase();
+                // The level itself, whatever its file is called.
+                if small == "mylevel" || !seen.insert(small.clone()) {
+                    continue;
+                }
+                if !self.files.contains_key(&small) {
+                    lacks.push(need);
+                } else if self.brought.contains(&small) {
+                    wanted.push(small);
+                }
+            }
+        }
+        lacks.sort_by_key(|one| one.to_lowercase());
+        lacks
+    }
+}
+
+/// The name of the package in a file, in small letters. `None` for texts and
+/// settings, which are none.
+fn package_in(file: &str) -> Option<String> {
+    let file = file.to_lowercase();
+    let (stem, ending) = file.rsplit_once('.')?;
+    (!sort::is_text(ending)).then(|| stem.to_owned())
 }
 
 impl Contents {

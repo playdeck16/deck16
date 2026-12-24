@@ -22,6 +22,8 @@ use crate::style::{self, with_added};
 
 /// Where Deck16 remembers what a game does not say.
 const KEPT: &str = "quick-start.json";
+/// Where it notes the mutators it left out of one start.
+const ASIDE: &str = "mutators-aside.json";
 /// How good the bots are at most: the games count from 0, "Novice", to 7,
 /// "Godlike".
 const BEST: u32 = 7;
@@ -425,9 +427,10 @@ impl<'a> Quick<'a> {
         (goal, time)
     }
 
-    /// The mutators chosen in the game, as it calls them.
-    fn mutators(&self) -> Vec<String> {
-        let (file, sections, key): (_, &[&str], _) = match self.game() {
+    /// Where the game keeps the mutators chosen in it: the file, the section
+    /// and the key.
+    fn mutator_list(&self) -> Option<(&Settings, &'static str, &'static str)> {
+        let (file, sections, key): (_, &[&'static str], _) = match self.game() {
             "ut99" => (&self.main, &["UTMenu.UTMenuBotmatchCW"], "MutatorList"),
             "ut2003" => (
                 &self.main,
@@ -439,18 +442,21 @@ impl<'a> Quick<'a> {
                 &["GUI2K4.UT2K4Tab_MutatorSP", "GUI2K4.UT2K4Tab_MutatorBase"],
                 "LastActiveMutators",
             ),
-            _ => return Vec::new(),
+            _ => return None,
         };
-        let Some(file) = file else {
-            return Vec::new();
-        };
-        let list = sections
-            .iter()
-            .find_map(|section| value_of(&file.text, section, key))
+        let file = file.as_ref()?;
+        let is_there = |section: &&&str| value_of(&file.text, section, key).is_some();
+        let section = sections.iter().find(is_there)?;
+        Some((file, *section, key))
+    }
+
+    /// The mutators chosen in the game, as it calls them.
+    fn mutators(&self) -> Vec<String> {
+        let list = self
+            .mutator_list()
+            .and_then(|(file, section, key)| value_of(&file.text, section, key))
             .unwrap_or_default();
-        list.trim_matches('"')
-            .split(',')
-            .map(str::trim)
+        names_in(list)
             .filter(|name| {
                 name.split('.').count() == 2
                     && name
@@ -626,8 +632,7 @@ pub fn look(installed: &Installed, folder: &Path, maps: &[String]) -> Option<Qui
         mutators: quick
             .mutators()
             .iter()
-            .filter_map(|name| name.split('.').nth(1))
-            .map(|name| name.trim_start_matches("Mut").to_owned())
+            .map(|name| short_name(name))
             .collect(),
         use_mutators: !quick.kept.without_mutators,
         modes,
@@ -657,18 +662,166 @@ pub fn begin(installed: &Installed, folder: &Path, beginning: &Beginning) -> Opt
     Some(options)
 }
 
-/// The packages, in small letters, of the mutators a match on this map is
-/// started with.
-pub(crate) fn mutator_packages(installed: &Installed, folder: &Path, map: &str) -> Vec<String> {
+/// The packages, in small letters, a match that begins like this is started
+/// with: that of its kind and those of the mutators.
+pub(crate) fn packages_for(
+    installed: &Installed,
+    folder: &Path,
+    beginning: &Beginning,
+) -> Vec<String> {
     let Some(quick) = Quick::open(installed, folder) else {
         return Vec::new();
     };
-    if quick.kept.without_mutators || quick.kind_for(map, None).is_none() {
+    let Some(kind) = quick.kind_for(&beginning.map, beginning.mode.as_deref()) else {
         return Vec::new();
-    }
+    };
+    // What is asked for now counts, not what was played last.
+    let with_mutators = match &beginning.rules {
+        Some(rules) => rules.mutators,
+        None => !quick.kept.without_mutators,
+    };
     let mutators = quick.mutators();
-    let packages = mutators.iter().filter_map(|name| name.split('.').next());
-    packages.map(str::to_lowercase).collect()
+    let mutators = mutators.iter().map(String::as_str);
+    std::iter::once(kind.class)
+        .chain(mutators.filter(|_| with_mutators))
+        .map(package_of)
+        .collect()
+}
+
+/// The packages, in small letters, of the mutators chosen in the game,
+/// whether Deck16 starts its own matches with them or not.
+pub(crate) fn chosen_packages(installed: &Installed, folder: &Path) -> Vec<String> {
+    let quick = Quick::open(installed, folder);
+    let mutators = quick.map(|quick| quick.mutators()).unwrap_or_default();
+    mutators.iter().map(|name| package_of(name)).collect()
+}
+
+fn package_of(class: &str) -> String {
+    class.split('.').next().unwrap_or_default().to_lowercase()
+}
+
+fn names_in(list: &str) -> impl Iterator<Item = &str> {
+    list.trim_matches('"')
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// A list of mutators that was made shorter for one start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Aside {
+    file: PathBuf,
+    section: String,
+    key: String,
+    before: String,
+    left: String,
+}
+
+type AllAside = BTreeMap<String, Vec<Aside>>;
+
+fn all_aside(folder: &Path) -> AllAside {
+    fs::read(folder.join(ASIDE))
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default()
+}
+
+fn note_aside(folder: &Path, all: &AllAside) -> io::Result<()> {
+    let file = folder.join(ASIDE);
+    if all.is_empty() {
+        return match fs::remove_file(file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    }
+    fs::create_dir_all(folder)?;
+    let text = serde_json::to_string_pretty(all).map_err(io::Error::other)?;
+    fs::write(file, text)
+}
+
+/// Takes the mutators of these packages out of those chosen in the game, for
+/// one start: something they need is missing, and a match begun in the menu
+/// of the game would end with an error. [`put_back`] undoes it. Answers with
+/// the names of the ones that were taken out.
+pub(crate) fn set_aside(
+    installed: &Installed,
+    folder: &Path,
+    packages: &[String],
+) -> io::Result<Vec<String>> {
+    let Some(quick) = Quick::open(installed, folder) else {
+        return Ok(Vec::new());
+    };
+    let Some((settings, section, key)) = quick.mutator_list() else {
+        return Ok(Vec::new());
+    };
+    let goes = |name: &str| packages.contains(&package_of(name));
+    let mut notes = Vec::new();
+    for file in &settings.files {
+        let (text, _) = screen::read(file)?;
+        let Some(before) = value_of(&text, section, key) else {
+            continue;
+        };
+        if !names_in(before).any(goes) {
+            continue;
+        }
+        let stay: Vec<&str> = names_in(before).filter(|name| !goes(name)).collect();
+        let quote = if before.starts_with('"') { "\"" } else { "" };
+        notes.push(Aside {
+            file: file.clone(),
+            section: section.to_owned(),
+            key: key.to_owned(),
+            before: before.to_owned(),
+            left: format!("{quote}{}{quote}", stay.join(",")),
+        });
+    }
+    if notes.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Noted first: whatever happens from here on, the way back is known.
+    let mut all = all_aside(folder);
+    all.insert(installed.game.clone(), notes.clone());
+    note_aside(folder, &all)?;
+    for note in &notes {
+        replace(note, &note.left)?;
+    }
+    let gone = quick.mutators().into_iter().filter(|name| goes(name));
+    Ok(gone.map(|name| short_name(&name)).collect())
+}
+
+/// Puts the mutators back that were left out of a start. What was chosen in
+/// the game meanwhile stays: the last word counts. Not to be called while
+/// the game is running.
+pub fn put_back(folder: &Path, game: &str) -> io::Result<()> {
+    let mut all = all_aside(folder);
+    let Some(notes) = all.remove(game) else {
+        return Ok(());
+    };
+    for note in &notes {
+        if !note.file.is_file() {
+            continue;
+        }
+        let (text, _) = screen::read(&note.file)?;
+        let now = value_of(&text, &note.section, &note.key).unwrap_or_default();
+        if names_in(now).eq(names_in(&note.left)) {
+            replace(note, &note.before)?;
+        }
+    }
+    note_aside(folder, &all)
+}
+
+fn replace(note: &Aside, value: &str) -> io::Result<()> {
+    let (text, encoding) = screen::read(&note.file)?;
+    let after = with_added(&text, &note.section, &note.key, value);
+    if after == text {
+        return Ok(());
+    }
+    screen::write(&note.file, &after, encoding)
+}
+
+/// A mutator without the name of its package, as people call it.
+fn short_name(name: &str) -> String {
+    let name = name.split('.').nth(1).unwrap_or(name);
+    name.trim_start_matches("Mut").to_owned()
 }
 
 #[cfg(test)]
@@ -754,6 +907,45 @@ mod tests {
         assert_eq!(quick.mode.as_deref(), Some("ctf"));
         assert_eq!((quick.bots, quick.skill), (Some(7), 5));
         assert!(!quick.use_mutators);
+    }
+
+    #[test]
+    fn every_game_gets_its_own_list_back() {
+        for (id, main, file, section, key, before, left) in [
+            (
+                "ut99",
+                "UnrealTournament.ini",
+                "UnrealTournament.ini",
+                "UTMenu.UTMenuBotmatchCW",
+                "MutatorList",
+                "Botpack.InstaGibDM,Odd.Thing",
+                "Botpack.InstaGibDM",
+            ),
+            (
+                "ut2004",
+                "UT2004.ini",
+                "User.ini",
+                "GUI2K4.UT2K4Tab_MutatorBase",
+                "LastActiveMutators",
+                "\"Odd.MutThing,XGame.MutInstaGib\"",
+                "\"XGame.MutInstaGib\"",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let dir = dir.path();
+            put(dir, main, "[URL]\r\nName=Me\r\n");
+            let with = |list: &str| format!("[{section}]\r\n{key}={list}\r\n");
+            put(dir, file, &with(before));
+            let installed = game(dir, id, main);
+            assert!(chosen_packages(&installed, dir).contains(&"odd".to_owned()));
+            let gone = set_aside(&installed, dir, &["odd".to_owned()]).unwrap();
+            assert_eq!(gone, ["Thing"], "{id}");
+            let text = || fs::read_to_string(dir.join("System").join(file)).unwrap();
+            assert_eq!(text(), with(left), "{id}");
+            put_back(dir, id).unwrap();
+            assert_eq!(text(), with(before), "{id}");
+            put_back(dir, id).unwrap();
+        }
     }
 
     #[test]

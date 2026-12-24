@@ -31,7 +31,7 @@ use deck16_core::needs;
 use deck16_core::online;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
-use deck16_core::quick::{Beginning, QuickStart};
+use deck16_core::quick::{self, Beginning, QuickStart};
 use deck16_core::ratings::{ratings, Rated};
 use deck16_core::remove;
 use deck16_core::screen::{self, Screen, Screens};
@@ -1666,14 +1666,15 @@ impl Shell {
     /// for this start only; without it the remembered choice applies, and
     /// without that the game opens as it did last time. `screens` are those
     /// of the machine; the game opens on the one Deck16 is on where it can
-    /// be sent there.
+    /// be sent there. Answers with the mutators that were left out this time
+    /// because something they need is missing.
     pub fn play(
         &self,
         game: &str,
         server: Option<&str>,
         how: How,
         screens: Option<Screens>,
-    ) -> Result<(), ErrorInfo> {
+    ) -> Result<Vec<String>, ErrorInfo> {
         let How {
             watch,
             screen,
@@ -1756,10 +1757,22 @@ impl Shell {
             if let Some(port) = consoles.port_of(game).filter(|_| cfg!(windows)) {
                 self.session.comes_back(|| port.process());
             }
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut installed = play::find(self.catalog()?, game)
             .ok_or_else(|| refused(PlayError::NotInstalled(game.to_owned())))?;
+        // Still open where Deck16 was closed before the game was.
+        if !installed.running {
+            self.put_mutators_back(game);
+        }
+        // A start in the menu of the game, where a match can begin with
+        // everything that was chosen there.
+        let in_menu = server.is_none()
+            && map.is_none()
+            && own.is_none()
+            && demo.is_none()
+            && extra.is_none()
+            && !measured;
         let mut first = Vec::new();
         let is_xmp = extra == Some(Extra::Xmp);
         let xmp_is_ours = is_xmp && remove::is_ours(&installed, &self.data_dir);
@@ -2098,9 +2111,30 @@ impl Shell {
             // The settings of the game are ready now, down to its window.
             start_mod()?;
         }
+        let mut left_out = Vec::new();
+        if in_menu && !installed.running {
+            match self.mods.set_broken_aside(&installed) {
+                Ok(names) => left_out = names,
+                // Better with them than no game.
+                Err(error) => self.write(
+                    Level::Warning,
+                    "mutators-not-aside",
+                    &format!("{game}: {error}"),
+                ),
+            }
+        }
         let child = play::start(&started, visitor, &first);
         measure::forget();
-        let child = child.map_err(refused)?;
+        let child = child.map_err(|error| {
+            if !installed.running {
+                self.put_mutators_back(game);
+            }
+            refused(error)
+        })?;
+        if !left_out.is_empty() {
+            let message = format!("{game}: {}", left_out.join(", "));
+            self.write(Level::Info, "mutators-aside", &message);
+        }
         // A window opens on the main screen whatever Wine is told, and that
         // of some games in its corner: it is put into the middle of the
         // screen Deck16 is on.
@@ -2143,7 +2177,15 @@ impl Shell {
         }
         let rescue = (!apart && !follows).then(|| (installed.place.clone(), remastered));
         self.follow(game, child, PATIENCE, rescue, shown);
-        Ok(())
+        Ok(left_out)
+    }
+
+    /// Puts back what was left out of a start, see [`quick::put_back`].
+    fn put_mutators_back(&self, game: &str) {
+        if let Err(error) = quick::put_back(&self.data_dir, game) {
+            let message = format!("{game}: {error}");
+            self.write(Level::Warning, "mutators-not-back", &message);
+        }
     }
 
     /// What a match with bots can be started with, `None` for a game without.
@@ -2294,6 +2336,10 @@ impl Shell {
         Session::begin(&self.session, game, child, patience, move |end| {
             wine::end_all(&end.game);
             needs::take_sound_back(&data_dir);
+            if let Err(error) = quick::put_back(&data_dir, &end.game) {
+                let message = format!("{}: {error}", end.game);
+                let _ = log.write(Level::Warning, "mutators-not-back", &message);
+            }
             let settings = rescue
                 .as_ref()
                 .and_then(|(place, _)| place.settings.as_deref());
@@ -2502,12 +2548,13 @@ impl Shell {
     }
 
     /// The packages a start would miss, see [`Mods::lacks`]. `id` is the
-    /// mod that is started as a game of its own, `map` where the game begins.
+    /// mod that is started as a game of its own, `map` what the game begins
+    /// with; without both it opens in its menu.
     pub fn mod_lacks(
         &self,
         game: &str,
         id: Option<&str>,
-        map: Option<&str>,
+        map: Option<&Beginning>,
     ) -> Result<Vec<String>, ErrorInfo> {
         let installed = play::find(self.catalog()?, game);
         let lacks = installed.map(|installed| self.mods.lacks(&installed, id, map));
@@ -3112,7 +3159,7 @@ mod tests {
         );
         assert!(shell.saved_servers("ut2004").unwrap().favourites.is_empty());
         assert_eq!(
-            code(shell.play("doom", None, How::default(), None)),
+            code(shell.play("doom", None, How::default(), None).map(drop)),
             "game-not-installed"
         );
         assert!(shell.wait_for_game().is_none());

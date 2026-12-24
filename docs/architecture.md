@@ -407,11 +407,14 @@ of the game and what makes the mod what it is. In UT2003 such a mod, Face-Off
 for one, also gets the folder beside those of the game that its settings name:
 some of its files have the names of the game's own.
 
-Before a start on a map or of such a mod, `Mods::lacks` follows what the
-packages themselves name (`package.rs`), those of the chosen mutators
-included. What is missing is fetched first (`mod_lacks`,
-`ui/src/components/mod-parts.ts`); if nobody has it, the user is told and
-decides. The empty rooms the engine waits in, `Entry` and `Index`, are never
+Before a start, `Mods::lacks` follows what the packages themselves name
+(`package.rs`): those of the map, the kind of match and the chosen mutators,
+those of a mod that is a game of its own, or those of everything that is on
+where the game opens in its menu. What is missing is fetched first
+(`mod_lacks`, `ui/src/components/mod-parts.ts`). If nobody has it, the user is
+told and decides. The menu of the game always opens, though: a chosen mutator
+that lacks something is taken out of the game's list for that one start and
+put back when the game ends (`quick::set_aside`, `mutators-aside.json`). The empty rooms the engine waits in, `Entry` and `Index`, are never
 offered as a map to begin on.
 
 The two later games keep what is added to them in the documents of the user

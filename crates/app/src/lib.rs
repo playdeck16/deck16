@@ -44,6 +44,7 @@ use deck16_core::log::{Level, Log};
 use deck16_core::mods;
 use deck16_core::paths::data_dir;
 use deck16_core::play::Installed;
+use deck16_core::quick::Beginning;
 use deck16_core::screen::{Display, Screens};
 use deck16_core::servers::{ahead, Answer, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
@@ -657,16 +658,16 @@ fn mod_switch(
     shell.mod_switch(&game, &id, on, replace)
 }
 
-/// The packages a start of the game on a map, or as one of its mods, would
-/// look for in vain.
+/// The packages a start of the game on a map, as one of its mods or in its
+/// menu would look for in vain.
 #[tauri::command(async)]
 fn mod_lacks(
     shell: State<'_, Shell>,
     game: String,
     id: Option<String>,
-    map: Option<String>,
+    map: Option<Beginning>,
 ) -> Result<Vec<String>, ErrorInfo> {
-    shell.mod_lacks(&game, id.as_deref(), map.as_deref())
+    shell.mod_lacks(&game, id.as_deref(), map.as_ref())
 }
 
 #[tauri::command(async)]
@@ -949,13 +950,13 @@ fn play(
     game: String,
     server: Option<String>,
     how: How,
-) -> Result<(), ErrorInfo> {
+) -> Result<Vec<String>, ErrorInfo> {
     let screens = app
         .get_webview_window(WINDOW)
         .and_then(|window| screens_of(&window));
     #[cfg(target_os = "macos")]
     let full = how.screen == Some(deck16_core::screen::Screen::Fullscreen);
-    shell.play(&game, server.as_deref(), how, screens)?;
+    let left_out = shell.play(&game, server.as_deref(), how, screens)?;
     #[cfg(not(target_os = "macos"))]
     listen_for_keys(&app, true);
     if let Some(window) = app.get_webview_window(WINDOW) {
@@ -1047,7 +1048,7 @@ fn play(
             );
         });
     }
-    Ok(())
+    Ok(left_out)
 }
 
 /// A game that runs with Wine opens behind Deck16: macOS lets no program

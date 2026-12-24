@@ -234,10 +234,12 @@ export interface First {
   voiceChat?: boolean;
 }
 
+/** Answers with the mutators that were left out this time because something
+ *  they need is missing. */
 export const play = (
   game: string, server: string | null, watch: boolean, screen: Screen | null, style: Style,
   extra: Extra | null, { rawInput = false, voiceChat = false, ...first }: First = {},
-) => call<void>("play", { game, server, how: { watch, screen, style, extra, raw_input: rawInput, voice_chat: voiceChat, ...first } });
+) => call<string[]>("play", { game, server, how: { watch, screen, style, extra, raw_input: rawInput, voice_chat: voiceChat, ...first } });
 
 /** Answers when the game Deck16 started has ended. */
 export const waitForGame = () => call<GameEnd | null>("wait_for_game");
@@ -279,9 +281,9 @@ export const cancelMod = (page: string) => call<void>("cancel_mod", { page });
 export const modSwitch = (game: string, id: string, on: boolean, replace: boolean) =>
   call<ModOutcome>("mod_switch", { game, id, on, replace });
 
-/** The packages a start on this map, or of this mod as a game of its own,
- *  would look for in vain. */
-export const modLacks = (game: string, id: string | null, map: string | null) =>
+/** The packages a start on this map, of this mod as a game of its own, or
+ *  with neither in the menu of the game, would look for in vain. */
+export const modLacks = (game: string, id: string | null, map: Beginning | null) =>
   call<string[]>("mod_lacks", { game, id, map });
 
 export const modRemove = (game: string, id: string) => call<void>("mod_remove", { game, id });

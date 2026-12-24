@@ -407,7 +407,9 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           ? { game, seconds: 6, clean: false, back: { id: "xenia", name: "Xenia", from: "2.3.5-build-12326", to: "2.3.4-build-12100" } }
           : { game, seconds: 6, clean: true, ...again },
       );
-      return undefined as T;
+      // ?lost: what nobody has is left out where the game opens in its menu.
+      const { map, own } = args["how"] as { map?: object; own?: string };
+      return (wishes.has("lost") && !args["server"] && !map && !own ? ["ExampleMutator"] : []) as T;
     }
     case "mods_search": {
       await wait(350);

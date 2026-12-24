@@ -955,8 +955,12 @@ fn what_a_start_would_miss_is_known_before() {
             ("Maps\\Entry.ut2", &map),
         ],
     );
-    let lacks = |map| game.mods.lacks(&game.installed, None, map);
+    let lacks = |map: Option<&str>| {
+        let first = map.map(Beginning::on);
+        game.mods.lacks(&game.installed, None, first.as_ref())
+    };
     assert!(lacks(Some("Duel-Arena")).is_empty(), "it is not on yet");
+    assert!(lacks(None).is_empty());
     game.on(&id);
     assert_eq!(game.shown(&id).maps, ["Duel-Arena"]);
     assert_eq!(game.shown(&id).needs, ["MechStandard", "SkaarjPack"]);
@@ -965,11 +969,32 @@ fn what_a_start_would_miss_is_known_before() {
         game.mods.lacks(&game.installed, Some(&id), None),
         ["SkaarjPack"]
     );
+    // In the menu of the game everything in the code can be chosen, but no
+    // map is open yet.
+    assert_eq!(lacks(None), ["SkaarjPack"]);
     // A map of the game needs nothing of it until its mutator is chosen.
     assert!(lacks(Some("DM-Stock")).is_empty());
     let chosen = "[xInterface.Tab_InstantActionMutators]\r\nLastActiveMutators=Chaos.Mut\r\n";
     fs::write(system.join("UT2003.ini"), format!("{OF_2003}{chosen}")).unwrap();
     assert_eq!(lacks(Some("DM-Stock")), ["SkaarjPack"]);
+    // What this match is asked to be counts, not how the last one was.
+    let with = |mutators| Beginning {
+        rules: Some(quick::Rules {
+            mutators,
+            ..quick::Rules::default()
+        }),
+        ..Beginning::on("DM-Stock")
+    };
+    let asked = |mutators| {
+        let first = with(mutators);
+        game.mods.lacks(&game.installed, None, Some(&first))
+    };
+    assert!(asked(false).is_empty());
+    let kept = game.mods.data_dir.join("quick-start.json");
+    fs::write(&kept, r#"{"ut2003": {"without_mutators": true}}"#).unwrap();
+    assert!(lacks(Some("DM-Stock")).is_empty());
+    assert_eq!(asked(true), ["SkaarjPack"]);
+    fs::remove_file(kept).unwrap();
     let pack = package::package(&["Engine"]);
     let more = game.have_bytes(
         "Bonus Pack",
@@ -981,4 +1006,58 @@ fn what_a_start_would_miss_is_known_before() {
     game.on(&more);
     assert!(lacks(Some("Duel-Arena")).is_empty());
     assert!(lacks(Some("DM-Stock")).is_empty());
+    assert!(lacks(None).is_empty());
+}
+
+#[test]
+fn a_mutator_that_lacks_something_is_left_out_of_a_start_in_the_menu() {
+    let game = ut2003();
+    let system = game.installed.place.data_dir.join("System");
+    fs::write(system.join("Engine.u"), package::package(&[])).unwrap();
+    let broken = package::package(&["Engine", "SkaarjPack"]);
+    let sound = package::package(&["Engine"]);
+    let id = game.have_bytes(
+        "Two",
+        &[("System\\Chaos.u", &broken), ("System\\Sound.u", &sound)],
+    );
+    game.on(&id);
+    let with = |list: &str| {
+        let section = "[xInterface.Tab_InstantActionMutators]\r\nLastActiveMutators=";
+        format!("{OF_2003}{section}{list}\r\n")
+    };
+    let settings = system.join("UT2003.ini");
+    let data_dir = &game.mods.data_dir;
+    let text = || fs::read_to_string(&settings).unwrap();
+    let all = "XGame.MutInstaGib,Chaos.MutChaos,Sound.Loud";
+
+    fs::write(&settings, with(all)).unwrap();
+    let left_out = || game.mods.set_broken_aside(&game.installed).unwrap();
+    assert_eq!(left_out(), ["Chaos"]);
+    assert_eq!(text(), with("XGame.MutInstaGib,Sound.Loud"));
+    quick::put_back(data_dir, "ut2003").unwrap();
+    assert_eq!(text(), with(all));
+    assert!(!data_dir.join("mutators-aside.json").exists());
+
+    // What was chosen in the game meanwhile stays.
+    assert_eq!(left_out(), ["Chaos"]);
+    fs::write(&settings, with("Sound.Loud")).unwrap();
+    quick::put_back(data_dir, "ut2003").unwrap();
+    assert_eq!(text(), with("Sound.Loud"));
+
+    // The only one: the game may write an empty list, or none at all.
+    fs::write(&settings, with("Chaos.MutChaos")).unwrap();
+    assert_eq!(left_out(), ["Chaos"]);
+    assert_eq!(text(), with(""));
+    fs::write(&settings, OF_2003).unwrap();
+    quick::put_back(data_dir, "ut2003").unwrap();
+    let list = "xInterface.Tab_InstantActionMutators";
+    let now = text();
+    let now = crate::screen::value_of(&now, list, "LastActiveMutators");
+    assert_eq!(now, Some("Chaos.MutChaos"));
+
+    // Nothing is touched once it is complete.
+    let more = game.have_bytes("Pack", &[("System\\SkaarjPack.u", &sound)]);
+    game.on(&more);
+    assert!(left_out().is_empty());
+    assert_eq!(quick::put_back(data_dir, "ut2003").ok(), Some(()));
 }

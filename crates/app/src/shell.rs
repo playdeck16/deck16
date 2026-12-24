@@ -944,15 +944,18 @@ impl Shell {
     }
 
     /// Puts the chosen ones of what `look_dropped` found where they belong.
+    /// `games`: for which game some of them are, where the user was asked.
     /// Games for Windows are kept for `install`, like chosen files.
     pub fn bring_dropped(
         &self,
         chosen: &[u32],
+        games: Vec<(u32, String)>,
         copy: bool,
         tell: &mut dyn FnMut(Progress),
     ) -> Result<BroughtView, ErrorInfo> {
-        let (context, finds) =
+        let (context, mut finds) =
             std::mem::take(&mut *self.found.lock().unwrap_or_else(|e| e.into_inner()));
+        dropped::choose(&mut finds, &games.into_iter().collect());
         let cancel = Cancel::default();
         *self.looking.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
         let brought =
@@ -1025,7 +1028,7 @@ impl Shell {
             }
             None => false,
         };
-        let view = self.mods.view(there.map_or(&[], std::slice::from_ref));
+        let view = self.mods.view(there.map_or(&[][..], std::slice::from_ref));
         let known = view.mods.into_iter().find(|one| one.id == id);
         let (name, needs) = known.map_or_else(
             || (own.name.clone(), Vec::new()),
@@ -1264,7 +1267,7 @@ impl Shell {
         let finds = self.look_dropped(None, false, &mut |_| ());
         let all: Vec<u32> = finds.iter().map(|find| find.id).collect();
         Ok(ReadView {
-            brought: Some(self.bring_dropped(&all, false, &mut |_| ())?),
+            brought: Some(self.bring_dropped(&all, Vec::new(), false, &mut |_| ())?),
             next: None,
         })
     }
@@ -3194,7 +3197,9 @@ mod tests {
         let there = shell.is_there("unreal2");
         let takes = cfg!(any(windows, target_os = "macos")) && !there;
         assert_eq!(finds[0].usable, takes);
-        let brought = shell.bring_dropped(&[0], false, &mut |_| ()).unwrap();
+        let brought = shell
+            .bring_dropped(&[0], Vec::new(), false, &mut |_| ())
+            .unwrap();
         if finds[0].usable {
             assert_eq!(brought.games, ["unreal2"]);
         } else {

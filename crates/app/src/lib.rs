@@ -377,13 +377,14 @@ fn choose_version(
 async fn bring_dropped(
     app: tauri::AppHandle,
     chosen: Vec<u32>,
+    games: Vec<(u32, String)>,
     copy: bool,
     progress: Channel<Progress>,
 ) -> Result<BroughtView, ErrorInfo> {
     let work = tauri::async_runtime::spawn_blocking(move || {
         let mut last = None::<Instant>;
         app.state::<Shell>()
-            .bring_dropped(&chosen, copy, &mut |now| {
+            .bring_dropped(&chosen, games, copy, &mut |now| {
                 if last.is_none_or(|told| told.elapsed() >= Duration::from_millis(100)) {
                     let _ = progress.send(now);
                     last = Some(Instant::now());

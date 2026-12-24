@@ -673,6 +673,15 @@ button.badge.newer:focus-visible {
   color: #c3cdd3;
 }
 
+/* For which of two games it is, where the user has to say. */
+.find-game {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 4px;
+}
+
 /* What is wrong with a find, and what would be right. */
 .find-note {
   font-size: 13px;

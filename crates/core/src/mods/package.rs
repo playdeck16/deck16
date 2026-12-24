@@ -43,7 +43,16 @@ pub fn names_in_texts(file: &Path, packages: &[String]) -> io::Result<Vec<String
     Ok(named)
 }
 
-fn read(file: &mut (impl Read + Seek)) -> io::Result<Vec<String>> {
+/// The number a package was written with, and the one of its makers. `None`
+/// for a file that is none.
+pub fn version(start: &[u8]) -> Option<(u16, u16)> {
+    let two = |at: usize| Some(u16::from_le_bytes([*start.get(at)?, *start.get(at + 1)?]));
+    start.starts_with(&TAG.to_le_bytes()).then_some(())?;
+    Some((two(4)?, two(6)?))
+}
+
+/// All names in a package, of which its beginning is enough.
+pub fn names(file: &mut (impl Read + Seek)) -> io::Result<Vec<String>> {
     if number(file)? != TAG {
         return Err(broken());
     }
@@ -53,15 +62,23 @@ fn read(file: &mut (impl Read + Seek)) -> io::Result<Vec<String>> {
     }
     let _flags = number(file)?;
     let (names, names_at) = (count(file)?, number(file)?);
-    let (_exports, _exports_at) = (number(file)?, number(file)?);
-    let (imports, imports_at) = (count(file)?, number(file)?);
-
     file.seek(SeekFrom::Start(names_at.into()))?;
     let mut all = Vec::new();
     for _ in 0..names {
         all.push(name(file, version)?);
         let _flags = number(file)?;
     }
+    Ok(all)
+}
+
+/// Where the list of exports begins, which nobody here asks for.
+const EXPORTS_AT: u64 = 20;
+
+fn read(file: &mut (impl Read + Seek)) -> io::Result<Vec<String>> {
+    let all = names(file)?;
+    file.seek(SeekFrom::Start(EXPORTS_AT))?;
+    let (_exports, _exports_at) = (number(file)?, number(file)?);
+    let (imports, imports_at) = (count(file)?, number(file)?);
     let name = |at: i32| {
         let at = usize::try_from(at).map_err(|_| broken())?;
         all.get(at).ok_or_else(broken)
@@ -158,6 +175,12 @@ fn name(file: &mut impl Read, version: u32) -> io::Result<String> {
 /// A package that needs others and has nothing in it, for the tests.
 #[cfg(test)]
 pub(super) fn package(needs: &[&str]) -> Vec<u8> {
+    package_of(121, 0, needs)
+}
+
+/// The same, written by one of the games.
+#[cfg(test)]
+pub(crate) fn package_of(version: u16, by: u16, needs: &[&str]) -> Vec<u8> {
     let mut names = vec!["Core", "Package"];
     names.extend(needs);
     let mut table = Vec::new();
@@ -172,7 +195,7 @@ pub(super) fn package(needs: &[&str]) -> Vec<u8> {
     }
     let head = [
         TAG,
-        121,
+        u32::from(version) | u32::from(by) << 16,
         0,
         names.len() as u32,
         36,

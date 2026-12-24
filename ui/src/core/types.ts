@@ -319,6 +319,8 @@ export interface Find {
   /** Deck16 can do something with it here. */
   usable: boolean;
   note?: FindNote;
+  /** The other game it can be meant for just as well: the user says which. */
+  or?: string;
   /** Another copy of a game that is in the list as well. */
   copy?: boolean;
   /** Where it goes. Without one it stays where it is. */

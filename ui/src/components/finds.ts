@@ -6,7 +6,7 @@
 
 import type { App } from "../app.ts";
 import { chipCorner } from "./activity.ts";
-import { button } from "./controls.ts";
+import { button, segment } from "./controls.ts";
 import { lacksText } from "./demos.ts";
 import { openWorkDialog } from "./dialog.ts";
 import { toast } from "./toast.ts";
@@ -151,7 +151,14 @@ function noteText(app: App, { note, copy, what }: Find): string {
   }
 }
 
-function row(app: App, find: Find, changed: () => void): { element: HTMLElement; box: HTMLInputElement } {
+interface Row {
+  element: HTMLElement;
+  box: HTMLInputElement;
+  /** The game it is for, where the user was asked. */
+  game: () => string | null;
+}
+
+function row(app: App, find: Find, changed: () => void): Row {
   const box = h("input", {
     type: "checkbox",
     "aria-label": find.name,
@@ -173,6 +180,28 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
     : find.needs > 0
       ? app.text(shared ? "finds.needsWith" : "finds.needs", { size: size(find.needs), ...shared })
       : shared ? app.text("finds.onlyWith", shared) : "";
+  // Two games it can be for, and nothing in the files tells which.
+  const { what, or } = find;
+  let game: string | null = null;
+  const title = h("b", {}, whatText(app, find));
+  const place = h("span", { class: "find-where", tip: find.usable && find.target ? find.target : undefined }, where);
+  const pair = what.kind === "additions" && or ? [what.game, or].sort() : [];
+  const ask = pair.length === 0 ? null : h(
+    "span",
+    { class: "find-game" },
+    h("span", { class: "find-note" }, app.text("finds.whichGame")),
+    segment(
+      app.text("finds.whichGame"),
+      pair.map((id) => ({ value: id, label: app.nameOf(id) })),
+      (what as { game: string }).game,
+      (chosen) => {
+        game = chosen;
+        const now = { ...find, target: undefined, what: { ...what, game: chosen } } as Find;
+        title.textContent = whatText(app, now);
+        place.textContent = whereText(app, now);
+      },
+    ),
+  );
   const element = h(
     "label",
     { class: `find check${find.usable ? "" : " off"}` },
@@ -180,14 +209,15 @@ function row(app: App, find: Find, changed: () => void): { element: HTMLElement;
     h(
       "span",
       { class: "find-text" },
-      h("b", {}, whatText(app, find)),
+      title,
       h("span", { class: "find-name" }, [find.name, ...from].join(" · ")),
-      where ? h("span", { class: "find-where", tip: find.usable && find.target ? find.target : undefined }, where) : null,
+      where ? place : null,
+      ask,
       needs ? h("span", { class: "find-needs" }, needs) : null,
       note ? h("span", { class: "find-note" }, note) : null,
     ),
   );
-  return { element, box };
+  return { element, box, game: () => game };
 }
 
 /** The one look that is going on, if any: a second drop brings it back. */
@@ -360,6 +390,10 @@ export function showFinds(app: App, inView: string | null, onPage: boolean): Pro
       const bring = async () => {
         const ids = chosen();
         if (busy || ids.length === 0) return;
+        const games = rows.flatMap(({ find, game }): [number, string][] => {
+          const said = game();
+          return said ? [[find.id, said]] : [];
+        });
         const copy = copying();
         busy = true;
         problem.hidden = true;
@@ -368,10 +402,13 @@ export function showFinds(app: App, inView: string | null, onPage: boolean): Pro
         move(0);
         say("finds.chipBring", 0);
         go.classList.add("busy");
-        rows.forEach(({ box }) => (box.disabled = true));
+        rows.forEach(({ box, element }) => {
+          box.disabled = true;
+          element.querySelectorAll("button").forEach((one) => (one.disabled = true));
+        });
         copyBox.disabled = true;
         try {
-          done = await commands.bringDropped(ids, copy, ({ overall = 0 }: InstallProgress) => {
+          done = await commands.bringDropped(ids, games, copy, ({ overall = 0 }: InstallProgress) => {
             move(overall);
             where.textContent = `${percent(overall)} %`;
             say("finds.chipBring", overall);

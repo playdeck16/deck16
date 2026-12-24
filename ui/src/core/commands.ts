@@ -113,9 +113,11 @@ export const chooseOwn = (prompt: string) => call<boolean>("choose_own", { promp
 export const lookDropped = (inView: string | null, onPage: boolean, onProgress: (now: Looking) => void) =>
   callAndFollow<Find[], Looking>("look_dropped", { inView, onPage }, onProgress);
 
-/** Puts the chosen finds where they belong. */
-export const bringDropped = (chosen: number[], copy: boolean, onProgress: (progress: InstallProgress) => void) =>
-  callAndFollow<Brought, InstallProgress>("bring_dropped", { chosen, copy }, onProgress);
+/** Puts the chosen finds where they belong. `games`: for which game some of
+ *  them are, where the files leave that open. */
+export const bringDropped = (
+  chosen: number[], games: [number, string][], copy: boolean, onProgress: (progress: InstallProgress) => void,
+) => callAndFollow<Brought, InstallProgress>("bring_dropped", { chosen, games, copy }, onProgress);
 
 /** Ends the look at dropped files, or the work with them. */
 export const cancelDropped = () => call<void>("cancel_dropped");

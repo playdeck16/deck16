@@ -26,10 +26,11 @@ pub mod index;
 mod later;
 mod newer;
 mod own;
-mod package;
+pub(crate) mod package;
 mod plugin;
 mod sort;
 pub(crate) mod stock;
+pub(crate) mod told;
 pub mod umod;
 mod utcc;
 

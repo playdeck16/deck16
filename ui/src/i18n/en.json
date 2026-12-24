@@ -331,6 +331,7 @@
   "finds.nothingInside": "Deck16 looked inside, but there is nothing in it for an Unreal game.",
   "finds.solid": "An archive Deck16 cannot open",
   "finds.solidText": "There is a RAR archive here whose files are packed in one piece (“solid”). Deck16 cannot open that kind. Unpack it with another program and drop the unpacked folder in here.",
+  "finds.whichGame": "Which game is this for?",
   "finds.notFor": "This is made for {game}, not for {view}.",
   "finds.copy": "Another copy of the same game. One of them is enough.",
   "finds.unknownMore": "and {count} more files Deck16 cannot use",

@@ -27,6 +27,7 @@ use crate::install::{
     free_space, own, packs, same_drive, Cancel, InstallError, Progress, Ready, Step,
 };
 use crate::known::{self, Known, Near, Part};
+use crate::mods::told::{self, Told};
 use crate::mods::{self, stock, umod};
 use crate::platform::Os;
 use crate::play::{self, Installed};
@@ -201,6 +202,10 @@ pub struct Find {
     pub usable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
+    /// The other game a mod can be meant for just as well: the files do not
+    /// tell, both are here, and the user can say which, see [`choose`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub or: Option<String>,
     /// Where it goes. `None`: it stays where it is and Deck16 remembers the
     /// place.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -425,12 +430,30 @@ fn name_known_games(
             continue;
         };
         let theirs = known(archive).filter(|theirs| context.place(theirs).is_some());
-        let Some(theirs) = theirs.filter(|theirs| theirs != game) else {
+        let Some(theirs) = theirs else {
             continue;
         };
-        *game = theirs;
-        *installed = true;
-        find.note = not_for(&find.what, context);
+        find.or = None;
+        if theirs != *game {
+            *game = theirs;
+            *installed = true;
+        }
+        let before = find.note.take();
+        let before = before.filter(|note| !matches!(note, Note::NotFor { .. }));
+        find.note = not_for(&find.what, None, context).or(before);
+    }
+}
+
+/// Takes a mod for the other game it can be meant for, where the user said
+/// so. Anything else that is asked for changes nothing.
+pub fn choose(finds: &mut [Find], games: &BTreeMap<u32, String>) {
+    for find in finds {
+        let wanted = games
+            .get(&find.id)
+            .filter(|game| find.or.as_ref() == Some(*game));
+        if let (Some(wanted), What::Additions { game, .. }) = (wanted, &mut find.what) {
+            find.or = Some(std::mem::replace(game, wanted.clone()));
+        }
     }
 }
 
@@ -462,6 +485,7 @@ fn look_files(
         entire: false,
         ready: false,
         copy: false,
+        or: None,
         folders: Vec::new(),
         what,
         source,
@@ -614,12 +638,17 @@ fn look_files(
         } else if umod::is_package(&name) {
             // A package of one mod; its name says which engine it is for.
             let mut names = vec![name.clone()];
+            let mut told = Told::default();
             if let Ok(items) = umod::list(&file) {
                 names.extend(items.iter().map(|item| last_name(&item.name)));
+                for item in to_ask(items, |item| last_name(&item.name)) {
+                    let start = umod::start(&file, &item, told::START as u64);
+                    told.hear(&last_name(&item.name), &start.unwrap_or_default());
+                }
             }
             let sure = marked_for(names.iter().map(String::as_str));
             names.retain(|one| is_part(one));
-            let mut what = parts_of(&names, sure, context);
+            let (mut what, or) = parts_told(&names, sure, told, context);
             if let What::Additions { files, .. } = &mut what {
                 *files = (*files - 1).max(1);
             }
@@ -628,7 +657,8 @@ fn look_files(
                 entries: Vec::new(),
             };
             let mut found = find(name, size, what, source);
-            found.note = not_for(&found.what, context);
+            found.note = not_for(&found.what, or.as_deref(), context);
+            found.or = or;
             finds.push(found);
         } else if has(&name, demos::ENDINGS) {
             let (what, note) = recording(&file, context);
@@ -747,24 +777,8 @@ fn look_files(
     }
     if !loose_parts.is_empty() {
         let names: Vec<String> = loose_parts.iter().map(|file| file_name(file)).collect();
-        let mut what = parts_of(&names, marked, context);
-        if matches!(&what, What::Additions { game, .. } if game == "ut2003") && marked.is_none() {
-            let packages = loose_parts
-                .iter()
-                .filter(|file| has(&file_name(file), PACKAGES));
-            let start = |file: &PathBuf| {
-                let mut start = Vec::new();
-                let read =
-                    fs::File::open(file).and_then(|file| file.take(8).read_to_end(&mut start));
-                read.map(|_| start).unwrap_or_default()
-            };
-            if packages
-                .take(ASKED)
-                .any(|file| made_with_2004(&start(file)))
-            {
-                what = parts_of(&names, Some("ut2004"), context);
-            }
-        }
+        let told = told_by_files(&loose_parts);
+        let (mut what, or) = parts_told(&names, marked, told, context);
         // What Unreal Tournament 3 is to know of a mod is in its settings,
         // and where it is to find them in the folders they are in.
         let mut folders = Vec::new();
@@ -780,7 +794,8 @@ fn look_files(
         }
         let size = size_of(&loose_parts);
         let mut found = find(names[0].clone(), size, what, Source::Files(Vec::new()));
-        found.note = not_for(&found.what, context);
+        found.note = not_for(&found.what, or.as_deref(), context);
+        found.or = or;
         found.more = loose_parts.len() as u32 - 1;
         found.folders = folders;
         found.source = Source::Files(loose_parts);
@@ -1037,54 +1052,161 @@ fn marked_for<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'static str> 
     }
 }
 
-/// Files that begin with the number of the engine they were made with.
-const PACKAGES: &[&str] = &["ut2", "u", "utx", "uax", "usx", "ukx"];
+/// Files that say which game they were made with, those that say most first.
+const TELLING: &[&str] = &[
+    "unr", "ut2", "u", "int", "utx", "uax", "usx", "ukx", "umx", "ini",
+];
 /// How many of them are asked, and how much is unpacked for that at most.
 const ASKED: usize = 12;
 const ASKED_WITHIN: u64 = 300 * 1024 * 1024;
 
-/// Whether a file was made with Unreal Tournament 2004. The packages of
-/// 2003 go up to 121, all of its own and those of its last patch; from 122
-/// on they are of 2004.
-fn made_with_2004(start: &[u8]) -> bool {
-    start.starts_with(&[0xc1, 0x83, 0x2a, 0x9e])
-        && start.get(4..6).is_some_and(|version| {
-            (122..=128).contains(&u16::from_le_bytes([version[0], version[1]]))
-        })
+/// The files to ask: of each kind some, before there are more of one.
+fn to_ask<T>(files: Vec<T>, name: impl Fn(&T) -> String) -> Vec<T> {
+    let mut seen = [0usize; TELLING.len()];
+    let mut asked: Vec<((usize, usize), T)> = Vec::new();
+    for file in files {
+        let name = name(&file);
+        let Some(kind) = TELLING.iter().position(|ending| has(&name, &[ending])) else {
+            continue;
+        };
+        asked.push(((seen[kind] / 3, kind), file));
+        seen[kind] += 1;
+    }
+    asked.sort_by_key(|(place, _)| *place);
+    asked.truncate(ASKED);
+    asked.into_iter().map(|(_, file)| file).collect()
 }
 
-/// The same for what is in an archive. Asked only where it matters: for
-/// what would go to Unreal Tournament 2003.
-fn packed_for_2004(
+/// What the files in an archive say about their game.
+fn told_in_archive(
     archive: &Path,
     listed: &[Listed],
     unpacked: u64,
     go_on: &mut dyn FnMut() -> bool,
-) -> bool {
-    let packages = listed.iter().filter(|file| has(&file.path, PACKAGES));
-    let asked: Vec<&str> = packages
-        .map(|file| file.path.as_str())
-        .take(ASKED)
-        .collect();
+) -> Told {
+    let mut told = Told::default();
+    let paths = listed.iter().map(|file| file.path.as_str()).collect();
+    let asked = to_ask(paths, |path| (*path).to_owned());
     if asked.is_empty() || unpacked > ASKED_WITHIN {
-        return false;
+        return told;
     }
-    let mut peek = |path: &str, _: u64| if asked.contains(&path) { 8 } else { 0 };
-    list_archive(archive, &ExtractLimits::default(), &mut peek, go_on)
-        .is_ok_and(|listed| listed.iter().any(|file| made_with_2004(&file.start)))
+    // Some setups do not say how large their files are.
+    let mut peek = |path: &str, size: u64| match (asked.contains(&path), size) {
+        (false, _) => 0,
+        (true, 0) => told::START,
+        // Not a byte more: at the end of a file some archives fail.
+        (true, size) => size.min(told::START as u64) as usize,
+    };
+    let read = list_archive(archive, &ExtractLimits::default(), &mut peek, go_on);
+    for file in read.unwrap_or_default() {
+        told.hear(&file.path, &file.start);
+    }
+    told
+}
+
+/// The same for files as they lie there.
+fn told_by_files(files: &[PathBuf]) -> Told {
+    let mut told = Told::default();
+    for file in to_ask(files.iter().collect(), |file| file_name(file)) {
+        let mut start = Vec::new();
+        let most = told::START as u64;
+        if fs::File::open(file)
+            .and_then(|file| file.take(most).read_to_end(&mut start))
+            .is_ok()
+        {
+            told.hear(&file_name(file), &start);
+        }
+    }
+    told
+}
+
+/// Which game these are for, by their names, by what the files say and, where
+/// that leaves it open, by the page the user is on. The second answer is the
+/// other game they can be meant for just as well.
+fn parts_told(
+    names: &[String],
+    marked: Option<&'static str>,
+    told: Told,
+    context: &Context,
+) -> (What, Option<String>) {
+    let what = parts_of(names, marked, context);
+    let of_one =
+        |name: &String| has(name, &["un2"]) || LATER.iter().any(|(ending, _)| has(name, &[ending]));
+    let What::Additions { game: plain, .. } = &what else {
+        return (what, None);
+    };
+    if marked.is_some() || names.iter().any(of_one) {
+        return (what, None);
+    }
+    // Mods for the later engine may bring textures of the first one along.
+    let later = names.iter().any(|name| has(name, SECOND_ENGINE))
+        && !names.iter().any(|name| has(name, &["unr"]));
+    if let Some(sure) = told.sure().filter(|game| !later || *game != "ut99") {
+        return (parts_of(names, Some(sure), context), None);
+    }
+    let plain = plain.as_str();
+    let (first, second) = (["unreal", "ut99"], ["ut2003", "ut2004"]);
+    let two = if later || told.second_engine {
+        second
+    } else if told.first_engine || first.contains(&plain) {
+        first
+    } else {
+        return (what, None);
+    };
+    let is = |game: &str| context.place(game).is_some();
+    let other = |game: &str| if game == two[0] { two[1] } else { two[0] };
+    let view = two
+        .into_iter()
+        .find(|game| context.in_view.as_deref() == Some(*game) && is(game));
+    let plain = two
+        .into_iter()
+        .find(|game| *game == plain)
+        .unwrap_or(two[1]);
+    // Mods for 2004 were made with the tools of 2003, too. Then only a name
+    // may tell.
+    let named = |years: [&str; 2]| {
+        let mut names = names.iter().map(|name| name.to_ascii_lowercase());
+        names.any(|name| years.iter().any(|year| name.contains(year)))
+    };
+    let leans = match told.leans() {
+        Some("ut2003") if named(["2k4", "2004"]) && !named(["2k3", "2003"]) => Some("ut2004"),
+        leans => leans.filter(|game| two.contains(game)),
+    };
+    let read = if later {
+        told.second_engine
+    } else {
+        told.first_engine || told.second_engine
+    };
+    // Every map for Unreal Tournament takes something of its own, so one that
+    // takes only from Unreal is none, whatever page is open.
+    let maps = names.iter().any(|name| has(name, &["unr"]));
+    let game = match view {
+        _ if maps && leans == Some("unreal") => "unreal",
+        Some(view) if read => view,
+        _ => leans.unwrap_or(plain),
+    };
+    let game = if read && !is(game) && is(other(game)) {
+        other(game)
+    } else {
+        game
+    };
+    let agreed = view == Some(game) && leans == Some(game);
+    let or = (is(game) && is(other(game)) && !agreed).then(|| other(game).to_owned());
+    (parts_of(names, Some(game), context), or)
 }
 
 /// Says so where a find is for the other one of two games that are easily
 /// mixed up than the one the user is looking at.
-fn not_for(what: &What, context: &Context) -> Option<Note> {
+fn not_for(what: &What, or: Option<&str>, context: &Context) -> Option<Note> {
     let (What::Additions { game, .. }, Some(view)) = (what, context.in_view.as_deref()) else {
         return None;
     };
     let mixed_up = matches!(
         (view, game.as_str()),
-        ("ut2003", "ut2004") | ("ut2004", "ut2003")
+        ("ut2003", "ut2004") | ("ut2004", "ut2003") | ("unreal", "ut99") | ("ut99", "unreal")
     );
-    (mixed_up && context.place(view).is_some()).then(|| Note::NotFor {
+    // Where the user can choose, the choice says it.
+    (mixed_up && or.is_none() && context.place(view).is_some()).then(|| Note::NotFor {
         game: view.to_owned(),
     })
 }
@@ -1104,12 +1226,12 @@ fn parts_of(names: &[String], sure: Option<&'static str>, context: &Context) -> 
     let code = names.iter().all(|name| has(name, &["u", "int"]));
     let game = if let Some((_, game)) = later {
         game
-    } else if code && in_view == Some("ut3") && is("ut3") {
-        "ut3"
     } else if names.iter().any(|name| has(name, &["un2"])) {
         "unreal2"
     } else if let Some(game) = sure {
         game
+    } else if code && in_view == Some("ut3") && is("ut3") {
+        "ut3"
     } else if names.iter().any(|name| has(name, SECOND_ENGINE)) {
         match in_view {
             Some(game @ ("ut2003" | "ut2004")) if is(game) => game,
@@ -1190,6 +1312,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         entire: false,
         ready: false,
         copy: false,
+        or: None,
         folders: Vec::new(),
         what,
         source: Source::Packed {
@@ -1402,16 +1525,12 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
             return Looked::Finds(vec![whole(What::Textures { game })]);
         }
         let marked = marked_for(names.iter().copied());
-        let mut what = parts_of(&packages, marked, context);
-        if matches!(&what, What::Additions { game, .. } if game == "ut2003")
-            && marked.is_none()
-            && packed_for_2004(archive, &listed, unpacked, go_on)
-        {
-            what = parts_of(&packages, Some("ut2004"), context);
-        }
-        let note = not_for(&what, context).or(solid.then_some(Note::Solid));
+        let told = told_in_archive(archive, &listed, unpacked, go_on);
+        let (what, or) = parts_told(&packages, marked, told, context);
+        let note = not_for(&what, or.as_deref(), context).or(solid.then_some(Note::Solid));
         return Looked::Finds(vec![Find {
             note,
+            or,
             ..whole(what)
         }]);
     }
@@ -2399,7 +2518,7 @@ mod tests {
         pack(&from, &archive, "ustar");
         let seen = |here: &[&str], theirs: Option<&str>| {
             let context = context(dir.path(), None, here);
-            let mut finds = look_files(&[archive.clone()], &context, 0, &mut |_| true);
+            let mut finds = look_files(std::slice::from_ref(&archive), &context, 0, &mut |_| true);
             name_known_games(&mut finds, &context, &mut |asked| {
                 assert_eq!(asked, archive);
                 theirs.map(str::to_owned)
@@ -3944,5 +4063,119 @@ mod tests {
                 "{page}: {what:?}"
             );
         }
+    }
+
+    #[test]
+    fn what_the_files_say_counts_more_than_their_names_and_the_page() {
+        use crate::mods::package::package_of;
+        let dir = tempfile::tempdir().unwrap();
+        let all = ["unreal", "ut99", "ut2003", "ut2004", "ut3"];
+        let case = |name: &str, files: &[(&str, Vec<u8>)]| {
+            let folder = dir.path().join(name);
+            for (file, bytes) in files {
+                put(&folder.join(file), bytes);
+            }
+            let zip = dir.path().join(format!("{name}.zip"));
+            pack(&folder, &zip, "zip");
+            let umod = dir.path().join(format!("{name}.umod"));
+            let packed: Vec<(&str, &[u8])> =
+                files.iter().map(|(n, bytes)| (*n, &bytes[..])).collect();
+            put(&umod, &umod::tests::package(&packed));
+            (folder, zip, umod)
+        };
+        let seen = |file: &Path, view: &str, here: &[&str]| {
+            let context = context(dir.path(), Some(view), here);
+            let finds = look_at(file, &context);
+            assert_eq!(finds.len(), 1, "{file:?}");
+            let What::Additions { game, .. } = &finds[0].what else {
+                panic!("{file:?}: {:?}", finds[0].what);
+            };
+            (game.clone(), finds[0].or.clone())
+        };
+        let old = |needs: &[&str]| package_of(68, 0, needs);
+        let sure = |game: &str| (game.to_owned(), None);
+        let or = |game: &str, other: &str| (game.to_owned(), Some(other.to_owned()));
+        // The name says Unreal Tournament, whichever it is.
+        let ut99 = case(
+            "ut99",
+            &[("DM-A.unr", old(&["Engine", "Botpack", "UnrealI"]))],
+        );
+        let unreal = case("unreal", &[("DM-B.unr", old(&["Engine", "UnrealShare"]))]);
+        let skin = case("skin", &[("Mine.utx", old(&["Engine"]))]);
+        let v2003 = case("v2003", &[("DM-C.ut2", package_of(121, 29, &["Engine"]))]);
+        let named = case("named", &[("My2k4.utx", package_of(121, 29, &["Engine"]))]);
+        let v2004 = case("v2004", &[("Mine.u", package_of(128, 29, &["Engine"]))]);
+        let ut3 = case("ut3", &[("Mine.u", package_of(512, 0, &["Engine"]))]);
+        for page in all {
+            for file in [&ut99.0, &ut99.1, &ut99.2] {
+                assert_eq!(seen(file, page, &all), sure("ut99"), "{page}");
+            }
+            for file in [&unreal.0, &unreal.1, &unreal.2] {
+                let wanted = match page {
+                    "unreal" => sure("unreal"),
+                    _ => or("unreal", "ut99"),
+                };
+                assert_eq!(seen(file, page, &all), wanted, "{page}");
+            }
+            for file in [&skin.0, &skin.1, &skin.2] {
+                let wanted = match page {
+                    "unreal" => or("unreal", "ut99"),
+                    _ => or("ut99", "unreal"),
+                };
+                assert_eq!(seen(file, page, &all), wanted, "{page}");
+            }
+            for file in [&v2003.0, &v2003.1] {
+                let wanted = match page {
+                    "ut2003" => sure("ut2003"),
+                    "ut2004" => or("ut2004", "ut2003"),
+                    _ => or("ut2003", "ut2004"),
+                };
+                assert_eq!(seen(file, page, &all), wanted, "{page}");
+            }
+            let wanted = match page {
+                "ut2003" => or("ut2003", "ut2004"),
+                "ut2004" => sure("ut2004"),
+                _ => or("ut2004", "ut2003"),
+            };
+            assert_eq!(seen(&named.1, page, &all), wanted, "{page}");
+            for file in [&v2004.0, &v2004.1] {
+                assert_eq!(seen(file, page, &all), sure("ut2004"), "{page}");
+            }
+            for file in [&ut3.0, &ut3.1] {
+                assert_eq!(seen(file, page, &all), sure("ut3"), "{page}");
+            }
+        }
+        // With one of the two there is nothing to ask.
+        assert_eq!(seen(&unreal.1, "unreal", &["unreal"]), sure("unreal"));
+        assert_eq!(seen(&skin.1, "ut2004", &["unreal"]), sure("unreal"));
+        assert_eq!(seen(&v2003.1, "ut2004", &["ut2004"]), sure("ut2004"));
+        // For a game that is not here it says so.
+        let without = context(dir.path(), Some("unreal"), &["unreal"]);
+        let finds = look_at(&ut99.1, &without);
+        assert!(!finds[0].usable);
+        assert!(matches!(&finds[0].what, What::Additions { game, .. } if game == "ut99"));
+    }
+
+    #[test]
+    fn the_user_says_which_game_it_is_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let skin = dir.path().join("mine/Skin.utx");
+        put(&skin, b"textures");
+        let mut context = context(dir.path(), Some("ut99"), &["unreal", "ut99"]);
+        context.library = true;
+        let brought = |games: &[(u32, &str)]| {
+            let mut finds = look_at(&skin, &context);
+            let games = games.iter().map(|(id, game)| (*id, (*game).to_owned()));
+            choose(&mut finds, &games.collect());
+            let cancel = Cancel::default();
+            let brought = bring(&finds, &[0], false, &context, &cancel, &mut |_| {}).unwrap();
+            brought.mods[0].game.clone()
+        };
+        assert_eq!(brought(&[]), "ut99");
+        assert_eq!(brought(&[(0, "unreal")]), "unreal");
+        assert_eq!(brought(&[(0, "ut99")]), "ut99");
+        // Only what was offered.
+        assert_eq!(brought(&[(0, "ut2004")]), "ut99");
+        assert_eq!(brought(&[(1, "unreal")]), "ut99");
     }
 }

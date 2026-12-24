@@ -91,6 +91,15 @@ pub fn list(path: &Path) -> io::Result<Vec<Item>> {
         .collect()
 }
 
+/// The first bytes of a file in the package.
+pub fn start(package: &Path, item: &Item, most: u64) -> io::Result<Vec<u8>> {
+    let mut file = File::open(package)?;
+    file.seek(SeekFrom::Start(item.offset))?;
+    let mut start = Vec::new();
+    file.take(item.size.min(most)).read_to_end(&mut start)?;
+    Ok(start)
+}
+
 /// Copies a file out of the package.
 pub fn take(package: &Path, item: &Item, target: &Path) -> io::Result<()> {
     let mut file = File::open(package)?;
@@ -130,7 +139,7 @@ fn index(list: &mut &[u8]) -> io::Result<i64> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A package as the tool of the games makes it.

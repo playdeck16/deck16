@@ -557,6 +557,7 @@ fn a_mod_of_the_users_own_comes_in_and_goes_again() {
             files,
             packed,
             folders: Vec::new(),
+            sure: false,
         };
         let taken = game
             .mods
@@ -592,6 +593,63 @@ fn a_mod_of_the_users_own_comes_in_and_goes_again() {
 }
 
 #[test]
+fn what_the_files_prove_wins_over_the_index_but_moves_nothing() {
+    let entry = |game: &str| {
+        Some(Entry {
+            page: "page".into(),
+            name: "Killbox".into(),
+            kind: Kind::Map,
+            author: "Somebody".into(),
+            date: String::new(),
+            description: String::new(),
+            picture: None,
+            game: Some(game.into()),
+            link: None,
+            source: None,
+        })
+    };
+    let mut own = Own {
+        game: "ut99".into(),
+        name: "killbox".into(),
+        files: Vec::new(),
+        packed: true,
+        folders: Vec::new(),
+        sure: true,
+    };
+    let game = |own: &Own, games: &[&str]| of_index(entry("unreal"), own, games)?.game;
+    let both = ["unreal", "ut99"];
+    assert_eq!(game(&own, &both).as_deref(), Some("ut99"));
+    // The rest of what the index knows stays.
+    let known = of_index(entry("unreal"), &own, &both).unwrap();
+    assert_eq!(
+        (known.name.as_str(), known.author.as_str()),
+        ("Killbox", "Somebody")
+    );
+    assert_eq!(game(&own, &["unreal"]).as_deref(), Some("unreal"));
+    assert_eq!(game(&own, &["ut2004"]), None);
+    own.sure = false;
+    assert_eq!(game(&own, &both).as_deref(), Some("unreal"));
+
+    // What is in the library stays with its game, however it comes again.
+    let here = Game::new();
+    let file = here.dir.path().join("Mine.umod");
+    fs::write(
+        &file,
+        umod::tests::package(&[("Maps\\DM-Mine.unr", b"map")]),
+    )
+    .unwrap();
+    own.files = vec![file];
+    own.game = "unreal".into();
+    let cancel = Cancel::default();
+    let first = here.mods.bring(&own, &both, &cancel, &mut |_| ()).unwrap();
+    own.game = "ut99".into();
+    own.sure = true;
+    let again = here.mods.bring(&own, &both, &cancel, &mut |_| ()).unwrap();
+    assert_eq!((first.fresh, again.fresh), (true, false));
+    assert_eq!((again.id, again.game.as_str()), (first.id, "unreal"));
+}
+
+#[test]
 fn maps_on_a_disc_come_into_the_library() {
     let game = Game::new();
     let before = game.files();
@@ -621,6 +679,7 @@ fn maps_on_a_disc_come_into_the_library() {
         files: vec![image.clone()],
         packed: true,
         folders: Vec::new(),
+        sure: false,
     };
     let taken = game
         .mods
@@ -657,6 +716,7 @@ fn a_mod_in_a_setup_for_windows_comes_in_and_goes_again() {
                 files: vec![file.clone()],
                 packed: true,
                 folders: Vec::new(),
+                sure: false,
             };
             let taken = game
                 .mods
@@ -736,6 +796,7 @@ fn own(game: &str, dir: &Path, files: &[(&str, Vec<u8>)]) -> Own {
         files: files.collect(),
         packed: false,
         folders: Vec::new(),
+        sure: false,
     }
 }
 
@@ -847,6 +908,7 @@ fn a_dropped_folder_for_ut3_keeps_its_places() {
         files: vec![settings.clone(), figures, another],
         packed: false,
         folders: vec![folder],
+        sure: false,
     };
     let cancel = Cancel::default();
     let taken = game.mods.bring(&own, &["ut3"], &cancel, &mut |_| ());

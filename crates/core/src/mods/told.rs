@@ -31,9 +31,43 @@ pub struct Told {
     ut2004: bool,
     unreal2: bool,
     ut3: bool,
+    /// The one game every map and all code in it can only be for.
+    proof: Proof,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Proof {
+    #[default]
+    None,
+    Of(&'static str),
+    /// Some of it can be for another one, or there are parts for several.
+    Mixed,
 }
 
 impl Told {
+    /// Takes in what one map or package of code can only be for.
+    fn prove(&mut self, name: &str, game: Option<&'static str>) {
+        let telling = ["unr", "ut2", "un2", "ut3", "u"];
+        let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+        if !telling.iter().any(|one| ending.eq_ignore_ascii_case(one)) {
+            return;
+        }
+        self.proof = match (self.proof, game) {
+            (Proof::None, Some(game)) => Proof::Of(game),
+            (Proof::Of(before), Some(game)) if before == game => Proof::Of(game),
+            _ => Proof::Mixed,
+        };
+    }
+
+    /// The game that is proven by every map and all code that was read, not
+    /// by names or texts. This counts more than what a list says.
+    pub fn proven(&self) -> Option<&'static str> {
+        match self.proof {
+            Proof::Of(game) if self.sure() == Some(game) => Some(game),
+            _ => None,
+        }
+    }
+
     /// Takes in a file, or the start of one.
     pub fn hear(&mut self, name: &str, start: &[u8]) {
         let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
@@ -57,9 +91,11 @@ impl Told {
                     return;
                 };
                 self.first_engine = true;
+                let own = names.iter().any(|one| one.eq_ignore_ascii_case("botpack"));
+                self.prove(name, own.then_some("ut99"));
+                self.ut99 |= own;
                 for name in names {
                     match name.to_ascii_lowercase().as_str() {
-                        "botpack" => self.ut99 = true,
                         "upak" => self.gold = true,
                         "unreali" | "unrealshare" => self.older = true,
                         _ => {}
@@ -67,16 +103,22 @@ impl Told {
                 }
             }
             // Unreal II, and its game for several, which leaves the makers out.
-            100..=128 if by == 2609 => self.unreal2 = true,
-            126 if by == 0 => self.unreal2 = true,
+            100..=128 if by == 2609 || (version, by) == (126, 0) => {
+                self.unreal2 = true;
+                self.prove(name, Some("unreal2"));
+            }
             // The packages of 2003 go up to 121, all of its own and those of
             // its last patch; from 122 on they are of 2004.
             100..=128 => {
                 self.second_engine = true;
                 self.ut2004 |= version >= 122;
+                self.prove(name, (version >= 122).then_some("ut2004"));
             }
             // Unreal Tournament 3 writes 512.
-            400..=600 => self.ut3 = true,
+            400..=600 => {
+                self.ut3 = true;
+                self.prove(name, Some("ut3"));
+            }
             _ => {}
         }
     }
@@ -149,6 +191,27 @@ mod tests {
             let told = told(&[("Mine.u", package::package_of(version, by, &["Engine"]))]);
             assert_eq!((told.sure(), told.leans()), (sure, leans), "{version}");
         }
+    }
+
+    #[test]
+    fn proven_is_only_what_all_maps_and_code_say() {
+        let old = |needs: &[&str]| package::package_of(69, 0, needs);
+        let late = |version| package::package_of(version, 29, &["Engine"]);
+        let (ut, plain) = (old(&["Engine", "Botpack"]), old(&["Engine"]));
+        let proven = |files: &[(&str, &Vec<u8>)]| {
+            let files: Vec<_> = files.iter().map(|(n, b)| (*n, (*b).clone())).collect();
+            told(&files).proven()
+        };
+        // Textures need nothing of a game.
+        assert_eq!(proven(&[("a.unr", &ut), ("a.utx", &plain)]), Some("ut99"));
+        assert_eq!(proven(&[("a.unr", &ut), ("b.unr", &plain)]), None);
+        assert_eq!(proven(&[("a.utx", &ut)]), None);
+        assert_eq!(proven(&[("a.ut2", &late(128))]), Some("ut2004"));
+        assert_eq!(proven(&[("a.ut2", &late(128)), ("b.u", &late(121))]), None);
+        assert_eq!(proven(&[("a.ut2", &late(121))]), None);
+        // For two games at once.
+        assert_eq!(proven(&[("a.u", &ut), ("b.u", &late(128))]), None);
+        assert_eq!(proven(&[("a.int", &b"Botpack.Cat".to_vec())]), None);
     }
 
     #[test]

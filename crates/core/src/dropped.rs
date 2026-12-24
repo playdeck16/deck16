@@ -206,6 +206,10 @@ pub struct Find {
     /// tell, both are here, and the user can say which, see [`choose`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub or: Option<String>,
+    /// Its maps and code can only be for the game it is named for: that
+    /// counts more than what the index says.
+    #[serde(skip)]
+    pub proven: bool,
     /// Where it goes. `None`: it stays where it is and Deck16 remembers the
     /// place.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -433,6 +437,10 @@ fn name_known_games(
         let Some(theirs) = theirs else {
             continue;
         };
+        // The archive has some under the wrong game.
+        if find.proven && context.place(game).is_some() {
+            continue;
+        }
         find.or = None;
         if theirs != *game {
             *game = theirs;
@@ -486,6 +494,7 @@ fn look_files(
         ready: false,
         copy: false,
         or: None,
+        proven: false,
         folders: Vec::new(),
         what,
         source,
@@ -659,6 +668,7 @@ fn look_files(
             let mut found = find(name, size, what, source);
             found.note = not_for(&found.what, or.as_deref(), context);
             found.or = or;
+            found.proven = proven(told, &found.what);
             finds.push(found);
         } else if has(&name, demos::ENDINGS) {
             let (what, note) = recording(&file, context);
@@ -796,6 +806,7 @@ fn look_files(
         let mut found = find(names[0].clone(), size, what, Source::Files(Vec::new()));
         found.note = not_for(&found.what, or.as_deref(), context);
         found.or = or;
+        found.proven = proven(told, &found.what);
         found.more = loose_parts.len() as u32 - 1;
         found.folders = folders;
         found.source = Source::Files(loose_parts);
@@ -1120,6 +1131,11 @@ fn told_by_files(files: &[PathBuf]) -> Told {
     told
 }
 
+/// Whether the files prove the very game something was named for.
+fn proven(told: Told, what: &What) -> bool {
+    matches!(what, What::Additions { game, .. } if told.proven() == Some(game))
+}
+
 /// Which game these are for, by their names, by what the files say and, where
 /// that leaves it open, by the page the user is on. The second answer is the
 /// other game they can be meant for just as well.
@@ -1313,6 +1329,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         ready: false,
         copy: false,
         or: None,
+        proven: false,
         folders: Vec::new(),
         what,
         source: Source::Packed {
@@ -1531,6 +1548,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         return Looked::Finds(vec![Find {
             note,
             or,
+            proven: proven(told, &what),
             ..whole(what)
         }]);
     }
@@ -2087,6 +2105,7 @@ pub fn bring(
                     files: source.files(),
                     packed: matches!(source, Source::Packed { .. }),
                     folders: find.folders.clone(),
+                    sure: find.proven,
                 });
                 continue;
             }
@@ -4177,5 +4196,29 @@ mod tests {
         // Only what was offered.
         assert_eq!(brought(&[(0, "ut2004")]), "ut99");
         assert_eq!(brought(&[(1, "unreal")]), "ut99");
+    }
+
+    #[test]
+    fn what_is_proven_counts_more_than_the_index() {
+        use crate::mods::package::package_of;
+        let dir = tempfile::tempdir().unwrap();
+        let named = |needs: &[&str], here: &[&str]| {
+            let zip = dir.path().join("mine.zip");
+            let folder = dir.path().join("mine");
+            put(&folder.join("DM-Mine.unr"), &package_of(69, 0, needs));
+            pack(&folder, &zip, "zip");
+            let context = context(dir.path(), Some("unreal"), here);
+            let mut finds = look_at(&zip, &context);
+            name_known_games(&mut finds, &context, &mut |_| Some("unreal".to_owned()));
+            let What::Additions { game, .. } = &finds[0].what else {
+                panic!("{:?}", finds[0].what);
+            };
+            (game.clone(), finds[0].proven)
+        };
+        let both = ["unreal", "ut99"];
+        assert_eq!(named(&["Botpack"], &both), ("ut99".to_owned(), true));
+        // The index decides where nothing is proven, or only its game is here.
+        assert_eq!(named(&["Engine"], &both).0, "unreal");
+        assert_eq!(named(&["Botpack"], &["unreal"]).0, "unreal");
     }
 }

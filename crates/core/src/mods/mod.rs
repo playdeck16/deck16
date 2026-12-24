@@ -388,6 +388,8 @@ pub struct Own {
     /// The folders the user dropped them in. Below these the files keep
     /// their places, which say where the later games want them.
     pub folders: Vec<PathBuf>,
+    /// Its files prove the game: the index is not asked for that.
+    pub sure: bool,
 }
 
 /// What became of a mod the user brought.
@@ -446,6 +448,19 @@ impl Own {
     }
 }
 
+/// What the index says of a mod the user brought, for the game it goes to:
+/// its own one if the files prove that, else the one named there. Nothing
+/// where that one is not on this machine.
+fn of_index(entry: Option<Entry>, own: &Own, games: &[&str]) -> Option<Entry> {
+    let mut entry = entry?;
+    if own.sure && games.contains(&own.game.as_str()) {
+        entry.game = Some(own.game.clone());
+    }
+    let here = entry.game.as_deref();
+    here.is_some_and(|game| games.contains(&game))
+        .then_some(entry)
+}
+
 /// The game the index has this very archive or package for, by its sum.
 /// The whole file is read for that, a megabyte at a time.
 pub fn known_game(archive: &Path, go_on: &mut dyn FnMut() -> bool) -> Option<String> {
@@ -458,6 +473,7 @@ pub fn known_game(archive: &Path, go_on: &mut dyn FnMut() -> bool) -> Option<Str
         files: vec![archive.to_owned()],
         packed: true,
         folders: Vec::new(),
+        sure: false,
     };
     index::by_sum(&own.id(go_on).ok()?)?.game
 }
@@ -1013,7 +1029,9 @@ impl Mods {
     /// Takes a mod of the user's own into the library: one archive or
     /// package, or files as they lie there. They stay as they are. Changes
     /// nothing in the game. `games` are the ones on this machine: what the
-    /// index knows goes to the game it names there, if that one is here.
+    /// index knows goes to the game it names there, if that one is here and
+    /// the files do not prove another. What is in the library already stays
+    /// with the game it is there for.
     pub fn bring(
         &self,
         own: &Own,
@@ -1025,26 +1043,20 @@ impl Mods {
             return Err(ModError::Nothing(own.name.clone()));
         };
         let id = own.id(&mut || !cancel.is_set())?;
-        let known = index::by_sum(&id).filter(|entry| {
-            entry
-                .game
-                .as_deref()
-                .is_some_and(|game| games.contains(&game))
-        });
+        if let Some(there) = self.load().mods.into_iter().find(|owned| owned.id == id) {
+            return Ok(Taken {
+                id,
+                game: there.game,
+                fresh: false,
+            });
+        }
+        let known = of_index(index::by_sum(&id), own, games);
         let game = known
             .as_ref()
             .and_then(|entry| entry.game.clone())
             .unwrap_or_else(|| own.game.clone());
         if !possible(&game) {
             return Err(ModError::NoShelf(game));
-        }
-        let taken = |fresh| Taken {
-            id: id.clone(),
-            game: game.clone(),
-            fresh,
-        };
-        if self.has(&id) {
-            return Ok(taken(false));
         }
         let work = Work::begin(&self.data_dir, &id)?;
         let unpacked = work.0.join(UNPACKED);
@@ -1098,7 +1110,11 @@ impl Mods {
             ..archive::Download::default()
         };
         self.lay_in(&game, &entry, &download, &work, cancel)?;
-        Ok(taken(true))
+        Ok(Taken {
+            id,
+            game,
+            fresh: true,
+        })
     }
 
     fn has(&self, id: &str) -> bool {

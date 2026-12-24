@@ -11,7 +11,7 @@ import type { GameOverview, Mod, Server, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
 import { picturesOf } from "../src/components/exhibit.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
-import { contentsOf, percentOf, playedMaps, yearOf } from "../src/data/mods.ts";
+import { contentsOf, lackingMod, percentOf, playedMaps, yearOf } from "../src/data/mods.ts";
 import { mapsOf, PICKS } from "../src/data/picks.ts";
 import { isPort, listTitles } from "../src/data/titles.ts";
 import { ROOMS } from "../src/data/vault.ts";
@@ -314,6 +314,25 @@ test("what is in a mod is counted by what it is, wherever its folder lies", () =
 test("the archive writes dates in more than one way", () => {
   const years = ["2002-09-01", "07-2022", "1999-09", "", "Unknown"].map((date) => yearOf(mod({ date })));
   assert.deepEqual(years, ["2002", "2022", "1999", "", ""]);
+});
+
+test("the mod that lacks something is named, not the game", () => {
+  const pack = ["SkaarjPack"];
+  const own = mod({ id: "own", needs: pack, maps: ["DM-Own"], own_start: true });
+  const maps = mod({ id: "maps", maps: ["DM-Whole"] });
+  const chaos = mod({ id: "chaos", needs: ["Other", ...pack], maps: ["DM-Chaos"] });
+  const all = [own, maps, chaos];
+  const named = (first: Parameters<typeof lackingMod>[2], on = all) => lackingMod(on, pack, first)?.id;
+  // A match on a map of the game, with a mutator of the mod, and the menu.
+  assert.equal(named({ map: { map: "DM-Stock" } }), "chaos");
+  assert.equal(named({}), "chaos");
+  // The map itself is whole.
+  assert.equal(named({ map: { map: "DM-Whole" } }), "chaos");
+  assert.equal(named({ map: { map: "DM-Own" } }), "own");
+  assert.equal(named({ own: "own" }), "own");
+  // Something it builds on lacks it: then the one that is started.
+  assert.equal(named({ map: { map: "DM-Whole" } }, [maps]), "maps");
+  assert.equal(named({}, [maps]), undefined);
 });
 
 test("a download is only done once it is in its place", () => {

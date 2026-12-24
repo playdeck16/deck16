@@ -55,6 +55,19 @@ export function contentsOf(mod: Pick<Mod, "folders">): [TextKey, number][] {
   return FOLDERS.flatMap(([, key]) => (counts.has(key) ? [[key, counts.get(key)!]] : []));
 }
 
+/** The mod to name when a start lacks these packages: the one that is started
+ *  or brings the map, if it needs them itself, or else another that does, such
+ *  as one with a mutator of the match. A game of its own has no part in the
+ *  start of anything else. */
+export function lackingMod<M extends Pick<Mod, "id" | "maps" | "needs" | "own_start">>(
+  on: readonly M[], missing: readonly string[], { own, map }: { own?: string; map?: { map: string } },
+): M | undefined {
+  const started = on.find(({ id, maps }) => id === own || (map && maps.includes(map.map)));
+  const needing = on.filter((mod) => mod.needs.some((need) => missing.includes(need)));
+  if (started && needing.includes(started)) return started;
+  return needing.find((mod) => !mod.own_start) ?? started;
+}
+
 /** How far it is, out of 100; null while that cannot be told. */
 export function percentOf({ step, done, total }: ModProgress): number | null {
   if (total <= 0 || (step !== "load" && step !== "unpack")) return null;

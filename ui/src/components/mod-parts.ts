@@ -6,7 +6,7 @@
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
 import type { ModBringer } from "../core/types.ts";
-import { percentOf } from "../data/mods.ts";
+import { lackingMod, percentOf } from "../data/mods.ts";
 import { css, h } from "../design/dom.ts";
 import { button } from "./controls.ts";
 import { type Dialog, openWorkDialog } from "./dialog.ts";
@@ -117,10 +117,7 @@ export async function completeMods(app: App, game: string, first: commands.First
     // Nobody may have looked at the mods yet.
     if (!app.state.mods) await refreshMods(app);
     const ours = app.state.mods?.mods.filter((mod) => mod.game === game && mod.on) ?? [];
-    const mod = inMenu
-      ? ours.find(({ needs }) => needs.some((need) => missing.includes(need)))
-      : ours.find(({ id, maps }) => id === own || (map && maps.includes(map.map)));
-    const name = mod?.name ?? app.nameOf(game);
+    const name = lackingMod(ours, missing, first)?.name ?? app.nameOf(game);
     const from = await commands.modsBringing(game, missing).catch(() => []);
     const next = from.find(({ sha1 }) => !tried.has(sha1) && !(inMenu && declined.has(sha1)));
     if (!next) return inMenu || askWithout(app, name, missing);

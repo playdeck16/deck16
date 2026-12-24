@@ -724,6 +724,43 @@ fn mods_for_ut3_go_into_the_documents() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn figures_for_ut3_bring_their_settings_and_leave_those_of_the_game() {
+    let (game, documents) = in_wine("ut3");
+    let tree = documents.join("My Games/Unreal Tournament 3/UTGame");
+    let own = tree.join("Config/UTCustomChar.ini");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "the game's").unwrap();
+    let id = game.have_bytes(
+        "Robots",
+        &[
+            (
+                "CustomChars\\Robots\\UTCustomChar.ini",
+                b"+Characters=(robot)",
+            ),
+            ("CustomChars\\Robots.upk", b"figures"),
+            ("Script\\UTFamilyInfo_Robot.u", b"code"),
+            // One that is meant to replace the settings of the game.
+            ("Config\\UTCustomChar.ini", b"another"),
+        ],
+    );
+    assert_eq!(game.on(&id), []);
+    let read = |file: &str| fs::read_to_string(tree.join(file)).ok();
+    let settings = "Published/CookedPC/CustomChars/Robots/UTCustomChar.ini";
+    assert_eq!(read(settings).as_deref(), Some("+Characters=(robot)"));
+    for laid in [
+        "Published/CookedPC/CustomChars/Robots.upk",
+        "Published/CookedPC/Script/UTFamilyInfo_Robot.u",
+    ] {
+        assert!(tree.join(laid).is_file(), "{laid}");
+    }
+    assert_eq!(fs::read_to_string(&own).unwrap(), "the game's");
+    game.off(&id);
+    assert!(!tree.join("Published").exists());
+    assert_eq!(fs::read_to_string(&own).unwrap(), "the game's");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn a_package_for_ut4_is_laid_whole_and_says_its_maps() {
     let (game, documents) = in_wine("ut4");
     let pak = later::tests::pak(&["Content/Maps/DM-New.umap"]);

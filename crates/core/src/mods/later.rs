@@ -184,6 +184,7 @@ fn folder_in_ut3(within: &[String], name: &str) -> Option<String> {
                     "Config",
                     "Localization",
                     "Movies",
+                    "CustomChars",
                 ],
             )
         }),
@@ -200,6 +201,11 @@ fn folder_in_ut3(within: &[String], name: &str) -> Option<String> {
             }
         })
         .collect();
+    // Packed from within `CookedPC`: the settings of figures lie there beside
+    // them, under a name the game itself has in `Config`.
+    if parts.first().is_some_and(|first| first == "CustomChars") {
+        parts.insert(0, "CookedPC".to_owned());
+    }
     if parts.first().is_some_and(|first| first == "CookedPC") {
         parts.insert(0, "Published".to_owned());
     }
@@ -460,6 +466,14 @@ pub(super) mod tests {
             (
                 "UTGame/Unpublished/CookedPC/CustomChars/Cat/UTCustomChar.ini",
                 "Published/CookedPC/CustomChars/Cat",
+            ),
+            (
+                "CustomChars/Robots/UTCustomChar.ini",
+                "Published/CookedPC/CustomChars/Robots",
+            ),
+            (
+                "Robots/CustomChars/Robots.upk",
+                "Published/CookedPC/CustomChars",
             ),
             ("UTGame/Localization/INT/Jetpack.int", "Localization/INT"),
             ("Localization/Jetpack.int", "Localization/INT"),

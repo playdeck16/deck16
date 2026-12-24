@@ -378,6 +378,9 @@ pub struct Own {
     /// One archive or package with all its parts, or files as they lie there.
     pub files: Vec<PathBuf>,
     pub packed: bool,
+    /// The folders the user dropped them in. Below these the files keep
+    /// their places, which say where the later games want them.
+    pub folders: Vec<PathBuf>,
 }
 
 /// What became of a mod the user brought.
@@ -390,6 +393,16 @@ pub struct Taken {
 }
 
 impl Own {
+    /// Where one of the files lies in what the user dropped.
+    fn place_of(&self, file: &Path) -> PathBuf {
+        let mut around = self.folders.iter().filter_map(|folder| folder.parent());
+        let place = around.find_map(|around| file.strip_prefix(around).ok());
+        place.map_or_else(
+            || PathBuf::from(file.file_name().unwrap_or_default()),
+            Path::to_owned,
+        )
+    }
+
     fn size(&self) -> u64 {
         let size = |file: &PathBuf| fs::metadata(file).map_or(0, |file| file.len());
         self.files.iter().map(size).sum()
@@ -1012,7 +1025,10 @@ impl Mods {
             fs::create_dir_all(&unpacked).map_err(write_error(&unpacked))?;
             let mut done = 0;
             for from in &own.files {
-                let to = unpacked.join(from.file_name().unwrap_or_default());
+                let to = unpacked.join(own.place_of(from));
+                if let Some(folder) = to.parent() {
+                    fs::create_dir_all(folder).map_err(write_error(folder))?;
+                }
                 done += fs::copy(from, &to).map_err(write_error(&to))?;
                 if !watch(done) {
                     return Err(ModError::Cancelled);

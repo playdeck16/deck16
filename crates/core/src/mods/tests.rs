@@ -496,6 +496,7 @@ fn a_mod_of_the_users_own_comes_in_and_goes_again() {
             name: name.into(),
             files,
             packed,
+            folders: Vec::new(),
         };
         let taken = game
             .mods
@@ -559,6 +560,7 @@ fn maps_on_a_disc_come_into_the_library() {
         name: "maps".into(),
         files: vec![image.clone()],
         packed: true,
+        folders: Vec::new(),
     };
     let taken = game
         .mods
@@ -594,6 +596,7 @@ fn a_mod_in_a_setup_for_windows_comes_in_and_goes_again() {
                 name: "cool24w".into(),
                 files: vec![file.clone()],
                 packed: true,
+                folders: Vec::new(),
             };
             let taken = game
                 .mods
@@ -672,6 +675,7 @@ fn own(game: &str, dir: &Path, files: &[(&str, Vec<u8>)]) -> Own {
         name: "Mine".into(),
         files: files.collect(),
         packed: false,
+        folders: Vec::new(),
     }
 }
 
@@ -757,6 +761,51 @@ fn figures_for_ut3_bring_their_settings_and_leave_those_of_the_game() {
     game.off(&id);
     assert!(!tree.join("Published").exists());
     assert_eq!(fs::read_to_string(&own).unwrap(), "the game's");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_dropped_folder_for_ut3_keeps_its_places() {
+    let (game, documents) = in_wine("ut3");
+    let folder = game.dir.path().join("Robots");
+    let settings = folder.join("CustomChars/CH_UT/UTCustomChar.ini");
+    let figures = folder.join("CustomChars/CH_UT.upk");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, "+Characters=(robot)").unwrap();
+    fs::write(&figures, "figures").unwrap();
+    // One that is meant to replace the settings of the game.
+    let another = folder.join("Config/UTCustomChar.ini");
+    fs::create_dir_all(another.parent().unwrap()).unwrap();
+    fs::write(&another, "another").unwrap();
+    let root = documents.join("My Games/Unreal Tournament 3/UTGame");
+    let stock = root.join("Config/UTCustomChar.ini");
+    fs::create_dir_all(stock.parent().unwrap()).unwrap();
+    fs::write(&stock, "the game's").unwrap();
+    let own = Own {
+        game: "ut3".into(),
+        name: "Robots".into(),
+        files: vec![settings.clone(), figures, another],
+        packed: false,
+        folders: vec![folder],
+    };
+    let cancel = Cancel::default();
+    let taken = game.mods.bring(&own, &["ut3"], &cancel, &mut |_| ());
+    let id = taken.unwrap().id;
+    assert_eq!(game.shown(&id).entry.kind, Kind::Model);
+    assert_eq!(game.on(&id), []);
+    let tree = root.join("Published/CookedPC");
+    for laid in [
+        "CustomChars/CH_UT/UTCustomChar.ini",
+        "CustomChars/CH_UT.upk",
+    ] {
+        assert!(tree.join(laid).is_file(), "{laid}");
+    }
+    assert!(settings.is_file(), "the user's own stays");
+    let own_settings = || fs::read_to_string(&stock).unwrap();
+    assert_eq!(own_settings(), "the game's");
+    game.mods.remove(Some(&game.installed), &id).unwrap();
+    assert!(!tree.exists());
+    assert_eq!(own_settings(), "the game's");
 }
 
 #[cfg(target_os = "macos")]

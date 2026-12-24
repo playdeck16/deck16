@@ -228,6 +228,9 @@ pub struct Find {
     /// The installed game itself: unpacked, it is done.
     #[serde(skip)]
     ready: bool,
+    /// The dropped folders its files lie in, for files as they lie there.
+    #[serde(skip)]
+    folders: Vec<PathBuf>,
     #[serde(skip)]
     source: Source,
 }
@@ -403,6 +406,7 @@ fn look_files(
     let mut finds: Vec<Find> = Vec::new();
     let mut loose_games: Vec<PathBuf> = Vec::new();
     let mut loose_parts: Vec<PathBuf> = Vec::new();
+    let mut loose_settings: Vec<PathBuf> = Vec::new();
     let mut seen: Vec<PathBuf> = Vec::new();
     let find = |name: String, size: u64, what: What, source: Source| Find {
         id: 0,
@@ -420,6 +424,7 @@ fn look_files(
         entire: false,
         ready: false,
         copy: false,
+        folders: Vec::new(),
         what,
         source,
     };
@@ -594,6 +599,8 @@ fn look_files(
             finds.push(found);
         } else if is_part(&name) {
             loose_parts.push(file);
+        } else if has(&name, &["ini"]) {
+            loose_settings.push(file);
         } else {
             let size = size_of(std::slice::from_ref(&file));
             finds.push(find(name, size, What::Unknown, Source::Files(vec![file])));
@@ -702,7 +709,6 @@ fn look_files(
     }
     if !loose_parts.is_empty() {
         let names: Vec<String> = loose_parts.iter().map(|file| file_name(file)).collect();
-        let size = size_of(&loose_parts);
         let mut what = parts_of(&names, marked, context);
         if matches!(&what, What::Additions { game, .. } if game == "ut2003") && marked.is_none() {
             let packages = loose_parts
@@ -721,11 +727,31 @@ fn look_files(
                 what = parts_of(&names, Some("ut2004"), context);
             }
         }
+        // What Unreal Tournament 3 is to know of a mod is in its settings,
+        // and where it is to find them in the folders they are in.
+        let mut folders = Vec::new();
+        if let What::Additions {
+            game, files: all, ..
+        } = &mut what
+        {
+            if game == "ut3" {
+                *all += loose_settings.len() as u32;
+                loose_parts.append(&mut loose_settings);
+                folders.extend(files.iter().filter(|file| file.is_dir()).cloned());
+            }
+        }
+        let size = size_of(&loose_parts);
         let mut found = find(names[0].clone(), size, what, Source::Files(Vec::new()));
         found.note = not_for(&found.what, context);
-        found.more = names.len() as u32 - 1;
+        found.more = loose_parts.len() as u32 - 1;
+        found.folders = folders;
         found.source = Source::Files(loose_parts);
         finds.push(found);
+    }
+    for file in loose_settings {
+        let size = size_of(std::slice::from_ref(&file));
+        let source = Source::Files(vec![file.clone()]);
+        finds.push(find(file_name(&file), size, What::Unknown, source));
     }
     // What could not be looked into is said, with its name.
     for folder in closed {
@@ -1092,6 +1118,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         entire: false,
         ready: false,
         copy: false,
+        folders: Vec::new(),
         what,
         source: Source::Packed {
             archive: archive.to_owned(),
@@ -1877,6 +1904,7 @@ pub fn bring(
                     name: stem.to_string_lossy().into_owned(),
                     files: source.files(),
                     packed: matches!(source, Source::Packed { .. }),
+                    folders: find.folders.clone(),
                 });
                 continue;
             }
@@ -3201,6 +3229,54 @@ mod tests {
         let find = &look_at(&both, &context)[0];
         assert!(matches!(&find.what, What::Additions { game, .. } if game == "ut3"));
         assert_eq!(find.note, Some(Note::Solid));
+    }
+
+    #[test]
+    fn a_folder_for_ut3_keeps_its_places_and_its_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Robots");
+        let settings = folder.join("CustomChars/CH_UT/UTCustomChar.ini");
+        put(&settings, b"+Characters=(robot)");
+        put(&folder.join("CustomChars/CH_UT.upk"), b"figures");
+        put(&folder.join("Script/UTFamilyInfo_Xan.u"), b"code");
+        let context = Context {
+            library: true,
+            ..context(dir.path(), Some("ut3"), &["ut3"])
+        };
+        let finds = look_at(&folder, &context);
+        assert_eq!(finds.len(), 1, "{finds:?}");
+        assert!(matches!(&finds[0].what, What::Additions { game, files: 3, .. } if game == "ut3"));
+        let mut tell = |_: Progress| ();
+        let ids = [finds[0].id];
+        let brought = bring(&finds, &ids, false, &context, &Cancel::default(), &mut tell).unwrap();
+        let own = &brought.mods[0];
+        assert!(own.files.contains(&settings));
+        assert_eq!(own.folders, [folder]);
+        // For the games before it all stays as it was: loose files, and
+        // settings of anybody are none of a mod.
+        for (game, map) in [
+            ("unreal", "DmOne.unr"),
+            ("ut99", "DM-One.unr"),
+            ("ut2003", "DM-One.ut2"),
+            ("ut2004", "DM-One.ut2"),
+        ] {
+            let context = Context {
+                library: true,
+                ..self::context(dir.path(), Some(game), &[game])
+            };
+            let older = dir.path().join(game).join("dropped");
+            put(&older.join("Maps").join(map), b"map");
+            put(&older.join("System/Any.ini"), b"text");
+            let finds = look_at(&older, &context);
+            assert_eq!(finds.len(), 2, "{finds:?}");
+            let ids: Vec<u32> = finds.iter().map(|find| find.id).collect();
+            let brought =
+                bring(&finds, &ids, false, &context, &Cancel::default(), &mut tell).unwrap();
+            let own = &brought.mods[0];
+            assert_eq!(own.game, game);
+            assert_eq!(own.files, [older.join("Maps").join(map)]);
+            assert!(own.folders.is_empty());
+        }
     }
 
     #[test]

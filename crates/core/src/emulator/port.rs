@@ -19,7 +19,7 @@ use crate::extract::{extract_archive_watched, ExtractLimits};
 use crate::install::common::{fetch, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::play::{launch, Place, PlayError};
-use crate::screen::Screen;
+use crate::screen::{value_of, with_value, Screen};
 
 /// In Deck16's data directory.
 pub const DIR_NAME: &str = "ports";
@@ -155,8 +155,8 @@ pub static PORTS: &[Port] = &[Port {
         ("RECOMP_APU_MIXDOWN_ALL", "1"),
     ],
     // Wine on a Mac counts two pixels for every point: three times the
-    // Xbox's picture is a window of 960 by 720 points, as large as the
-    // window of the other console games.
+    // Xbox's picture is a window 720 points high, as high as the window of
+    // the other console games. It is 1280 wide, or 960 when 4:3 is chosen.
     in_wine: &[
         ("RECOMP_WIN_PLACEHOLDER", "1"),
         // No more pictures than it keeps up, so that they come evenly.
@@ -232,8 +232,8 @@ Port {
         ("RECOMP_MKB_DZ", "0.42"),
     ],
     // Wine on a Mac counts two pixels for every point: three times the
-    // Xbox's picture is a window of 960 by 720 points, as large as the
-    // window of the other console games.
+    // Xbox's picture is a window 720 points high, as high as the window of
+    // the other console games. It is 1280 wide, or 960 when 4:3 is chosen.
     in_wine: &[
         ("RECOMP_WIN_PLACEHOLDER", "1"),
         // No more pictures than it keeps up, so that they come evenly.
@@ -798,10 +798,9 @@ impl Port {
                 command.env(name, value);
             }
         }
-        // The second one has this in its code. Here it is asked for with every
-        // start, until the player chooses another in the port's panel.
-        if self.title == "uc" && !has_chosen_lines(&settings_folder(self.title)) {
-            command.env("RECOMP_RES_HEIGHT", "1080");
+        if let Some(settings) = settings_folder(self.title) {
+            // Where that cannot be written, the game draws as on the Xbox.
+            let _ = lay_picture(self.title, &settings);
         }
         let fullscreen = if screen == Screen::Window { "0" } else { "1" };
         command
@@ -1005,19 +1004,62 @@ fn game_command(title: &str, program: &Path) -> Option<Command> {
 }
 
 /// Where a port keeps the choices of its panel.
-fn settings_folder(title: &str) -> PathBuf {
+fn settings_folder(title: &str) -> Option<PathBuf> {
     let local = if cfg!(target_os = "macos") {
         crate::wine::port_settings(title)
     } else {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     };
-    local.unwrap_or_default().join("xboxrecomp")
+    Some(local?.join("xboxrecomp"))
 }
 
-/// Whether the player chose how many lines the first Championship draws.
-fn has_chosen_lines(settings: &Path) -> bool {
-    fs::read_to_string(settings.join("uc_video.ini"))
-        .is_ok_and(|text| text.lines().any(|line| line.trim().starts_with("height=")))
+/// The picture a port starts with, until the player chooses another in its
+/// panel (F1): 16:9 with more to see at the sides, where the Xbox had 4:3,
+/// and for the first Championship 1080 lines, which the second one has in its
+/// code. The ports know no other wide shape; on a screen of 16:10 a narrow
+/// bar stays above and below.
+///
+/// It goes into the port's own settings and not with the start: the first
+/// one starts itself again for every map and hands on what it was started
+/// with, which would undo there what was chosen in the panel. The panel
+/// writes all of its settings at once, so one that is there was chosen, or
+/// was there when something was.
+fn lay_picture(title: &str, settings: &Path) -> io::Result<()> {
+    const SECTION: &str = "video";
+    let file = settings.join(match title {
+        "uc" => "uc_video.ini",
+        _ => "ucc2_video.ini",
+    });
+    let before = match fs::read_to_string(&file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        read => read?,
+    };
+    let mut lay = Vec::new();
+    if value_of(&before, SECTION, "widescreen").is_none() {
+        lay.extend([("widescreen", "1"), ("wide_view", "1")]);
+    }
+    if title == "uc" && value_of(&before, SECTION, "height").is_none() {
+        lay.push(("height", "1080"));
+    }
+    if lay.is_empty() {
+        return Ok(());
+    }
+    let head = format!("[{SECTION}]");
+    let mut text = before;
+    if !text
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case(&head))
+    {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push_str("\r\n");
+        }
+        text.push_str(&format!("{head}\r\n"));
+    }
+    for (key, value) in lay {
+        text = with_value(&text, SECTION, key, value);
+    }
+    fs::create_dir_all(settings)?;
+    fs::write(&file, text)
 }
 
 /// How a Windows program in Wine sees a path of the Mac: on its drive Z:.
@@ -1213,15 +1255,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_players_own_lines_are_left_alone() {
+    fn a_port_starts_wide_until_the_player_chooses() {
         let folder = tempfile::tempdir().unwrap();
-        assert!(!has_chosen_lines(folder.path()));
-        fs::write(
-            folder.path().join("uc_video.ini"),
-            "[video]\r\nheight=720\r\n",
-        )
-        .unwrap();
-        assert!(has_chosen_lines(folder.path()));
+        let settings = folder.path().join("xboxrecomp");
+        let read = |file: &str| fs::read_to_string(settings.join(file)).unwrap();
+        for (title, file, lines) in [
+            ("uc", "uc_video.ini", Some("1080")),
+            // The second one has its lines in its code.
+            ("uc2", "ucc2_video.ini", None),
+        ] {
+            lay_picture(title, &settings).unwrap();
+            let first = read(file);
+            assert_eq!(value_of(&first, "video", "widescreen"), Some("1"));
+            assert_eq!(value_of(&first, "video", "wide_view"), Some("1"));
+            assert_eq!(value_of(&first, "video", "height"), lines);
+            // What the panel wrote stays, to the letter.
+            let chosen = "[video]\r\nheight=720\r\nwidescreen=0\r\nwide_view=0\r\n";
+            fs::write(settings.join(file), chosen).unwrap();
+            lay_picture(title, &settings).unwrap();
+            assert_eq!(read(file), chosen);
+        }
+        // Other settings stay beside it.
+        let other = "[game]\r\nskip_boot_waits=1\r\n[video]\r\nheight=720\r\n";
+        fs::write(settings.join("uc_video.ini"), other).unwrap();
+        lay_picture("uc", &settings).unwrap();
+        let after = read("uc_video.ini");
+        assert_eq!(value_of(&after, "game", "skip_boot_waits"), Some("1"));
+        assert_eq!(value_of(&after, "video", "height"), Some("720"));
+        assert_eq!(value_of(&after, "video", "widescreen"), Some("1"));
     }
 
     /// A port as an older Deck16 built it: the mark of then, the program.

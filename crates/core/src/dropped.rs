@@ -1279,9 +1279,11 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         packages.extend(packages_within(archive, &listed, ROUNDS, go_on));
     }
     if !packages.is_empty() {
+        // Figures for a later game are mostly textures as well, whichever
+        // game is looked at.
         let only_textures = packages
             .iter()
-            .all(|name| !has(name, &["unr", "ut2", "un2"]))
+            .all(|name| !has(name, &["unr", "ut2", "un2"]) && !has(name, SECOND_ENGINE))
             && packages.iter().any(|name| has(name, &["utx"]));
         let hd = context.in_view.as_ref().filter(|game| {
             only_textures && context.hd_textures.contains(game) && context.place(game).is_some()
@@ -3581,6 +3583,49 @@ mod tests {
                     finds[0].what
                 );
                 assert_eq!(finds[0].note.is_some(), wanted == "ut2004", "{version}");
+            }
+        }
+    }
+
+    #[test]
+    fn figures_for_2004_are_no_better_textures_for_an_older_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let packed = |name: &str, files: &[&str]| {
+            let folder = dir.path().join(name);
+            for file in files {
+                put(&folder.join(file), b"package");
+            }
+            let zip = dir.path().join(format!("{name}.zip"));
+            pack(&folder, &zip, "zip");
+            zip
+        };
+        let figures = [
+            packed("mesh", &["Animations/A.ukx", "Textures/A.utx"]),
+            packed("list", &["System/B.u", "System/B.upl", "Textures/B.utx"]),
+            packed("doll", &["KarmaData/C.ka", "Textures/C.utx"]),
+        ];
+        let better = [
+            packed("hd", &["Textures/GenEarth.utx", "readme.txt"]),
+            packed("hd-more", &["Textures/GenIn.utx", "System/More.u"]),
+        ];
+        for game in ["ut99", "unreal"] {
+            let context = Context {
+                hd_textures: vec!["ut99".into(), "unreal".into()],
+                ..context(dir.path(), Some(game), &["ut99", "unreal", "ut2004"])
+            };
+            for zip in &figures {
+                let what = &look_at(zip, &context)[0].what;
+                assert!(
+                    matches!(what, What::Additions { game, .. } if game == "ut2004"),
+                    "{game}: {what:?}"
+                );
+            }
+            for zip in &better {
+                let what = &look_at(zip, &context)[0].what;
+                assert!(
+                    matches!(what, What::Textures { game: hd } if hd == game),
+                    "{game}: {what:?}"
+                );
             }
         }
     }

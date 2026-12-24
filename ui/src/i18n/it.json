@@ -331,6 +331,8 @@
   "finds.nothingInside": "Deck16 ci ha guardato dentro, ma non c’è niente per un gioco di Unreal.",
   "finds.solid": "Un archivio che Deck16 non può aprire",
   "finds.solidText": "Qui c’è un archivio RAR con i file compressi in un unico blocco («solido»). Deck16 non può aprire questo tipo. Estrailo con un altro programma e trascina qui la cartella estratta.",
+  "finds.sealedText": "Deck16 non può aprire gli archivi {ending}. Estrailo con un altro programma e trascina qui la cartella estratta.",
+  "finds.needsXmp": "È per Unreal II XMP, la parte multigiocatore di Unreal II. Qui non è installata.",
   "finds.whichGame": "Per quale gioco è?",
   "finds.notFor": "È fatto per {game}, non per {view}.",
   "finds.copy": "Un’altra copia dello stesso gioco. Ne basta una.",

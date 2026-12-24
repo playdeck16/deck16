@@ -45,7 +45,7 @@ function whatText(app: App, { what, note }: Find): string {
   if (note?.kind === "setup" || note?.kind === "program" || note?.kind === "broken") {
     return app.text("finds.windowsProgram");
   }
-  if (what.kind === "unknown" && note?.kind === "solid") return app.text("finds.solid");
+  if (what.kind === "unknown" && (note?.kind === "solid" || note?.kind === "sealed")) return app.text("finds.solid");
   if (note?.kind === "whose-recording") return app.text("finds.recordingWhose");
   if (what.kind === "unknown" && note && note.kind !== "nothing") return app.text("finds.notThis");
   switch (what.kind) {
@@ -89,6 +89,8 @@ function whereText(app: App, find: Find): string {
     if (what.kind === "game") {
       return app.text(app.state.installed[what.game] ? "error.already-installed" : "error.disc-not-possible");
     }
+    // The note says it: the game is here, only this part of it is not.
+    if (find.note?.kind === "needs-xmp") return "";
     if (what.kind === "additions") return app.text("finds.noGame", { game: app.nameOf(what.game) });
     if (what.kind === "recording") {
       return what.installed ? app.text("finds.recordingThere") : app.text("finds.noGame", { game: app.nameOf(what.game) });
@@ -138,6 +140,10 @@ function noteText(app: App, { note, copy, what }: Find): string {
       return app.text("finds.nothingInside");
     case "solid":
       return app.text("finds.solidText");
+    case "sealed":
+      return app.text("finds.sealedText", { ending: note.ending.toUpperCase() });
+    case "needs-xmp":
+      return app.text("finds.needsXmp");
     case "not-for":
       return what.kind === "additions"
         ? app.text("finds.notFor", { game: app.nameOf(what.game), view: app.nameOf(note.game) })

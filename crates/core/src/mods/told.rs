@@ -30,6 +30,7 @@ pub struct Told {
     gold: bool,
     ut2004: bool,
     unreal2: bool,
+    xmp: bool,
     ut3: bool,
     /// The one game every map and all code in it can only be for.
     proof: Proof,
@@ -105,6 +106,7 @@ impl Told {
             // Unreal II, and its game for several, which leaves the makers out.
             100..=128 if by == 2609 || (version, by) == (126, 0) => {
                 self.unreal2 = true;
+                self.xmp |= by == 0;
                 self.prove(name, Some("unreal2"));
             }
             // The packages of 2003 go up to 121, all of its own and those of
@@ -121,6 +123,11 @@ impl Told {
             }
             _ => {}
         }
+    }
+
+    /// For the part of Unreal II for several.
+    pub fn xmp(&self) -> bool {
+        self.xmp && self.sure() == Some("unreal2")
     }
 
     /// The game it cannot do without.

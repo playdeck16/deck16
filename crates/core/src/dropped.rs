@@ -30,12 +30,15 @@ use crate::known::{self, Known, Near, Part};
 use crate::mods::told::{self, Told};
 use crate::mods::{self, stock, umod};
 use crate::platform::Os;
-use crate::play::{self, Installed};
+use crate::play::{self, Extra, Installed};
 use crate::wine;
 
 const ARCHIVES: &[&str] = &[
     "rar", "zip", "7z", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz", "tbz2", "lzma", "001",
 ];
+/// Archives of kinds Deck16 does not open. Few mods come in them, but it has
+/// to be said what they are.
+const SEALED: &[&str] = &["lzh", "lha", "ace", "arj", "sit"];
 const IMAGES: &[&str] = &[
     "iso", "img", "bin", "mdf", "chd", "cdi", "cso", "gdi", "cue", "nrg", "raw", "xiso",
 ];
@@ -178,6 +181,10 @@ pub enum Note {
     /// An archive whose files are packed in one go, of a kind Deck16 cannot
     /// open, or something with such a one in it. Other programs can.
     Solid,
+    /// An archive of a kind Deck16 does not open at all.
+    Sealed { ending: String },
+    /// For the game for several that belongs to Unreal II, which is not here.
+    NeedsXmp,
     /// Made for this other game than the one the user is looking at, whose
     /// engine cannot read it.
     NotFor { game: String },
@@ -210,6 +217,10 @@ pub struct Find {
     /// counts more than what the index says.
     #[serde(skip)]
     pub proven: bool,
+    /// For the game for several that belongs to Unreal II and can have a
+    /// folder of its own.
+    #[serde(skip)]
+    pub xmp: bool,
     /// Where it goes. `None`: it stays where it is and Deck16 remembers the
     /// place.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -415,6 +426,17 @@ pub fn look_and_tell(
     finish(finds, context)
 }
 
+/// The folder of a game that maps and the like go into. `xmp`: they are for
+/// the part of Unreal II for several.
+fn folder_for(game: &str, xmp: bool, context: &Context) -> Option<PathBuf> {
+    let installed = context.place(game)?;
+    if !(xmp && game == "unreal2") {
+        return Some(installed.place.data_dir.clone());
+    }
+    let (xmp, _) = installed.clone().with_extra(Extra::Xmp).ok()?;
+    Some(xmp.place.data_dir)
+}
+
 /// Names the right game for maps and the like that came as an archive the
 /// index knows: its sum says more than the names of the files in it. Only
 /// for a game that is here, as [`mods::Mods::bring`] takes them in.
@@ -495,6 +517,7 @@ fn look_files(
         copy: false,
         or: None,
         proven: false,
+        xmp: false,
         folders: Vec::new(),
         what,
         source,
@@ -669,6 +692,7 @@ fn look_files(
             found.note = not_for(&found.what, or.as_deref(), context);
             found.or = or;
             found.proven = proven(told, &found.what);
+            found.xmp = told.xmp();
             finds.push(found);
         } else if has(&name, demos::ENDINGS) {
             let (what, note) = recording(&file, context);
@@ -681,7 +705,12 @@ fn look_files(
             loose_settings.push(file);
         } else {
             let size = size_of(std::slice::from_ref(&file));
-            finds.push(find(name, size, What::Unknown, Source::Files(vec![file])));
+            let sealed = SEALED.iter().find(|ending| has(&name, &[ending]));
+            let mut found = find(name, size, What::Unknown, Source::Files(vec![file]));
+            found.note = sealed.map(|ending| Note::Sealed {
+                ending: (*ending).to_owned(),
+            });
+            finds.push(found);
         }
     }
     // Discs and setups that lie there as they are: one game for each folder.
@@ -807,6 +836,7 @@ fn look_files(
         found.note = not_for(&found.what, or.as_deref(), context);
         found.or = or;
         found.proven = proven(told, &found.what);
+        found.xmp = told.xmp();
         found.more = loose_parts.len() as u32 - 1;
         found.folders = folders;
         found.source = Source::Files(loose_parts);
@@ -1330,6 +1360,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         copy: false,
         or: None,
         proven: false,
+        xmp: false,
         folders: Vec::new(),
         what,
         source: Source::Packed {
@@ -1549,6 +1580,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
             note,
             or,
             proven: proven(told, &what),
+            xmp: told.xmp(),
             ..whole(what)
         }]);
     }
@@ -1912,8 +1944,14 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
             What::Additions {
                 game, installed, ..
             } => (
-                *installed,
-                context.place(game).map(|game| game.place.data_dir.clone()),
+                {
+                    let lacks = *installed && find.xmp && folder_for(game, true, context).is_none();
+                    if lacks {
+                        find.note = Some(Note::NeedsXmp);
+                    }
+                    *installed && !lacks
+                },
+                folder_for(game, find.xmp, context),
             ),
             What::Recording {
                 game,
@@ -2110,11 +2148,11 @@ pub fn bring(
                 continue;
             }
             (What::Additions { game, .. }, source) => {
-                let Some(place) = context.place(game) else {
+                let Some(place) = folder_for(game, find.xmp, context) else {
                     continue;
                 };
                 let work = context.data_dir.join("dropped");
-                let (added, kept) = add_parts(source, &place.place.data_dir, &work, &mut watch);
+                let (added, kept) = add_parts(source, &place, &work, &mut watch);
                 let _ = fs::remove_dir_all(&work);
                 cancel.check()?;
                 let (added, kept) = (added?, kept);
@@ -4220,5 +4258,56 @@ mod tests {
         // The index decides where nothing is proven, or only its game is here.
         assert_eq!(named(&["Engine"], &both).0, "unreal");
         assert_eq!(named(&["Botpack"], &["unreal"]).0, "unreal");
+    }
+
+    #[test]
+    fn an_archive_of_another_kind_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mine/MH-Mine.LZH");
+        put(&file, b"\x20\x00-lh5-");
+        let finds = look_at(&file, &context(dir.path(), None, &["ut99"]));
+        assert_eq!((&finds[0].what, finds[0].usable), (&What::Unknown, false));
+        let ending = "lzh".to_owned();
+        assert_eq!(finds[0].note, Some(Note::Sealed { ending }));
+        let told = serde_json::to_value(&finds[0].note).unwrap();
+        assert_eq!(told, serde_json::json!({"kind": "sealed", "ending": "lzh"}));
+        let told = serde_json::to_value(Note::NeedsXmp).unwrap();
+        assert_eq!(told, serde_json::json!({"kind": "needs-xmp"}));
+    }
+
+    #[test]
+    fn what_is_for_xmp_goes_into_its_own_folder() {
+        use crate::mods::package::package_of;
+        let dir = tempfile::tempdir().unwrap();
+        let (map, own) = (
+            dir.path().join("mine/XMP-A.unr"),
+            dir.path().join("mine/A.un2"),
+        );
+        put(&map, &package_of(126, 0, &["Engine"]));
+        put(&own, &package_of(110, 2609, &["Engine"]));
+        let mut context = context(dir.path(), None, &["unreal2", "ut99"]);
+        context.library = true;
+        // Without it nothing is laid where it would do nothing.
+        let finds = look_at(&map, &context);
+        assert_eq!(
+            (finds[0].usable, &finds[0].note),
+            (false, &Some(Note::NeedsXmp))
+        );
+        let game = context
+            .installed
+            .iter_mut()
+            .find(|one| one.game == "unreal2");
+        let game = game.unwrap();
+        let folder = game.place.install_dir.clone();
+        game.extras.push(Extra::Xmp);
+        put(&folder.join("XMP/System/U2XMP.exe"), b"program");
+        for (file, wanted) in [(&map, "XMP/Maps/XMP-A.unr"), (&own, "Maps/A.un2")] {
+            let finds = look_at(file, &context);
+            assert!(finds[0].usable);
+            let cancel = Cancel::default();
+            let brought = bring(&finds, &[0], false, &context, &cancel, &mut |_| {}).unwrap();
+            assert_eq!(brought.added["unreal2"], 1);
+            assert!(folder.join(wanted).is_file(), "{wanted}");
+        }
     }
 }

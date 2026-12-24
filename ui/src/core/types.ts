@@ -293,6 +293,8 @@ export type FindNote =
   | { kind: "broken" }
   | { kind: "nothing" }
   | { kind: "solid" }
+  | { kind: "sealed"; ending: string }
+  | { kind: "needs-xmp" }
   | { kind: "not-for"; game: string }
   | { kind: "whose-recording"; games: string[] };
 

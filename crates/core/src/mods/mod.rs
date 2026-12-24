@@ -28,6 +28,7 @@ mod own;
 mod package;
 mod plugin;
 mod sort;
+pub(crate) mod stock;
 pub mod umod;
 mod utcc;
 

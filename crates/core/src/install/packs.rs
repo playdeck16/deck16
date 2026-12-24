@@ -69,6 +69,13 @@ pub fn packs(game: &str) -> Vec<Pack> {
     PACKS.into_iter().filter(|pack| pack.game == game).collect()
 }
 
+/// The game a file is a pack for by its name, in any edition.
+pub fn named(file: &str) -> Option<&'static str> {
+    let file = file.to_ascii_lowercase();
+    let pack = NAMES.iter().find(|(_, start)| file.starts_with(start));
+    pack.map(|(game, _)| *game)
+}
+
 /// What the folder for downloads says about a pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Search {

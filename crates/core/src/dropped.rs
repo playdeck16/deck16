@@ -23,9 +23,11 @@ use crate::extract::{
     extract_some, is_later_volume, is_solid_rar, list_archive, volumes, ExtractLimits, Listed,
 };
 use crate::install::common::write_error;
-use crate::install::{free_space, own, same_drive, Cancel, InstallError, Progress, Ready, Step};
+use crate::install::{
+    free_space, own, packs, same_drive, Cancel, InstallError, Progress, Ready, Step,
+};
 use crate::known::{self, Known, Near, Part};
-use crate::mods::{self, umod};
+use crate::mods::{self, stock, umod};
 use crate::platform::Os;
 use crate::play::{self, Installed};
 use crate::wine;
@@ -1134,6 +1136,40 @@ fn parts_of(names: &[String], sure: Option<&'static str>, context: &Context) -> 
     }
 }
 
+/// The game these are better textures for: one of the packs Deck16 offers, or
+/// textures named like those of the game looked at. The game takes them in
+/// place of its own by that name alone. All others, skins above all, would
+/// only lie there unseen: they are mods.
+fn better_textures(
+    archive: &Path,
+    packages: &[String],
+    context: &Context,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Option<String> {
+    // Figures for a later game are mostly textures as well, whichever game
+    // is looked at.
+    let others = |name: &String| has(name, &["unr", "ut2", "un2"]) || has(name, SECOND_ENGINE);
+    let textures: Vec<&String> = packages.iter().filter(|name| has(name, &["utx"])).collect();
+    if textures.is_empty() || packages.iter().any(others) {
+        return None;
+    }
+    let takes = |game: &&str| {
+        context.hd_textures.iter().any(|one| one == game) && context.place(game).is_some()
+    };
+    if let Some(game) = packs::named(&file_name(archive)).filter(takes) {
+        return Some(game.to_owned());
+    }
+    let game = context.in_view.as_deref().filter(takes)?;
+    let own = textures
+        .iter()
+        .filter(|name| stock::has_textures(game, name));
+    let same = own.count();
+    // A pack may bring one or the other of its own along. Skins that go by
+    // the name of the game's own are told by the index.
+    let better = same * 2 >= textures.len() && mods::known_game(archive, go_on).is_none();
+    better.then(|| game.to_owned())
+}
+
 /// What is in one archive.
 fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bool) -> Looked {
     let name = file_name(archive);
@@ -1362,17 +1398,8 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     }
     packages.extend(within);
     if !packages.is_empty() {
-        // Figures for a later game are mostly textures as well, whichever
-        // game is looked at.
-        let only_textures = packages
-            .iter()
-            .all(|name| !has(name, &["unr", "ut2", "un2"]) && !has(name, SECOND_ENGINE))
-            && packages.iter().any(|name| has(name, &["utx"]));
-        let hd = context.in_view.as_ref().filter(|game| {
-            only_textures && context.hd_textures.contains(game) && context.place(game).is_some()
-        });
-        if let Some(game) = hd {
-            return Looked::Finds(vec![whole(What::Textures { game: game.clone() })]);
+        if let Some(game) = better_textures(archive, &packages, context, go_on) {
+            return Looked::Finds(vec![whole(What::Textures { game })]);
         }
         let marked = marked_for(names.iter().copied());
         let mut what = parts_of(&packages, marked, context);
@@ -3870,6 +3897,52 @@ mod tests {
                     "{game}: {what:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn skins_are_a_mod_and_no_better_textures() {
+        let dir = tempfile::tempdir().unwrap();
+        let packed = |name: &str, files: &[&str]| {
+            let folder = dir.path().join(name);
+            for file in files {
+                put(&folder.join(file), b"package");
+            }
+            let zip = dir.path().join(format!("{name}.zip"));
+            pack(&folder, &zip, "zip");
+            zip
+        };
+        let seen = |zip: &Path, game: &str| {
+            let context = Context {
+                hd_textures: vec!["ut99".into(), "unreal".into()],
+                ..context(dir.path(), Some(game), &["ut99", "unreal", "ut2004"])
+            };
+            look_at(zip, &context)[0].what.clone()
+        };
+        let skin = packed(
+            "skin",
+            &["Textures/SoldierSkins_Mine.utx", "System/Mine.int"],
+        );
+        // More of its own than of the game's.
+        let mixed = packed("mixed", &["GenIn.utx", "MyWall.utx", "MyFloor.utx"]);
+        for game in ["ut99", "unreal"] {
+            for zip in [&skin, &mixed] {
+                let what = seen(zip, game);
+                assert!(
+                    matches!(&what, What::Additions { game: to, .. } if to == game),
+                    "{game}: {what:?}"
+                );
+            }
+        }
+        // The packs Deck16 offers are known by their names, whatever is in
+        // them and whatever page is open.
+        let offered = packed("UT99-HD-Remastered-v5", &["New/A.utx", "New/B.utx"]);
+        for page in ["ut99", "unreal", "ut2004"] {
+            let what = seen(&offered, page);
+            assert!(
+                matches!(&what, What::Textures { game } if game == "ut99"),
+                "{page}: {what:?}"
+            );
         }
     }
 }

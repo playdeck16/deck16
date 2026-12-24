@@ -427,6 +427,66 @@ fn a_mod_that_is_a_game_of_its_own_gets_its_folder() {
 }
 
 #[test]
+fn what_the_game_wrote_for_a_mod_goes_with_it_and_nothing_else() {
+    let game = Game::new();
+    let before = game.files();
+    let id = game.have(
+        "Ball",
+        &[
+            ("Ball\\UT2K4Mod.ini", "[Mod]"),
+            ("Ball\\Maps\\DB-Cube.unr", "m"),
+            ("Ball\\System\\Default.ini", "own"),
+        ],
+    );
+    let folder = game.installed.place.data_dir.join("Ball");
+    let write = |name: &str| {
+        let file = folder.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, name).unwrap();
+    };
+    // The list comes back by itself, what somebody set does not.
+    game.on(&id);
+    for name in ["System/db-cube.ucl", "System/BallUser.ini"] {
+        write(name);
+    }
+    game.off(&id);
+    assert_eq!(game.file("Ball/System/db-cube.ucl"), None);
+    assert!(game.file("Ball/System/BallUser.ini").is_some());
+    // All the game wrote goes with the mod, also when it was off.
+    for name in ["System/Ball.ini", "System/Ball.log"] {
+        write(name);
+    }
+    game.mods.remove(Some(&game.installed), &id).unwrap();
+    assert_eq!(game.files(), before);
+    assert!(!folder.exists());
+    // What somebody made there stays.
+    let id = game.have(
+        "Ball",
+        &[
+            ("Ball\\UT2K4Mod.ini", "[Mod]"),
+            ("Ball\\Maps\\DB-Cube.unr", "m"),
+        ],
+    );
+    game.on(&id);
+    let mine = [
+        "ScreenShots/Shot00001.bmp",
+        "Demos/final.demo4",
+        "Saves/Slot1.uvx",
+        "Maps/DB-Mine.unr",
+        "System/DB-Mine.ucl",
+        "System/Mine.ini",
+    ];
+    for name in mine.into_iter().chain(["System/Ball.ini"]) {
+        write(name);
+    }
+    game.mods.remove(Some(&game.installed), &id).unwrap();
+    for name in mine {
+        assert_eq!(game.file(&format!("Ball/{name}")).as_deref(), Some(name));
+    }
+    assert_eq!(game.file("Ball/System/Ball.ini"), None);
+}
+
+#[test]
 fn a_mod_of_the_users_own_comes_in_and_goes_again() {
     let game = Game::new();
     let before = game.files();

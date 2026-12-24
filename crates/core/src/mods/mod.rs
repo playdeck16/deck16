@@ -239,6 +239,15 @@ impl Owned {
         let pieces = self.pieces.iter().filter(there);
         pieces.map(|piece| piece.name.as_str()).collect()
     }
+
+    /// The lists the game writes for the files of a mod with a folder of its
+    /// own, one for each: `DB-Cube.ucl` for `DB-Cube.ut2`. It writes them
+    /// anew whenever they are missing.
+    fn lists(&self) -> Vec<String> {
+        let names = self.pieces.iter().map(|piece| piece.name.as_str());
+        let stems = names.filter_map(|name| Some(name.rsplit_once('.')?.0));
+        stems.map(|stem| format!("{stem}.ucl")).collect()
+    }
 }
 
 /// Several mods under one name, to be switched on together.
@@ -1207,6 +1216,7 @@ impl Mods {
         if let Some(installed) = installed {
             not_running(installed)?;
             self.off(&mut library, &installed.place, id)?;
+            forget_own_folder(&library, &installed.place, id)?;
         }
         library.mods.retain(|owned| owned.id != id);
         for set in &mut library.sets {
@@ -1384,9 +1394,19 @@ impl Mods {
             }
             piece.standing = Standing::Away;
         }
-        let owned = &mut library.mods[at];
+        let owned = &library.mods[at];
         if let Some(start) = &owned.start {
-            crate::remove::remove_empty_folders(&place.data_dir.join(start));
+            let folder = place.data_dir.join(start);
+            // One that another mod brought is a file of that mod.
+            let mut lists = owned.lists();
+            lists.retain(|list| {
+                !library.mods.iter().any(|other| {
+                    let same = |piece: &Piece| piece.name.eq_ignore_ascii_case(list);
+                    other.on && other.id != id && other.pieces.iter().any(same)
+                })
+            });
+            clear_away(&folder.join(SYSTEM), &lists)?;
+            crate::remove::remove_empty_folders(&folder);
         }
         if plugin::is(&game, &owned.entry.page) {
             for piece in &pieces {
@@ -1398,10 +1418,52 @@ impl Mods {
         if game == later::UT3 {
             later::forget_maps(&root, pieces.iter().map(Piece::path));
         }
+        let owned = &mut library.mods[at];
         owned.pieces = pieces;
         owned.on = false;
         self.save(library)
     }
+}
+
+/// Takes what the game itself wrote for a mod out of the folder that mod had
+/// for its own: its settings and its log. Only these names, in this one
+/// place. Pictures, demos, saved games and whatever else somebody has there
+/// stay, and so does everything while another mod uses the folder.
+fn forget_own_folder(library: &Library, place: &Place, id: &str) -> Result<(), ModError> {
+    let Some(gone) = library.mods.iter().find(|owned| owned.id == id) else {
+        return Ok(());
+    };
+    let Some(start) = &gone.start else {
+        return Ok(());
+    };
+    let shared = library.mods.iter().any(|other| {
+        let same = |name: &String| name.eq_ignore_ascii_case(start);
+        other.id != id && other.game == gone.game && other.start.as_ref().is_some_and(same)
+    });
+    if shared {
+        return Ok(());
+    }
+    let folder = place.data_dir.join(start);
+    let names = [".ini", "User.ini", ".log"].map(|end| format!("{start}{end}"));
+    clear_away(&folder.join(SYSTEM), &names)?;
+    crate::remove::remove_empty_folders(&folder);
+    Ok(())
+}
+
+/// Removes the files with these names from a folder, however they are
+/// written there. A folder or a link of that name stays.
+fn clear_away(folder: &Path, names: &[String]) -> Result<(), ModError> {
+    let names: HashSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let named = |name: &str| names.contains(&name.to_lowercase());
+        if entry.file_type().is_ok_and(|kind| kind.is_file())
+            && entry.file_name().to_str().is_some_and(named)
+        {
+            let path = entry.path();
+            fs::remove_file(&path).map_err(write_error(&path))?;
+        }
+    }
+    Ok(())
 }
 
 /// Another mod that is on and uses the same file takes it over, so that it

@@ -19,7 +19,9 @@ use crate::emulator::set_up::GAMES_DIR_NAME;
 use crate::emulator::set_up::{with_folders, with_folders_and_closed};
 use crate::emulator::{Consoles, Taken, DIR_NAME};
 use crate::extract::program::{self, Kinds};
-use crate::extract::{extract_some, is_later_volume, list_archive, volumes, ExtractLimits, Listed};
+use crate::extract::{
+    extract_some, is_later_volume, is_solid_rar, list_archive, volumes, ExtractLimits, Listed,
+};
 use crate::install::common::write_error;
 use crate::install::{free_space, own, same_drive, Cancel, InstallError, Progress, Ready, Step};
 use crate::known::{self, Known, Near, Part};
@@ -170,6 +172,9 @@ pub enum Note {
     Broken,
     /// Deck16 could look into the setup, but nothing in it is for a game.
     Nothing,
+    /// An archive whose files are packed in one go, of a kind Deck16 cannot
+    /// open, or something with such a one in it. Other programs can.
+    Solid,
     /// Made for this other game than the one the user is looking at, whose
     /// engine cannot read it.
     NotFor { game: String },
@@ -1112,7 +1117,10 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         }
     };
     let Ok(mut listed) = list_archive(archive, &limits, &mut wants, go_on) else {
-        return Looked::Finds(vec![whole(What::Unknown)]);
+        return Looked::Finds(vec![Find {
+            note: is_solid_rar(archive).then_some(Note::Solid),
+            ..whole(What::Unknown)
+        }]);
     };
     listed.retain(|file| !own::is_crack(&file.path));
     // Now it is known how much is in it.
@@ -1260,23 +1268,27 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         let images = names.iter().filter(|name| has(name, IMAGES));
         named.extend(images.map(|name| stem(name)));
     }
+    // Whether one of the archives in it is of the kind that stays closed.
+    let mut solid = false;
     // A mod in a setup in an archive: the setup says what it is.
     if packages.is_empty() && discs == 0 && inner(&["exe"]) > 0 {
-        packages.extend(packages_within(archive, &listed, ROUNDS, &is_part, go_on));
+        packages.extend(packages_within(
+            archive, &listed, ROUNDS, &is_part, &mut solid, go_on,
+        ));
     }
     // Maps are often packed twice: a pack of packs. Discs are not looked
     // into here; they are unpacked when they are brought.
     let mut within = Vec::new();
     if inner(ARCHIVES) > 0 && inner(IMAGES) == 0 && inner(&["exe"]) == 0 {
         let wanted = |name: &str| is_part(name) || has(name, &["exe"]);
-        within = packages_within(archive, &listed, ROUNDS, &wanted, go_on);
+        within = packages_within(archive, &listed, ROUNDS, &wanted, &mut solid, go_on);
     }
     // Its name may only say which game it is for. One that is packed in it
     // comes with its program.
     let is_game = within.iter().any(|name| has(name, &["exe"]));
     within.retain(|name| is_part(name));
     if let Some(game) = named.iter().find_map(|name| game_named(name)) {
-        let is_game = is_game || within.is_empty();
+        let is_game = is_game || (within.is_empty() && !solid);
         if is_game && (discs > 0 || packages.is_empty()) {
             let (game, sure) = (game.to_owned(), true);
             return Looked::Finds(vec![Find {
@@ -1307,7 +1319,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
         {
             what = parts_of(&packages, Some("ut2004"), context);
         }
-        let note = not_for(&what, context);
+        let note = not_for(&what, context).or(solid.then_some(Note::Solid));
         return Looked::Finds(vec![Find {
             note,
             ..whole(what)
@@ -1469,7 +1481,8 @@ fn last_name(path: &str) -> String {
 }
 
 /// The maps and the like in the archives inside an archive, `rounds` deep:
-/// the files whose names `wanted` says yes to.
+/// the files whose names `wanted` says yes to. `solid` becomes true where
+/// one of the archives is of the kind that cannot be opened.
 /// To be read, those archives have to be unpacked: into a folder for
 /// passing things, which is gone again when this returns. Where they are
 /// too large for that, or there is no room, they are left alone.
@@ -1478,6 +1491,7 @@ fn packages_within(
     listed: &[Listed],
     rounds: usize,
     wanted: &dyn Fn(&str) -> bool,
+    solid: &mut bool,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Vec<String> {
     static LOOKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1511,6 +1525,7 @@ fn packages_within(
                 continue;
             }
             let Ok(mut listed) = list_archive(&inner, &limits, &mut |_, _| 0, go_on) else {
+                *solid |= is_solid_rar(&inner);
                 continue;
             };
             listed.retain(|file| !own::is_crack(&file.path));
@@ -1524,7 +1539,14 @@ fn packages_within(
             }
             let parts = listed.iter().filter(|file| wanted(&file.path));
             found.extend(parts.map(|file| last_name(&file.path)));
-            found.extend(packages_within(&inner, &listed, rounds - 1, wanted, go_on));
+            found.extend(packages_within(
+                &inner,
+                &listed,
+                rounds - 1,
+                wanted,
+                solid,
+                go_on,
+            ));
         }
     }
     let _ = fs::remove_dir_all(&work);
@@ -2228,7 +2250,7 @@ fn add_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::stored_rar;
+    use crate::extract::{solid_rar, stored_rar};
 
     fn put(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3152,6 +3174,33 @@ mod tests {
             matches!(what, What::Game { game, .. } if game == "ut2003"),
             "{what:?}"
         );
+    }
+
+    #[test]
+    fn an_archive_packed_in_one_go_says_that_it_stays_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context(dir.path(), None, &["ut3"]);
+        let solid = solid_rar(&[("readme.txt", b"hello"), ("CustomChars/Xan.upk", b"x")]);
+        let rar = dir.path().join("Robots-UT3.rar");
+        put(&rar, &solid);
+        let folder = dir.path().join("folder");
+        put(&folder.join("Robots-UT3.rar"), &solid);
+        let zip = dir.path().join("Robots_UT3_v1.zip");
+        pack(&folder, &zip, "zip");
+        for file in [&rar, &zip] {
+            let finds = look_at(file, &context);
+            assert_eq!(finds.len(), 1, "{finds:?}");
+            assert_eq!(finds[0].what, What::Unknown);
+            assert_eq!(finds[0].note, Some(Note::Solid));
+            assert!(!finds[0].usable);
+        }
+        // Beside something of use, that is said and the rest is offered.
+        put(&folder.join("DM-Deck.ut3"), b"map");
+        let both = dir.path().join("both.zip");
+        pack(&folder, &both, "zip");
+        let find = &look_at(&both, &context)[0];
+        assert!(matches!(&find.what, What::Additions { game, .. } if game == "ut3"));
+        assert_eq!(find.note, Some(Note::Solid));
     }
 
     #[test]

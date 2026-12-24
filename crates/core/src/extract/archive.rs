@@ -466,6 +466,18 @@ fn is_rar(archive: &Path) -> bool {
         .is_ok_and(|()| start == *b"Rar!\x1a\x07")
 }
 
+/// Whether a file is an archive of RAR up to its fourth version whose files
+/// were packed in one go ("solid"). The library reads those of the fifth
+/// version, and of these at most the first file.
+pub fn is_solid_rar(archive: &Path) -> bool {
+    let mut start = [0u8; 12];
+    fs::File::open(archive)
+        .and_then(|mut file| io::Read::read_exact(&mut file, &mut start))
+        .is_ok_and(|()| {
+            start.starts_with(b"Rar!\x1a\x07\x00") && start[9] == 0x73 && start[10] & 0x08 != 0
+        })
+}
+
 /// Whether a file is a 7z archive, by its first bytes.
 fn packs_files_together(archive: &Path) -> bool {
     let mut start = [0u8; 6];
@@ -813,6 +825,15 @@ pub(crate) mod tests {
     /// An archive of the RAR kind as its fourth version writes it, with the
     /// files as they are, not made smaller: what "store" gives.
     pub(crate) fn stored_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        rar(files, false)
+    }
+
+    /// One that says its files were packed in one go.
+    pub(crate) fn solid_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        rar(files, true)
+    }
+
+    fn rar(files: &[(&str, &[u8])], solid: bool) -> Vec<u8> {
         let block = |kind: u8, flags: u16, rest: &[u8]| {
             let mut body = vec![kind];
             body.extend(flags.to_le_bytes());
@@ -822,8 +843,8 @@ pub(crate) mod tests {
             [sum.to_le_bytes().to_vec(), body].concat()
         };
         let mut all = b"Rar!\x1a\x07\x00".to_vec();
-        all.extend(block(0x73, 0, &[0; 6]));
-        for (name, bytes) in files {
+        all.extend(block(0x73, if solid { 0x08 } else { 0 }, &[0; 6]));
+        for (at, (name, bytes)) in files.iter().enumerate() {
             let mut file = Vec::new();
             file.extend((bytes.len() as u32).to_le_bytes());
             file.extend((bytes.len() as u32).to_le_bytes());
@@ -836,7 +857,9 @@ pub(crate) mod tests {
             file.extend((name.len() as u16).to_le_bytes());
             file.extend(0x20u32.to_le_bytes());
             file.extend(name.as_bytes());
-            all.extend(block(0x74, 0x8000, &file));
+            // From the second on it goes on with what came before.
+            let goes_on = if solid && at > 0 { 0x10 } else { 0 };
+            all.extend(block(0x74, 0x8000 | goes_on, &file));
             all.extend(*bytes);
         }
         all.extend(block(0x7b, 0x4000, &[]));

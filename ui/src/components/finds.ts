@@ -45,6 +45,7 @@ function whatText(app: App, { what, note }: Find): string {
   if (note?.kind === "setup" || note?.kind === "program" || note?.kind === "broken") {
     return app.text("finds.windowsProgram");
   }
+  if (what.kind === "unknown" && note?.kind === "solid") return app.text("finds.solid");
   if (note?.kind === "whose-recording") return app.text("finds.recordingWhose");
   if (what.kind === "unknown" && note && note.kind !== "nothing") return app.text("finds.notThis");
   switch (what.kind) {
@@ -135,6 +136,8 @@ function noteText(app: App, { note, copy, what }: Find): string {
       return app.text("finds.broken");
     case "nothing":
       return app.text("finds.nothingInside");
+    case "solid":
+      return app.text("finds.solidText");
     case "not-for":
       return what.kind === "additions"
         ? app.text("finds.notFor", { game: app.nameOf(what.game), view: app.nameOf(note.game) })

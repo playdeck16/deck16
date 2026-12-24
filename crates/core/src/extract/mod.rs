@@ -42,10 +42,10 @@ pub mod program;
 mod safe_path;
 
 #[cfg(test)]
-pub(crate) use archive::tests::stored_rar;
+pub(crate) use archive::tests::{solid_rar, stored_rar};
 pub use archive::{
-    extract_archive, extract_archive_watched, extract_some, is_later_volume, libarchive_version,
-    list_archive, volumes, Listed,
+    extract_archive, extract_archive_watched, extract_some, is_later_volume, is_solid_rar,
+    libarchive_version, list_archive, volumes, Listed,
 };
 pub use iscab::{
     extract_installshield_cab, extract_installshield_groups, unshield_version, ExpectedFile,

@@ -328,6 +328,8 @@
   "finds.program": "Deck16 found nothing in it to unpack, and to keep you safe it never starts programs it does not know. Many mods also come as a ZIP or UMOD, and those work.",
   "finds.broken": "The file is incomplete or damaged. It is best to download it again.",
   "finds.nothingInside": "Deck16 looked inside, but there is nothing in it for an Unreal game.",
+  "finds.solid": "An archive Deck16 cannot open",
+  "finds.solidText": "There is a RAR archive here whose files are packed in one piece (“solid”). Deck16 cannot open that kind. Unpack it with another program and drop the unpacked folder in here.",
   "finds.notFor": "This is made for {game}, not for {view}.",
   "finds.copy": "Another copy of the same game. One of them is enough.",
   "finds.unknownMore": "and {count} more files Deck16 cannot use",

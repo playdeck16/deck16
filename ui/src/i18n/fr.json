@@ -328,6 +328,8 @@
   "finds.program": "Deck16 n’y a rien trouvé à extraire et, pour votre sécurité, ne lance jamais de programmes inconnus. Beaucoup de mods existent aussi en ZIP ou en UMOD, et là, ça marche.",
   "finds.broken": "Le fichier est incomplet ou endommagé. Le mieux est de le télécharger à nouveau.",
   "finds.nothingInside": "Deck16 a regardé à l’intérieur, mais il n’y a rien pour un jeu Unreal.",
+  "finds.solid": "Une archive que Deck16 ne peut pas ouvrir",
+  "finds.solidText": "Il y a ici une archive RAR dont les fichiers sont compressés d’un seul bloc (« solide »). Deck16 ne peut pas ouvrir ce type. Décompressez-la avec un autre programme, puis déposez ici le dossier décompressé.",
   "finds.notFor": "C’est fait pour {game}, pas pour {view}.",
   "finds.copy": "Une autre copie du même jeu. Une seule suffit.",
   "finds.unknownMore": "et {count} autres fichiers dont Deck16 ne peut rien faire",

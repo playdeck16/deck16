@@ -762,7 +762,8 @@ impl Mods {
     }
 
     /// Leaves the mutators chosen in the game that lack something out of a
-    /// start in its menu: a match begun there would end with an error.
+    /// start in its menu: a match begun there would end with an error or have
+    /// no weapons lying about.
     /// Answers with their names; [`quick::put_back`] puts them back.
     pub fn set_broken_aside(&self, installed: &Installed) -> io::Result<Vec<String>> {
         if later::is(&installed.game) {
@@ -1581,9 +1582,10 @@ impl<'a> There<'a> {
         let mut lacks: Vec<String> = Vec::new();
         while let Some(package) = wanted.pop() {
             let file = self.files.get(&package);
-            let Some(needs) = file.and_then(|one| package::needs(one).ok()) else {
+            let Some(mut needs) = file.and_then(|one| package::needs(one).ok()) else {
                 continue;
             };
+            needs.extend(self.named_by(&package));
             for need in needs {
                 let small = need.to_lowercase();
                 // The level itself, whatever its file is called.
@@ -1599,6 +1601,24 @@ impl<'a> There<'a> {
         }
         lacks.sort_by_key(|one| one.to_lowercase());
         lacks
+    }
+
+    /// The code of the same mod that this package of code loads by its name.
+    fn named_by(&self, package: &str) -> Vec<String> {
+        let code = |owned: &&Owned| -> Vec<String> {
+            let names = owned.pieces.iter().map(|piece| piece.name.to_lowercase());
+            names
+                .filter_map(|name| name.strip_suffix(".u").map(str::to_owned))
+                .collect()
+        };
+        let mut mods = self.on.iter().map(code);
+        let Some(mut others) = mods.find(|all| all.iter().any(|one| one == package)) else {
+            return Vec::new();
+        };
+        others.retain(|one| one != package);
+        let file = self.files.get(package).filter(|_| !others.is_empty());
+        file.and_then(|one| package::names_in_texts(one, &others).ok())
+            .unwrap_or_default()
     }
 }
 

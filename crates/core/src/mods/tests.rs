@@ -1055,7 +1055,27 @@ fn a_mutator_that_lacks_something_is_left_out_of_a_start_in_the_menu() {
     let now = crate::screen::value_of(&now, list, "LastActiveMutators");
     assert_eq!(now, Some("Chaos.MutChaos"));
 
+    // One that is whole itself and loads the broken one by its name: that
+    // counts within one mod.
+    let naming = |name: &[u8]| [sound.as_slice(), b"\x19Class'", name, b".Bow'\0"].concat();
+    let (parts, chaos) = (naming(b"Parts"), naming(b"Chaos"));
+    let files: [(&str, &[u8]); 3] = [
+        ("System\\Fun.u", &parts),
+        ("System\\Parts.u", &broken),
+        ("System\\Other.u", &chaos),
+    ];
+    let more = game.have_bytes("Three", &files);
+    game.on(&more);
+    fs::write(&settings, with("Fun.MutFun,Other.MutOther")).unwrap();
+    let first = Beginning::on("DM-Stock");
+    let lacks = game.mods.lacks(&game.installed, None, Some(&first));
+    assert_eq!(lacks, ["SkaarjPack"]);
+    assert_eq!(left_out(), ["Fun"]);
+    assert_eq!(text(), with("Other.MutOther"));
+    quick::put_back(data_dir, "ut2003").unwrap();
+
     // Nothing is touched once it is complete.
+    fs::write(&settings, with(all)).unwrap();
     let more = game.have_bytes("Pack", &[("System\\SkaarjPack.u", &sound)]);
     game.on(&more);
     assert!(left_out().is_empty());

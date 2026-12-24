@@ -21,6 +21,26 @@ pub fn needs(file: &Path) -> io::Result<Vec<String>> {
     read(&mut BufReader::new(File::open(file)?))
 }
 
+/// Which of these packages the texts in another one name. What is loaded by
+/// its name during a match, a weapon as `ChaosUT.Crossbow`, is not among
+/// what the file says it needs. The names are in small letters.
+pub fn names_in_texts(file: &Path, packages: &[String]) -> io::Result<Vec<String>> {
+    let mut all = std::fs::read(file)?;
+    all.make_ascii_lowercase();
+    let mut named = Vec::new();
+    for (dot, _) in all.iter().enumerate().filter(|(_, byte)| **byte == b'.') {
+        // How long the text is stands right before it and may look like a
+        // letter: only the end counts.
+        let before = &all[..dot];
+        for name in packages {
+            if before.ends_with(name.as_bytes()) && !named.contains(name) {
+                named.push(name.clone());
+            }
+        }
+    }
+    Ok(named)
+}
+
 fn read(file: &mut (impl Read + Seek)) -> io::Result<Vec<String>> {
     if number(file)? != TAG {
         return Err(broken());

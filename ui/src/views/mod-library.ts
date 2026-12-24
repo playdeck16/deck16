@@ -16,7 +16,7 @@ import {
 } from "../components/mod-work.ts";
 import type { Mod, ModBringer } from "../core/types.ts";
 import { missedBy, pictureOf, ranWell } from "../data/essentials.ts";
-import { contentsOf, MOD_GAMES, siteOf } from "../data/mods.ts";
+import { contentsOf, MOD_GAMES, partNames, siteOf } from "../data/mods.ts";
 import { mapsOf } from "../data/picks.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
@@ -43,11 +43,11 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
         ? [
             bringers.length > 0
               ? app.text("mods.missingIn", {
-                  names: list(missedBy(mod)),
+                  names: partNames(missedBy(mod), 6),
                   mods: list(bringers.map(({ entry }) => entry.name)),
                   size: app.state.i18n.size(bringers.reduce((all, { size }) => all + size, 0)),
                 })
-              : app.text("mods.missing", { names: list(missedBy(mod)) }),
+              : app.text("mods.missing", { names: partNames(missedBy(mod), 6) }),
           ]
         : []),
       ...(mod.programs.length > 0 && !ranWell(mod) ? [app.text("mods.programs", { names: list(mod.programs) })] : []),

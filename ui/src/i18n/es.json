@@ -285,6 +285,7 @@
   "finds.toMods": "Va a los mods de {game}. Allí puedes desactivarlo cuando quieras.",
   "finds.modOn": "«{name}» ya está en {game}.",
   "finds.modsOn": "{count} mods ya están en tus juegos.",
+  "finds.modGets": "Aún falta: {mods}. Deck16 lo descargará antes del primer inicio.",
   "finds.modsWait": "Está con los mods de {game}, pero aún desactivado: {names}. El juego está abierto u otro mod trae los mismos archivos.",
   "finds.undo": "Deshacer",
   "finds.undone": "Deshecho. Todo está como antes.",

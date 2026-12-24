@@ -11,11 +11,12 @@
 //! packages (`.pak`) from one folder.
 
 use std::fs;
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use super::archive::Kind;
+pub use super::newer::maps_in_pak;
 use super::sort::{self, readme, walk, Sorted};
 use crate::online;
 use crate::play::Place;
@@ -311,63 +312,6 @@ pub fn kind(game: &str, unpacked: &Path) -> Kind {
     }
 }
 
-/// How a package of the fourth engine ends.
-const PAK_MAGIC: u32 = 0x5A6F_12E1;
-/// Magic, version, where the list is, how long it is, and its SHA-1.
-const PAK_END: u64 = 4 + 4 + 8 + 8 + 20;
-const PAK_LIST_MOST: u64 = 64 * 1024 * 1024;
-
-/// The maps in a package for the game of 2014, as the engine calls them
-/// (`/Game/Maps/DM-New`), from the list at its end. An error for what is no such package or is locked.
-pub fn maps_in_pak(file: &Path) -> io::Result<Vec<String>> {
-    let broken = || io::Error::new(io::ErrorKind::InvalidData, "not a package of this game");
-    let mut file = BufReader::new(fs::File::open(file)?);
-    let size = file.seek(SeekFrom::End(0))?;
-    file.seek(SeekFrom::Start(
-        size.checked_sub(PAK_END).ok_or_else(broken)?,
-    ))?;
-    let mut end = [0; PAK_END as usize];
-    file.read_exact(&mut end)?;
-    let mut end = &end[..];
-    let magic = number(&mut end)?;
-    let version = number(&mut end)?;
-    let (at, length) = (long(&mut end)?, long(&mut end)?);
-    let inside = at.checked_add(length).is_some_and(|end| end <= size);
-    if magic != PAK_MAGIC || !(1..=4).contains(&version) || !inside || length > PAK_LIST_MOST {
-        return Err(broken());
-    }
-    file.seek(SeekFrom::Start(at))?;
-    let mut list = vec![0; length as usize];
-    file.read_exact(&mut list)?;
-    let mut list = &list[..];
-    let base = text(&mut list)?;
-    let count = number(&mut list)?;
-    let mut maps = Vec::new();
-    for _ in 0..count {
-        let name = text(&mut list)?;
-        if let Some(stem) = name.strip_suffix(".umap") {
-            let whole = format!("{base}{stem}");
-            if let Some((_, within)) = whole.split_once("/Content/") {
-                maps.push(format!("/Game/{within}"));
-            }
-        }
-        // Where it is, its two sizes.
-        skip(&mut list, 24)?;
-        let packed = number(&mut list)?;
-        skip(&mut list, if version == 1 { 8 } else { 0 } + 20)?;
-        if version >= 3 {
-            if packed != 0 {
-                let blocks = number(&mut list)? as usize;
-                skip(&mut list, blocks.checked_mul(16).ok_or_else(broken)?)?;
-            }
-            skip(&mut list, 1 + 4)?;
-        }
-    }
-    maps.sort();
-    maps.dedup();
-    Ok(maps)
-}
-
 /// Maps the makers of the game of 2014 only tried things on.
 pub const UNFINISHED: [&str; 4] = ["DM-ASDF", "DM-DeckTest", "DM-NickTest1", "CTF-Blank"];
 
@@ -398,26 +342,26 @@ pub fn own_maps(place: &Place) -> Vec<String> {
     maps
 }
 
-fn number(from: &mut &[u8]) -> io::Result<u32> {
+pub(super) fn number(from: &mut &[u8]) -> io::Result<u32> {
     let mut bytes = [0; 4];
     from.read_exact(&mut bytes)?;
     Ok(u32::from_le_bytes(bytes))
 }
 
-fn long(from: &mut &[u8]) -> io::Result<u64> {
+pub(super) fn long(from: &mut &[u8]) -> io::Result<u64> {
     let mut bytes = [0; 8];
     from.read_exact(&mut bytes)?;
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn skip(from: &mut &[u8], bytes: usize) -> io::Result<()> {
+pub(super) fn skip(from: &mut &[u8], bytes: usize) -> io::Result<()> {
     *from = from.get(bytes..).ok_or(io::ErrorKind::UnexpectedEof)?;
     Ok(())
 }
 
 /// A text of the engine: its length, below zero for two bytes a letter, and
 /// a zero at its end.
-fn text(from: &mut &[u8]) -> io::Result<String> {
+pub(super) fn text(from: &mut &[u8]) -> io::Result<String> {
     let length = number(from)? as i32;
     let wide = length < 0;
     let letters = length.unsigned_abs() as usize;
@@ -438,6 +382,7 @@ fn text(from: &mut &[u8]) -> io::Result<String> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::newer::PAK_MAGIC;
     use super::*;
 
     fn at(path: &str) -> Option<String> {

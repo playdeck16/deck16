@@ -12,14 +12,16 @@ import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
 import type { Brought, BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Screen, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
+import { missedBy } from "./data/essentials.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
+import { nobodyBrings, partNames } from "./data/mods.ts";
 import { isPort, listTitles, type Title } from "./data/titles.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
 import { lowerCurtain } from "./components/curtain.ts";
 import { PLAIN } from "./components/fine.ts";
 import { showFinds } from "./components/finds.ts";
-import { completeMods } from "./components/mod-parts.ts";
+import { completeMods, tellMissing } from "./components/mod-parts.ts";
 import { refreshMods } from "./components/mod-work.ts";
 import { RENDERERS } from "./components/remastered.ts";
 import { hasHint, tellBefore } from "./components/before.ts";
@@ -635,7 +637,19 @@ export class App {
       }
       await refreshMods(this);
     };
-    toast(text, { label: this.text("finds.undo"), run: () => void undo() });
+    // What it was made with and is not here: said now, not at the start.
+    const lacking = mods.map((mod) => ({ ...mod, needs: missedBy(mod) })).filter(({ needs }) => needs.length > 0);
+    const found = await Promise.all(
+      lacking.map(({ game, needs }) => commands.modsBringing(game, needs).catch(() => [])),
+    );
+    const gets = [...new Set(found.flat().map(({ entry }) => entry.name))];
+    const more = gets.length > 0 ? ` ${this.text("finds.modGets", { mods: partNames(gets) })}` : "";
+    toast(text + more, { label: this.text("finds.undo"), run: () => void undo() });
+    for (const [i, { name, needs }] of lacking.entries()) {
+      const from = found[i]!;
+      const nobody = nobodyBrings(needs, from, new Set(from.map(({ sha1 }) => sha1)));
+      if (nobody.length > 0) await tellMissing(this, name, nobody);
+    }
   }
 
   /** Lets the user choose a game or system files for a console. */

@@ -68,6 +68,23 @@ export function lackingMod<M extends Pick<Mod, "id" | "maps" | "needs" | "own_st
   return needing.find((mod) => !mod.own_start) ?? started;
 }
 
+/** The missing packages in words. Those of UT4 are whole paths, and there
+ *  can be hundreds: the last part of each says enough, and so do a few. */
+export function partNames(missing: readonly string[], most = 8): string {
+  const names = [...new Set(missing.map((name) => name.slice(name.lastIndexOf("/") + 1)))];
+  const more = names.length - most;
+  return names.slice(0, most).join(", ") + (more > 0 ? ` (+${more})` : "");
+}
+
+/** The missing packages no mod brings, and those the user did not want. */
+export function nobodyBrings(
+  missing: readonly string[], from: readonly { sha1: string; packages: string[] }[], fine: ReadonlySet<string>,
+): string[] {
+  const covered = from.filter(({ sha1 }) => fine.has(sha1)).flatMap(({ packages }) => packages);
+  const small = new Set(covered.map((name) => name.toLowerCase()));
+  return missing.filter((name) => !small.has(name.toLowerCase()));
+}
+
 /** How far it is, out of 100; null while that cannot be told. */
 export function percentOf({ step, done, total }: ModProgress): number | null {
   if (total <= 0 || (step !== "load" && step !== "unpack")) return null;

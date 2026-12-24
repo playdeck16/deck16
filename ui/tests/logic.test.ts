@@ -11,7 +11,7 @@ import type { GameOverview, Mod, Server, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
 import { picturesOf } from "../src/components/exhibit.ts";
 import { listGames, LOOKS } from "../src/data/games.ts";
-import { contentsOf, lackingMod, percentOf, playedMaps, yearOf } from "../src/data/mods.ts";
+import { contentsOf, lackingMod, nobodyBrings, partNames, percentOf, playedMaps, yearOf } from "../src/data/mods.ts";
 import { mapsOf, PICKS } from "../src/data/picks.ts";
 import { isPort, listTitles } from "../src/data/titles.ts";
 import { ROOMS } from "../src/data/vault.ts";
@@ -358,4 +358,15 @@ test("each mod is recommended once, for the game it is for, and begins where it 
   const { entry, begins } = PICKS.ut99.find((pick) => pick.begins)!;
   assert.deepEqual(mapsOf(mod({ page: entry.page, maps: ["A", begins!] })), [begins, "A"]);
   assert.deepEqual(mapsOf(mod({ maps: ["A", "B"] })), ["A", "B"]);
+});
+
+test("missing packages are told in few words, and only those nobody brings", () => {
+  assert.equal(partNames(["SkaarjPack"]), "SkaarjPack");
+  assert.equal(partNames(["/Game/Far/Floor", "/Game/Near/Floor", "/Game/Wall"]), "Floor, Wall");
+  assert.equal(partNames(["A", "B", "C", "D"], 2), "A, B (+2)");
+  const from = [{ sha1: "1", packages: ["skaarjpack"] }, { sha1: "2", packages: ["Mech"] }];
+  const missing = ["SkaarjPack", "Mech", "Gone"];
+  assert.deepEqual(nobodyBrings(missing, from, new Set(["1", "2"])), ["Gone"]);
+  assert.deepEqual(nobodyBrings(missing, from, new Set(["1"])), ["Mech", "Gone"]);
+  assert.deepEqual(nobodyBrings(missing, from, new Set()), missing);
 });

@@ -285,6 +285,7 @@
   "finds.toMods": "Trafi do modów gry {game}. Tam w każdej chwili możesz to wyłączyć.",
   "finds.modOn": "„{name}” jest teraz w {game}.",
   "finds.modsOn": "Mody w twoich grach: {count}.",
+  "finds.modGets": "Brakuje jeszcze: {mods}. Deck16 pobierze to przed pierwszym uruchomieniem.",
   "finds.modsWait": "Jest wśród modów gry {game}, ale jeszcze wyłączone: {names}. Gra jest uruchomiona albo inny mod ma te same pliki.",
   "finds.undo": "Cofnij",
   "finds.undone": "Cofnięto. Wszystko jest jak przedtem.",

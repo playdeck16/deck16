@@ -6,7 +6,7 @@
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
 import type { ModBringer } from "../core/types.ts";
-import { lackingMod, percentOf } from "../data/mods.ts";
+import { lackingMod, nobodyBrings, partNames, percentOf } from "../data/mods.ts";
 import { css, h } from "../design/dom.ts";
 import { button } from "./controls.ts";
 import { type Dialog, openWorkDialog } from "./dialog.ts";
@@ -19,6 +19,8 @@ type Outcome = "on" | "stopped" | "asked" | "none";
 /** What the user did not want to wait for when the game was to open in its
  *  menu. It is not asked again on such a start while the app runs. */
 const declined = new Set<string>();
+/** What nobody has and the user was told of on such a start, likewise. */
+const told = new Set<string>();
 
 /** Fetches one and shows how far it is. `goesOn`: the game starts without it
  *  too, and the button says so. */
@@ -79,21 +81,34 @@ const gone = (app: App, page: string, stopped: () => boolean): Promise<void> =>
     });
   });
 
+/** Says what is missing and nobody has, with nothing to start. */
+export function tellMissing(app: App, name: string, missing: string[]): Promise<void> {
+  return new Promise((resolve) => {
+    const dialog: Dialog = openWorkDialog(
+      app,
+      app.text("modParts.noneTitle"),
+      { closed: () => resolve() },
+      h("p", { class: "lead" }, app.text("modParts.noneLead", { name, names: partNames(missing) })),
+      h("div", { class: "actions" }, button({ label: app.text("common.close"), kind: "primary", onClick: () => dialog.close() })),
+    );
+  });
+}
+
 /** Says what is missing and nobody has. Answers whether to start anyway. */
-const askWithout = (app: App, name: string, missing: string[]): Promise<boolean> =>
+const askWithout = (app: App, name: string, missing: string[], inMenu: boolean): Promise<boolean> =>
   new Promise((resolve) => {
     let start = false;
     const dialog: Dialog = openWorkDialog(
       app,
       app.text("modParts.noneTitle"),
       { closed: () => resolve(start) },
-      h("p", { class: "lead" }, app.text("modParts.noneLead", { name, names: missing.join(", ") })),
+      h("p", { class: "lead" }, app.text("modParts.noneLead", { name, names: partNames(missing) })),
       h(
         "div",
         { class: "actions" },
         button({ label: app.text("modParts.leave"), kind: "primary", onClick: () => dialog.close() }),
         button({
-          label: app.text("modParts.anyway"),
+          label: app.text(inMenu ? "modParts.without" : "modParts.anyway"),
           onClick: () => {
             start = true;
             dialog.close();
@@ -104,8 +119,9 @@ const askWithout = (app: App, name: string, missing: string[]): Promise<boolean>
   });
 
 /** Gets what a start on this map, of this mod or in the menu of the game
- *  would miss. Answers whether to go on with it. The menu always opens: what
- *  cannot be had, or is not wanted, is left out of that start by the core. */
+ *  would miss. Answers whether to go on with it. On the way to the menu each
+ *  thing is said once while the app runs: what the user can do without there
+ *  is left out of that start by the core, as far as it can be. */
 export async function completeMods(app: App, game: string, first: commands.First): Promise<boolean> {
   const { own, map } = first;
   const inMenu = !own && !map;
@@ -120,7 +136,13 @@ export async function completeMods(app: App, game: string, first: commands.First
     const name = lackingMod(ours, missing, first)?.name ?? app.nameOf(game);
     const from = await commands.modsBringing(game, missing).catch(() => []);
     const next = from.find(({ sha1 }) => !tried.has(sha1) && !(inMenu && declined.has(sha1)));
-    if (!next) return inMenu || askWithout(app, name, missing);
+    if (!next) {
+      const open = inMenu ? nobodyBrings(missing, from, declined).filter((one) => !told.has(one)) : missing;
+      if (open.length === 0) return true;
+      const goesOn = await askWithout(app, name, open, inMenu);
+      if (goesOn && inMenu) open.forEach((one) => told.add(one));
+      return goesOn;
+    }
     tried.add(next.sha1);
     const owned = app.state.mods?.mods.find(({ id }) => id === next.sha1);
     if (owned && !owned.on) {
@@ -130,7 +152,10 @@ export async function completeMods(app: App, game: string, first: commands.First
       if (outcome?.conflicts.length === 0) continue;
       // It stands against another one: known since it was fetched, and no
       // reason to ask at every start.
-      if (inMenu) continue;
+      if (inMenu) {
+        declined.add(next.sha1);
+        continue;
+      }
     }
     const became = await fetchPart(app, game, name, next, inMenu);
     if (became === "asked") return false;

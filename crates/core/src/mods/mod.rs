@@ -24,6 +24,7 @@ pub mod archive;
 mod bonus;
 pub mod index;
 mod later;
+mod newer;
 mod own;
 mod package;
 mod plugin;
@@ -37,7 +38,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
@@ -759,20 +760,18 @@ impl Mods {
     /// mod with this name in the library, the kind of match and the mutators
     /// name, and what of other mods these need in turn. A start in the menu
     /// of the game can come to anything that is on, except for the mods that
-    /// are games of their own. Nothing for the later games, which tell their
-    /// packages apart in other ways.
+    /// are games of their own. For the game of 2014 they are the packages in
+    /// its files, by where they lie in the game (`/Game/Maps/DM-New`).
     pub fn lacks(
         &self,
         installed: &Installed,
         id: Option<&str>,
         first: Option<&Beginning>,
     ) -> Vec<String> {
-        if later::is(&installed.game) {
-            return Vec::new();
-        }
         let mods = self.load().mods;
         let there = There::of(installed, &mods);
         let mut wanted: Vec<String> = Vec::new();
+        let mut lacks: Vec<String> = Vec::new();
         for owned in &there.on {
             let has_map = first.is_some_and(|first| {
                 let mut maps = owned.map_names().into_iter();
@@ -781,6 +780,11 @@ impl Mods {
             let is_own = owned.start.is_some() || self.own_settings(owned).is_some();
             let in_menu = id.is_none() && first.is_none() && !is_own;
             if has_map || in_menu || id == Some(owned.id.as_str()) {
+                if installed.game == later::UT4 {
+                    let of = self.needs_in_paks(owned).into_iter();
+                    lacks.extend(of.filter(|need| !there.contents.has(need)));
+                    continue;
+                }
                 let code = owned.pieces.iter().filter(|piece| {
                     let name = piece.name.to_lowercase();
                     name.ends_with(".u")
@@ -792,7 +796,24 @@ impl Mods {
             wanted.push(first.map.to_lowercase());
             wanted.extend(quick::packages_for(installed, &self.data_dir, first));
         }
+        if installed.game == later::UT4 {
+            lacks.sort_by_key(|one| one.to_lowercase());
+            lacks.dedup_by(|one, other| one.eq_ignore_ascii_case(other));
+            return lacks;
+        }
         there.lacking(wanted)
+    }
+
+    /// The packages the files of a mod for the game of 2014 need, read from
+    /// the copy in the library.
+    fn needs_in_paks(&self, owned: &Owned) -> Vec<String> {
+        let folder = self.folder.join(&owned.id);
+        let files = owned.pieces.iter().map(|piece| sort::Sorted {
+            from: folder.join(&piece.folder).join(&piece.name),
+            folder: piece.folder.clone(),
+            name: piece.name.clone(),
+        });
+        needs_of(&files.collect::<Vec<_>>()).unwrap_or_default()
     }
 
     /// Leaves the mutators chosen in the game that lack something out of a
@@ -1139,10 +1160,7 @@ impl Mods {
             }
         }
         // Its page says nothing for a setup, and a file of the user's has none.
-        let needs = (!later::is(game))
-            .then(|| needs_of(&sorted.files))
-            .flatten()
-            .unwrap_or_else(|| download.needs.clone());
+        let needs = needs_of(&sorted.files).unwrap_or_else(|| download.needs.clone());
         let ready = work.0.join("ready");
         let mut pieces = Vec::new();
         for sort::Sorted { from, folder, name } in sorted.files {
@@ -1634,11 +1652,14 @@ struct Contents {
     /// The packages of a later game itself, which it tells apart by their
     /// names alone, wherever they are.
     packages: HashMap<String, PathBuf>,
+    /// What is in the files of the game of 2014.
+    within: Vec<Arc<HashSet<String>>>,
 }
 
 /// What the packages of a game and of the mods that are on need of each
 /// other.
 struct There<'a> {
+    contents: Contents,
     files: HashMap<String, PathBuf>,
     on: Vec<&'a Owned>,
     brought: HashSet<String>,
@@ -1647,11 +1668,13 @@ struct There<'a> {
 impl<'a> There<'a> {
     fn of(installed: &Installed, mods: &'a [Owned]) -> Self {
         let contents = Contents::of(&installed.game, &installed.place, mods);
-        let files = contents
-            .files
-            .into_iter()
-            .filter_map(|((_, name), path)| Some((package_in(&name)?, path)))
-            .collect();
+        let own = contents.packages.iter();
+        let own = own.filter_map(|(name, path)| Some((package_in(name)?, path.clone())));
+        let brought = contents.files.iter();
+        let brought =
+            brought.filter_map(|((_, name), path)| Some((package_in(name)?, path.clone())));
+        // Of two with one name the one that was brought is told last.
+        let files = own.chain(brought).collect();
         let on: Vec<&Owned> = mods
             .iter()
             .filter(|owned| owned.on && owned.game == installed.game)
@@ -1665,7 +1688,12 @@ impl<'a> There<'a> {
                     .filter_map(|piece| package_in(&piece.name))
             })
             .collect();
-        There { files, on, brought }
+        There {
+            contents,
+            files,
+            on,
+            brought,
+        }
     }
 
     /// What is missing of all that these packages need, directly or by way
@@ -1760,6 +1788,7 @@ impl Contents {
         Contents {
             files,
             packages: HashMap::new(),
+            within: Vec::new(),
         }
     }
 
@@ -1786,7 +1815,14 @@ impl Contents {
                 }
             });
         }
-        Contents { files, packages }
+        let paks = files.values().chain(packages.values());
+        let paks = paks.filter(|path| game == later::UT4 && has_ending(path, "pak"));
+        let within = paks.filter_map(|path| newer::within_pak(path).ok());
+        Contents {
+            within: within.collect(),
+            files,
+            packages,
+        }
     }
 
     /// The file that is there already under the name of one of a mod.
@@ -1800,6 +1836,9 @@ impl Contents {
     /// Whether a package is there, in whichever kind of file.
     fn has(&self, package: &str) -> bool {
         let package = package.to_lowercase();
+        if package.starts_with('/') {
+            return self.within.iter().any(|names| names.contains(&package));
+        }
         let names = self.files.keys().map(|(_, name)| name);
         names.chain(self.packages.keys()).any(|name| {
             name.rsplit_once('.')
@@ -1821,18 +1860,34 @@ fn needs_of(files: &[sort::Sorted]) -> Option<Vec<String>> {
         .collect();
     let read: Vec<Vec<String>> = files
         .iter()
-        .filter_map(|file| package::needs(&file.from).ok())
+        .filter_map(|file| match has_ending(&file.from, "pak") {
+            true => newer::needs_of_pak(&file.from).ok(),
+            false => package::needs(&file.from).ok(),
+        })
         .collect();
     if read.is_empty() {
         return None;
     }
+    // A mod can come in several files that need each other.
+    let paks = files.iter().filter(|file| has_ending(&file.from, "pak"));
+    let paks: Vec<_> = paks
+        .filter_map(|file| newer::within_pak(&file.from).ok())
+        .collect();
     let mut seen = HashSet::new();
     let mut needs: Vec<String> = read.into_iter().flatten().collect();
     needs.retain(|package| {
         let small = package.to_lowercase();
-        small != "mylevel" && !own.contains(&small) && seen.insert(small)
+        small != "mylevel"
+            && !own.contains(&small)
+            && !paks.iter().any(|names| names.contains(&small))
+            && seen.insert(small)
     });
     Some(needs)
+}
+
+fn has_ending(file: &Path, ending: &str) -> bool {
+    file.extension()
+        .is_some_and(|found| found.eq_ignore_ascii_case(ending))
 }
 
 fn is_same(file: &Path, piece: &Piece) -> bool {

@@ -106,4 +106,4 @@ export const ranWell = ({ page }: ModEntry): boolean =>
 
 /** Packages a mod names but runs without. */
 const NOT_MISSED = ["ttm2003_healthtex"];
-export const missedBy = ({ needs }: Mod): string[] => needs.filter((name) => !NOT_MISSED.includes(name.toLowerCase()));
+export const missedBy = ({ needs }: Pick<Mod, "needs">): string[] => needs.filter((name) => !NOT_MISSED.includes(name.toLowerCase()));

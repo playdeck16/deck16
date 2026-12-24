@@ -285,6 +285,7 @@
   "finds.toMods": "Kommt zu den Mods von {game}. Dort schaltest du es jederzeit wieder aus.",
   "finds.modOn": "„{name}“ ist jetzt in {game}.",
   "finds.modsOn": "{count} Mods sind jetzt in deinen Spielen.",
+  "finds.modGets": "Dazu fehlt noch: {mods}. Deck16 holt das vor dem ersten Start.",
   "finds.modsWait": "Liegt bei den Mods von {game}, ist aber noch aus: {names}. Das Spiel läuft gerade, oder ein anderer Mod bringt dieselben Dateien mit.",
   "finds.undo": "Rückgängig",
   "finds.undone": "Rückgängig gemacht. Alles ist wieder wie vorher.",

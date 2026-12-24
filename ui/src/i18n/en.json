@@ -285,6 +285,7 @@
   "finds.toMods": "Goes to the mods of {game}. You can switch it off there any time.",
   "finds.modOn": "“{name}” is in {game} now.",
   "finds.modsOn": "{count} mods are in your games now.",
+  "finds.modGets": "It still needs: {mods}. Deck16 gets that before the first start.",
   "finds.modsWait": "With the mods of {game}, but still off: {names}. The game is running, or another mod brings the same files.",
   "finds.undo": "Undo",
   "finds.undone": "Undone. Everything is as it was before.",

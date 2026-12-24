@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! What a package of the first two engines names of others. Without one of
-//! those the game ends with an error or stays where it is, so it is good to
-//! know before the start.
+//! What a package of the first two engines names of others; [`newer`] reads
+//! those after them. Without one of those the game ends with an error or
+//! stays where it is, so it is good to know before the start.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+
+use super::newer;
 
 const TAG: u32 = 0x9e2a_83c1;
 /// The third engine writes 180 and more, and everything in another order.
@@ -18,7 +20,7 @@ const LONGEST_NAME: usize = 1024;
 /// The packages another one needs, by their names. An error for a file that
 /// is none or is not to be read; nothing is said of what it needs then.
 pub fn needs(file: &Path) -> io::Result<Vec<String>> {
-    read(&mut BufReader::new(File::open(file)?))
+    read(&mut BufReader::new(File::open(file)?)).or_else(|_| newer::needs(file))
 }
 
 /// Which of these packages the texts in another one name. What is loaded by

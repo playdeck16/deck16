@@ -285,6 +285,7 @@
   "finds.toMods": "Va dans les mods de {game}. Vous pouvez l’y désactiver à tout moment.",
   "finds.modOn": "« {name} » est maintenant dans {game}.",
   "finds.modsOn": "{count} mods sont maintenant dans vos jeux.",
+  "finds.modGets": "Il manque encore : {mods}. Deck16 le téléchargera avant le premier lancement.",
   "finds.modsWait": "Avec les mods de {game}, mais encore désactivé : {names}. Le jeu est ouvert, ou un autre mod apporte les mêmes fichiers.",
   "finds.undo": "Annuler",
   "finds.undone": "Annulé. Tout est comme avant.",

@@ -376,6 +376,8 @@ export interface BroughtMod {
   fresh: boolean;
   /** It is in the game. If not, another is in its way or the game runs. */
   on: boolean;
+  /** The packages it was made with that are nowhere to be seen. */
+  needs: string[];
 }
 
 /** A title for a console and what it needs before it can be played. */

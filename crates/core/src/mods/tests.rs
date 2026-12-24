@@ -1227,3 +1227,67 @@ fn a_mutator_that_lacks_something_is_left_out_of_a_start_in_the_menu() {
     assert!(left_out().is_empty());
     assert_eq!(quick::put_back(data_dir, "ut2003").ok(), Some(()));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn what_a_mod_for_ut3_lacks_is_said() {
+    let (game, _documents) = in_wine("ut3");
+    let map = newer::tests::package(&["Core", "BombingRun", "New_Art"], true);
+    let art = newer::tests::package(&["Core", "TH_Skies"], false);
+    let code = newer::tests::package(&["Core", "Vehicles"], true);
+    let core = game.installed.place.install_dir.join("UTGame/CookedPC");
+    fs::write(core.join("Core.u"), "core").unwrap();
+    let files = [
+        ("DM-New.ut3", map),
+        ("New_Art.upk", art),
+        ("NewMut.u", code),
+    ];
+    let own = own("ut3", game.dir.path(), &files);
+    let cancel = Cancel::default();
+    let taken = game
+        .mods
+        .bring(&own, &["ut3"], &cancel, &mut |_| ())
+        .unwrap();
+    game.on(&taken.id);
+    let mut needs = game.shown(&taken.id).needs;
+    needs.sort();
+    assert_eq!(needs, ["BombingRun", "TH_Skies", "Vehicles"]);
+    let on = Beginning::on("DM-New");
+    let lacks = |first| game.mods.lacks(&game.installed, None, first);
+    // The map, what it needs in turn and the code that came with it; in the
+    // menu the code alone.
+    assert_eq!(lacks(Some(&on)), ["BombingRun", "TH_Skies", "Vehicles"]);
+    assert_eq!(lacks(None), ["Vehicles"]);
+    assert!(lacks(Some(&Beginning::on("DM-Deck"))).is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn what_a_mod_for_ut4_lacks_is_said() {
+    let (game, _documents) = in_wine("ut4");
+    let paks = &game.installed.place.install_dir;
+    let paks = paks.join("UnrealTournament/Content/Paks");
+    fs::create_dir_all(&paks).unwrap();
+    let theirs = newer::tests::pak(&[("Content/Own/Cube.uasset", &[])]);
+    fs::write(paks.join("UnrealTournament-WindowsNoEditor.pak"), theirs).unwrap();
+    let needs = ["/Script/Engine", "/Game/Own/Cube", "/Game/Pack/Wall"];
+    let map = newer::tests::pak(&[("Content/Maps/DM-New.umap", &needs)]);
+    let cancel = Cancel::default();
+    let bring = |name: &str, pak: Vec<u8>| {
+        let own = own("ut4", game.dir.path(), &[(name, pak)]);
+        let mods = &game.mods;
+        let taken = mods.bring(&own, &["ut4"], &cancel, &mut |_| ()).unwrap();
+        game.on(&taken.id);
+        taken.id
+    };
+    let id = bring("DM-New-WindowsNoEditor.pak", map);
+    assert_eq!(game.shown(&id).needs, ["/Game/Pack/Wall"]);
+    let lacks = |first| game.mods.lacks(&game.installed, None, first);
+    let on = Beginning::on("DM-New");
+    assert_eq!(lacks(Some(&on)), ["/Game/Pack/Wall"]);
+    assert_eq!(lacks(None), ["/Game/Pack/Wall"]);
+    let pack = newer::tests::pak(&[("Content/Pack/Wall.uasset", &[])]);
+    bring("Pack-WindowsNoEditor.pak", pack);
+    assert!(game.shown(&id).needs.is_empty());
+    assert!(lacks(Some(&on)).is_empty());
+}

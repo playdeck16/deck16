@@ -187,6 +187,8 @@ pub struct BroughtMod {
     /// It is in the game. Otherwise another mod is in its way, or the game
     /// is running.
     pub on: bool,
+    /// The packages it was made with that are nowhere to be seen.
+    pub needs: Vec<String>,
 }
 
 /// The fine choices, what can be chosen and what the screen shows.
@@ -1015,25 +1017,27 @@ impl Shell {
         let mods::Taken { id, game, fresh } = taken;
         self.write(Level::Info, "mod-brought", &format!("{game}: {}", own.name));
         // It waits in the library while the game is open.
-        let on = match installed
-            .iter()
-            .find(|one| one.game == game && !one.running)
-        {
+        let there = installed.iter().find(|one| one.game == game);
+        let on = match there.filter(|one| !one.running) {
             Some(installed) => {
                 let outcome = self.mods.switch(installed, &id, true, false)?;
                 outcome.conflicts.is_empty()
             }
             None => false,
         };
-        let view = self.mods.view(&[]);
+        let view = self.mods.view(there.map_or(&[], std::slice::from_ref));
         let known = view.mods.into_iter().find(|one| one.id == id);
-        let name = known.map_or_else(|| own.name.clone(), |one| one.entry.name);
+        let (name, needs) = known.map_or_else(
+            || (own.name.clone(), Vec::new()),
+            |one| (one.entry.name, one.needs),
+        );
         Ok(BroughtMod {
             game,
             id,
             name,
             fresh,
             on,
+            needs,
         })
     }
 

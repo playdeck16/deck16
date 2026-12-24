@@ -104,14 +104,14 @@ enum Build {
 pub static PORTS: &[Port] = &[Port {
     title: "uc",
     name: "UnrealChampionshipPC",
-    version: "1.0.1",
+    version: "1.0.4",
     licence: "MIT",
     file: (
-        99_743_121,
-        "0b99164f2eaf775d6e74f6c616b054963e84876312672d5d8809b7286b73b6a4",
-        "https://github.com/Grabisoft/UnrealChampionshipPC/releases/download/v1.0.1/UnrealChampionshipPC-1.0.1.zip",
+        99_957_087,
+        "4797f5dfec8ea661d10b9d7bf938408f8b52959cc8966f724fdb6ebe33b156bb",
+        "https://github.com/Grabisoft/UnrealChampionshipPC/releases/download/v1.0.4/UnrealChampionshipPC-1.0.4.zip",
     ),
-    top: "UnrealChampionshipPC-1.0.1",
+    top: "UnrealChampionshipPC-1.0.4",
     root: "files",
     python: "runtime/python/python.exe",
     program: "build/game/uc_recomp.exe",
@@ -326,6 +326,15 @@ impl Port {
         self.folder(data_dir).join(READY).is_file()
             && self.program(data_dir).is_file()
             && !self.is_ready(data_dir)
+    }
+
+    /// What the build that is there says of itself: the version it was made
+    /// from and how many of Deck16's changes are in it. The one of this
+    /// Deck16, or an older one that is still played.
+    pub fn built(&self, data_dir: &Path) -> Option<String> {
+        fs::read_to_string(self.folder(data_dir).join(READY))
+            .ok()
+            .filter(|made| !made.trim().is_empty())
     }
 
     /// There is a build to play: the one of this Deck16, or one from before
@@ -1426,6 +1435,9 @@ mod tests {
         fs::create_dir_all(folder.parent().unwrap()).unwrap();
         fs::rename(&to, &folder).unwrap();
         assert!(port.is_playable(&data) && port.is_older(&data));
+        // It says which build it is, for the log of a start.
+        assert_eq!(port.built(&data).as_deref(), Some("1.0.1 with 1 changes"));
+        assert_eq!(port.built(dir.path()), None);
     }
 
     #[test]

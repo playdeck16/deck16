@@ -1748,7 +1748,12 @@ impl Shell {
                 port.move_to(&self.data_dir, on);
             }
             let message = match port {
-                Some(port) => format!("{game} with {} {}", port.name, port.version),
+                // The build that is there, which may be one from before.
+                Some(port) => {
+                    let built = port.built(&self.data_dir);
+                    let built = built.as_deref().unwrap_or(port.version);
+                    format!("{game} with {} {built}", port.name)
+                }
                 None => format!("{game} with {} {}", emulator.name, emulator.version_here()),
             };
             self.write(Level::Info, "game-started", &message);

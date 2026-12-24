@@ -392,8 +392,44 @@ pub fn look_and_tell(
     watch: &mut dyn FnMut(&Looking) -> bool,
 ) -> Vec<Find> {
     forget_opened(context);
-    let finds = look_files(files, context, 0, watch);
+    let mut last = None;
+    let mut finds = look_files(files, context, 0, &mut |now| {
+        last = Some(now.clone());
+        watch(now)
+    });
+    let mut go_on = || last.as_ref().is_none_or(&mut *watch);
+    name_known_games(&mut finds, context, &mut |archive| {
+        mods::known_game(archive, &mut go_on)
+    });
     finish(finds, context)
+}
+
+/// Names the right game for maps and the like that came as an archive the
+/// index knows: its sum says more than the names of the files in it. Only
+/// for a game that is here, as [`mods::Mods::bring`] takes them in.
+fn name_known_games(
+    finds: &mut [Find],
+    context: &Context,
+    known: &mut dyn FnMut(&Path) -> Option<String>,
+) {
+    for find in finds {
+        let (
+            What::Additions {
+                game, installed, ..
+            },
+            Source::Packed { archive, .. },
+        ) = (&mut find.what, &find.source)
+        else {
+            continue;
+        };
+        let theirs = known(archive).filter(|theirs| context.place(theirs).is_some());
+        let Some(theirs) = theirs.filter(|theirs| theirs != game) else {
+            continue;
+        };
+        *game = theirs;
+        *installed = true;
+        find.note = not_for(&find.what, context);
+    }
 }
 
 /// What is in these files, `depth` archives deep.
@@ -2324,6 +2360,40 @@ mod tests {
             discs: Vec::new(),
             library: false,
         }
+    }
+
+    #[test]
+    fn an_archive_the_index_knows_is_for_the_game_it_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        // By its name this map is for Unreal Tournament.
+        put(&from.join("Maps/DM-Old.unr"), b"map");
+        let archive = dir.path().join("old.tar");
+        pack(&from, &archive, "ustar");
+        let seen = |here: &[&str], theirs: Option<&str>| {
+            let context = context(dir.path(), None, here);
+            let mut finds = look_files(&[archive.clone()], &context, 0, &mut |_| true);
+            name_known_games(&mut finds, &context, &mut |asked| {
+                assert_eq!(asked, archive);
+                theirs.map(str::to_owned)
+            });
+            let finds = finish(finds, &context);
+            let What::Additions { game, .. } = &finds[0].what else {
+                panic!("{:?}", finds[0].what);
+            };
+            (game.clone(), finds[0].usable)
+        };
+        let is = |game: &str, usable| (game.to_owned(), usable);
+        assert_eq!(seen(&["unreal", "ut99"], None), is("ut99", true));
+        assert_eq!(
+            seen(&["unreal", "ut99"], Some("unreal")),
+            is("unreal", true)
+        );
+        // It could not be chosen at all before.
+        assert_eq!(seen(&["unreal"], None), is("ut99", false));
+        assert_eq!(seen(&["unreal"], Some("unreal")), is("unreal", true));
+        // For a game that is not here the names decide, as they did.
+        assert_eq!(seen(&["ut99"], Some("unreal")), is("ut99", true));
     }
 
     fn boot_rom() -> Vec<u8> {

@@ -414,7 +414,7 @@ impl Own {
 
     /// The SHA-1 of the archive, as the Unreal Archive names it too; for
     /// files, of their names and contents.
-    fn id(&self, cancel: &Cancel) -> Result<String, ModError> {
+    fn id(&self, go_on: &mut dyn FnMut() -> bool) -> Result<String, ModError> {
         let mut hasher = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
         let mut files: Vec<&PathBuf> = self.files.iter().collect();
         if !self.packed {
@@ -430,7 +430,7 @@ impl Own {
             let mut file = fs::File::open(path).map_err(&unreadable)?;
             let mut chunk = vec![0; 1024 * 1024];
             loop {
-                if cancel.is_set() {
+                if !go_on() {
                     return Err(ModError::Cancelled);
                 }
                 match file.read(&mut chunk).map_err(&unreadable)? {
@@ -441,6 +441,22 @@ impl Own {
         }
         Ok(hex(hasher.finish().as_ref()))
     }
+}
+
+/// The game the index has this very archive or package for, by its sum.
+/// The whole file is read for that, a megabyte at a time.
+pub fn known_game(archive: &Path, go_on: &mut dyn FnMut() -> bool) -> Option<String> {
+    if !index::here() {
+        return None;
+    }
+    let own = Own {
+        game: String::new(),
+        name: String::new(),
+        files: vec![archive.to_owned()],
+        packed: true,
+        folders: Vec::new(),
+    };
+    index::by_sum(&own.id(go_on).ok()?)?.game
 }
 
 /// Whether Deck16 can handle mods for a game.
@@ -985,7 +1001,7 @@ impl Mods {
         let [first, ..] = own.files.as_slice() else {
             return Err(ModError::Nothing(own.name.clone()));
         };
-        let id = own.id(cancel)?;
+        let id = own.id(&mut || !cancel.is_set())?;
         let known = index::by_sum(&id).filter(|entry| {
             entry
                 .game

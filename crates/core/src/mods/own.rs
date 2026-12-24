@@ -61,6 +61,10 @@ const MENUS: [(&str, &str); 3] = [
     ("Engine.GameEngine", "MainMenuClass"),
 ];
 
+/// The changes to the game that were ticked last for a match against bots.
+/// One for the game itself may be nothing for the mod.
+const LAST_CHANGES: (&str, &str) = ("xInterface.Tab_InstantActionMutators", "LastActiveMutators");
+
 /// Without these nobody gets anywhere, so the user's stay.
 const MOVING: [&str; 8] = [
     "Fire",
@@ -203,6 +207,15 @@ fn settings(mine: &str, its: &str, packages: &HashSet<String>) -> String {
         let is_path = |line: &String| line.to_lowercase().starts_with("paths=");
         let first = to.lines.iter().position(is_path).unwrap_or(to.lines.len());
         to.lines.splice(first..first, own);
+    }
+    // Those of the mod, and none where it does not say.
+    let (section, key) = LAST_CHANGES;
+    if let Some(to) = all
+        .iter_mut()
+        .find(|one| one.name.eq_ignore_ascii_case(section))
+    {
+        let from = find(&its, section).and_then(|from| from.value(key));
+        to.set(key, from.unwrap_or_default());
     }
     with_packages(&mut all, &its, packages);
     written(&all)
@@ -460,6 +473,24 @@ mod tests {
         assert_eq!(value("s_SWAT.s_SWATGame", "Rounds"), Some("9"));
         assert_eq!(text.matches("[s_SWAT.s_SWATGame]").count(), 1);
         assert_eq!(settings(MINE, &text, &packages), text);
+    }
+
+    #[test]
+    fn what_was_ticked_for_the_game_is_not_ticked_for_the_mod() {
+        let (section, key) = LAST_CHANGES;
+        let with = |value: &str| format!("[{section}]\r\n{key}={value}\r\n");
+        let packages = packages(&["Faceoff.u"]);
+        let ticked = |its: &str| {
+            let text = settings(&with("XGame.MutInstaGib"), its, &packages);
+            screen::value_of(&text, section, key).map(str::to_owned)
+        };
+        assert_eq!(ticked(&with("")).unwrap_or_default(), "");
+        assert_eq!(ticked("[URL]\n").unwrap_or_default(), "");
+        // What was ticked in the mod stays.
+        assert_eq!(
+            ticked(&with("XGame.MutQuadJump")).as_deref(),
+            Some("XGame.MutQuadJump")
+        );
     }
 
     #[test]

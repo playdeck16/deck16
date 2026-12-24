@@ -194,13 +194,21 @@ pub fn can(game: &str) -> Can {
 /// the Macs it was measured on, also in the middle of a fight. Many more now
 /// and then, and fewer a moment later, is what feels rough.
 ///
-/// On a screen with 120 beats, Unreal II kept to 120. Unreal Tournament 2003
-/// showed 116 on a small map and 81 to 120 with eight bots on a large one,
-/// the Unreal Tournament of 2014 63 to 107.
+/// On a screen with 120 beats, Unreal II kept to 120, the Unreal Tournament
+/// of 2014 showed 63 to 107.
+///
+/// Unreal Tournament 2003 was held to 60 on such a screen, and in a fight
+/// with eight bots showed 58.6 to 58.9, with 55 to 57 in its weakest second:
+/// every picture it missed stood three beats instead of two. Held to the
+/// screen's 120 it showed 111.2 to 116.2 on the same three maps and with a
+/// mod, in eight fights, with 88 to 111 in its weakest second, and a
+/// picture it misses stands two beats, as long as every picture did before.
+/// Turning alone, 99 of 100 pictures stood one beat, and it can draw 147
+/// to 185.
 fn steady(game: &str) -> Option<u32> {
     let most = match game {
-        "unreal2" => 120,
-        "ut2003" | "ut4" => 60,
+        "unreal2" | "ut2003" => 120,
+        "ut4" => 60,
         _ => return None,
     };
     crate::wine::is_quick_mac().then_some(most)
@@ -1741,8 +1749,19 @@ mod tests {
         assert_eq!(hold("ut99", None, None, true), Hold::Own);
         assert_eq!(hold("ut99", None, Some(120), false), Hold::Own);
         assert_eq!(hold("ut99", Some(Pace::Free), Some(120), true), Hold::Free);
-        if let Some(steady) = steady("ut2003") {
-            assert_eq!(hold("ut2003", None, Some(120), false), Hold::At(steady));
+        if steady("ut2003").is_some() {
+            // As many as the screen shows, where that is no more than it keeps to.
+            assert_eq!(hold("ut2003", None, Some(120), false), Hold::At(120));
+            assert_eq!(hold("ut2003", None, Some(60), false), Hold::At(60));
+            assert_eq!(hold("ut2003", None, Some(240), false), Hold::At(120));
+            // By a limit of its own and not by the beat: in its window what
+            // draws it does not go by the screen.
+            let beat = Some(120);
+            assert!(!each_beat(&Fine::default(), "ut2003", beat, beat, false));
+            assert!(!each_beat(&Fine::default(), "ut2003", beat, beat, true));
+        }
+        if let Some(steady) = steady("ut4") {
+            assert_eq!(hold("ut4", None, Some(120), false), Hold::At(steady));
         }
         // A game with a good limit of its own gets none from outside.
         assert_eq!(at_most(&Fine::default(), "ut99", Some(120), true), None);

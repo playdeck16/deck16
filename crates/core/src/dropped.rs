@@ -1262,10 +1262,22 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
     }
     // A mod in a setup in an archive: the setup says what it is.
     if packages.is_empty() && discs == 0 && inner(&["exe"]) > 0 {
-        packages.extend(packages_within(archive, &listed, ROUNDS, go_on));
+        packages.extend(packages_within(archive, &listed, ROUNDS, &is_part, go_on));
     }
+    // Maps are often packed twice: a pack of packs. Discs are not looked
+    // into here; they are unpacked when they are brought.
+    let mut within = Vec::new();
+    if inner(ARCHIVES) > 0 && inner(IMAGES) == 0 && inner(&["exe"]) == 0 {
+        let wanted = |name: &str| is_part(name) || has(name, &["exe"]);
+        within = packages_within(archive, &listed, ROUNDS, &wanted, go_on);
+    }
+    // Its name may only say which game it is for. One that is packed in it
+    // comes with its program.
+    let is_game = within.iter().any(|name| has(name, &["exe"]));
+    within.retain(|name| is_part(name));
     if let Some(game) = named.iter().find_map(|name| game_named(name)) {
-        if discs > 0 || packages.is_empty() {
+        let is_game = is_game || within.is_empty();
+        if is_game && (discs > 0 || packages.is_empty()) {
             let (game, sure) = (game.to_owned(), true);
             return Looked::Finds(vec![Find {
                 entire: discs == 0,
@@ -1273,11 +1285,7 @@ fn look_archive(archive: &Path, context: &Context, go_on: &mut dyn FnMut() -> bo
             }]);
         }
     }
-    // Maps are often packed twice: a pack of packs. Discs are not looked
-    // into here; they are unpacked when they are brought.
-    if inner(ARCHIVES) > 0 && inner(IMAGES) == 0 && inner(&["exe"]) == 0 {
-        packages.extend(packages_within(archive, &listed, ROUNDS, go_on));
-    }
+    packages.extend(within);
     if !packages.is_empty() {
         // Figures for a later game are mostly textures as well, whichever
         // game is looked at.
@@ -1460,7 +1468,8 @@ fn last_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
 }
 
-/// The maps and the like in the archives inside an archive, `rounds` deep.
+/// The maps and the like in the archives inside an archive, `rounds` deep:
+/// the files whose names `wanted` says yes to.
 /// To be read, those archives have to be unpacked: into a folder for
 /// passing things, which is gone again when this returns. Where they are
 /// too large for that, or there is no room, they are left alone.
@@ -1468,6 +1477,7 @@ fn packages_within(
     archive: &Path,
     listed: &[Listed],
     rounds: usize,
+    wanted: &dyn Fn(&str) -> bool,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Vec<String> {
     static LOOKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1512,9 +1522,9 @@ fn packages_within(
             {
                 continue;
             }
-            let parts = listed.iter().filter(|file| is_part(&file.path));
+            let parts = listed.iter().filter(|file| wanted(&file.path));
             found.extend(parts.map(|file| last_name(&file.path)));
-            found.extend(packages_within(&inner, &listed, rounds - 1, go_on));
+            found.extend(packages_within(&inner, &listed, rounds - 1, wanted, go_on));
         }
     }
     let _ = fs::remove_dir_all(&work);
@@ -3104,6 +3114,44 @@ mod tests {
         assert!(finds.iter().any(|find| find.what == maps(2) && find.usable));
         assert!(finds.iter().any(|find| find.what == What::Unknown));
         assert!(!context.data_dir.exists(), "nothing is unpacked to look");
+    }
+
+    #[test]
+    fn a_pack_in_a_pack_that_names_its_game_is_not_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let twice = |name: &str, files: &[&str]| {
+            let inside = dir.path().join(format!("{name}-inside"));
+            for file in files {
+                put(&inside.join(file), b"content");
+            }
+            let folder = dir.path().join(format!("{name}-folder"));
+            put(&folder.join("readme.txt"), b"hello");
+            pack(&inside, &folder.join("content.zip"), "zip");
+            let zip = dir.path().join(format!("{name}.zip"));
+            pack(&folder, &zip, "zip");
+            zip
+        };
+        let context = context(dir.path(), None, &["ut2003", "ut3"]);
+        let figure = "UTGame/Published/CookedPC/CustomChars/Crow.upk";
+        for (zip, wanted) in [
+            (twice("Crow_UT3_v1.2", &[figure]), "ut3"),
+            (twice("UT2003 Map Pack", &["Maps/DM-One.ut2"]), "ut2003"),
+        ] {
+            let find = &look_at(&zip, &context)[0];
+            assert!(
+                matches!(&find.what, What::Additions { game, .. } if game == wanted),
+                "{:?}",
+                find.what
+            );
+            assert!(find.usable);
+        }
+        // The game itself has its program with it.
+        let game = twice("UT2003", &["System/Game.exe", "Maps/DM-One.ut2"]);
+        let what = &look_at(&game, &context)[0].what;
+        assert!(
+            matches!(what, What::Game { game, .. } if game == "ut2003"),
+            "{what:?}"
+        );
     }
 
     #[test]

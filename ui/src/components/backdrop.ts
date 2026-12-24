@@ -19,11 +19,10 @@ export function backdrop(app: App): View {
   const draw = () => {
     const { page } = app.state;
     element.dataset["mood"] = page === "play" || page === "carousel" ? page : "page";
-    // The game view shows the sharper version, all others the soft one.
+    // The soft version on every page, also on the game's own: a sharper one
+    // is restless there. Each game still has its own picture.
     const name = app.game.look.backdrop;
-    const picture =
-      app.picture(page === "play" ? `bgb/${name}.jpg` : `bgs/${name}.jpg`) ??
-      app.picture(`bgb/${name}.jpg`);
+    const picture = app.picture(`bgs/${name}.jpg`) ?? app.picture(`bgb/${name}.jpg`);
     if (shown === (picture ?? "")) return;
     shown = picture ?? "";
     const mine = ++turn;

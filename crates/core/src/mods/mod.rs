@@ -214,6 +214,10 @@ struct Owned {
     /// them, with the folder in its package.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     maps: Vec<String>,
+    /// The lists the game may write for its files, that were not there when
+    /// it was switched on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    written: Vec<String>,
 }
 
 const SYSTEM: &str = "System";
@@ -240,9 +244,9 @@ impl Owned {
         pieces.map(|piece| piece.name.as_str()).collect()
     }
 
-    /// The lists the game writes for the files of a mod with a folder of its
-    /// own, one for each: `DB-Cube.ucl` for `DB-Cube.ut2`. It writes them
-    /// anew whenever they are missing.
+    /// The lists the game writes for the files of a mod, one for each:
+    /// `DB-Cube.ucl` for `DB-Cube.ut2`. It writes them anew whenever they are
+    /// missing.
     fn lists(&self) -> Vec<String> {
         let names = self.pieces.iter().map(|piece| piece.name.as_str());
         let stems = names.filter_map(|name| Some(name.rsplit_once('.')?.0));
@@ -1173,6 +1177,7 @@ impl Mods {
             programs: sorted.programs,
             start: sorted.start,
             maps,
+            written: Vec::new(),
         });
         self.save(&library)
     }
@@ -1348,6 +1353,7 @@ impl Mods {
                 }
             }
         }
+        library.mods[at].written = lists_to_come(&library.mods[at], place);
         library.mods[at].on = true;
         // Written down before the first file is laid: if Deck16 is killed
         // in between, it still knows which files are its own.
@@ -1411,6 +1417,10 @@ impl Mods {
             clear_away(&folder.join(SYSTEM), &lists)?;
             crate::remove::remove_empty_folders(&folder);
         }
+        let mut written = std::mem::take(&mut library.mods[at].written);
+        written.retain(|list| !hand_over_list(library, &game, id, list));
+        clear_away(&place.data_dir.join(SYSTEM), &written)?;
+        let owned = &library.mods[at];
         if plugin::is(&game, &owned.entry.page) {
             for piece in &pieces {
                 if let Some(own) = plugin::root(&game, place, &piece.folder) {
@@ -1467,6 +1477,58 @@ fn clear_away(folder: &Path, names: &[String]) -> Result<(), ModError> {
         }
     }
     Ok(())
+}
+
+/// The lists Unreal Tournament 2004 will write beside its own settings for
+/// the packages Deck16 lays there for a mod. One that is there already is not
+/// the mod's, and one the mod brings is a file of it like any other.
+fn lists_to_come(owned: &Owned, place: &Place) -> Vec<String> {
+    if owned.game != "ut2004" || owned.start.is_some() {
+        return Vec::new();
+    }
+    let entries = fs::read_dir(place.data_dir.join(SYSTEM));
+    let there = entries.into_iter().flatten().flatten();
+    let mut taken: HashSet<String> = there
+        .filter_map(|entry| Some(entry.file_name().to_str()?.to_lowercase()))
+        .collect();
+    // The game's list of everything, whatever a package may be called.
+    taken.insert("cacherecords.ucl".to_owned());
+    taken.extend(owned.pieces.iter().map(|piece| piece.name.to_lowercase()));
+    let placed = |piece: &&Piece| piece.standing == Standing::Placed;
+    let mut lists = Vec::new();
+    for piece in owned.pieces.iter().filter(placed) {
+        let Some(package) = package_in(&piece.name) else {
+            continue;
+        };
+        let list = format!("{package}.ucl");
+        if taken.insert(list.to_lowercase()) {
+            lists.push(list);
+        }
+    }
+    lists
+}
+
+/// Another mod that is on and has the package of this list, or the list
+/// itself, takes it over. Answers whether there is one.
+fn hand_over_list(library: &mut Library, game: &str, id: &str, list: &str) -> bool {
+    let is_list = |name: &str| name.eq_ignore_ascii_case(list);
+    let mut others = library
+        .mods
+        .iter_mut()
+        .filter(|owned| owned.on && owned.game == game && owned.id != id);
+    let Some(heir) = others.find(|owned| {
+        let mut names = owned.pieces.iter().map(|piece| piece.name.as_str());
+        names.any(|name| {
+            is_list(name) || package_in(name).is_some_and(|one| is_list(&format!("{one}.ucl")))
+        })
+    }) else {
+        return false;
+    };
+    let own = heir.pieces.iter().any(|piece| is_list(&piece.name));
+    if !own && !heir.written.iter().any(|one| is_list(one)) {
+        heir.written.push(list.to_owned());
+    }
+    true
 }
 
 /// Another mod that is on and uses the same file takes it over, so that it

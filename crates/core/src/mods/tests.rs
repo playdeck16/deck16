@@ -487,6 +487,66 @@ fn what_the_game_wrote_for_a_mod_goes_with_it_and_nothing_else() {
 }
 
 #[test]
+fn the_lists_the_game_wrote_for_figures_go_with_them() {
+    let game = Game::with("ut2004");
+    let write = |name: &str, text: &str| {
+        let file = game.installed.place.data_dir.join("System").join(name);
+        fs::write(file, text).unwrap();
+    };
+    write("CacheRecords.ucl", "of the game");
+    write("Hats.ucl", "there before");
+    write("Mine.ucl", "of somebody else");
+    let before = game.files();
+    let figures = |name: &str| {
+        game.have(
+            name,
+            &[
+                ("System\\FigureFX.u", "hats"),
+                ("System\\Runtime.u", "moves"),
+                ("System\\Runtime.ucl", "brought"),
+                ("System\\Hats.u", "more hats"),
+                ("Textures\\CacheRecords.utx", "a name to fear"),
+                ("readme.txt", name),
+            ],
+        )
+    };
+    let id = figures("One");
+    game.on(&id);
+    write("figurefx.ucl", "written by the game");
+    game.off(&id);
+    assert_eq!(game.files(), before);
+    game.on(&id);
+    write("FigureFX.ucl", "written by the game");
+    game.mods.remove(Some(&game.installed), &id).unwrap();
+    assert_eq!(game.files(), before);
+
+    // Two with the same package: the list stays until the last one goes.
+    let id = figures("One");
+    let other = game.have(
+        "Two",
+        &[("System\\FigureFX.u", "hats"), ("System\\Two.u", "two")],
+    );
+    game.on(&id);
+    write("FigureFX.ucl", "written by the game");
+    game.on(&other);
+    game.off(&id);
+    assert!(game.file("System/FigureFX.ucl").is_some());
+    game.off(&other);
+    assert_eq!(game.files(), before);
+}
+
+#[test]
+fn only_unreal_tournament_2004_writes_such_lists() {
+    let game = Game::with("ut2003");
+    let id = game.have("One", &[("System\\FigureFX.u", "hats")]);
+    game.on(&id);
+    let list = game.installed.place.data_dir.join("System/FigureFX.ucl");
+    fs::write(&list, "of somebody").unwrap();
+    game.off(&id);
+    assert!(list.is_file());
+}
+
+#[test]
 fn a_mod_of_the_users_own_comes_in_and_goes_again() {
     let game = Game::new();
     let before = game.files();

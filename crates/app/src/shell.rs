@@ -2359,7 +2359,7 @@ impl Shell {
                 let _ = log.write(Level::Warning, "still-watching", &error.to_string());
             }
             let how = if end.clean { "ended" } else { "failed" };
-            let message = format!("{} {how} after {} s", end.game, end.seconds);
+            let message = format!("{} {how} after {} s ({})", end.game, end.seconds, end.left);
             let _ = log.write(Level::Info, "game-ended", &message);
             end.back = versions::after_game(&data_dir, &end.game, end.clean, end.seconds);
             if let Some((place, remastered)) = rescue.filter(|_| {

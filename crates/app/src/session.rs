@@ -22,6 +22,10 @@ pub struct GameEnd {
     pub seconds: u64,
     /// The program reported success.
     pub clean: bool,
+    /// How the program left, for the log: its code, or the signal that ended
+    /// it, and whether Deck16 had told it to end.
+    #[serde(skip)]
+    pub left: String,
     /// It fell over with a program that had just been brought up to date,
     /// and the version before is still there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,22 +107,32 @@ impl Session {
         let game = game.to_owned();
         let started = Instant::now();
         std::thread::spawn(move || {
-            let clean = loop {
+            let status = loop {
                 // Looking now and then instead of waiting keeps the program
                 // in reach for `end`.
                 let status = session.lock().child.as_mut().map(Child::try_wait);
                 match status {
                     Some(Ok(None)) => std::thread::sleep(LOOK_EVERY),
-                    Some(Ok(Some(status))) => break status.success(),
-                    _ => break false,
+                    Some(Ok(Some(status))) => break Some(status),
+                    _ => break None,
                 }
             };
+            let clean = status.is_some_and(|status| status.success());
             // What becomes of it after that nobody can tell.
-            let clean = session.follow_heirs() || clean || session.lock().told_to_end;
+            let heirs = session.follow_heirs();
+            let told = session.lock().told_to_end;
+            let mut left = status.map_or_else(|| "not seen".to_owned(), how_it_left);
+            if heirs {
+                left.push_str(", then its successors");
+            }
+            if told {
+                left.push_str(", told to end");
+            }
             let mut end = GameEnd {
                 game,
                 seconds: started.elapsed().as_secs(),
-                clean,
+                clean: heirs || clean || told,
+                left,
                 back: None,
                 drawn_by: None,
                 again: None,
@@ -275,7 +289,12 @@ mod tests {
     fn the_end_of_a_game_is_noticed() {
         let session = Arc::new(Session::default());
         assert_eq!(session.wait(), None);
-        for (program, clean) in [("sleep 0.2", true), ("sleep 0.2; exit 3", false)] {
+        for (program, clean, left) in [
+            ("sleep 0.2", true, "code 0"),
+            ("sleep 0.2; exit 3", false, "code 3"),
+            // Ended from outside, as a program that hangs is.
+            ("sleep 0.2; kill -9 $$", false, "signal 9"),
+        ] {
             let child = Command::new("/bin/sh")
                 .args(["-c", program])
                 .spawn()
@@ -283,6 +302,7 @@ mod tests {
             Session::begin(&session, "ut99", child, PATIENCE, |_| {});
             let end = session.wait().unwrap();
             assert_eq!((end.game.as_str(), end.clean), ("ut99", clean));
+            assert_eq!(end.left, left);
         }
         assert_eq!(session.wait(), None);
     }
@@ -320,6 +340,21 @@ mod tests {
 }
 
 /// Holds a program or lets it go on. Only where the system can.
+/// How a program left, in words for the log.
+fn how_it_left(status: std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return format!("signal {signal}");
+        }
+    }
+    match status.code() {
+        Some(code) => format!("code {code}"),
+        None => "no code".to_owned(),
+    }
+}
+
 fn signal(process: u32, which: &str) -> bool {
     cfg!(unix)
         && std::process::Command::new("kill")

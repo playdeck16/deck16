@@ -676,6 +676,15 @@ pub fn start(
         // still meanwhile. Told the address, it does not look.
         command.arg("-multihome=0.0.0.0");
     }
+    if game == "unreal" && !cfg!(windows) {
+        // The first game does the same in its list of servers: for every
+        // server it asks, it first looks up the name of its own machine. On
+        // a Mac whose name no server knows that fails after five seconds
+        // each time, and with some hundred servers the game stands still
+        // until it is closed. Without the name it listens on every address
+        // anyway, so it is told that address and does not look.
+        command.arg("-multihome=0.0.0.0");
+    }
     launch(command)
 }
 
@@ -1087,5 +1096,45 @@ mod tests {
             start(&installed, None, &[]).unwrap_err().code(),
             "game-not-started"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_game_does_not_look_up_its_own_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("System/deck16-test-game");
+        put(&executable, "#!/bin/sh\necho \"$@\" > ../said\n");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut installed = Installed {
+            game: "unreal".into(),
+            version: None,
+            complete: true,
+            running: false,
+            needs_key: false,
+            takes_key: false,
+            extras: Vec::new(),
+            place: Place {
+                install_dir: dir.path().into(),
+                data_dir: dir.path().into(),
+                executable,
+                settings: None,
+            },
+        };
+        let said = dir.path().join("said");
+        start(&installed, None, &["-log".into()])
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&said).unwrap(),
+            "-log -multihome=0.0.0.0\n"
+        );
+        installed.game = "ut2004".into();
+        start(&installed, None, &["-log".into()])
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&said).unwrap(), "-log\n");
     }
 }

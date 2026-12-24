@@ -81,15 +81,28 @@ const gone = (app: App, page: string, stopped: () => boolean): Promise<void> =>
     });
   });
 
-/** Says what is missing and nobody has, with nothing to start. */
-export function tellMissing(app: App, name: string, missing: string[]): Promise<void> {
+/** Says what is missing and nobody has, of a mod that has just come. Answers
+ *  whether to take back that it came. */
+export function tellMissing(app: App, name: string, missing: string[]): Promise<boolean> {
   return new Promise((resolve) => {
+    let back = false;
     const dialog: Dialog = openWorkDialog(
       app,
       app.text("modParts.noneTitle"),
-      { closed: () => resolve() },
+      { closed: () => resolve(back) },
       h("p", { class: "lead" }, app.text("modParts.noneLead", { name, names: partNames(missing) })),
-      h("div", { class: "actions" }, button({ label: app.text("common.close"), kind: "primary", onClick: () => dialog.close() })),
+      h(
+        "div",
+        { class: "actions" },
+        button({ label: app.text("common.close"), kind: "primary", onClick: () => dialog.close() }),
+        button({
+          label: app.text("finds.undo"),
+          onClick: () => {
+            back = true;
+            dialog.close();
+          },
+        }),
+      ),
     );
   });
 }

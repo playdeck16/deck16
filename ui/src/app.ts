@@ -644,12 +644,13 @@ export class App {
     );
     const gets = [...new Set(found.flat().map(({ entry }) => entry.name))];
     const more = gets.length > 0 ? ` ${this.text("finds.modGets", { mods: partNames(gets) })}` : "";
-    toast(text + more, { label: this.text("finds.undo"), run: () => void undo() });
     for (const [i, { name, needs }] of lacking.entries()) {
       const from = found[i]!;
       const nobody = nobodyBrings(needs, from, new Set(from.map(({ sha1 }) => sha1)));
-      if (nobody.length > 0) await tellMissing(this, name, nobody);
+      if (nobody.length > 0 && (await tellMissing(this, name, nobody))) return undo();
     }
+    // Only now: it leaves by itself, and under a dialog nobody could undo.
+    toast(text + more, { label: this.text("finds.undo"), run: () => void undo() });
   }
 
   /** Lets the user choose a game or system files for a console. */

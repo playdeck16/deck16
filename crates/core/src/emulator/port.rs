@@ -30,6 +30,9 @@ const READY: &str = "deck16-ready";
 const KEPT: &str = "deck16-kept";
 /// Beside the program while it is built again: the program as it was.
 const BEFORE: &str = "before";
+/// In the port's folder: for which state of the port the code lying there
+/// was unpacked.
+const CODE_OF: &str = "deck16-code";
 /// In a toolkit: the release's own patches are laid in it.
 const OWN_PATCHES_LAID: &str = "deck16-patches-laid";
 /// The little program of ours that has the setup of the port do its work
@@ -174,14 +177,14 @@ pub static PORTS: &[Port] = &[Port {
 Port {
     title: "uc2",
     name: "uc2-recomp",
-    version: "0.3.0",
+    version: "0.4.0",
     licence: "MIT",
     file: (
-        176_430,
-        "308d713d581c77564dd660cabc40891a966cd68e346c4be5e41e855cbfec3e42",
-        "https://github.com/ClydeyEXE/uc2-recomp/archive/refs/tags/v0.3.0.zip",
+        253_441,
+        "34a020677a668a9b8755af46006daa7e5e3eee2c94919a87f6cfd9409245bed1",
+        "https://github.com/ClydeyEXE/uc2-recomp/archive/refs/tags/v0.4.0.zip",
     ),
-    top: "uc2-recomp-0.3.0",
+    top: "uc2-recomp-0.4.0",
     root: ".",
     python: "runtime/python/python.exe",
     program: "build/game/ucc2_recomp.exe",
@@ -189,11 +192,11 @@ Port {
         // The commit the release names (tools/setup.ps1), MIT.
         toolkit: (
             (
-                2_218_693,
-                "64b27ee84e70d7fbbcce901716e8ca77b37f5c1c050a8455f376ecc2ee378cd5",
-                "https://github.com/sp00nznet/xboxrecomp/archive/f0f8a461496a4f23d9b0aeaa284b8d70ba7ab82b.zip",
+                2_381_027,
+                "ea40ee3402f55fbe344fb804736e97986dbf1399d1043770fb39ab87543ede33",
+                "https://github.com/sp00nznet/xboxrecomp/archive/343b6d8901723b37ce568b2418c5df4e1fe1d223.zip",
             ),
-            "xboxrecomp-f0f8a461496a4f23d9b0aeaa284b8d70ba7ab82b",
+            "xboxrecomp-343b6d8901723b37ce568b2418c5df4e1fe1d223",
             "third_party/xboxrecomp",
         ),
         tools_from: "uc",
@@ -237,37 +240,20 @@ Port {
         ("RECOMP_FPS_LIMIT", "60"),
         ("RECOMP_WINDOW_SCALE", "3"),
     ],
-    // The same hitch sampler as in the first one; here it was found. The
-    // others are for the speed of a match on an Apple-Silicon Mac, which stood
-    // at 30 to 45 pictures a second at the Xbox's 480 lines: the pool's work is
-    // handed over without the wineserver, a vertex program runs a block of
-    // vertices at a time, and each combiner set-up has a pixel program of its
-    // own, where one program took the set-up as data. With those it renders
-    // 1080 lines until the owner chooses otherwise in the port's panel.
+    // The same hitch sampler as in the first one; here it was found. Then
+    // 1080 lines until the owner chooses otherwise in the port's panel, and
+    // the mouse as a steady speed of the stick, with a click that is not lost.
+    //
+    // Release 0.3.0 stood at 30 to 45 pictures a second in a match on an
+    // Apple-Silicon Mac, and Deck16 changed seven more places of its code for
+    // that. Release 0.4.0 does the same work in its own way: in a match of 25
+    // minutes against seven bots it showed 59.2 to 60.0 where 0.3.0 with
+    // those changes showed 57.4 to 58.3, on half the processor, and it keeps
+    // the programs it has made for the graphics card for the next start.
     patches: &[
         (
             "src/gpu_d3d11.c",
             include_str!("patches/hitch-sampler-off-under-wine.patch"),
-        ),
-        (
-            "third_party/xboxrecomp/src/kernel/nv2a_vsh_interp.c",
-            include_str!("patches/uc2-vertex-programs-in-blocks.patch"),
-        ),
-        (
-            "third_party/xboxrecomp/src/kernel/nv2a_vsh_interp.h",
-            include_str!("patches/uc2-vertex-programs-in-blocks-header.patch"),
-        ),
-        (
-            "third_party/xboxrecomp/src/kernel/nv2a_pb_exec.c",
-            include_str!("patches/uc2-executor-without-kernel-events.patch"),
-        ),
-        (
-            "third_party/xboxrecomp/src/kernel/nv2a_pb_scan.c",
-            include_str!("patches/uc2-index-runs-at-once.patch"),
-        ),
-        (
-            "src/gpu_d3d11.c",
-            include_str!("patches/uc2-pixel-programs-made-to-measure.patch"),
         ),
         (
             "src/gpu_d3d11.c",
@@ -276,19 +262,6 @@ Port {
         (
             "third_party/xboxrecomp/src/input/mkb_input.c",
             include_str!("patches/uc2-mouse-and-keys.patch"),
-        ),
-        // The lobby of a duel, its heaviest scene, still stood at 35: one
-        // thread put the triangles together and the back end copied them, 20
-        // MB a frame. The pool does that now, straight into the back end's
-        // memory, and gets its work without being woken for each batch (in
-        // the executor's patch above, which these two complete).
-        (
-            "third_party/xboxrecomp/src/kernel/nv2a_backend.h",
-            include_str!("patches/uc2-triangles-into-lent-memory-header.patch"),
-        ),
-        (
-            "src/gpu_d3d11.c",
-            include_str!("patches/uc2-lent-memory-and-calm-textures.patch"),
         ),
     ],
 }];
@@ -487,6 +460,22 @@ impl Port {
         built
     }
 
+    /// Removes code that a build left which never came to its end, when it
+    /// is not of this state of the port: it was unpacked for another release,
+    /// or for other changes of Deck16's, and the changes of now would not fit
+    /// it. What is of this state stays, and the build goes on from there.
+    fn clear_code_of_before(&self, root: &Path) {
+        if !matches!(self.build, Build::FromCode { .. }) {
+            return;
+        }
+        if fs::read_to_string(root.join(CODE_OF)).is_ok_and(|of| of == self.made()) {
+            return;
+        }
+        for part in self.only_for_building {
+            let _ = fs::remove_dir_all(in_folder(root, part));
+        }
+    }
+
     fn build_all(
         &self,
         disc: &Path,
@@ -523,6 +512,12 @@ impl Port {
                     ..now
                 });
             })?;
+        } else {
+            self.clear_code_of_before(&root);
+        }
+        if matches!(self.build, Build::FromCode { .. }) {
+            let code_of = root.join(CODE_OF);
+            fs::write(&code_of, self.made()).map_err(write_error(&code_of))?;
         }
         if let Build::FromCode {
             toolkit: (file, top, into),
@@ -1027,16 +1022,51 @@ fn patch_tree(base: &Path, diff: &str) -> io::Result<()> {
         let Some((name, _)) = part.split_once(' ') else {
             continue;
         };
-        patch(&in_folder(base, name), part)?;
+        let file = in_folder(base, name);
+        let head = part.split("\n@@").next().unwrap_or_default();
+        if head.lines().any(|line| line.starts_with("new file mode")) {
+            lay_new(&file, part)?;
+        } else {
+            patch(&file, part)?;
+        }
     }
     Ok(())
 }
 
-/// Applies a unified diff to a file. Each hunk's lines before must be there
-/// once; a hunk whose lines after are there already counts as applied.
+/// Writes a file that a diff brings as a whole: its added lines are all
+/// there is of it. Written again it is the same file.
+fn lay_new(file: &Path, part: &str) -> io::Result<()> {
+    let mut text = String::new();
+    for hunk in part.split("\n@@").skip(1) {
+        // Not `lines`: a line end of Windows belongs to the line.
+        for line in hunk.split('\n').skip(1) {
+            if let Some(added) = line.strip_prefix('+') {
+                text.push_str(added);
+                text.push('\n');
+            } else if line.starts_with("\\ No newline") {
+                text.pop();
+            }
+        }
+    }
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(file, text)
+}
+
+/// Applies a unified diff to a file. Each hunk's lines before must be there;
+/// where they are there more than once, the ones nearest to the line the
+/// hunk names are meant. A hunk whose lines after are there already counts
+/// as applied.
 fn patch(file: &Path, diff: &str) -> io::Result<()> {
     let mut text = fs::read_to_string(file)?;
     for hunk in diff.split("\n@@").skip(1) {
+        // " -707,3 +733,184 @@": with the hunks before it applied, its lines
+        // begin at the second number.
+        let named = hunk.split('+').nth(1).and_then(|rest| {
+            let digits = rest.split(|sign: char| !sign.is_ascii_digit()).next()?;
+            digits.parse::<usize>().ok()
+        });
         let (mut before, mut after) = (String::new(), String::new());
         for line in hunk.lines().skip(1) {
             let (sign, rest) = line.split_at(line.len().min(1));
@@ -1069,10 +1099,18 @@ fn patch(file: &Path, diff: &str) -> io::Result<()> {
             if text.matches(&after).count() == 1 {
                 return true;
             }
-            if text.matches(&before).count() != 1 {
-                return false;
-            }
-            text = text.replacen(&before, &after, 1);
+            let line_of = |at: usize| text[..at].matches('\n').count() + 1;
+            let mut places = text.match_indices(&before).map(|(at, _)| at);
+            let at = match (places.next(), places.next(), named) {
+                (Some(only), None, _) => only,
+                (Some(first), Some(second), Some(named)) => [first, second]
+                    .into_iter()
+                    .chain(places)
+                    .min_by_key(|at| line_of(*at).abs_diff(named))
+                    .unwrap_or(first),
+                _ => return false,
+            };
+            text.replace_range(at..at + before.len(), &after);
             true
         });
         if !fits {
@@ -1197,6 +1235,44 @@ mod tests {
             fs::read_to_string(&program).unwrap(),
             "the program of before"
         );
+    }
+
+    #[test]
+    fn code_left_by_a_build_for_another_release_is_not_built_on() {
+        let port = Port::known("uc2").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = port.root(dir.path());
+        let (code, assets) = (root.join("src/main.c"), root.join("assets/default.xbe"));
+        let lay = || {
+            for file in [&code, &assets] {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, "x").unwrap();
+            }
+        };
+        // Nothing says what it is of: from before Deck16 wrote that down.
+        lay();
+        port.clear_code_of_before(&root);
+        assert!(!code.exists() && assets.is_file());
+        // Of another release, or of other changes.
+        for of in ["0.3.0 with 10 changes", "0.4.0", ""] {
+            lay();
+            fs::write(root.join(CODE_OF), of).unwrap();
+            port.clear_code_of_before(&root);
+            assert!(!code.exists() && assets.is_file(), "{of}");
+        }
+        // Of this one: a build that was stopped goes on with it.
+        lay();
+        fs::write(root.join(CODE_OF), port.made()).unwrap();
+        port.clear_code_of_before(&root);
+        assert!(code.is_file() && assets.is_file());
+        // The first port brings its own setup and has no code to clear.
+        let first = Port::known("uc").unwrap();
+        let root = first.root(dir.path());
+        let kept = in_folder(&root, first.only_for_building[0]).join("kept");
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, "x").unwrap();
+        first.clear_code_of_before(&root);
+        assert!(kept.is_file());
     }
 
     #[test]
@@ -1349,6 +1425,52 @@ mod tests {
         );
         assert!(gone < setup);
         assert!(driver.contains(r#"Path(root, "build", "translated.ok")"#));
+    }
+
+    #[test]
+    fn lines_that_are_there_twice_are_changed_where_the_hunk_says() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file.c");
+        let twice = "    }\n    return 0;\n}\n";
+        let whole = |first: &str, second: &str| {
+            format!("int one(void)\n{{\n    if (x) {{\n{first}\nint two(void)\n{{\n    if (y) {{\n{second}")
+        };
+        fs::write(&file, whole(twice, twice)).unwrap();
+        // The second place: the hunk says line 8.
+        let diff = "--- a/file.c\n+++ b/file.c\n\
+            @@ -8,3 +8,4 @@ int two(void)\n     }\n+    done();\n     return 0;\n }\n";
+        let changed = "    }\n    done();\n    return 0;\n}\n";
+        for _ in 0..2 {
+            patch(&file, diff).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), whole(twice, changed));
+        }
+        // Without a line to go by, twice is nowhere.
+        fs::write(&file, whole(twice, twice)).unwrap();
+        let unnamed =
+            "--- a/file.c\n+++ b/file.c\n@@ @@\n     }\n+    done();\n     return 0;\n }\n";
+        assert!(patch(&file, unnamed).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), whole(twice, twice));
+    }
+
+    #[test]
+    fn a_diff_can_bring_a_file_of_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("old.c"), "one\ntwo\n").unwrap();
+        let diff = "From: someone\n\
+            diff --git a/old.c b/old.c\nindex 1..2 100644\n--- a/old.c\n+++ b/old.c\n\
+            @@ -1,2 +1,2 @@\n one\n-two\n+2\n\
+            diff --git a/new/part.h b/new/part.h\nnew file mode 100644\nindex 0..3\n\
+            --- /dev/null\n+++ b/new/part.h\n@@ -0,0 +1,3 @@\n+#pragma once\n+\n+int part(void);\n\
+            diff --git a/new/open.c b/new/open.c\nnew file mode 100644\nindex 0..4\n\
+            --- /dev/null\n+++ b/new/open.c\n@@ -0,0 +1,2 @@\n+a\r\n+b\n\\ No newline at end of file\n\
+            -- \n2.43.0\n";
+        for _ in 0..2 {
+            patch_tree(folder.path(), diff).unwrap();
+            let read = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap();
+            assert_eq!(read("old.c"), "one\n2\n");
+            assert_eq!(read("new/part.h"), "#pragma once\n\nint part(void);\n");
+            assert_eq!(read("new/open.c"), "a\r\nb");
+        }
     }
 
     #[test]

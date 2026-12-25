@@ -167,10 +167,21 @@ pub static PORTS: &[Port] = &[Port {
     // under Wine on a Mac such a thread can end silently and the game
     // stands still. Found and measured with Unreal Championship 2, whose
     // port has the same code.
+    //
+    // The port keeps the console's memory in two stores that share their
+    // page numbers, and its sound chip, which is handed a number, read the
+    // sound effects of a map where the music lay: a crackle from a match's
+    // start, or from the minute a later effect was loaded. In a recording
+    // of what the music's voice read, 30541 of 119480 blocks were no music;
+    // with the two stores kept out of each other's numbers, 0 of 119580.
     patches: &[
         (
             "src/gpu_d3d11.c",
             include_str!("patches/hitch-sampler-off-under-wine.patch"),
+        ),
+        (
+            "tools/xboxrecomp/src/kernel/xbox_memory_layout.c",
+            include_str!("patches/uc-one-page-number-one-owner.patch"),
         ),
     ],
 },
@@ -1618,7 +1629,7 @@ mod tests {
     fn the_patches_fit_the_release() {
         let root = PathBuf::from(std::env::var_os("DECK16_PORT_SOURCE").unwrap());
         let copy = tempfile::tempdir().unwrap();
-        let said = ["hitch_sampler_ms"];
+        let said = ["hitch_sampler_ms", "g_phys_owner_lock"];
         assert_eq!(PORTS[0].patches.len(), said.len());
         for ((file, diff), said) in PORTS[0].patches.iter().zip(said) {
             let laid = copy.path().join(file.replace('/', "_"));

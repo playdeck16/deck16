@@ -1,0 +1,257 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port before it builds it: the heap and the
+contiguous window keep out of each other's page numbers, so that the sound
+chip does not read an effect where the music lies.
+
+--- a/tools/xboxrecomp/src/kernel/xbox_memory_layout.c
++++ b/tools/xboxrecomp/src/kernel/xbox_memory_layout.c
+@@ -3884,18 +3884,48 @@
+     return 1;
+ }
+ 
++/* One physical number, one owner.
++ *
++ * On the console a physical page is one page of RAM. Here the heap (whose
++ * physical number is its address) and the contiguous window are separate
++ * storage that share the numbers below 64 MB, and a device holding only a
++ * number has to guess which copy the title meant (mcpx_apu_phys). The guess
++ * has no right answer when both copies are live: Unreal Championship keeps
++ * its music stream in the window around 16 MB, and when a map's sound
++ * effects landed in heap blocks with the same page numbers the voice
++ * processor read the effects as the music's ADPCM -- a quarter of the
++ * music's blocks decoded as noise, in some matches from the start and in
++ * others once a later effect loaded.
++ *
++ * So the two allocators keep out of each other's pages, as the console's one
++ * pool does: the heap does not place a block on a page number the window has
++ * handed out, and the window does not hand out a page number a live heap
++ * block covers. Either gives way only when it would otherwise fail, which is
++ * the state before this rule. g_phys_owner_lock makes a search and its taking
++ * one step against the other allocator; it is taken before either
++ * allocator's own lock. */
++static SRWLOCK g_phys_owner_lock = SRWLOCK_INIT;
++static int heap_range_in_window(uint32_t va, uint32_t size, uint32_t *past);
++
+ /* Take exactly `size` bytes, aligned, out of the first free block that has room
+  * for them; what is left in front of and behind the piece stays free. Returns 0
+- * when no free block fits. Caller holds g_heap_lock. */
+-static uint32_t heap_carve_free(uint32_t size, uint32_t alignment)
++ * when no free block fits. With `apart`, the piece touches no page number the
++ * window has handed out. Caller holds g_heap_lock. */
++static uint32_t heap_carve_free(uint32_t size, uint32_t alignment, int apart)
+ {
+     for (int i = 0; i < g_heap_block_count; i++) {
+-        uint32_t a, start, end, front, back;
++        uint32_t a, start, end, front, back, past;
+         if (!g_heap_blocks[i].free || g_heap_blocks[i].size < size)
+             continue;
+         a = g_heap_blocks[i].addr;
+         start = (a + alignment - 1) & ~(alignment - 1);
+         end = a + g_heap_blocks[i].size;
++        while (apart && start + size <= end && start + size >= start
++               && heap_range_in_window(start, size, &past)) {
++            uint32_t next = (past + alignment - 1) & ~(alignment - 1);
++            if (next <= start) { start = end; break; }
++            start = next;
++        }
+         if (start + size > end || start + size < start)
+             continue;   /* not enough room once aligned */
+         front = start - a;
+@@ -4182,12 +4212,62 @@
+         on = e && atoi(e) != 0;
+     }
+     return on;
++}
++
++/* The pages live heap blocks cover, as of the start of the search under way
++ * (g_phys_owner_lock held), and whether the search keeps off them. */
++static uint8_t g_heap_live_page[CONTIG_PAGES];
++static int g_contig_apart;
++
++static void heap_mark_live_pages(void)
++{
++    int i;
++    memset(g_heap_live_page, 0, sizeof g_heap_live_page);
++    AcquireSRWLockShared(&g_heap_lock);
++    for (i = 0; i < g_heap_block_count; i++) {
++        uint64_t first, last;
++        if (g_heap_blocks[i].free || !g_heap_blocks[i].size)
++            continue;
++        first = g_heap_blocks[i].addr / CONTIG_PAGE;
++        last = ((uint64_t)g_heap_blocks[i].addr + g_heap_blocks[i].size - 1) / CONTIG_PAGE;
++        if (first >= CONTIG_PAGES)
++            continue;
++        if (last >= CONTIG_PAGES)
++            last = CONTIG_PAGES - 1;
++        memset(&g_heap_live_page[first], 1, (size_t)(last - first + 1));
++    }
++    ReleaseSRWLockShared(&g_heap_lock);
++}
++
++/* Whether [va, va + size) touches a page number the window has handed out;
++ * *past is then the first address after that run of pages. Plain loads: the
++ * window cannot take a page meanwhile (g_phys_owner_lock), and one it frees
++ * meanwhile only makes the heap step further than it had to. */
++static int heap_range_in_window(uint32_t va, uint32_t size, uint32_t *past)
++{
++    uint64_t p, last;
++    if (va >= XBOX_CONTIG_SIZE || !size)
++        return 0;
++    p = va / CONTIG_PAGE;
++    last = ((uint64_t)va + size - 1) / CONTIG_PAGE;
++    if (last >= CONTIG_PAGES)
++        last = CONTIG_PAGES - 1;
++    for (; p <= last; p++)
++        if (g_contig_used[p] == 1) {
++            while (p < CONTIG_PAGES && g_contig_used[p] == 1)
++                p++;
++            *past = (uint32_t)(p * CONTIG_PAGE);
++            return 1;
++        }
++    return 0;
+ }
+ 
+ static int contig_page_free(uint32_t q, int avoid_image)
+ {
+     if (g_contig_used[q])
+         return 0;
++    if (g_contig_apart && g_heap_live_page[q])
++        return 0;
+     return !(avoid_image && g_xbox_image_hi
+              && q >= g_xbox_image_lo / CONTIG_PAGE
+              && q < (g_xbox_image_hi + CONTIG_PAGE - 1) / CONTIG_PAGE);
+@@ -4213,10 +4293,15 @@
+     limit = (uint32_t)(((uint64_t)phys_hi + 1) / CONTIG_PAGE);
+     if (limit > CONTIG_USABLE) limit = CONTIG_USABLE;
+ 
++    AcquireSRWLockExclusive(&g_phys_owner_lock);
++    heap_mark_live_pages();
+     contig_lock();
+     if (lo_page < g_contig_first_free) lo_page = g_contig_first_free;
+-    for (pass = contig_avoid_image() ? 0 : 1; pass < 2 && !result; pass++) {
+-        int avoid = pass == 0;
++    /* Each pass first apart from the heap's live pages, then, when that
++     * finds nothing, as it was before the rule. */
++    for (pass = contig_avoid_image() ? 0 : 2; pass < 4 && !result; pass++) {
++        int avoid = pass < 2;
++        g_contig_apart = !(pass & 1);
+         p = (lo_page + align_pages - 1) & ~(align_pages - 1);
+         while ((uint64_t)p + n <= limit) {
+             /* A request free to go above 16 MB steps over the low reserve. */
+@@ -4237,6 +4322,13 @@
+             p = (q + align_pages - 1) & ~(align_pages - 1);
+         }
+     }
++    if (result && !g_contig_apart) {
++        static int told;
++        if (told++ < 4)
++            fprintf(stderr, "  [CONTIG] 0x%08X (%u KB) shares page numbers with live heap blocks: no room apart\n",
++                    result, n * (CONTIG_PAGE / 1024));
++    }
++    g_contig_apart = 0;
+     if (result) {
+         g_contig_allocs++;
+         contig_report("alloc", result, n);
+@@ -4255,6 +4347,7 @@
+         fflush(stderr);
+     }
+     contig_unlock();
++    ReleaseSRWLockExclusive(&g_phys_owner_lock);
+ 
+     if (result) {
+         /* Reused pages keep the protection the block's last owner gave them
+@@ -4290,6 +4383,7 @@
+                    / CONTIG_PAGE);
+     if ((uint64_t)first + n > CONTIG_PAGES)
+         return;
++    AcquireSRWLockExclusive(&g_phys_owner_lock);
+     contig_lock();
+     for (q = first; q < first + n; q += run) {
+         if (g_contig_used[q]) { run = 1; continue; }
+@@ -4300,6 +4394,7 @@
+         contig_report("claim", XBOX_CONTIG_BASE + q * CONTIG_PAGE, run);
+     }
+     contig_unlock();
++    ReleaseSRWLockExclusive(&g_phys_owner_lock);
+ }
+ 
+ /* Release a block (RECOMP_HEAP_RECLAIM only). Returns 1 if va is in the
+@@ -4553,9 +4648,11 @@
+ {
+     uint32_t r;
+ 
++    AcquireSRWLockExclusive(&g_phys_owner_lock);
+     AcquireSRWLockExclusive(&g_heap_lock);
+     r = heap_alloc_locked(size, alignment);
+     ReleaseSRWLockExclusive(&g_heap_lock);
++    ReleaseSRWLockExclusive(&g_phys_owner_lock);
+     return r;
+ }
+ 
+@@ -4581,16 +4678,20 @@
+     if (xbox_HeapReclaimEnabled()) {
+         /* Take only what the request needs; see xbox_HeapReclaimEnabled(). */
+         size = (size + 15) & ~15u;
+-        result = heap_carve_free(size, alignment);
++        result = heap_carve_free(size, alignment, 1);
+         if (result)
+             return result;
+     } else {
++        uint32_t past;
+         for (int i = 0; i < g_heap_block_count; i++) {
+             if (!g_heap_blocks[i].free || g_heap_blocks[i].size < size) {
+                 continue;
+             }
+             if (g_heap_blocks[i].addr & (alignment - 1)) {
+                 continue;   /* wrong alignment for this request */
++            }
++            if (heap_range_in_window(g_heap_blocks[i].addr, g_heap_blocks[i].size, &past)) {
++                continue;   /* the window has handed out one of its page numbers */
+             }
+             g_heap_blocks[i].free = 0; g_heap_blocks[i].named = 0;
+             result = g_heap_blocks[i].addr;
+@@ -4603,6 +4704,43 @@
+     if (!g_heap_next) xbox_heap_reset_base();
+     result = (g_heap_next + alignment - 1) & ~(alignment - 1);
+ 
++    /* Step over the page numbers the window has handed out. What is stepped
++     * over stays in the table as a free block, for when the window gives the
++     * pages back. Where that leaves no room, the freed blocks are searched
++     * once more without the rule, and then the pointer goes on as before. */
++    {
++        uint32_t apart = result, past;
++        while ((uint64_t)apart + size <= XBOX_HEAP_TOP && heap_range_in_window(apart, size, &past)) {
++            uint32_t next = (past + alignment - 1) & ~(alignment - 1);
++            if (next <= apart) { apart = 0xFFFFFFF0u; break; }
++            apart = next;
++        }
++        if ((uint64_t)apart + size <= XBOX_HEAP_TOP) {
++            if (apart > g_heap_next && apart - g_heap_next >= 16
++                    && g_heap_block_count < XBOX_HEAP_MAX_BLOCKS - 1) {
++                g_heap_blocks[g_heap_block_count].addr = g_heap_next;
++                g_heap_blocks[g_heap_block_count].size = apart - g_heap_next;
++                g_heap_blocks[g_heap_block_count].free = 1; g_heap_blocks[g_heap_block_count].named = 0;
++                g_heap_block_count++;
++            }
++            result = apart;
++        } else {
++            static int told;
++            if (xbox_HeapReclaimEnabled()) {
++                uint32_t again = heap_carve_free(size, alignment, 0);
++                if (again) {
++                    if (told++ < 4)
++                        fprintf(stderr, "  [HEAP] 0x%08X (%u bytes) shares page numbers with the window: no room apart\n",
++                                again, size);
++                    return again;
++                }
++            }
++            if ((uint64_t)result + size <= XBOX_HEAP_TOP && told++ < 4)
++                fprintf(stderr, "  [HEAP] 0x%08X (%u bytes) shares page numbers with the window: no room apart\n",
++                        result, size);
++        }
++    }
++
+     if (result + size > XBOX_HEAP_TOP) {
+         fprintf(stderr, "xbox_HeapAlloc: out of memory (requested %u, used %u/%u)\n",
+                 size, g_heap_next - XBOX_HEAP_BASE,

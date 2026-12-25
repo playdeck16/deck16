@@ -5,7 +5,7 @@
 // comes from the core, see crates/core/src/ratings.rs.
 
 import type { App } from "../app.ts";
-import type { Rated } from "../core/types.ts";
+import type { Extra, Rated } from "../core/types.ts";
 import type { Game } from "../data/games.ts";
 import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
@@ -19,9 +19,14 @@ export function ratingOf(app: App, game: Game): Rated | undefined {
   return title && !title.port ? emulated : (rated.find(({ port }) => port) ?? emulated);
 }
 
-function pictures(app: App, { fps }: Rated): string {
+function pictures(app: App, { fps, size }: Rated): string {
   if (!fps) return "";
   const [fewest, most] = fps;
+  if (size) {
+    return fewest === most
+      ? app.text("rating.around", { count: most })
+      : app.text("rating.byMap", { fewest, most });
+  }
   // Held to the screen, nobody sees how many more there could be.
   if (fewest > 60) return app.text("rating.over", { count: 60 });
   // One short of what it is held to is that number: nobody sees the one
@@ -29,6 +34,13 @@ function pictures(app: App, { fps }: Rated): string {
   return most - fewest <= 1
     ? app.text("rating.fps", { count: most })
     : app.text("rating.between", { fewest, most });
+}
+
+/** What the numbers were counted on: a slower or a faster Mac shows others. */
+function counted(app: App, { size }: Rated): string {
+  if (!size) return app.text("rating.on");
+  const [width, height] = size;
+  return app.text("rating.onWithBots", { size: width === 1920 && height === 1080 ? "1080p" : `${width} × ${height}` });
 }
 
 /** Everything about it, for the little note that shows when asked. */
@@ -48,6 +60,20 @@ export const ratingText = (app: App, rated: Rated): string =>
 export const ratingSign = (rated: Rated): HTMLElement =>
   h("i", { class: `rating-sign ${rated.rating}`, "aria-hidden": "true" });
 
+/** The line for what is a game of its own on the page of another. It has no
+ *  bots, so it does not say that it was counted with them. */
+export function extraRating(app: App, extra: Extra, name: string): HTMLElement | null {
+  const rated = app.start.ratings.find(({ title }) => title === extra);
+  return rated ? h(
+    "p",
+    { class: "rating", tip: app.text(`rating.${rated.rating}.text`), tabindex: "0" },
+    ratingSign(rated),
+    h("b", {}, `${name}: ${app.text(`rating.${rated.rating}`)}`),
+    h("span", {}, pictures(app, rated)),
+    h("small", {}, app.text("rating.on")),
+  ) : null;
+}
+
 /** The line on a game's card. Says so when nobody has tried it here yet. */
 export function ratingLine(app: App, game: Game): HTMLElement {
   const rated = ratingOf(app, game);
@@ -59,8 +85,7 @@ export function ratingLine(app: App, game: Game): HTMLElement {
     ratingSign(rated),
     h("b", {}, app.text(`rating.${rated.rating}`)),
     numbers && h("span", {}, numbers),
-    // A slower or a faster Mac shows other numbers.
-    numbers && h("small", {}, app.text("rating.on")),
+    numbers && h("small", {}, counted(app, rated)),
     rated.recommended && h("em", {}, icon("star", 12), app.text("rating.recommended")),
   );
 }

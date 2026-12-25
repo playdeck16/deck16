@@ -17,7 +17,7 @@ import {
   levelChoices, levelOf, levelTuning, openRemastered, type Preset, tuningLines,
 } from "../components/remastered.ts";
 import { createPad, light } from "../components/pad.ts";
-import { ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
+import { extraRating, ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
 import { statusText } from "../components/status.ts";
 import { storedServers } from "../core/commands.ts";
 import { named } from "../core/systems.ts";
@@ -703,6 +703,7 @@ export function gameView(app: App): View {
       tabs,
       h("p", { class: `status ${installed ? "available" : availability.kind}` }, statusText(app, game)),
       ratingLine(app, game),
+      ...(installed?.extras ?? []).map((extra) => extraRating(app, extra, EXTRAS[extra])),
       facts.length > 0 &&
         h("dl", { class: "facts" }, ...facts.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))),
       online,

@@ -45,7 +45,7 @@ pub enum Note {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rated {
-    /// The id of the game or console title.
+    /// The id of the game or console title, or of what is a game beside one.
     pub title: String,
     #[serde(skip_serializing)]
     pub os: Os,
@@ -53,6 +53,13 @@ pub struct Rated {
     /// Pictures a second, the fewest and the most that were usual.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fps: Option<[u32; 2]>,
+    /// The size of the picture they were counted in, width and height, where
+    /// that was a match, with bots where the game has them, and the numbers
+    /// are shown as they are:
+    /// twice the same number is what it showed on the whole, two are the
+    /// slowest and the quickest of its maps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[u32; 2]>,
     /// Whether that was in a match. Otherwise it was in the menus only.
     pub in_match: bool,
     /// For a console title: about its port for computers, not its emulator.
@@ -96,6 +103,7 @@ mod tests {
                 continue;
             };
             assert!(fewest <= most, "{rated:?}");
+            assert!(rated.size.is_none() || rated.in_match, "{rated:?}");
             match rated.rating {
                 // Held to 60, a game shows 59 and a bit on the counter.
                 Rating::Perfect => assert!(fewest >= 59 && rated.in_match, "{rated:?}"),

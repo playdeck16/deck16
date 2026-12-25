@@ -175,10 +175,10 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         machine: { ...start.machine, os },
         settings,
         art: wishes.has("no-art") ? [] : pictures,
-        server_games: ["unreal", "ut99", "ut2003", "ut2004", "ut3", "ut4"],
+        server_games: ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"],
         consoles: consoles(),
         installs: os === "macos",
-        ratings: (ratings as (Rated & { os: string })[]).filter((rated) => rated.os === os),
+        ratings: (ratings as (Rated & { os: string; mach9?: boolean })[]).filter((rated) => rated.os === os && rated.mach9 !== false),
         ...(wishes.has("damaged") && {
           settings_problem: { code: "settings-damaged", message: "recorded problem" },
         }),

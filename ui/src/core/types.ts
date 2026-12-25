@@ -151,6 +151,8 @@ export interface Rated {
   rating: "perfect" | "great" | "playable" | "not-recommended";
   /** Pictures a second: the fewest and the most. */
   fps?: [number, number];
+  /** The size of the picture, where the numbers are shown as they are. */
+  size?: [number, number];
   in_match: boolean;
   /** About the port of a console title, not about its emulator. */
   port: boolean;

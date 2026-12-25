@@ -20,7 +20,7 @@ for file in files where file.pathExtension == "jpg" {
     let image = CIImage(contentsOf: file)!
     let scale = 640 / image.extent.width
     let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-    let soft = small.clampedToExtent().applyingGaussianBlur(sigma: 6).cropped(to: small.extent)
+    let soft = small.clampedToExtent().applyingGaussianBlur(sigma: 5.1).cropped(to: small.extent)
     try! context.writeJPEGRepresentation(
         of: soft, to: target.appendingPathComponent(file.lastPathComponent),
         colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,

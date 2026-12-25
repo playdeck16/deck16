@@ -11,6 +11,20 @@ import type { View } from "../views/view.ts";
 
 const FADE = 900;
 
+/** The soft picture of a game that stands behind every page. */
+export function softPicture(app: App, name: string | undefined): string | null {
+  if (!name) return null;
+  return app.picture(`bgs/${name}.jpg`) ?? app.picture(`bgb/${name}.jpg`);
+}
+
+/** That picture for a screen of its own, dark as on the page of the game. */
+export function behind(picture: string): HTMLElement {
+  const layer = h("img", { src: picture, alt: "", draggable: "false", decoding: "sync" });
+  const element = h("s", { class: "backdrop", "aria-hidden": "true" }, layer);
+  element.dataset["mood"] = "play";
+  return element;
+}
+
 export function backdrop(app: App): View {
   const element = h("div", { class: "backdrop", "aria-hidden": "true" });
   let shown = "";
@@ -21,8 +35,7 @@ export function backdrop(app: App): View {
     element.dataset["mood"] = page === "play" || page === "carousel" ? page : "page";
     // The soft version on every page, also on the game's own: a sharper one
     // is restless there. Each game still has its own picture.
-    const name = app.game.look.backdrop;
-    const picture = app.picture(`bgs/${name}.jpg`) ?? app.picture(`bgb/${name}.jpg`);
+    const picture = softPicture(app, app.game.look.backdrop);
     if (shown === (picture ?? "")) return;
     shown = picture ?? "";
     const mine = ++turn;

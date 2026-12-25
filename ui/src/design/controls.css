@@ -941,21 +941,6 @@ button.badge.newer:focus-visible {
   pointer-events: none;
 }
 
-/* The picture behind the game's own page, darker, and darkest behind the
-   logo. */
-.curtain > s {
-  position: absolute;
-  inset: 0;
-  background: center 35% / cover;
-}
-
-.curtain > s::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(46% 42% at 50% 48%, rgb(5 8 10 / 0.8), rgb(5 8 10 / 0.68) 45%, rgb(5 8 10 / 0.46));
-}
-
 .curtain > div {
   position: relative;
   display: grid;
@@ -968,7 +953,7 @@ button.badge.newer:focus-visible {
   font: 600 clamp(30px, 4.4vw, 54px) / 1.05 var(--display);
 }
 
-.curtain img {
+.curtain > div img {
   max-width: min(620px, 72vw);
   max-height: 34vh;
   margin-bottom: 14px;

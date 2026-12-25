@@ -11,6 +11,7 @@ import { PICKS } from "../data/picks.ts";
 import { ROOMS } from "../data/vault.ts";
 import { h } from "../design/dom.ts";
 import { wordmark } from "../design/icons.ts";
+import { behind, softPicture } from "./backdrop.ts";
 import { button } from "./controls.ts";
 import { isHere, picturesOf } from "./exhibit.ts";
 import { coverName, hasBook } from "./reader.ts";
@@ -53,11 +54,9 @@ export async function firstStart(app: App): Promise<void> {
     { class: "curtain working first-start", role: "status" },
     h("div", {}, h("div", { class: "first-boxes", "aria-hidden": "true" }, ...boxes), wordmark(44), h("span", {}, app.text("firstStart.title")), bar),
   );
-  const scene = app.picture("bgb/ut99.jpg");
+  const scene = softPicture(app, "ut99");
   if (scene) {
-    const behind = h("s", { "aria-hidden": "true" });
-    behind.style.backgroundImage = `url("${scene}")`;
-    curtain.prepend(behind);
+    curtain.prepend(behind(scene));
     // Before anything is shown, so that the picture does not jump in.
     const ready = new Image();
     ready.src = scene;

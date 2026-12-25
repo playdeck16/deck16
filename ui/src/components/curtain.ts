@@ -8,6 +8,7 @@ import type { App } from "../app.ts";
 import type { InstallProgress } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import { STEPS } from "../views/install.ts";
+import { behind } from "./backdrop.ts";
 import { button } from "./controls.ts";
 
 /** A start that takes longer than this has not covered the window. */
@@ -36,11 +37,7 @@ export function lowerCurtain(
   const bar = h("i", {});
   const inner = h("div", {}, title, line, bar, hint ? h("p", { class: "curtain-hint" }, hint) : null);
   const curtain = h("div", { class: "curtain", role: "status" }, inner);
-  if (picture) {
-    const scene = h("s", { "aria-hidden": "true" });
-    scene.style.backgroundImage = `url("${picture}")`;
-    curtain.prepend(scene);
-  }
+  if (picture) curtain.prepend(behind(picture));
   let work: HTMLElement | null = null;
   const life = new AbortController();
   const on = { signal: life.signal };

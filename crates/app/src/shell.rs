@@ -1714,6 +1714,8 @@ impl Shell {
             let display = screens.map(|screens| screen::display_for(game, Some(screen), &screens));
             if let Some(display) = display.filter(|_| port.is_some() && cfg!(target_os = "macos")) {
                 wine::screen_is_sharp(display.sharp);
+                // A port of a console game shows as many as the screen.
+                wine::show_at_most(display.hertz, false);
             }
             let child = consoles
                 .play(

@@ -536,6 +536,11 @@ pub fn show_at_most(pictures: Option<u32>, each_beat: bool) {
     EACH_BEAT.store(each_beat, Ordering::Relaxed);
 }
 
+/// The most pictures a second of the next game, if somebody told.
+pub(crate) fn at_most() -> Option<u32> {
+    Some(AT_MOST.load(Ordering::Relaxed)).filter(|most| *most > 0)
+}
+
 /// Games that have no use for the system's pointer. Unreal II draws its own
 /// in its menus and, in a window, has Windows show one as well; its XMP has
 /// not been looked at. The port of Unreal Championship 2 is played with keys

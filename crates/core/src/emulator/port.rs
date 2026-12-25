@@ -159,8 +159,6 @@ pub static PORTS: &[Port] = &[Port {
     // the other console games. It is 1280 wide, or 960 when 4:3 is chosen.
     in_wine: &[
         ("RECOMP_WIN_PLACEHOLDER", "1"),
-        // No more pictures than it keeps up, so that they come evenly.
-        ("RECOMP_FPS_LIMIT", "60"),
         ("RECOMP_WINDOW_SCALE", "3"),
     ],
     // The port's hitch sampler stops the game's main thread now and then;
@@ -274,8 +272,6 @@ Port {
     // the other console games. It is 1280 wide, or 960 when 4:3 is chosen.
     in_wine: &[
         ("RECOMP_WIN_PLACEHOLDER", "1"),
-        // No more pictures than it keeps up, so that they come evenly.
-        ("RECOMP_FPS_LIMIT", "60"),
         ("RECOMP_WINDOW_SCALE", "3"),
     ],
     // The same hitch sampler as in the first one; here it was found. Then
@@ -851,6 +847,10 @@ impl Port {
             for (name, value) in self.in_wine {
                 command.env(name, value);
             }
+            command.env(
+                "RECOMP_FPS_LIMIT",
+                limit(crate::wine::at_most()).to_string(),
+            );
         }
         if let Some(settings) = settings_folder(self.title) {
             // Where that cannot be written, the game draws as on the Xbox.
@@ -1055,6 +1055,19 @@ fn game_command(title: &str, program: &Path) -> Option<Command> {
     } else {
         host(title, program)
     }
+}
+
+/// How many pictures a second a port shows on a Mac: one for every beat of
+/// the screen, so that they come evenly, and 60 where nobody told the beat.
+///
+/// Both stood at 60 until the chip's registers were handed over without a
+/// fault. Measured since on an M1 Pro in 1920 by 1080, a fight with seven
+/// bots of 70 seconds each: 115 pictures a second in the first Championship,
+/// 105 in its weakest second, and 113 in the second one, 98 in its weakest.
+/// The game keeps its time: 63 seconds on the clock of the first one were 63
+/// on the Mac's, 89 on that of the second one 89, and the sound had no gap.
+fn limit(beats: Option<u32>) -> u32 {
+    beats.filter(|beats| *beats >= 30).unwrap_or(60)
 }
 
 /// Where a port keeps the choices of its panel.
@@ -1587,6 +1600,21 @@ mod tests {
         // It says which build it is, for the log of a start.
         assert_eq!(port.built(&data).as_deref(), Some("1.0.1 with 1 changes"));
         assert_eq!(port.built(dir.path()), None);
+    }
+
+    #[test]
+    fn a_port_shows_a_picture_for_every_beat_of_the_screen() {
+        assert_eq!(limit(Some(120)), 120);
+        assert_eq!(limit(Some(75)), 75);
+        assert_eq!(limit(None), 60);
+        assert_eq!(limit(Some(0)), 60);
+        for port in ["uc", "uc2"] {
+            let port = Port::known(port).unwrap();
+            let fixed = port.switches.iter().chain(port.in_wine);
+            assert!(!fixed
+                .map(|(name, _)| *name)
+                .any(|name| name == "RECOMP_FPS_LIMIT"));
+        }
     }
 
     #[test]

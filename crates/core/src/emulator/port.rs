@@ -292,6 +292,13 @@ Port {
             "third_party/xboxrecomp/src/input/mkb_input.c",
             include_str!("patches/uc2-mouse-and-keys.patch"),
         ),
+        // As in the first port: held in the whole window, the pointer tells
+        // the game where it is instead of how far the mouse went, and the
+        // port drops that.
+        (
+            "third_party/xboxrecomp/src/input/mkb_input.c",
+            include_str!("patches/uc2-pointer-held-by-its-area.patch"),
+        ),
     ],
 }];
 

@@ -1,0 +1,57 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port before it builds it: under Wine the pointer
+is held in the middle by an area of one point, so that every movement of the
+mouse arrives.
+
+--- a/third_party/xboxrecomp/src/input/mkb_input.c
++++ b/third_party/xboxrecomp/src/input/mkb_input.c
+@@ -304,6 +304,25 @@
+         return 0;
+     GetWindowThreadProcessId(fg, &pid);
+     return pid == GetCurrentProcessId();
++}
++
++/* Under Wine the pointer is held on one point in the middle of the window.
++ *
++ * Wine has no raw mouse of its own on a Mac: it makes the raw movement from
++ * the pointer. Of a pointer inside its area it passes on where it is, and of
++ * one at an edge how far the mouse went. Kept in the whole window the pointer
++ * wandered to an edge and stood there, and what Wine passes on changes with
++ * where it stands. On one point it always stands at an edge, and every count
++ * of the mouse arrives as it does in the port of Unreal Championship, where
++ * this was counted: 20000 of 20000. */
++static int mkb_under_wine(void)
++{
++    static int wine = -1;
++    if (wine < 0) {
++        HMODULE ntdll = GetModuleHandleA("ntdll.dll");
++        wine = ntdll && GetProcAddress(ntdll, "wine_get_version") != NULL;
++    }
++    return wine;
+ }
+ 
+ /* Hide and confine the pointer while captured. Aiming with raw deltas
+@@ -323,8 +342,21 @@
+     if (capture) {
+         RECT r;
+         HWND fg = GetForegroundWindow();
+-        if (fg && GetWindowRect(fg, &r))
++        if (fg && GetWindowRect(fg, &r)) {
++            if (mkb_under_wine()) {
++                /* Two pixels are the one point of a screen that has two
++                 * pixels to the point. Put there once, as capture begins:
++                 * the area alone would fetch the pointer with the next
++                 * move, and that way would count as a movement. */
++                r.left = (r.left + r.right) / 2;
++                r.top = (r.top + r.bottom) / 2;
++                r.right = r.left + 2;
++                r.bottom = r.top + 2;
++                if (!hidden)
++                    SetCursorPos(r.left, r.top);
++            }
+             ClipCursor(&r);
++        }
+         if (hidden < 5) { ShowCursor(FALSE); hidden++; }
+     } else {
+         if (hidden > 0) { ShowCursor(TRUE); hidden--; }

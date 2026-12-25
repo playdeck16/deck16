@@ -18,6 +18,7 @@ import { nobodyBrings, partNames } from "./data/mods.ts";
 import { isPort, listTitles, type Title } from "./data/titles.ts";
 import { loadLanguage, pickLanguage, type TextKey, type Translator } from "./i18n/index.ts";
 import type { Wanted } from "./components/place.ts";
+import { softPicture } from "./components/backdrop.ts";
 import { lowerCurtain } from "./components/curtain.ts";
 import { PLAIN } from "./components/fine.ts";
 import { showFinds } from "./components/finds.ts";
@@ -382,6 +383,16 @@ export class App {
     return this.state.installed[game]?.complete === true && this.state.playing === null && !this.state.installing[game];
   }
 
+  /** Whether it can go to a server now. Those of Unreal II are of XMP. */
+  canVisit(game: string): boolean {
+    return this.canPlay(game) && this.hasServerPart(game);
+  }
+
+  /** Whether what plays on servers is here, once the game is. */
+  hasServerPart(game: string): boolean {
+    return game !== "unreal2" || this.state.installed[game]?.extras?.includes("xmp") === true;
+  }
+
   /** Starts a game, if wanted on a server, and waits for its end. `first`
    *  can be a mod that is a game of its own; `called` is its name then.
    *  `chosen`: how it opens, where that was answered already. */
@@ -389,6 +400,7 @@ export class App {
     game: string, server: string | null = null, watch = false, extra: Extra | null = null,
     first: commands.First = {}, called?: string, chosen?: Screen,
   ): Promise<void> {
+    if (server && game === "unreal2") extra = "xmp";
     // A second click while the first is still at its questions starts nothing.
     if (!this.canPlay(game) || this.#asking) return;
     this.#asking = true;
@@ -422,7 +434,7 @@ export class App {
     // What is not the game itself has no logo here; the game's would be wrong.
     const look = this.games.find((known) => known.id === game)?.look;
     const logo = extra || called ? null : this.picture(look?.logo);
-    const { lift, tell } = lowerCurtain(this, name, logo, look && this.picture(`bgb/${look.backdrop}.jpg`), this.#wayOut());
+    const { lift, tell } = lowerCurtain(this, name, logo, softPicture(this, look?.backdrop), this.#wayOut());
     try {
       await commands.makeReady(game, (progress) => tell(progress, () => void commands.cancelInstall(game)));
     } catch (thrown) {

@@ -15,7 +15,7 @@ import {
   byKind, choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, HUB, isHub, isSilent, mapOf, modeOf, modesOf, nameOf,
   NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, underHubs, type Wishes,
 } from "../data/servers.ts";
-import type { Game } from "../data/games.ts";
+import { EXTRAS, type Game } from "../data/games.ts";
 import { MEETINGS } from "../data/community.ts";
 import { css, h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
@@ -91,8 +91,7 @@ export function serversView(app: App): View {
     const listed = [app.game, ...app.title.versions].filter(({ id }) => app.start.server_games.includes(id));
     const game = listed.find(({ id }) => app.has(id)) ?? listed[0];
     if (!game) {
-      // The list of XMP is for the game itself only, so it shows it.
-      const text = app.title.id === "unreal2" ? app.text("servers.xmp") : app.text("servers.notForGame", { game: app.game.name });
+      const text = app.text("servers.notForGame", { game: app.game.name });
       element.replaceChildren(
         h(
           "header",
@@ -125,12 +124,15 @@ export function serversView(app: App): View {
 const SOURCES = {
   networks: { name: "333networks", link: "333networks-home", pause: "servers.standTip" },
   ut2003: { name: "Deck16", link: "ut2003-servers", pause: "servers.standTipPlain" },
+  unreal2: { name: "Deck16", link: "unreal2-xmp", pause: "servers.standTipPlain" },
   ut3: { name: "UT3.sk", link: "ut3sk-master", pause: "servers.standTipPlain" },
   ut4: { name: "UT4 Master Server", link: "ut4-account", pause: "servers.standTipPlain" },
 } as const;
 
-function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean) {
-  const source = game === "ut4" || game === "ut3" || game === "ut2003" ? SOURCES[game] : SOURCES.networks;
+function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) {
+  // Unreal II itself has no servers: these are all of XMP.
+  const gameName = game === "unreal2" ? EXTRAS.xmp : itsName;
+  const source = game === "ut4" || game === "ut3" || game === "ut2003" || game === "unreal2" ? SOURCES[game] : SOURCES.networks;
   const sourceText = (names: readonly string[]) =>
     names.length === 1 && names[0] === "Deck16"
       ? app.text("servers.sourceOwn")
@@ -169,7 +171,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
   /** Quick Join needs the game: without it the button leads to installing. */
   const quickSlot = h("div", { class: "quick-slot" });
   const drawQuick = () => {
-    const here = app.state.installed[game]?.complete === true;
+    const here = app.state.installed[game]?.complete === true && app.hasServerPart(game);
     quick = here
       ? button({
           label: app.text("servers.quick"),
@@ -177,6 +179,13 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
           kind: "primary",
           tip: app.text("servers.quickTip"),
           onClick: () => void goQuick(),
+        })
+      : app.state.installed[game]?.complete && !app.hasServerPart(game)
+      ? button({
+          label: app.text("xmp.link"),
+          icon: "download",
+          tip: app.text("xmp.text"),
+          onClick: () => void app.openLink("unreal2-xmp"),
         })
       : button({
           label: app.text("servers.installFirst"),
@@ -720,7 +729,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
     const line = (label: TextKey, value: string | number | null | undefined) =>
       value ? h("div", {}, h("dt", {}, app.text(label)), h("dd", {}, String(value))) : null;
     const { playing } = app.state;
-    const ready = app.canPlay(game);
+    const ready = app.canVisit(game);
     const installed = app.state.installed[game];
     const full = entry !== undefined && placesOf(entry) > 0 && playersOf(entry) >= placesOf(entry);
     const wanted = app.state.wanted?.address === address;
@@ -784,7 +793,7 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
             playing
               ? app.text("servers.playing")
               : installed
-                ? app.text("game.incomplete")
+                ? app.text(app.hasServerPart(game) ? "game.incomplete" : "xmp.text")
                 : app.text("servers.notInstalled", { game: gameName }),
           ),
       entry && isHub(entry) ? h("p", { class: "note" }, app.text("servers.hubsLead")) : null,
@@ -1075,13 +1084,13 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
               label: app.text("servers.filesFetch", {
                 size: i18n.size(own.now.missing.reduce((sum, one) => sum + one.size, 0)),
               }),
-              icon: "download", small: true, disabled: !app.canPlay(game) || preparing !== null,
+              icon: "download", small: true, disabled: !app.canVisit(game) || preparing !== null,
               onClick: () => void prepare(address),
             })
         : missing.length > 0
           ? button({
               label: known ? app.text("servers.getReady", { size: i18n.size(size) }) : app.text("servers.getReadyPlain"), icon: "download", small: true,
-              disabled: !app.canPlay(game) || preparing !== null, onClick: () => void prepare(address),
+              disabled: !app.canVisit(game) || preparing !== null, onClick: () => void prepare(address),
             })
           : null,
       items.length > 0 ? h("b", {}, app.text("servers.needs")) : null,
@@ -1114,14 +1123,14 @@ function serverPage(app: App, { id: game, name: gameName }: Game, ofPc: boolean)
   }
 
   async function join(address: string, watch = false): Promise<void> {
-    if (!app.canPlay(game) || preparing) return;
+    if (!app.canVisit(game) || preparing) return;
     // Loading first is quicker than what the server sends, and shows how far
     // it is. Without it the game fetches everything itself, as ever.
     if (chosen === address && (filesFor(address) || missingFor(address).length > 0)) {
       await prepare(address);
       if (stopped) return;
     }
-    if (!alive() || !app.canPlay(game)) return;
+    if (!alive() || !app.canVisit(game)) return;
     await app.play(game, address, watch);
     if (!alive()) return;
     takeSaved(await commands.savedServers(game));

@@ -97,7 +97,26 @@ pub(crate) const UT2003_SERVERS: [(&str, &str); 3] = [
     ("91.98.228.35:7777", "Masters Of Blood"),
 ];
 
-const LISTED: [Listed; 6] = [
+/// The servers of Unreal II XMP that answered in December 2026. The list of
+/// its community wants a key of the game before it says anything. Unreal II
+/// itself has no servers: whoever goes to one of these plays XMP.
+const XMP_SERVERS: [(&str, &str); 4] = [
+    ("5.101.141.169:7777", "XMP Bots Server"),
+    ("5.101.141.163:7777", "EQ's UK U2XMP Server #1"),
+    ("5.101.141.163:8888", "EQ's Conquest/Aircraft Server"),
+    ("74.133.100.165:7737", "Chaptor 1 ~ XMP"),
+];
+
+/// The games whose servers Deck16 knows by itself.
+fn known_of(game: &str) -> &'static [(&'static str, &'static str)] {
+    match game {
+        "ut2003" => &UT2003_SERVERS,
+        "unreal2" => &XMP_SERVERS,
+        _ => &[],
+    }
+}
+
+const LISTED: [Listed; 7] = [
     Listed {
         game: "unreal",
         lists: &[
@@ -130,6 +149,13 @@ const LISTED: [Listed; 6] = [
     Listed {
         game: "ut2003",
         lists: &[("https://master.333networks.com/json/ut2003", "333networks")],
+        masters: &[],
+        name: None,
+        protocol: Protocol::Ut2004,
+    },
+    Listed {
+        game: "unreal2",
+        lists: &[],
         masters: &[],
         name: None,
         protocol: Protocol::Ut2004,
@@ -495,8 +521,8 @@ impl ServerBook {
             Ok(list) => found = list,
             Err(error) => problem = Some(error),
         }
-        if listed.game == "ut2003" {
-            found.add(self.ask_known(listed.protocol)?, OURSELVES);
+        if !known_of(listed.game).is_empty() {
+            found.add(self.ask_known(listed)?, OURSELVES);
             problem = None;
         }
         let mut unknown: Vec<(SocketAddrV4, &str)> = Vec::new();
@@ -597,12 +623,12 @@ impl ServerBook {
 
     /// The servers Deck16 knows by itself, as they are right now. Those that
     /// are silent are left out, unless all are: then it is the network.
-    fn ask_known(&self, protocol: Protocol) -> Result<Vec<Server>, ServerError> {
-        let mut servers = known_servers();
+    fn ask_known(&self, listed: &Listed) -> Result<Vec<Server>, ServerError> {
+        let mut servers = known_servers(listed.game);
         let targets: Vec<_> = servers.iter().filter_map(Server::query_address).collect();
         let answers = {
             let _one_at_a_time = lock(&self.asking);
-            query::ask(protocol, &targets).map_err(ServerError::Network)?
+            query::ask(listed.protocol, &targets).map_err(ServerError::Network)?
         };
         if answers.is_empty() {
             return Ok(servers);
@@ -1023,8 +1049,8 @@ fn server_from(ip: Ipv4Addr, port: u16, query_port: u16, facts: Facts) -> Server
     }
 }
 
-fn known_servers() -> Vec<Server> {
-    UT2003_SERVERS
+fn known_servers(game: &str) -> Vec<Server> {
+    known_of(game)
         .iter()
         .filter_map(|(address, name)| {
             let at: SocketAddrV4 = address.parse().ok()?;
@@ -1347,12 +1373,14 @@ mod tests {
 
     #[test]
     fn the_known_servers_have_addresses_that_can_be_asked() {
-        let servers = known_servers();
-        assert_eq!(servers.len(), UT2003_SERVERS.len());
-        assert!(servers.iter().all(|server| {
-            let target = server.query_address().unwrap();
-            acceptable(*target.ip(), false) && server.address != target.to_string()
-        }));
+        for game in ["ut2003", "unreal2"] {
+            let servers = known_servers(game);
+            assert_eq!(servers.len(), known_of(game).len());
+            assert!(servers.iter().all(|server| {
+                let target = server.query_address().unwrap();
+                acceptable(*target.ip(), false) && server.address != target.to_string()
+            }));
+        }
     }
 
     fn book(dir: &tempfile::TempDir, answer: &'static str) -> (ServerBook, Arc<AtomicUsize>) {
@@ -1465,7 +1493,7 @@ mod tests {
 
     #[test]
     fn a_server_two_know_is_shown_once_and_names_the_first() {
-        let (mut found, server) = (Found::default(), known_servers().remove(0));
+        let (mut found, server) = (Found::default(), known_servers("ut2003").remove(0));
         let mut other = server.clone();
         other.address = "82.39.133.159:7777".into();
         found.add(vec![server.clone()], "one");

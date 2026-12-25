@@ -342,6 +342,12 @@ pub enum Extra {
     Xmp,
 }
 
+/// What goes to the servers on the list of a game, if that is not the game
+/// itself: Unreal II is played alone, and all its servers are of XMP.
+pub fn visits_with(game: &str) -> Option<Extra> {
+    (game == "unreal2").then_some(Extra::Xmp)
+}
+
 const XMP_PROGRAM: &str = "U2XMP";
 /// The map the second campaign begins with. It only comes with Unreal Gold.
 const NA_PALI: &str = "Intro1";
@@ -571,6 +577,8 @@ fn address(game: &str, visitor: Visitor) -> String {
         (false, _) => server.to_string(),
         (true, "ut99") => format!("{server}?OverrideClass=Botpack.CHSpectator"),
         (true, "unreal") => format!("{server}?OverrideClass=UnrealShare.UnrealSpectator"),
+        // This one compares with the word and takes a "1" for a player.
+        (true, "ut2003") => format!("{server}?SpectatorOnly=true"),
         (true, _) => format!("{server}?SpectatorOnly=1"),
     }
 }
@@ -1046,6 +1054,10 @@ mod tests {
         assert_eq!(
             address("ut2004", watch),
             "82.39.133.159:7777?SpectatorOnly=1"
+        );
+        assert_eq!(
+            address("ut2003", watch),
+            "82.39.133.159:7777?SpectatorOnly=true"
         );
         assert!(address("ut99", watch).contains("CHSpectator"));
     }

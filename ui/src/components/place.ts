@@ -48,7 +48,7 @@ async function look(app: App, wanted: Wanted): Promise<void> {
         label: app.text("servers.join"),
         icon: "play",
         kind: "primary",
-        disabled: !app.canPlay(wanted.game),
+        disabled: !app.canVisit(wanted.game),
         onClick: () => {
           close();
           void app.play(wanted.game, wanted.address);

@@ -1854,10 +1854,15 @@ fn play_command(
                 process: child.id(),
             });
         }
-        let installed = find_installed(app)?
+        let mut installed = find_installed(app)?
             .into_iter()
             .find(|installed| installed.game == game)
             .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))?;
+        if let Some(extra) = server.and_then(|_| play::visits_with(game)) {
+            (installed, _) = installed
+                .with_extra(extra)
+                .map_err(|error| ErrorInfo::from(&error))?;
+        }
         let visitor = match server {
             None => None,
             Some(address) => {
@@ -1878,7 +1883,11 @@ fn play_command(
             .data_dir()
             .map(|directory| Styles::load(&directory))
             .unwrap_or_default();
-        let style = style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default());
+        let style = match server.and_then(|_| play::visits_with(game)) {
+            // The levels are those of the game itself, not of what belongs to it.
+            Some(_) => Style::Original,
+            None => style.unwrap_or_else(|| styles.last.get(game).copied().unwrap_or_default()),
+        };
         let mut more = Vec::new();
         if let Some(id) = &opening.own {
             let cannot = |message: String| ErrorInfo {

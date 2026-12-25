@@ -1788,6 +1788,7 @@ impl Shell {
             && extra.is_none()
             && !measured;
         let mut first = Vec::new();
+        let extra = server.and_then(|_| play::visits_with(game)).or(extra);
         let is_xmp = extra == Some(Extra::Xmp);
         let xmp_is_ours = is_xmp && remove::is_ours(&installed, &self.data_dir);
         if let Some(extra) = extra {

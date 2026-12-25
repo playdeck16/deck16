@@ -26,7 +26,13 @@ esac
 # The oldest macOS the app runs on, also for the C libraries inside.
 export MACOSX_DEPLOYMENT_TARGET=13.0
 target="universal-apple-darwin"
+# What the program says of its own code names the folders it was built from,
+# and with them whoever built it. It is told other names for them.
+fold="${CARGO_HOME:-$HOME/.cargo}"
+sep="$(printf '\037')"
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$fold=/cargo$sep--remap-path-prefix=$PWD=/deck16$sep--remap-path-prefix=$HOME=/home"
 (cd crates/app && ../../ui/node_modules/.bin/tauri build --target "$target" --bundles app -- --locked)
+unset CARGO_ENCODED_RUSTFLAGS
 
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' ui/package.json)"
 built="target/$target/release/bundle/macos/Deck16.app"
@@ -48,6 +54,11 @@ else
     echo "no $art: building without pictures and without the index of mods" >&2
 fi
 find "$work/image/Deck16.app" -name .DS_Store -delete
+# No file of the app names the home of whoever built it.
+if LC_ALL=C grep -r -a -l -F "$HOME/" "$work/image/Deck16.app" >&2; then
+    echo "these files of the app name the home folder of this Mac" >&2
+    exit 1
+fi
 # A picture that once came from the web still carries the mark macOS gave it
 # then. Nothing in the app shall carry one into a user's Mac.
 xattr -cr "$work/image/Deck16.app"

@@ -12,13 +12,21 @@
 //! plug-ins its settings name, and calls each once a picture. So Deck16
 //! lays one beside the game, `Follow`, written in the language of the game
 //! and made with the game's own compiler, which keeps the camera on the
-//! figure the player steers. See `xmp_camera/Follow.uc` for what it does
-//! and what it leaves alone, and `scripts/make-xmp-camera.sh` for how the
-//! package is made of it.
+//! figure the player steers. It also tells that figure how it moves, which
+//! nobody does while a recording runs, so that the game lets it run, stand
+//! and land instead of sliding along in one stance. See
+//! `xmp_camera/Follow.uc` for what it does and what it leaves alone, and
+//! `scripts/make-xmp-camera.sh` for how the package is made of it.
 //!
 //! The game is told of it only for the one start that shows a recording:
 //! through a copy of its settings with the plug-in named in it. In a match
 //! the package lies beside the game and nothing loads it.
+//!
+//! The package may be bound to Core and Engine and to nothing else of the
+//! game. XMP reads the settings of its console, and loads the plug-in with
+//! them, at the moment it takes in the library the console is in. A package
+//! that needs one more library of the game right then ends the game with an
+//! error before the first map: "Assertion failed: !GAutoRegister".
 //!
 //! What a recording made in a game of one's own shows is left as it is:
 //! there the screen belongs to a spectator the game put beside the player,
@@ -143,6 +151,64 @@ mod tests {
         assert_eq!(PACKAGE_FILE, "Deck16Demo.u");
     }
 
+    /// The packages the plug-in takes something from, as its own list of
+    /// what it takes from others names them.
+    fn bound_to(package: &[u8]) -> Vec<String> {
+        // A number as Unreal packs it: six bits and a sign in the first
+        // byte, seven in each that follows.
+        fn number(bytes: &[u8], at: &mut usize) -> usize {
+            let first = bytes[*at];
+            *at += 1;
+            let mut value = usize::from(first & 0x3f);
+            let mut more = first & 0x40 != 0;
+            let mut shift = 6;
+            while more {
+                let next = bytes[*at];
+                *at += 1;
+                value |= usize::from(next & 0x7f) << shift;
+                shift += 7;
+                more = next & 0x80 != 0;
+            }
+            assert_eq!(first & 0x80, 0, "a name is not counted from behind");
+            value
+        }
+        let word = |at: usize| {
+            let bytes: [u8; 4] = package[at..at + 4].try_into().unwrap();
+            usize::try_from(u32::from_le_bytes(bytes)).unwrap()
+        };
+        assert_eq!(word(0), 0x9E2A_83C1, "not a package of Unreal");
+        let mut at = word(16);
+        let names: Vec<String> = (0..word(12))
+            .map(|_| {
+                let length = number(package, &mut at);
+                let name = String::from_utf8_lossy(&package[at..at + length - 1]).into_owned();
+                at += length + 4;
+                name
+            })
+            .collect();
+        let mut at = word(32);
+        let mut packages = Vec::new();
+        for _ in 0..word(28) {
+            number(package, &mut at);
+            let class = number(package, &mut at);
+            at += 4;
+            let name = number(package, &mut at);
+            if names[class] == "Package" {
+                packages.push(names[name].clone());
+            }
+        }
+        packages.sort();
+        packages
+    }
+
+    #[test]
+    fn the_package_is_bound_to_core_and_engine_alone() {
+        // Bound to one more package of the game, it ends the game at its
+        // start: the game loads it while it takes in the library of its
+        // console, and bears no further library coming in right then.
+        assert_eq!(bound_to(PACKAGE), ["Core", "Engine"]);
+    }
+
     #[test]
     fn the_source_keeps_nothing_between_two_pictures() {
         // A plug-in lives as long as the console. What it kept of a level
@@ -151,6 +217,16 @@ mod tests {
         assert!(!body
             .lines()
             .any(|line| line.starts_with("var ") || line.starts_with("var(")));
+    }
+
+    #[test]
+    fn the_source_never_tells_the_figure_to_rest() {
+        // Told that it does not move, a figure loses its speed in the game,
+        // and the speed the recording carries is what the game picks the
+        // stance from.
+        assert!(SOURCE.contains("SetPhysics( PHYS_Walking )"));
+        assert!(!SOURCE.contains("SetPhysics( PHYS_None )"));
+        assert!(!SOURCE.contains("SetPhysics( PHYS_Rotating )"));
     }
 
     #[test]

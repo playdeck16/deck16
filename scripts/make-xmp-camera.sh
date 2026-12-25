@@ -27,16 +27,25 @@ if pgrep -f "bin/wine .*\.exe|wineserver" >/dev/null; then
 fi
 package="$xmp/Deck16Demo"; system="$xmp/System"
 [ ! -e "$package" ] || { echo "$package is there already" >&2; exit 1; }
+# The package Deck16 laid beside the game to show a recording: the compiler
+# would take it for made and compile nothing. It waits aside and goes back.
+laid=""
 clean() {
   rm -rf "${package:?}"
   rm -f "${system:?}/deck16-make.ini" "${system:?}/Mydeck16-make.ini" \
     "${system:?}/Deck16Demo.u" "${system:?}/UCC.log" "${system:?}/ucc.log"
+  if [ -n "$laid" ]; then mv "$laid" "${system:?}/Deck16Demo.u"; fi
 }
 trap clean EXIT
+if [ -f "$system/Deck16Demo.u" ]; then
+  laid="$(mktemp)"
+  mv "$system/Deck16Demo.u" "$laid"
+fi
 mkdir -p "$package/Classes"
 cp "$source/Follow.uc" "$package/Classes/Follow.uc"
 # The settings of the game, with the packages to compile cut down to what the
-# plug-in is made of.
+# plug-in is made of. It may be bound to these two and no other, see
+# Follow.uc; compiled against no other, it cannot be.
 python3 - "$system/U2XMP.ini" "$system/deck16-make.ini" <<'PY'
 import sys
 lines = open(sys.argv[1], "rb").read().decode("latin-1").split("\r\n")
@@ -59,6 +68,7 @@ log="$(mktemp)"
     DYLD_FALLBACK_LIBRARY_PATH="$wine/lib:/usr/lib" \
     "$wine/bin/wine" UCC.exe make -ini=deck16-make.ini ) > "$log" 2>&1 || true
 grep -a -E "^(Parsing|Compiling|Success|Failure|.*Error)" "$log" || true
+grep -a -q "^Compiling Follow" "$log" || { echo "the compiler compiled nothing, see $log" >&2; exit 1; }
 grep -a -q "^Success - 0 error(s), 0 warning(s)" "$log" || { echo "the compiler did not succeed, see $log" >&2; exit 1; }
 [ -f "$system/Deck16Demo.u" ] || { echo "no package was made" >&2; exit 1; }
 cp "$system/Deck16Demo.u" "$source/Deck16Demo.u"

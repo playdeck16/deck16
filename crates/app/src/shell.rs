@@ -2058,6 +2058,19 @@ impl Shell {
                 }
             }
         }
+        // After everything that writes the settings of XMP: what keeps the
+        // camera on the player of a recording rests on a copy of them.
+        if demo.is_some() && ready {
+            match demos::camera(game, &place) {
+                Ok(argument) => first.extend(argument),
+                // Better a recording with the camera where it stood.
+                Err(error) => self.write(
+                    Level::Warning,
+                    "camera-not-laid",
+                    &format!("{game}: {error}"),
+                ),
+            }
+        }
         if let Some(display) = display {
             wine::screen_is_sharp(display.sharp);
         }

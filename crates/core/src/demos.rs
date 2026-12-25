@@ -18,6 +18,7 @@ use crate::play::{Extra, Installed, Place};
 use crate::screen;
 use crate::servers::ahead;
 use crate::servers::join::{self, Needs};
+use crate::xmp_camera;
 
 /// The line of console commands the game runs at its start.
 const FILE: &str = "deck16-demo.txt";
@@ -92,7 +93,8 @@ const RECORD_KEYS: [&str; 3] = ["N", "B", "X"];
 const WATCH_KEYS: &str = "deck16-watch.ini";
 /// What the keys for firing do while a recording made by a server is
 /// shown: the next player. The one who is shown in a recording of one's own
-/// does not know the command, and nothing happens.
+/// does not know the command, and nothing happens; there the camera stays
+/// on the player, see [`xmp_camera`].
 const NEXT_PLAYER: &str = "DemoViewNextPlayer";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -354,6 +356,19 @@ pub fn prepare(
         }
     }
     Ok(told)
+}
+
+/// What keeps the camera on the player while XMP shows a recording, see
+/// [`xmp_camera`]: the argument the game is started with for it. It rests
+/// on a copy of the settings of the game, so it is asked for once all else
+/// of a start has written them, the size of the window last. Nothing for
+/// the other games.
+pub fn camera(game: &str, place: &Place) -> io::Result<Option<String>> {
+    if game != "unreal2" || !is_xmp(place) {
+        return Ok(None);
+    }
+    let settings = place.settings.as_deref();
+    Ok(settings.map(xmp_camera::lay).transpose()?.flatten())
 }
 
 /// Writes the keys XMP shows a recording with, and answers with the
@@ -1565,6 +1580,45 @@ mod tests {
         fs::remove_file(system.join(XMP_OWN_KEYS)).unwrap();
         prepare("unreal2", &xmp, "first", &mut Vec::new()).unwrap();
         assert!(!system.join("Mydeck16-watch.ini").exists());
+    }
+
+    #[test]
+    fn xmp_shows_a_recording_with_the_camera_on_its_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let (alone, xmp) = places_of_unreal_ii(dir.path());
+        let system = dir.path().join("System");
+        fs::write(system.join("first.dem"), "x").unwrap();
+        // A game that has not run has no settings to copy.
+        assert_eq!(camera("unreal2", &xmp).unwrap(), None);
+        let settings = "[Engine.Engine]\r\nConsole=UI.UIConsole\r\n\r\n\
+            [WinDrv.WindowsClient]\r\nWindowedViewportX=800\r\n";
+        fs::write(system.join("U2XMP.ini"), settings).unwrap();
+        fs::write(system.join("Unreal2.ini"), settings).unwrap();
+
+        let mut arguments = Vec::new();
+        prepare("unreal2", &xmp, "first", &mut arguments).unwrap();
+        assert_eq!(arguments, ["-exec=deck16-demo.txt"]);
+        // The window is laid after that, and has to be in the copy.
+        let wide = settings.replace("=800", "=1728");
+        fs::write(system.join("U2XMP.ini"), &wide).unwrap();
+        // It is started with a copy that names what follows the player;
+        // see `xmp_camera`.
+        assert_eq!(
+            camera("unreal2", &xmp).unwrap().as_deref(),
+            Some("-ini=deck16-watch-game.ini")
+        );
+        assert!(system.join("Deck16Demo.u").is_file());
+        let copy = fs::read_to_string(system.join("deck16-watch-game.ini")).unwrap();
+        assert_eq!(
+            copy,
+            format!("{wide}\r\n[UI.UIConsole]\r\nPlugIn=Class'Deck16Demo.Follow'\r\n")
+        );
+        assert_eq!(fs::read_to_string(system.join("U2XMP.ini")).unwrap(), wide);
+
+        // Not for the game played alone, which shows no recordings, and
+        // not for another game.
+        assert_eq!(camera("unreal2", &alone).unwrap(), None);
+        assert_eq!(camera("ut2004", &xmp).unwrap(), None);
     }
 
     #[test]

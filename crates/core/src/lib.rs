@@ -96,6 +96,7 @@ pub mod web;
 #[cfg(windows)]
 mod windows;
 pub mod wine;
+mod xmp_camera;
 
 /// The identifier of the app wherever a system wants one in reverse domain
 /// form: the Flatpak application id, the macOS bundle identifier, the

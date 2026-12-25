@@ -339,7 +339,6 @@ mod tests {
     }
 }
 
-/// Holds a program or lets it go on. Only where the system can.
 /// How a program left, in words for the log.
 fn how_it_left(status: std::process::ExitStatus) -> String {
     #[cfg(unix)]
@@ -355,6 +354,7 @@ fn how_it_left(status: std::process::ExitStatus) -> String {
     }
 }
 
+/// Holds a program or lets it go on. Only where the system can.
 fn signal(process: u32, which: &str) -> bool {
     cfg!(unix)
         && std::process::Command::new("kill")

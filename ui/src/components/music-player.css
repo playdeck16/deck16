@@ -40,35 +40,20 @@
   color: var(--mute);
 }
 
-/* Four bars that move with the music (see equalizer.ts); at rest they stand
-   like the sign of one. */
+/* Four bars that move with the music; equalizer.ts says how high each one is. */
 .equalizer {
   flex: none;
   display: flex;
   gap: 2px;
   width: 14px;
-  height: 13px;
   color: var(--dim);
 }
 
 .equalizer i {
   flex: 1;
   background: currentcolor;
-  transform: scaleY(0.4);
   transform-origin: bottom;
   transition: transform 0.3s;
-}
-
-.equalizer i:nth-child(2) {
-  transform: scaleY(0.85);
-}
-
-.equalizer i:nth-child(3) {
-  transform: scaleY(0.6);
-}
-
-.equalizer i:nth-child(4) {
-  transform: scaleY(0.25);
 }
 
 .equalizer[data-moving] i {

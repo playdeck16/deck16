@@ -138,6 +138,7 @@
 
 /* Number, sign and bars share one place; one of them is seen. */
 .track-place {
+  align-self: stretch;
   display: grid;
   place-items: center;
 }
@@ -158,55 +159,30 @@
   opacity: 0;
 }
 
-.track-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 13px;
-  opacity: 0;
-}
-
-.track-bars i {
-  width: 3px;
-  height: 100%;
-  background: var(--accent);
-  transform: scaleY(0.35);
-  transform-origin: bottom;
-}
-
 .tracks button.track:is(:hover, :focus-visible) .track-number,
 .tracks li[data-current] .track-number {
   opacity: 0;
 }
 
 .tracks li:not([data-playing]) button.track:is(:hover, :focus-visible) .track-play,
-.tracks li[data-current]:not([data-playing]) .track-play,
 .tracks li[data-playing] button.track:is(:hover, :focus-visible) .track-pause {
   opacity: 1;
 }
 
-.tracks li[data-playing] .track:not(:hover, :focus-visible) .track-bars {
-  opacity: 1;
+/* The bars stand on the line the title is written on, a little higher than its
+   capitals. All in whole pixels, so that their edges are sharp. */
+.track-place .equalizer {
+  align-self: end;
+  width: 18px;
+  margin-bottom: 16px;
 }
 
-.tracks li[data-playing] .track-bars i {
-  animation: track-bar 0.9s ease-in-out infinite alternate;
+.tracks button.track:is(:hover, :focus-visible) .equalizer {
+  opacity: 0;
 }
 
-.tracks li[data-playing] .track-bars i:nth-child(2) {
-  animation-duration: 0.62s;
-  animation-delay: -0.3s;
-}
-
-.tracks li[data-playing] .track-bars i:nth-child(3) {
-  animation-duration: 0.76s;
-  animation-delay: -0.5s;
-}
-
-@keyframes track-bar {
-  to {
-    transform: scaleY(1);
-  }
+.tracks li[data-playing] .equalizer {
+  color: var(--accent);
 }
 
 .track-title,
@@ -253,16 +229,4 @@
 
 .music-about .link {
   font-size: 13px;
-}
-
-.light-effects .track-bars i {
-  animation: none !important;
-  transform: scaleY(0.7);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tracks li[data-playing] .track-bars i {
-    animation: none;
-    transform: scaleY(0.7);
-  }
 }

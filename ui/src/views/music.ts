@@ -7,6 +7,7 @@ import "./music.css";
 
 import type { App } from "../app.ts";
 import { button } from "../components/controls.ts";
+import { equalizer } from "../components/equalizer.ts";
 import { soundtrack } from "../core/commands.ts";
 import { playable } from "../core/music.ts";
 import type { Soundtrack, Track } from "../core/types.ts";
@@ -48,6 +49,8 @@ function makers(tracks: readonly Track[]): string[] {
 export function musicView(app: App): View {
   const { music } = app;
   const element = h("section", { class: "page music-page", "aria-label": app.text("nav.music") });
+  /** The bars of the player above; the track that is on has them. */
+  const beat = equalizer(app, 14);
   let shown: Title | null = null;
   /** Counts the lists asked for; an answer that comes late is ignored. */
   let turn = 0;
@@ -100,19 +103,19 @@ export function musicView(app: App): View {
     const own = playable(list);
     const rows = list.tracks.map((track, at) => {
       const index = own.indexOf(track);
+      const place = h(
+        "span",
+        { class: "track-place", "aria-hidden": "true" },
+        h("span", { class: "track-number" }, String(at + 1)),
+        ...(index >= 0
+          ? [
+              h("span", { class: "track-sign track-play" }, icon("play", 12)),
+              h("span", { class: "track-sign track-pause" }, icon("pause", 12)),
+            ]
+          : []),
+      );
       const parts = [
-        h(
-          "span",
-          { class: "track-place", "aria-hidden": "true" },
-          h("span", { class: "track-number" }, String(at + 1)),
-          ...(index >= 0
-            ? [
-                h("span", { class: "track-sign track-play" }, icon("play", 12)),
-                h("span", { class: "track-sign track-pause" }, icon("pause", 12)),
-                h("span", { class: "track-bars" }, h("i"), h("i"), h("i")),
-              ]
-            : []),
-        ),
+        place,
         h("span", { class: "track-title" }, track.title),
         h(
           "span",
@@ -139,6 +142,8 @@ export function musicView(app: App): View {
         const sounds = here && music.state.playing;
         row.toggleAttribute("data-current", here);
         row.toggleAttribute("data-playing", sounds);
+        if (here) place.append(beat.element);
+        else if (beat.element.parentElement === place) beat.element.remove();
         if (here) line.setAttribute("aria-current", "true");
         else line.removeAttribute("aria-current");
         line.setAttribute(
@@ -244,6 +249,7 @@ export function musicView(app: App): View {
     destroy: () => {
       turn += 1;
       stop();
+      beat.destroy?.();
     },
   };
 }

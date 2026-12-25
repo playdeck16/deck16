@@ -89,6 +89,8 @@ export class Music {
   #listeners = new Set<Listener>();
   #context: AudioContext | null = null;
   #gain: GainNode | null = null;
+  /** Listens to the tracks beside their way to the speakers, before the volume. */
+  #sound: AnalyserNode | null = null;
   #modules: Promise<AudioWorkletNode> | null = null;
   #worklet: Promise<void> | null = null;
   #source: AudioBufferSourceNode | null = null;
@@ -145,6 +147,11 @@ export class Music {
     const lists = found.filter((list): list is Soundtrack => list !== null && playable(list).length > 0);
     const game = lists.some((list) => list.game === this.#state.game) ? this.#state.game : (lists[0]?.game ?? null);
     this.#set({ lists, game, index: game === this.#state.game ? this.#state.index : 0 });
+  }
+
+  /** What of the tracks is heard right now, to be shown. */
+  get sound(): AnalyserNode | null {
+    return this.#sound;
   }
 
   /** The list of the chosen game. */
@@ -255,7 +262,7 @@ export class Music {
     this.#theme = null;
     this.#modules = this.#worklet = null;
     this.#modulePosition = this.#moduleLength = 0;
-    this.#context = this.#gain = null;
+    this.#context = this.#gain = this.#sound = null;
     void old.close().catch(() => undefined);
     if (playing && game) await this.play(game, index, now?.at);
     else if (held) this.#resumeAt = now;
@@ -463,6 +470,7 @@ export class Music {
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(this.#gain!);
+    source.connect(this.#sound!);
     const begin = stream.starts[part]! + offset;
     const length = Math.min(stream.lengths[part]! - offset, buffer.duration - begin);
     source.onended = () => {
@@ -513,6 +521,8 @@ export class Music {
       this.#context = new AudioContext();
       this.#gain = this.#context.createGain();
       this.#gain.connect(this.#context.destination);
+      this.#sound = this.#context.createAnalyser();
+      this.#sound.smoothingTimeConstant = 0;
       this.#level();
     }
     return this.#context;
@@ -544,6 +554,7 @@ export class Music {
         else this.#broken();
       };
       node.connect(this.#gain!);
+      node.connect(this.#sound!);
       return node;
     });
     return this.#modules;

@@ -40,12 +40,42 @@
   color: var(--mute);
 }
 
-.music-list svg {
+/* Four bars that move with the music (see equalizer.ts); at rest they stand
+   like the sign of one. */
+.equalizer {
   flex: none;
+  display: flex;
+  gap: 2px;
+  width: 14px;
+  height: 13px;
   color: var(--dim);
 }
 
-.music[data-playing] .music-list svg {
+.equalizer i {
+  flex: 1;
+  background: currentcolor;
+  transform: scaleY(0.4);
+  transform-origin: bottom;
+  transition: transform 0.3s;
+}
+
+.equalizer i:nth-child(2) {
+  transform: scaleY(0.85);
+}
+
+.equalizer i:nth-child(3) {
+  transform: scaleY(0.6);
+}
+
+.equalizer i:nth-child(4) {
+  transform: scaleY(0.25);
+}
+
+.equalizer[data-moving] i {
+  transition: none;
+}
+
+.music[data-playing] .equalizer {
   color: var(--accent);
 }
 
@@ -350,6 +380,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .music,
+  .equalizer i,
   .music-control[aria-busy] svg {
     transition: none;
     animation: none;

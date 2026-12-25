@@ -10,6 +10,7 @@ import { type MusicState, playable } from "../core/music.ts";
 import { h } from "../design/dom.ts";
 import { icon, type IconName } from "../design/icons.ts";
 import type { View } from "../views/view.ts";
+import { equalizer } from "./equalizer.ts";
 
 /** Short names, for the tabs of the list. */
 const SHORT: Record<string, string> = { unreal: "Unreal", ut99: "UT", ut2003: "UT2003", ut2004: "UT2004", ut3: "UT3", ut4: "UT4", uc: "UC", uc2: "UC2" };
@@ -103,6 +104,7 @@ export function musicPlayer(app: App): View {
   const control = (name: IconName, label: string, click: () => void) =>
     h("button", { type: "button", class: "music-control", "aria-label": label, tip: label, on: { click } }, icon(name, 14));
 
+  const beat = equalizer(app);
   const title = h("span", { class: "music-title" });
   const listButton = h(
     "button",
@@ -113,7 +115,7 @@ export function musicPlayer(app: App): View {
       tip: app.text("music.list"),
       on: { click: () => open(Boolean(menu.hidden)) },
     },
-    icon("music", 14),
+    beat.element,
     title,
   );
   const previous = control("previous", app.text("music.previous"), () => void music.previous());
@@ -259,6 +261,7 @@ export function musicPlayer(app: App): View {
     element,
     destroy: () => {
       stop();
+      beat.destroy?.();
       clearInterval(ticking);
       listeners.abort();
     },

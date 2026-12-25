@@ -1,0 +1,26 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port before it builds it: in widescreen the HUD
+and the menus go the way on which the port keeps their shape.
+
+--- a/src/gpu_d3d11.c
++++ b/src/gpu_d3d11.c
+@@ -3473,6 +3473,18 @@
+     if (sel_bits > 0) {
+         uint64_t mask = sel_bits >= 64 ? ~0ull : (1ull << sel_bits) - 1;
+         if (((b->program->hash & mask) != sel_val) != sel_not)
++            return 0;
++    }
++    /* Widescreen: the canvas -- HUD, crosshair, menus, text -- keeps its shape
++     * by being squeezed toward the centre (wide_canvas), and that is done where
++     * its triangles are at hand, on the CPU path. The canvas comes through the
++     * fixed-function unit with the depth test off or on "always"; run on the
++     * GPU it missed the squeeze and stood a third too wide. A few batches a
++     * frame. */
++    if (b->program->ffp && b->state && gpu_wide_view()
++        && (!b->state->depth_test_enable || b->state->depth_func == 0x207)) {
++        const char *e = getenv("RECOMP_WIDE_HUD");
++        if (!(e && *e == '0'))
+             return 0;
+     }
+     if (!device_up() || !prog_up())

@@ -47,12 +47,24 @@ const FIRST: &str = "deck16-start.txt";
 /// after everything else has written the settings, and not while the game
 /// is running.
 pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
-    if !matches!(wish.game, "unreal" | "ut99" | "ut2003" | "ut2004") {
+    if !matches!(
+        wish.game,
+        "unreal" | "ut99" | "ut2003" | "ut2004" | "unreal2"
+    ) {
         return Ok(Vec::new());
     }
     let Some(own) = place.settings.as_deref() else {
         return Ok(Vec::new());
     };
+    if wish.game == "unreal2" {
+        let file = own.with_file_name(USER);
+        if !wish.remastered && file.is_file() {
+            let mut user = File::open(&file, None, false)?;
+            lay_view(&mut user, wish);
+            user.save()?;
+        }
+        return Ok(Vec::new());
+    }
     play_again(own)?;
     if wish.game == "ut2003" {
         return prepare_2003(place, own, wish).map(|()| Vec::new());
@@ -68,6 +80,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         wish.remastered,
     )?;
     game.replace_gone_masters();
+    lay_view(&mut user, wish);
     if wish.game == "unreal" {
         if wish.large {
             lay_size(&mut game, &mut user, wish);
@@ -303,6 +316,50 @@ fn same(one: &str, other: &str) -> bool {
         || matches!((one.parse::<f64>(), other.parse::<f64>()), (Ok(one), Ok(other)) if one == other)
 }
 
+/// How far the view reaches to the sides. The games count it for the screens
+/// of their day, four wide and three high: on a wider one they show as much
+/// from side to side and cut the picture above and below. The angle for the
+/// screen there is shows all of it and more at the sides, and round things
+/// stay round. "Remastered" has it from its own settings.
+fn lay_view(user: &mut File, wish: &Wish) {
+    let Some(display) = wish.display.filter(|_| !wish.remastered) else {
+        return;
+    };
+    let wide = crate::style::wide_angle(display.size.0, display.size.1);
+    let angle = |degrees: f64| format!("{degrees:.6}");
+    match wish.game {
+        "ut99" => {
+            // The game does the sum itself, also when the window changes.
+            let pawn = "Engine.PlayerPawn";
+            user.set(pawn, "FOVFix", "2", Some("0"));
+            if user.is_ours(pawn, "FOVFix") {
+                user.set(pawn, "DesiredNarrowFOV", &angle(90.0), Some("90"));
+                for key in ["DesiredFOV", "DefaultFOV"] {
+                    user.set(pawn, key, &angle(wide), Some("90"));
+                }
+            }
+        }
+        "unreal" => {
+            for key in ["MainFOV", "DesiredFOV", "DefaultFOV"] {
+                user.set("Engine.PlayerPawn", key, &angle(wide), Some("90"));
+            }
+        }
+        "ut2003" | "unreal2" => {
+            // Unreal Tournament 2003 goes back to 100 by itself if there is
+            // more, and comes with 85.
+            let (wide, usual) = match wish.game {
+                "ut2003" => (wide.min(100.0), "85"),
+                _ => (wide, "90"),
+            };
+            for key in ["DesiredFOV", "DefaultFOV"] {
+                user.set("Engine.PlayerController", key, &angle(wide), Some(usual));
+            }
+        }
+        // Unreal Tournament 2004 does it by itself.
+        _ => {}
+    }
+}
+
 /// Menus and texts are drawn in pixels of 1999. The patch can draw them
 /// larger, but takes its measure from a system that tells it nothing here.
 fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
@@ -470,6 +527,7 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
         if defaults.is_file() {
             let mut user = File::open(&file, Some(&defaults), wish.remastered)?;
             lay_messages(&mut user, height);
+            lay_view(&mut user, wish);
             user.save()?;
         }
     }
@@ -1137,6 +1195,35 @@ mod tests {
         assert_eq!(key("JoyV"), "");
         // The seventeenth button is none for this game.
         assert_eq!(key("UnknownD8"), "-");
+    }
+
+    #[test]
+    fn the_view_reaches_to_the_sides_of_a_wide_screen() {
+        let profile = Profile::default();
+        let pawn = "Engine.PlayerPawn";
+        let controller = "Engine.PlayerController";
+        let wide = crate::style::wide_angle(3456, 2234);
+        for (game, name, section, key, expected) in [
+            ("ut99", "UnrealTournament", pawn, "DesiredFOV", wide),
+            ("unreal", "Unreal", pawn, "MainFOV", wide),
+            ("unreal2", "Unreal2", controller, "DesiredFOV", wide),
+            ("ut2003", "UT2003", controller, "DesiredFOV", wide.min(100.0)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let place = place(dir.path(), name);
+            let user = dir.path().join("System").join(USER);
+            let usual = if game == "ut2003" { "85" } else { "90" };
+            let lines = format!("[{section}]\n{key}={usual}.000000\n");
+            fs::write(&user, &lines).unwrap();
+            fs::write(user.with_file_name("DefUser.ini"), &lines).unwrap();
+            prepare(&place, &wish(game, &profile, None)).unwrap();
+            let now = || at(&place, USER, section, key).parse::<f64>().unwrap();
+            assert!((now() - expected).abs() < 0.001, "{game}: {}", now());
+            // What the user has chosen in the game stays.
+            fs::write(&user, format!("[{section}]\n{key}=95.000000\n")).unwrap();
+            prepare(&place, &wish(game, &profile, None)).unwrap();
+            assert_eq!(now(), 95.0, "{game}");
+        }
     }
 
     #[test]

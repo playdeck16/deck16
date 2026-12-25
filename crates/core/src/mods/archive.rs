@@ -181,7 +181,11 @@ fn without_addresses(words: &str) -> String {
         let start = left[..at].trim_end_matches(part).len();
         let host = &left[at + 1..];
         let end = host.len() - host.trim_start_matches(part).len();
-        let end = at + 1 + host[..end].trim_end_matches(['.', '-', '_', '%', '+']).len();
+        let end = at
+            + 1
+            + host[..end]
+                .trim_end_matches(['.', '-', '_', '%', '+'])
+                .len();
         let ending = left[at + 1..end].rsplit_once('.').map(|(_, ending)| ending);
         let real = start < at
             && ending.is_some_and(|e| e.len() >= 2 && e.bytes().all(|b| b.is_ascii_alphabetic()));
@@ -191,10 +195,15 @@ fn without_addresses(words: &str) -> String {
         }
         let (mut a, mut b) = (start, end);
         let around = (left[..a].chars().next_back(), left[b..].chars().next());
-        if matches!(around, (Some('('), Some(')')) | (Some('<'), Some('>')) | (Some('['), Some(']'))) {
+        if matches!(
+            around,
+            (Some('('), Some(')')) | (Some('<'), Some('>')) | (Some('['), Some(']'))
+        ) {
             (a, b) = (a - 1, b + 1);
         }
-        if left[..a].ends_with(' ') && (left[b..].is_empty() || left[b..].starts_with([' ', '.', ','])) {
+        if left[..a].ends_with(' ')
+            && (left[b..].is_empty() || left[b..].starts_with([' ', '.', ',']))
+        {
             a -= 1;
         }
         left.replace_range(a..b, "");
@@ -757,7 +766,10 @@ mod tests {
             ("a@example.com b@example.org", ""),
             ("sniper@UT", "sniper@UT"),
             ("DM-(_@_)_Map", "DM-(_@_)_Map"),
-            ("we play @ www.example.com !!", "we play @ www.example.com !!"),
+            (
+                "we play @ www.example.com !!",
+                "we play @ www.example.com !!",
+            ),
         ] {
             assert_eq!(without_addresses(words), left, "{words}");
         }

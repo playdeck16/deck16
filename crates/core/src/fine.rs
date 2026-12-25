@@ -1225,6 +1225,15 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
                     let online = limit.unwrap_or(250).min(250).to_string();
                     add(game, client, "MaxOnlineFrameRate", online);
                 }
+                // And one of its own for whoever plays on a server: 90
+                // where nobody says otherwise.
+                let online = f64::from(limit.unwrap_or(250).min(250));
+                add(
+                    game,
+                    "Engine.LevelInfo",
+                    "MaxClientFrameRate",
+                    degrees(online),
+                );
             }
             "ut99" | "unreal" => {
                 for client in CLIENTS {

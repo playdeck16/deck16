@@ -924,7 +924,7 @@ fn user_values(wish: &Wish) -> Values {
 
 /// The angle that shows as much from top to bottom as 90 degrees do on the
 /// screens the games were made for, and more at the sides.
-fn wide_angle(width: u32, height: u32) -> f64 {
+pub(crate) fn wide_angle(width: u32, height: u32) -> f64 {
     let wider = f64::from(width) / f64::from(height.max(1)) * 0.75;
     (2.0 * wider.max(1.0).atan().to_degrees()).min(150.0)
 }

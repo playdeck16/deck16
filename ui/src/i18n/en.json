@@ -46,6 +46,7 @@
   "rating.between": "{fewest}–{most} FPS",
   "rating.around": "around {count} FPS",
   "rating.byMap": "{fewest}–{most} FPS, depending on the map",
+  "rating.crashes": "{numbers}, crashes",
   "rating.on": "measured on an M1 Pro / 16 GB",
   "rating.onWithBots": "measured on an M1 Pro / 16 GB, {size}, in a match with bots",
   "rating.match": "Measured in a match.",

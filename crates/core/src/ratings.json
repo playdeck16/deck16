@@ -10,7 +10,7 @@
   { "title": "unreal2", "os": "macos", "rating": "perfect", "fps": [120, 120], "in_match": true, "recommended": true, "mach9": true },
   { "title": "xmp", "os": "macos", "rating": "perfect", "fps": [115, 115], "size": [1728, 1084], "in_match": true, "mach9": true },
   { "title": "ut2004", "os": "macos", "rating": "perfect", "fps": [114, 114], "size": [3456, 2168], "in_match": true, "recommended": true },
-  { "title": "u2x", "os": "macos", "rating": "not-recommended", "fps": [20, 25], "in_match": true },
+  { "title": "u2x", "os": "macos", "rating": "not-recommended", "fps": [15, 31], "in_match": true },
   { "title": "uc2", "os": "macos", "rating": "playable", "fps": [11, 49], "in_match": true, "note": "large-maps" },
   { "title": "uc2", "os": "macos", "rating": "playable", "fps": [28, 60], "in_match": true, "port": true, "mach9": false },
   { "title": "uc2", "os": "macos", "rating": "perfect", "fps": [114, 114], "size": [1920, 1080], "in_match": true, "port": true, "recommended": true, "mach9": true },

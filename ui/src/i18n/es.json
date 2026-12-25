@@ -46,6 +46,7 @@
   "rating.between": "{fewest}–{most} FPS",
   "rating.around": "unos {count} FPS",
   "rating.byMap": "{fewest}–{most} FPS según el mapa",
+  "rating.crashes": "{numbers}, se cierra solo",
   "rating.on": "medido en un M1 Pro / 16 GB",
   "rating.onWithBots": "medido en un M1 Pro / 16 GB, {size}, en una partida con bots",
   "rating.match": "Medido en una partida.",

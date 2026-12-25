@@ -19,7 +19,14 @@ export function ratingOf(app: App, game: Game): Rated | undefined {
   return title && !title.port ? emulated : (rated.find(({ port }) => port) ?? emulated);
 }
 
-function pictures(app: App, { fps, size }: Rated): string {
+/** The numbers. What does not stay open says so beside them: they alone
+ *  would look as if it could be played. */
+function pictures(app: App, rated: Rated): string {
+  const numbers = counts(app, rated);
+  return numbers && rated.note === "falls-over" ? app.text("rating.crashes", { numbers }) : numbers;
+}
+
+function counts(app: App, { fps, size }: Rated): string {
   if (!fps) return "";
   const [fewest, most] = fps;
   if (size && fewest !== most) return app.text("rating.byMap", { fewest, most });

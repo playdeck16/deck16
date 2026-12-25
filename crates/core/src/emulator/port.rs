@@ -1901,7 +1901,7 @@ mod tests {
     /// The driver's rewrite of the generated code, run by the Python of this
     /// machine on a copy: DECK16_UC2_GENERATED=<a folder of the port with
     /// assets/default_analysis.json and src/recomp/gen as the generator left
-    /// them>. The driver itself checks every function it changes (turned
+    /// them, and with its toolkit>. The driver itself checks every function it changes (turned
     /// back, it is the original) and leaves alone what does not hold.
     #[test]
     #[ignore]
@@ -1916,6 +1916,10 @@ mod tests {
         fs::create_dir_all(&generated).unwrap();
         let analysis = "assets/default_analysis.json";
         fs::copy(from.join(analysis), copy.path().join(analysis)).unwrap();
+        // Where the port says how much of the sound chip it traps.
+        let layout = "third_party/xboxrecomp/src/kernel/xbox_memory_layout.c";
+        fs::create_dir_all(copy.path().join(layout).parent().unwrap()).unwrap();
+        fs::copy(from.join(layout), copy.path().join(layout)).unwrap();
         for entry in fs::read_dir(from.join("src/recomp/gen")).unwrap() {
             let path = entry.unwrap().path();
             fs::copy(&path, generated.join(path.file_name().unwrap())).unwrap();

@@ -156,7 +156,8 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
   let list: ServerList | null = null;
   let saved: SavedServers = { favourites: [], recent: [] };
   let favourites: ReadonlySet<string> = new Set();
-  let wish: Wishes = wishes.get(game) ?? { ...DEFAULT_WISHES };
+  // Of XMP a handful of servers is left, mostly empty: all of them are shown.
+  let wish: Wishes = wishes.get(game) ?? { ...DEFAULT_WISHES, ...(game === "unreal2" && { show: "all" }) };
   let shown: Entry[] = [];
   let limit = ROWS;
   let chosen: string | null = null;
@@ -1197,7 +1198,8 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
         "header",
         { class: "servers-head" },
         h("div", {}, h("h2", {}, app.text("nav.servers")), summary,
-          ofPc ? h("p", { class: "note" }, app.text("servers.ofPc", { game: gameName })) : null),
+          ofPc ? h("p", { class: "note" }, app.text("servers.ofPc", { game: gameName })) : null,
+          game === "unreal2" ? h("p", { class: "note" }, app.text("servers.xmp")) : null),
         h(
           "div",
           { class: "servers-ways" },

@@ -21,6 +21,7 @@ const MODES: Record<string, [mode: string, maps: string[]][]> = {
     ["Freon", ["DM-Rankin"]],
   ],
   ut3: [["UTDeathmatch", ["DM-Deck"]], ["UTOnslaughtGame_Content", ["WAR-Torlan"]]],
+  unreal2: [["XMPGame", ["XMP-Garden", "XMP-Lowlands"]], ["ConquestGame", ["XMP-Archipelago"]]],
   unreal: [["Coop Game", ["Vortex2", "NyLeve"]], ["DeathMatch", ["DmDeck16"]]],
 };
 const NAMES = [

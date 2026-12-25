@@ -532,6 +532,7 @@
   "servers.copyTip": "Copiar la dirección",
   "servers.notForGame": "No hay lista de servidores para {game}.",
   "servers.ofPc": "Estos son los servidores de la versión para PC. Al unirte se inicia {game} para PC.",
+  "servers.xmp": "Estos son los servidores de Unreal II XMP, la parte multijugador. Unreal II en sí se juega en solitario.",
   "reason.windows-only": "Solo Windows",
   "reason.windows-only.text": "Este juego solo existe para Windows. Si algún día cambia, se activará aquí.",
   "reason.not-offered": "No en este sistema",

@@ -63,6 +63,8 @@ const MODES: [RegExp, string][] = [
   [/duel/i, "Duel"],
   [/^x?team|teamgame|teamdeath|tdm/i, "Team Deathmatch"],
   [/death ?match/i, "Deathmatch"],
+  [/^conquestgame/i, "Conquest"],
+  [/xmpgame$/i, "XMP"],
 ];
 
 /** The common name of a game mode, or the server's own word for it. */

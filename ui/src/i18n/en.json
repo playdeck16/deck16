@@ -532,6 +532,7 @@
   "servers.copyTip": "Copy the address",
   "servers.notForGame": "{game} has no server list.",
   "servers.ofPc": "These are the servers of the PC version, so joining one starts {game} for the PC.",
+  "servers.xmp": "These are the servers of Unreal II XMP, the multiplayer part. Unreal II itself is played alone.",
   "reason.windows-only": "Windows only",
   "reason.windows-only.text": "This game only exists for Windows. If that ever changes, it lights up here.",
   "reason.not-offered": "Not on this system",

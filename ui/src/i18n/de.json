@@ -532,6 +532,7 @@
   "servers.copyTip": "Adresse kopieren",
   "servers.notForGame": "Für {game} gibt es keine Serverliste.",
   "servers.ofPc": "Das sind die Server der PC-Fassung. Beitreten startet deshalb {game} für den PC.",
+  "servers.xmp": "Das sind die Server von Unreal II XMP, dem Mehrspieler-Teil. Unreal II selbst spielt man allein.",
   "reason.windows-only": "Nur Windows",
   "reason.windows-only.text": "Dieses Spiel gibt es nur für Windows. Sollte sich das ändern, geht es hier an.",
   "reason.not-offered": "Nicht für dieses System",

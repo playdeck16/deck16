@@ -64,6 +64,11 @@ const PATTERN: &str = "%m-%td";
 /// is started on a map still is when it runs the command. Its pattern with
 /// the time of day puts dots into the name, and this one has none.
 const PATTERN_3: &str = "%d-%t";
+/// The longest packet of a recording of Unreal is far shorter.
+const MAX_PACKET: usize = 4_096;
+/// A thousandth of a second, as Unreal writes a moment into a recording:
+/// a short number, spread over the room of a long one.
+const A_MOMENT: [u8; 8] = [0x6f, 0x12, 0x03, 0, 0, 0, 0x50, 0x07];
 /// Where Unreal Tournament 3 keeps what is the user's, in their documents.
 const OWN_3: &str = "My Games/Unreal Tournament 3/UTGame";
 
@@ -259,7 +264,7 @@ fn fitting(name: &str) -> String {
 /// Lets the game begin with a recording: puts the command into the file it
 /// runs at its start, one that is already among the arguments or its own.
 /// A game that is asked later gets nothing here, and the one who starts it
-/// names the recording to [`early_pads::program`].
+/// gives [`asked_for`] to [`early_pads::program`].
 pub fn prepare(
     game: &str,
     place: &Place,
@@ -285,7 +290,69 @@ pub fn prepare(
             arguments.push("-nomoviestartup".to_owned());
         }
     }
+    if game == "unreal" {
+        if let Some(demo) = find(game, place, name) {
+            whole_from_the_start(&demo.path)?;
+        }
+    }
     Ok(told)
+}
+
+/// What a game that is asked later is asked for to show a recording, see
+/// [`Told::Later`].
+pub fn asked_for(name: &str) -> String {
+    format!("demoplay {name}")
+}
+
+/// Sees to it that Unreal shows all of a recording. It writes everything
+/// that is there when a recording begins, the player too, at the moment 0,
+/// right after the name of the map. When it shows the recording it takes in
+/// all there is of the moment 0 in one go, still before it loads that map:
+/// everything is lost, and all that is seen is an empty level. So what comes
+/// after the name of the map is moved on by a thousandth of a second, which
+/// it waits for on the map. Nothing else changes, and one that has been
+/// moved is left as it is. Read in the program of version 227k and seen on
+/// the screen: of 359 things none came before, and all of them after.
+fn whole_from_the_start(file: &Path) -> io::Result<()> {
+    let mut bytes = fs::read(file)?;
+    let mut texts = Vec::new();
+    texts_in(&bytes, 0..bytes.len().min(START), &mut texts);
+    let Some(map) = texts
+        .iter()
+        .find(|(_, text)| text.starts_with(WELCOME))
+        .map(|(at, _)| *at)
+    else {
+        return Ok(());
+    };
+    // Packet after packet: the moment, the length, and what was sent.
+    let mut at = 0;
+    let mut moved = false;
+    while let Some(length) = bytes.get(at + 8..at + 12) {
+        let length = u32::from_le_bytes([length[0], length[1], length[2], length[3]]) as usize;
+        if length > MAX_PACKET || bytes[at..at + 8] != [0; 8] {
+            break;
+        }
+        if at > map {
+            bytes[at..at + 8].copy_from_slice(&A_MOMENT);
+            moved = true;
+        }
+        at += 12 + length;
+    }
+    if !moved {
+        return Ok(());
+    }
+    // Written beside it first: it is whole at any time. It stays as old as
+    // it is, which is what the list goes by.
+    let recorded = fs::metadata(file)?.modified()?;
+    let beside = file.with_extension("deck16");
+    let written = fs::write(&beside, &bytes)
+        .and_then(|()| fs::File::options().write(true).open(&beside))
+        .and_then(|new| new.set_modified(recorded))
+        .and_then(|()| fs::rename(&beside, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&beside);
+    }
+    written
 }
 
 /// Lets the game record the match it is started with, where it does not do
@@ -309,26 +376,34 @@ pub fn prepare(
 /// command. The one of 2003 fills in no pattern as the one of 2004 does,
 /// and gets a name that is free; the third game gets the map and a pattern
 /// for the rest, see [`PATTERN_3`].
+///
+/// Unreal has the same command and fills in no pattern either. Deck16
+/// starts it on the missions of its story, and records the one it starts
+/// on. It cannot be told at its start, see [`shows`]: the command comes
+/// back here, to be given to [`early_pads::program`], if it can be asked.
 pub fn record(
     game: &str,
     place: &Place,
     map: Option<&str>,
     arguments: &mut Vec<String>,
-) -> io::Result<()> {
+) -> io::Result<Option<String>> {
     let command = match (game, map) {
         ("ut99", _) => "ShowObjectives".to_owned(),
         ("ut2004", Some(_)) => format!("demorec {PATTERN}"),
         ("ut3", Some(map)) => format!("demorec {}-{PATTERN_3}", fitting(map)),
         ("ut2003", Some(map)) => match fresh(game, place, map) {
             Some(name) => format!("demorec {name}"),
-            None => return Ok(()),
+            None => return Ok(None),
         },
-        _ => return Ok(()),
+        ("unreal", Some(map)) if early_pads::asks_later(game, place) => {
+            return Ok(fresh(game, place, map).map(|name| format!("demorec {name}")));
+        }
+        _ => return Ok(None),
     };
-    match run_in(game, place) {
-        Some(folder) => run_at_start(folder, &line(game, &command), arguments),
-        None => Ok(()),
+    if let Some(folder) = run_in(game, place) {
+        run_at_start(folder, &line(game, &command), arguments)?;
     }
+    Ok(None)
 }
 
 /// A name none of the game's recordings has yet: the map, and the first
@@ -924,10 +999,14 @@ mod tests {
         assert!(prepare("unreal", &place, "Nali_Castle", &mut arguments).is_err());
         assert_eq!(arguments, [] as [&str; 0]);
         assert!(!system.join(FILE).exists());
-        // Deck16 starts it on missions only, not on a match: nothing is recorded.
+        // Nor is it told at its start to record: it would not listen.
         let mut arguments = Vec::new();
-        record("unreal", &place, Some("DmDeck16"), &mut arguments).unwrap();
+        let asked = record("unreal", &place, Some("Vortex2"), &mut arguments).unwrap();
+        assert_eq!(asked, None);
         assert_eq!(arguments, [] as [&str; 0]);
+        assert_eq!(fresh("unreal", &place, "Vortex2").unwrap(), "Vortex2-1");
+        fs::write(dir.path().join("Demo/Vortex2-1.dem"), "x").unwrap();
+        assert_eq!(fresh("unreal", &place, "Vortex2").unwrap(), "Vortex2-2");
 
         // The game of 2003: where it runs, like the first one.
         assert_eq!(folder("ut2003", &place), Some(system.clone()));
@@ -954,6 +1033,61 @@ mod tests {
         assert_eq!(arguments, ["-exec=deck16-demo.txt"]);
         let text = fs::read_to_string(system.join(FILE)).unwrap();
         assert_eq!(text, "demoplay DM-Antalus-1\r\n");
+    }
+
+    #[test]
+    fn unreal_is_given_all_of_a_recording_on_its_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Vortex2-1.dem");
+        let packet = |moment: [u8; 8], sent: &[u8]| {
+            let mut packet = moment.to_vec();
+            packet.extend((sent.len() as u32).to_le_bytes());
+            packet.extend(sent);
+            packet
+        };
+        // A text as the game sends it, two bits into a byte.
+        let said = |text: &str| {
+            let mut sent = vec![0; text.len() + 3];
+            for (at, letter) in text.bytes().enumerate() {
+                sent[at + 1] |= letter << 2;
+                sent[at + 2] |= letter >> 6;
+            }
+            sent
+        };
+        let later = [0, 0xaf, 0x53, 0, 0, 0, 0x80, 0x07];
+        let with = |moment: [u8; 8]| {
+            [
+                packet([0; 8], &said("USES GUID=0 PKG=\"Vortex2\"")),
+                packet([0; 8], &said("WELCOME LEVEL=Vortex2 LONE=0")),
+                packet(moment, b"the player"),
+                packet(moment, b""),
+                packet(later, b"a step"),
+                packet([0; 8], b"not one of the start"),
+            ]
+            .concat()
+        };
+        fs::write(&file, with([0; 8])).unwrap();
+        let recorded = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let old = fs::File::options().write(true).open(&file).unwrap();
+        old.set_modified(recorded).unwrap();
+        drop(old);
+        whole_from_the_start(&file).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), with(A_MOMENT));
+        assert_eq!(
+            fs::metadata(&file).unwrap().modified().unwrap(),
+            recorded,
+            "as old as it was"
+        );
+        // Once is enough, and nothing is left beside it.
+        whole_from_the_start(&file).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), with(A_MOMENT));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        // What is no recording stays as it is.
+        for other in [&b""[..], b"x", &said("WELCOME LEVEL=Vortex2")] {
+            fs::write(&file, other).unwrap();
+            whole_from_the_start(&file).unwrap();
+            assert_eq!(fs::read(&file).unwrap(), other);
+        }
     }
 
     /// Unreal Tournament 3 as Deck16 keeps it on a Mac: on a Windows drive

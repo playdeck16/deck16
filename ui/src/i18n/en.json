@@ -1295,6 +1295,7 @@
   "demos.autoAll": "While this is on, the game saves every match as a demo by itself, against bots and on servers. You find them here.",
   "demos.autoStarted": "While this is on, the game saves matches on servers as demos by itself, and the bot match you start in Deck16. What you only start in the game’s own menu, and the next map after it, is not recorded.",
   "demos.autoMatch": "While this is on, the bot match you start in Deck16 is saved as a demo. Matches on servers, what you start in the game’s own menu, and the next map after it are not recorded.",
+  "demos.autoMission": "While this is on, the mission you start in Deck16 is saved as a demo, in Return to Na Pali too. What you start in the game’s own menu, loaded saves, and the next mission after it are not recorded.",
   "demos.isOn": "Recording is on.",
   "demos.none": "No demos yet.",
   "demos.watch": "Watch",

@@ -1295,6 +1295,7 @@
   "demos.autoAll": "Quando è attivo, il gioco salva da solo ogni partita come demo, contro i bot e sui server. Le trovi qui.",
   "demos.autoStarted": "Quando è attivo, il gioco salva da solo come demo le partite sui server e la partita con i bot che avvii da Deck16. Ciò che avvii solo dal menu del gioco, e la mappa successiva, non viene registrato.",
   "demos.autoMatch": "Finché è attivo, la partita contro i bot che avvii in Deck16 viene salvata come demo. Le partite sui server, ciò che avvii dal menu del gioco stesso e la mappa successiva non vengono registrati.",
+  "demos.autoMission": "Finché è attivo, la missione che avvii in Deck16 viene salvata come demo, anche in Return to Na Pali. Ciò che avvii dal menu del gioco stesso, i salvataggi caricati e la missione successiva non vengono registrati.",
   "demos.isOn": "La registrazione è attiva.",
   "demos.none": "Ancora nessuna demo.",
   "demos.watch": "Guarda",

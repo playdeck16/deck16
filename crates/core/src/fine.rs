@@ -343,7 +343,7 @@ fn exact(game: &str) -> Can {
             line: true,
             straight: true,
             turn: turn_of(game, 90.0).is_some(),
-            record: false,
+            record: true,
             ..Can::default()
         },
         "ut2004" => Can {

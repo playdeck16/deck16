@@ -14,9 +14,9 @@ import { toast } from "./toast.ts";
 
 /** The games whose recordings Deck16 lists. */
 export const DEMO_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3"];
-/** Of those, the ones Deck16 can have record: the match it starts. Unreal it
- *  starts only on the missions of its story, so there is none to record. */
-const RECORDING_GAMES: readonly string[] = ["ut99", "ut2003", "ut2004", "ut3"];
+/** Of those, the ones Deck16 can have record: the match it starts, and with
+ *  Unreal the mission of its story. */
+const RECORDING_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3"];
 /** The word that ends a recording in the console, where it is another. */
 const STOPS: Readonly<Record<string, string>> = { ut3: "demostop" };
 /** Where the core cannot have a game show a recording, the card says where
@@ -36,10 +36,14 @@ const FIRST = 3;
 const NAMED = 3;
 
 /** What a game records once it is told to. Unreal Tournament records
- *  everything, the one of 2004 also on servers, the others only the match
- *  Deck16 starts. */
-const recordsText = (app: App, game: string): string =>
-  app.text(game === "ut99" ? "demos.autoAll" : game === "ut2004" ? "demos.autoStarted" : "demos.autoMatch");
+ *  everything, the one of 2004 also on servers, the others only what Deck16
+ *  starts: a match, or a mission of Unreal. */
+const RECORDS: Readonly<Record<string, "demos.autoAll" | "demos.autoStarted" | "demos.autoMission">> = {
+  ut99: "demos.autoAll",
+  ut2004: "demos.autoStarted",
+  unreal: "demos.autoMission",
+};
+const recordsText = (app: App, game: string): string => app.text(RECORDS[game] ?? "demos.autoMatch");
 
 /** Files a game lacks, the first by name. `one` and `more` are the texts
  *  for a few and for many. */

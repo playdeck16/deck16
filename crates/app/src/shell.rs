@@ -1953,7 +1953,8 @@ impl Shell {
         {
             online::voice_chat(&installed.place, voice_chat);
         }
-        // The recording a game is asked for once its picture stands.
+        // What a game is asked for once its picture stands: to show a
+        // recording, or to make one.
         let mut later = None;
         // The recording it is to show, and when it is told of it.
         let mut shown = None;
@@ -1969,7 +1970,7 @@ impl Shell {
                     },
                 )
             })?;
-            later = (told == demos::Told::Later).then_some(demo.as_str());
+            later = (told == demos::Told::Later).then(|| demos::asked_for(demo));
             shown = Some((told, demo.clone()));
         }
         if ready && !apart {
@@ -1999,8 +2000,11 @@ impl Shell {
             let records = fine.games.get(game).is_some_and(|choice| choice.record);
             if records && demo.is_none() {
                 let map = map.as_ref().map(|first| first.map.as_str());
-                if let Err(error) = demos::record(game, &installed.place, map, &mut first) {
-                    self.write(Level::Warning, "recorder-asleep", &error.to_string());
+                match demos::record(game, &installed.place, map, &mut first) {
+                    Ok(asked) => later = asked,
+                    Err(error) => {
+                        self.write(Level::Warning, "recorder-asleep", &error.to_string());
+                    }
                 }
             }
         }
@@ -2094,11 +2098,12 @@ impl Shell {
             #[cfg(not(target_os = "macos"))]
             let beside = false;
             let place = &installed.place;
+            let later = later.as_deref();
             match early_pads::program(game, place, &self.data_dir, pad, area, beside, later) {
                 Ok(Some(program)) => started.place.executable = program,
                 // The game was to show a recording, and only the copy is
                 // asked for it: better no game than one that shows nothing.
-                not_ready if later.is_some() => {
+                not_ready if shown.is_some() && later.is_some() => {
                     let why = not_ready
                         .err()
                         .map_or_else(String::new, |error| format!(": {error}"));

@@ -1295,6 +1295,7 @@
   "demos.autoAll": "Con esto activado, el juego guarda por sí solo cada partida como demo, contra bots y en servidores. Las encuentras aquí.",
   "demos.autoStarted": "Con esto activado, el juego guarda por sí solo como demo las partidas en servidores y la partida con bots que inicias en Deck16. Lo que inicias desde el menú del juego, y el mapa siguiente, no se graba.",
   "demos.autoMatch": "Mientras esto esté activado, la partida contra bots que inicias en Deck16 se guarda como demo. Las partidas en servidores, lo que inicias en el propio menú del juego y el mapa siguiente no se graban.",
+  "demos.autoMission": "Mientras esto esté activado, la misión que inicias en Deck16 se guarda como demo, también en Return to Na Pali. Lo que inicias en el propio menú del juego, las partidas cargadas y la misión siguiente no se graban.",
   "demos.isOn": "La grabación está activada.",
   "demos.none": "Todavía no hay demos.",
   "demos.watch": "Ver",

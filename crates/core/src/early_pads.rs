@@ -54,8 +54,8 @@ static TOLD: AtomicBool = AtomicBool::new(false);
 /// As many as a point of paper has parts of an inch. A text of 40 points is
 /// 40 pixels high then, as those are that the game brings ready made.
 const INCH: &str = "72";
-/// The recording the library is to ask the game started next for, and
-/// whether it is to wait for that game's word that it runs, see [`waits`].
+/// What the library is to ask the game started next for, and whether it is to
+/// wait for that game's word that it runs, see [`waits`].
 static LATER: Mutex<Option<(String, bool)>> = Mutex::new(None);
 /// The names the library reaches a game by, as its files list them: its
 /// running engine, the command that takes what the console takes, its
@@ -261,8 +261,8 @@ pub(crate) fn catching(emulator: &str) -> Option<(&'static str, OsString)> {
 /// see [`crate::classic::button_names`], if there is one. `area` is the
 /// screen to open on if that is not the main one. `beside`: there is more
 /// than one screen, so a pointer could leave the one the game is on.
-/// `later` is the recording to ask the game for once its picture stands,
-/// see [`asks_later`]. Not to be called while the game is running.
+/// `later` is what to ask the game for once its picture stands, to show a
+/// recording or to make one, in the words of its console, see [`asks_later`]. Not to be called while the game is running.
 pub fn program(
     game: &str,
     place: &Place,
@@ -290,7 +290,7 @@ pub fn program(
     KEEPS.store(keeps, Ordering::Relaxed);
     TOLD.store(inch, Ordering::Relaxed);
     *LATER.lock().unwrap_or_else(PoisonError::into_inner) =
-        later.map(|recording| (recording.to_owned(), waits(game)));
+        later.map(|command| (command.to_owned(), waits(game)));
     *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) =
         pad.and_then(|(_, pad)| crate::classic::within_reach(pad));
     if let Some((profile, pad)) = pad {
@@ -395,8 +395,8 @@ pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
         environment.push(("DECK16_INCH", INCH.into()));
     }
     let later = LATER.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((recording, waits)) = later.as_ref() {
-        environment.push(("DECK16_DEMO", recording.into()));
+    if let Some((command, waits)) = later.as_ref() {
+        environment.push(("DECK16_DEMO", command.into()));
         if *waits {
             environment.push(("DECK16_DEMO_LOOP", "1".into()));
         }

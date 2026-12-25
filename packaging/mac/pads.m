@@ -594,23 +594,55 @@ static void keep_pointer(void) {
 }
 
 // How long the window of the game has to be there before it is asked for a
-// recording, and how often that is looked at.
+// recording, to show one or to make one, and how often that is looked at.
 static const CFTimeInterval STANDS = 2.0;
 static const CFTimeInterval LOOKS = 0.1;
-// No name of a recording is longer: the game keeps them in files.
-enum { LONGEST_NAME = 255 };
+// No command with the name of a recording is longer: the game keeps them in
+// files.
+enum { LONGEST_COMMAND = 270 };
 // Whether the game is asked only once it says that it runs. Unreal does:
 // its starter sets that word when it enters the loop it runs in, after its
 // first map is there. Deck16 says which game waits for it.
 static bool waits_for_loop;
 
+// A recording begins with its map, and nothing else runs while that loads.
+// After this it is there, and after as long once more so is its player.
+static const CFTimeInterval PLAYS = 1.0;
+
+// Unreal shows a recording from a place in the level where nobody stands,
+// until somebody fires; then it looks through the eyes of the player. Here
+// it does so by itself. The command is one of the player's own, not of the
+// engine, and asked again it would go on to the next one: so only once.
+static void look_through_player(CFRunLoopTimerRef timer, void *info) {
+    (void)timer;
+    if (!info) {
+        CFRunLoopTimerContext again = {0, (void *)look_through_player, NULL, NULL, NULL};
+        CFRunLoopTimerRef looks = CFRunLoopTimerCreate(
+            NULL, CFAbsoluteTimeGetCurrent() + PLAYS, 0, 0, 0, look_through_player, &again);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), looks, kCFRunLoopCommonModes);
+        CFRelease(looks);
+        return;
+    }
+    uintptr_t player = 0, notes_of_game = 0;
+    uintptr_t player_at = (uintptr_t)dlsym(RTLD_DEFAULT, "_ZN10ALevelInfo11LocalPlayerE");
+    uintptr_t notes_at = (uintptr_t)dlsym(RTLD_DEFAULT, "GLog");
+    int (*ask)(void *, const wchar_t *, void *) = (int (*)(void *, const wchar_t *, void *))dlsym(
+        RTLD_DEFAULT, "_ZN7UPlayer4ExecEPKwR13FOutputDevice");
+    if (!player_at || !notes_at || !ask
+        || !read_safely(player_at, &player, sizeof player) || !player
+        || !read_safely(notes_at, &notes_of_game, sizeof notes_of_game) || !notes_of_game) {
+        return;
+    }
+    ask((void *)player, L"ViewPlayerNum", (void *)notes_of_game);
+}
+
 // The command the console of the game takes, given to its engine: both are
 // found by name, as are the notes of the game, where an answer goes. Deck16
 // offers this only for a game that has the names, see
 // crates/core/src/early_pads.rs; without them the game is as it was.
-static void show_recording(CFRunLoopTimerRef timer, void *info) {
+static void ask_game(CFRunLoopTimerRef timer, void *info) {
     static CFAbsoluteTime since;
-    const char *name = info;
+    const char *asked = info;
     BOOL stands = NO;
     @autoreleasepool {
         for (NSWindow *window in NSApp.windows) {
@@ -657,28 +689,31 @@ static void show_recording(CFRunLoopTimerRef timer, void *info) {
     }
     CFRunLoopTimerInvalidate(timer);
     // The game takes its commands in wide letters.
-    wchar_t command[16 + LONGEST_NAME];
+    wchar_t command[LONGEST_COMMAND + 1];
     size_t at = 0;
-    for (const char *letter = "demoplay "; *letter; letter++) {
-        command[at++] = (wchar_t)*letter;
-    }
-    for (const char *letter = name; *letter && at < 15 + LONGEST_NAME; letter++) {
+    for (const char *letter = asked; *letter && at < LONGEST_COMMAND; letter++) {
         command[at++] = (wchar_t)(unsigned char)*letter;
     }
     command[at] = 0;
     ask((void *)engine, command, (void *)notes_of_game);
+    if (waits_for_loop && strncmp(asked, "demoplay ", 9) == 0) {
+        CFRunLoopTimerRef looks = CFRunLoopTimerCreate(
+            NULL, CFAbsoluteTimeGetCurrent() + PLAYS, 0, 0, 0, look_through_player, NULL);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), looks, kCFRunLoopCommonModes);
+        CFRelease(looks);
+    }
 }
 
 __attribute__((constructor)) static void begin(void) {
     // The game's own children have no use for it.
     unsetenv("DYLD_INSERT_LIBRARIES");
-    const char *recording = getenv("DECK16_DEMO");
-    size_t letters = recording ? strlen(recording) : 0;
-    if (letters > 0 && letters <= LONGEST_NAME) {
+    const char *command = getenv("DECK16_DEMO");
+    size_t letters = command ? strlen(command) : 0;
+    if (letters > 0 && letters <= LONGEST_COMMAND) {
         waits_for_loop = getenv("DECK16_DEMO_LOOP") != NULL;
-        CFRunLoopTimerContext named = { 0, strdup(recording), NULL, NULL, NULL };
+        CFRunLoopTimerContext given = { 0, strdup(command), NULL, NULL, NULL };
         CFRunLoopTimerRef looks = CFRunLoopTimerCreate(
-            NULL, CFAbsoluteTimeGetCurrent() + LOOKS, LOOKS, 0, 0, show_recording, &named);
+            NULL, CFAbsoluteTimeGetCurrent() + LOOKS, LOOKS, 0, 0, ask_game, &given);
         CFRunLoopAddTimer(CFRunLoopGetMain(), looks, kCFRunLoopCommonModes);
     }
     const char *kept = getenv("DECK16_KEEP");

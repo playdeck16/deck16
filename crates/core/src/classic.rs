@@ -60,7 +60,9 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         let file = own.with_file_name(USER);
         if !wish.remastered && file.is_file() {
             let mut user = File::open(&file, None, false)?;
-            lay_view(&mut user, wish);
+            // Its XMP comes with the angle of the games after it.
+            let xmp = own.file_stem().is_some_and(|stem| stem == "U2XMP");
+            lay_view(&mut user, wish, if xmp { "85" } else { "90" });
             user.save()?;
         }
         return Ok(Vec::new());
@@ -80,7 +82,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         wish.remastered,
     )?;
     game.replace_gone_masters();
-    lay_view(&mut user, wish);
+    lay_view(&mut user, wish, "90");
     if wish.game == "unreal" {
         if wish.large {
             lay_size(&mut game, &mut user, wish);
@@ -324,7 +326,7 @@ fn same(one: &str, other: &str) -> bool {
 /// from side to side and cut the picture above and below. The angle for the
 /// screen there is shows all of it and more at the sides, and round things
 /// stay round. "Remastered" has it from its own settings.
-fn lay_view(user: &mut File, wish: &Wish) {
+fn lay_view(user: &mut File, wish: &Wish, usual: &str) {
     let Some(display) = wish.display.filter(|_| !wish.remastered) else {
         return;
     };
@@ -350,9 +352,9 @@ fn lay_view(user: &mut File, wish: &Wish) {
         "ut2003" | "unreal2" => {
             // Unreal Tournament 2003 goes back to 100 by itself if there is
             // more, and comes with 85.
-            let (wide, usual) = match wish.game {
-                "ut2003" => (wide.min(100.0), "85"),
-                _ => (wide, "90"),
+            let wide = match wish.game {
+                "ut2003" => wide.min(100.0),
+                _ => wide,
             };
             for key in ["DesiredFOV", "DefaultFOV"] {
                 user.set("Engine.PlayerController", key, &angle(wide), Some(usual));
@@ -571,7 +573,7 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
         if defaults.is_file() {
             let mut user = File::open(&file, Some(&defaults), wish.remastered)?;
             lay_messages(&mut user, height);
-            lay_view(&mut user, wish);
+            lay_view(&mut user, wish, "85");
             user.save()?;
         }
     }
@@ -1255,6 +1257,7 @@ mod tests {
             ("ut99", "UnrealTournament", pawn, "DesiredFOV", wide),
             ("unreal", "Unreal", pawn, "MainFOV", wide),
             ("unreal2", "Unreal2", controller, "DesiredFOV", wide),
+            ("unreal2", "U2XMP", controller, "DesiredFOV", wide),
             (
                 "ut2003",
                 "UT2003",
@@ -1266,7 +1269,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let place = place(dir.path(), name);
             let user = dir.path().join("System").join(USER);
-            let usual = if game == "ut2003" { "85" } else { "90" };
+            let usual = if matches!(name, "UT2003" | "U2XMP") {
+                "85"
+            } else {
+                "90"
+            };
             let lines = format!("[{section}]\n{key}={usual}.000000\n");
             fs::write(&user, &lines).unwrap();
             fs::write(user.with_file_name("DefUser.ini"), &lines).unwrap();

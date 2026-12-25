@@ -1906,7 +1906,8 @@ impl Shell {
                 );
             }
         }
-        if ready && !apart {
+        // XMP takes the wide view from there and nothing else.
+        if ready && (!apart || is_xmp) {
             let pad = crate::pad::buttons();
             let controls = self.controls();
             let wish = classic::Wish {

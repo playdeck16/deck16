@@ -1,0 +1,74 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port before it builds it: under Wine the pointer
+is held in the middle by an area of one point, so that every movement of the
+mouse arrives.
+
+--- a/tools/xboxrecomp/src/input/mkb_input.c
++++ b/tools/xboxrecomp/src/input/mkb_input.c
+@@ -398,6 +398,33 @@
+  * ShowCursor here, on the input thread, did nothing over a window this thread
+  * does not own, and the arrow stayed on screen. */
+ volatile LONG g_mkb_cursor_hidden;
++
++/* Under Wine the pointer is held in the middle by its area, not by being put
++ * back there at every poll.
++ *
++ * Wine has no raw mouse of its own on a Mac: it makes the raw movement from
++ * the pointer. Putting the pointer somewhere makes Wine throw away the moves
++ * it has not yet passed on, so that the jump is not taken for a movement, and
++ * at some 370 polls a second that took a part of every movement with it. With
++ * a mouse that reports 1000 times a second, measured by a counter where the
++ * raw input arrives: of 20000 counts sent, 12071 arrived at an even pace and
++ * 2674 in a flick, and of a swing to and fro that sums to nothing a turn was
++ * left over.
++ *
++ * An area of one point leaves the pointer nowhere to go, and of a pointer that
++ * stands at an edge of its area Wine passes on how far the mouse went. Then
++ * every count arrives: 20000 of 20000 at an even pace and 19998 in a flick,
++ * the swing sums to 0, and the pointer stood in the middle of the window
++ * throughout. */
++static int mkb_under_wine(void)
++{
++    static int wine = -1;
++    if (wine < 0) {
++        HMODULE ntdll = GetModuleHandleA("ntdll.dll");
++        wine = ntdll && GetProcAddress(ntdll, "wine_get_version") != NULL;
++    }
++    return wine;
++}
+ 
+ static void mkb_manage_cursor(int capture)
+ {
+@@ -405,7 +432,7 @@
+     static unsigned long last;
+ 
+     unsigned long now = GetTickCount();
+-    if (capture) {
++    if (capture && !mkb_under_wine()) {
+         /* Keep the (hidden) pointer in the middle of the game window: aim
+          * comes from raw input, and a pointer left free reached the taskbar
+          * and clicked other programs open. */
+@@ -421,8 +448,21 @@
+     if (capture) {
+         RECT r;
+         HWND fg = GetForegroundWindow();
+-        if (fg && GetWindowRect(fg, &r))
++        if (fg && GetWindowRect(fg, &r)) {
++            if (mkb_under_wine()) {
++                /* Two pixels are the one point of a screen that has two
++                 * pixels to the point. Put there once, as capture begins:
++                 * the area alone would fetch the pointer with the next
++                 * move, and that way would count as a movement. */
++                r.left = (r.left + r.right) / 2;
++                r.top = (r.top + r.bottom) / 2;
++                r.right = r.left + 2;
++                r.bottom = r.top + 2;
++                if (!hidden)
++                    SetCursorPos(r.left, r.top);
++            }
+             ClipCursor(&r);
++        }
+         hidden = 1;
+         InterlockedExchange(&g_mkb_cursor_hidden, 1);
+     } else {

@@ -201,6 +201,15 @@ pub static PORTS: &[Port] = &[Port {
             "src/gpu_d3d11.c",
             include_str!("patches/uc-wide-hud-keeps-its-shape.patch"),
         ),
+        // As in the second port, where it was found and measured: the game
+        // sets its voices in the sound chip's registers, and every access
+        // was a fault to catch and decode. The driver hands those accesses
+        // to the model of the chip directly; these are the functions it
+        // calls.
+        (
+            "tools/xboxrecomp/src/apu/apu_mmio_hook.c",
+            include_str!("patches/sound-registers-without-a-fault.patch"),
+        ),
     ],
 },
 Port {
@@ -298,6 +307,15 @@ Port {
         (
             "third_party/xboxrecomp/src/input/mkb_input.c",
             include_str!("patches/uc2-pointer-held-by-its-area.patch"),
+        ),
+        // The game sets its voices in the sound chip's registers some 27,000
+        // times a second in a fight, and every access was a fault to catch
+        // and decode, a third of its main thread. The driver hands those
+        // accesses to the model of the chip directly; these are the
+        // functions it calls.
+        (
+            "third_party/xboxrecomp/src/apu/apu_mmio_hook.c",
+            include_str!("patches/sound-registers-without-a-fault.patch"),
         ),
     ],
 }];
@@ -1132,16 +1150,32 @@ fn progress(line: &str) -> Option<Progress> {
     Some(at(step, overall, done, 1000))
 }
 
+/// The part of the second port's builder that hands the game's accesses to
+/// the sound chip's registers to the model of the chip, for the first port
+/// too: both are made by the same generator.
+fn sound_part() -> &'static str {
+    let builder = include_str!("port_drivers/uc2.py");
+    let (start, end) = ("# --- sound registers\n", "# --- sound registers end");
+    match (builder.find(start), builder.find(end)) {
+        (Some(start), Some(end)) if start < end => &builder[start..end],
+        _ => "def sound_without_faults():\n    pass\n",
+    }
+}
+
 /// The driver: it runs the setup of the port's own launcher, without its
 /// window, and says how far it is in lines of its own.
 fn driver_text(setup: &str) -> String {
     format!(
         r#"# Written by Deck16. Runs the setup of the port's own launcher.
-import os, sys
+import json, os, re, sys
 from pathlib import Path
 root = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(root, *"{setup}".split("/"))]
 import uc_launcher as port
+import build_clang
+
+ROOT = Path(root)
+ASSETS = ROOT / "assets"
 
 
 def step(part, share):
@@ -1152,18 +1186,36 @@ def log(line):
     print("deck16-log", str(line).replace("\n", " "), flush=True)
 
 
+{sound}
+
 # Translated only while what that made is there: Deck16 removes a built
 # port's code, and a port that is built again has to be translated again.
 translated = Path(root, "build", "translated.ok")
 if translated.exists() and not any(Path(root, "src", "recomp", "gen").glob("recomp_[0-9]*.c")):
     translated.unlink()
 
+compile_game = build_clang.build
+
+
+def sound_first(*arguments, **named):
+    try:
+        # Only faster, never needed: whatever goes wrong here, each file is
+        # still whole, and the game is built as it always was.
+        sound_without_faults()
+    except Exception as error:
+        log(f"sound registers, left as they were: {{error!r}}")
+    return compile_game(*arguments, **named)
+
+
+build_clang.build = sound_first
+
 try:
     port.run_setup(sys.argv[1], log, step)
 except port.SetupError as error:
     print("deck16-refused", str(error).replace("\n", " "), flush=True)
     sys.exit(3)
-"#
+"#,
+        sound = sound_part()
     )
 }
 
@@ -1659,6 +1711,7 @@ mod tests {
             "g_phys_owner_lock",
             "mkb_under_wine",
             "stood a third too wide",
+            "recomp_apu_direct",
         ];
         assert_eq!(PORTS[0].patches.len(), said.len());
         for ((file, diff), said) in PORTS[0].patches.iter().zip(said) {
@@ -1791,6 +1844,102 @@ mod tests {
         for port in PORTS {
             assert!(port.switches.contains(&("RECOMP_DISPATCH_GATE", "1")));
         }
+    }
+
+    #[test]
+    fn the_first_ports_driver_hands_the_sound_registers_over_too() {
+        let part = sound_part();
+        assert!(part.contains("def sound_without_faults():") && part.contains("deck16_apu.h"));
+        let driver = driver_text("tools/launcher");
+        assert!(driver.contains(part) && driver.contains("build_clang.build = sound_first"));
+        // What the part uses is there before it.
+        let before = &driver[..driver.find(part).unwrap()];
+        for name in [
+            "import json, os, re, sys",
+            "ROOT = ",
+            "ASSETS = ",
+            "def log(",
+        ] {
+            assert!(before.contains(name), "{name}");
+        }
+        // Both ports get the functions the rewritten code calls.
+        for port in PORTS {
+            assert!(port.patches.iter().any(|(file, diff)| {
+                file.ends_with("src/apu/apu_mmio_hook.c") && diff.contains("recomp_apu_direct")
+            }));
+        }
+    }
+
+    /// The driver's rewrite of the generated code, run by the Python of this
+    /// machine on a copy: DECK16_UC2_GENERATED=<a folder of the port with
+    /// assets/default_analysis.json and src/recomp/gen as the generator left
+    /// them>. The driver itself checks every function it changes (turned
+    /// back, it is the original) and leaves alone what does not hold.
+    #[test]
+    #[ignore]
+    fn the_driver_hands_the_sound_registers_over() {
+        let from = PathBuf::from(std::env::var_os("DECK16_UC2_GENERATED").unwrap());
+        let copy = tempfile::tempdir().unwrap();
+        let (assets, generated) = (
+            copy.path().join("assets"),
+            copy.path().join("src/recomp/gen"),
+        );
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir_all(&generated).unwrap();
+        let analysis = "assets/default_analysis.json";
+        fs::copy(from.join(analysis), copy.path().join(analysis)).unwrap();
+        for entry in fs::read_dir(from.join("src/recomp/gen")).unwrap() {
+            let path = entry.unwrap().path();
+            fs::copy(&path, generated.join(path.file_name().unwrap())).unwrap();
+        }
+        let part = sound_part();
+        let script = copy.path().join("part.py");
+        let run = "import json, re, sys\nfrom pathlib import Path\nROOT = Path(sys.argv[1])\n\
+            ASSETS = ROOT / 'assets'\nclass Failed(RuntimeError):\n    pass\n\
+            def log(line):\n    print(line)\n";
+        fs::write(&script, format!("{run}{part}\nsound_without_faults()\n")).unwrap();
+        let state = || {
+            let mut files: Vec<_> = fs::read_dir(&generated)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            files.sort();
+            files
+                .into_iter()
+                .map(|path| fs::read(path).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before = state();
+        let said = |what: &str| {
+            let out = std::process::Command::new("python3")
+                .arg(&script)
+                .arg(copy.path())
+                .output()
+                .unwrap();
+            let lines = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(
+                out.status.success(),
+                "{what}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            lines
+        };
+        let first = said("the first time");
+        // The whole sound library and the few elsewhere, and none left alone.
+        assert_eq!(
+            first.trim(),
+            "sound registers without a fault: 330 functions in 5 files, 0x30000 bytes of the chip"
+        );
+        let once = state();
+        assert_eq!(
+            once.len(),
+            before.len() + 1,
+            "the accessors beside the code"
+        );
+        assert_ne!(once, before);
+        // A build that stopped goes on: a second time changes nothing.
+        assert_eq!(said("again"), first);
+        assert_eq!(state(), once);
     }
 
     #[test]

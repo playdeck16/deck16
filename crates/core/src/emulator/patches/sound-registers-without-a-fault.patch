@@ -1,0 +1,55 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+Deck16 applies this to the port's toolkit before it builds it. The game sets
+its voices in the registers of the console's sound chip, in a fight some
+27,000 times a second, and each access was a fault that the port caught and
+decoded: a third of the game's main thread under a translator of x86, which
+is what held dense fights below sixty pictures a second.
+
+These three functions take such an access without the fault. Deck16's driver
+rewrites the generated functions of the game's sound library to call them
+(deck16_apu.h there): the model of the chip sees the same reads and writes,
+in the same order and from the same thread. An access from anywhere else
+still faults and is served as before.
+
+RECOMP_APU_FAULTS=1 leaves every access to the fault.
+
+--- a/third_party/xboxrecomp/src/apu/apu_mmio_hook.c
++++ b/third_party/xboxrecomp/src/apu/apu_mmio_hook.c
+@@ -117,6 +117,36 @@
+     }
+     return ok;
+ }
+ 
++/* A place in the title's code that is known to address the APU hands its
++ * access over here instead of running into the trap: with what the decoder
++ * hands over after a fault, so the model sees the same reads and writes, in
++ * the same order and from the same thread. Only the fault is left out, which
++ * under a translator of x86 costs a title that sets its 3D voices every
++ * frame a third of its main thread.
++ *
++ * RECOMP_APU_FAULTS=1 leaves every access to the trap, as it was, and so
++ * does the trace, whose lines are written there. */
++int recomp_apu_direct(void)
++{
++    static int trapped = -1;
++
++    if (trapped < 0)
++        trapped = apu_env_on("RECOMP_APU_FAULTS") || apu_env_on("RECOMP_APU_TRACE");
++    return g_apu_state && !trapped;
++}
++
++uint32_t recomp_apu_read(uint32_t xbox_va, int size)
++{
++    return (uint32_t)(apu_mmio_rd(g_apu_state, xbox_va - APU_MMIO_BASE, size)
++                      & mmio_size_mask(size));
++}
++
++void recomp_apu_write(uint32_t xbox_va, uint32_t value, int size)
++{
++    apu_mmio_wr(g_apu_state, xbox_va - APU_MMIO_BASE,
++                value & mmio_size_mask(size), size);
++}
++
+ #endif /* _WIN32 */
+ 

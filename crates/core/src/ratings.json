@@ -19,5 +19,5 @@
   { "title": "ut3x360", "os": "macos", "rating": "perfect", "fps": [60, 60], "in_match": true, "mach9": true },
   { "title": "ut3ps3", "os": "macos", "rating": "great", "fps": [56, 58], "in_match": true },
   { "title": "ut4", "os": "macos", "rating": "great", "fps": [50, 60], "in_match": true, "recommended": true, "mach9": false },
-  { "title": "ut4", "os": "macos", "rating": "great", "fps": [83, 107], "in_match": true, "recommended": true, "mach9": true }
+  { "title": "ut4", "os": "macos", "rating": "perfect", "fps": [83, 107], "in_match": true, "recommended": true, "mach9": true }
 ]

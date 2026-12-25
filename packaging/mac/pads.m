@@ -291,9 +291,29 @@ static int set_fullscreen(void *window, uint32_t how) {
     return SDL_SetWindowFullscreen(window, how);
 }
 
+// Unreal Tournament makes the larger ones of its texts from the fonts of the
+// system, in points of paper, and asks how many pixels an inch of the screen
+// has. The screens it was made with had 96. A MacBook has 254, and there the
+// head of the scoreboard lay across the names below it, two to three times
+// as large as everything beside it. Deck16 says how many it is to count on.
+extern int SDL_GetDisplayDPI(int display, float *across, float *wide, float *high) __attribute__((weak_import));
+
+static int display_dpi(int display, float *across, float *wide, float *high) {
+    const char *told = getenv("DECK16_INCH");
+    float inch = told ? strtof(told, NULL) : 0;
+    if (inch < 48 || inch > 600) {
+        return SDL_GetDisplayDPI(display, across, wide, high);
+    }
+    if (across) *across = inch;
+    if (wide) *wide = inch;
+    if (high) *high = inch;
+    return 0;
+}
+
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *with, *instead_of;
 } exchanges[] = {
+    { (const void *)display_dpi, (const void *)SDL_GetDisplayDPI },
     { (const void *)axis2, (const void *)SDL_JoystickGetAxis },
     { (const void *)axis3, (const void *)SDL_GetJoystickAxis },
     { (const void *)button2, (const void *)SDL_JoystickGetButton },

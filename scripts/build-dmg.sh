@@ -89,6 +89,7 @@ clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 
     -Wl,-U,_SDL_JoystickGetAxis -Wl,-U,_SDL_GetJoystickAxis \
     -Wl,-U,_SDL_JoystickGetButton -Wl,-U,_SDL_GetJoystickButton \
     -Wl,-U,_SDL_CreateWindow -Wl,-U,_SDL_SetWindowFullscreen \
+    -Wl,-U,_SDL_GetDisplayDPI \
     -install_name @rpath/pads.dylib \
     -o "$work/image/Deck16.app/Contents/Resources/pads.dylib" packaging/mac/pads.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/pads.dylib"

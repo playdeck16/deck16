@@ -13,7 +13,8 @@
 //! installed lie elsewhere and are the same for both.
 //!
 //! The same library keeps the pointer of the two oldest games on their
-//! screen while a menu is open, see [`lets_go`]. And it asks Unreal and
+//! screen while a menu is open, see [`lets_go`]. It tells Unreal Tournament
+//! how large its texts are to be, see [`tells_inch`]. And it asks Unreal and
 //! Unreal Tournament 2004 for a recording once their picture stands, see
 //! [`asks_later`].
 
@@ -48,6 +49,11 @@ static CHANGED: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 static AREA: Mutex<(Option<Area>, bool)> = Mutex::new((None, true));
 /// Whether the library is to keep the pointer of the game started next.
 static KEEPS: AtomicBool = AtomicBool::new(false);
+/// Whether the game started next is told how many pixels an inch has.
+static TOLD: AtomicBool = AtomicBool::new(false);
+/// As many as a point of paper has parts of an inch. A text of 40 points is
+/// 40 pixels high then, as those are that the game brings ready made.
+const INCH: &str = "72";
 /// The recording the library is to ask the game started next for, and
 /// whether it is to wait for that game's word that it runs, see [`waits`].
 static LATER: Mutex<Option<(String, bool)>> = Mutex::new(None);
@@ -190,6 +196,14 @@ fn lists_all(all: &[u8], names: &[&[u8]]) -> bool {
     found.iter().all(|found| *found)
 }
 
+/// Whether the library tells a game how many pixels an inch of the screen
+/// has. Unreal Tournament makes its larger texts in points of paper. On a
+/// screen with 254 pixels to the inch the head of its scoreboard lay across
+/// the names below it, and its menus could not be made larger.
+pub(crate) fn tells_inch(game: &str) -> bool {
+    can_move(game)
+}
+
 /// Whether a game that would open on the main screen can be sent to another.
 pub fn can_move(game: &str) -> bool {
     cfg!(target_os = "macos") && game == "ut99" && LIBRARY.get().is_some()
@@ -262,7 +276,8 @@ pub fn program(
     let area = area.filter(|_| can_move(game));
     let keeps = beside && lets_go(game);
     let later = later.filter(|_| asks_later(game, place));
-    let wanted = pad.is_some() || area.is_some() || keeps || later.is_some();
+    let inch = tells_inch(game);
+    let wanted = pad.is_some() || area.is_some() || keeps || later.is_some() || inch;
     if !cfg!(target_os = "macos") || LIBRARY.get().is_none() || !wanted {
         return Ok(None);
     }
@@ -273,6 +288,7 @@ pub fn program(
     };
     *AREA.lock().unwrap_or_else(PoisonError::into_inner) = (area, pad.is_some());
     KEEPS.store(keeps, Ordering::Relaxed);
+    TOLD.store(inch, Ordering::Relaxed);
     *LATER.lock().unwrap_or_else(PoisonError::into_inner) =
         later.map(|recording| (recording.to_owned(), waits(game)));
     *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -374,6 +390,9 @@ pub(crate) fn environment(program: &Path) -> Vec<(&'static str, OsString)> {
     }
     if KEEPS.load(Ordering::Relaxed) {
         environment.push(("DECK16_KEEP", "1".into()));
+    }
+    if TOLD.load(Ordering::Relaxed) {
+        environment.push(("DECK16_INCH", INCH.into()));
     }
     let later = LATER.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((recording, waits)) = later.as_ref() {

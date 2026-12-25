@@ -376,21 +376,47 @@ fn lay_size(game: &mut File, user: &mut File, wish: &Wish) {
         return;
     }
     let root = "UMenu.UMenuRootWindow";
-    let scale = format!("{:.6}", menu_scale(height));
+    // Larger than its ready made fonts: Unreal draws the largest of them
+    // larger, Unreal Tournament makes one on the spot, which only comes out
+    // right where it is told the inch.
+    let made = crate::early_pads::tells_inch(wish.game);
+    let most = if made || wish.game == "unreal" {
+        4.0
+    } else {
+        3.0
+    };
+    let scale = format!("{:.6}", menu_scale(height, most));
     game.set(root, "AutoGUIScale", "False", Some("True"));
     if game.is_ours(root, "AutoGUIScale") {
         game.set(root, "ConfiguredGUIScale", &scale, Some("1"));
     }
     if wish.game == "unreal" {
-        // Counted from the screens of its day upwards as well.
-        let hud = (f64::from(height) / 540.0).round().clamp(2.0, 8.0);
+        let hud = f64::from(hud_of_unreal((display.size.0, height)).max(2));
         user.set("Engine.HUD", "HudScaler", &format!("{hud:.6}"), Some("2"));
         return;
     }
     let fonts = "Botpack.FontInfo";
     user.set(fonts, "bEnableInGameScaling", "True", Some("False"));
     if user.is_ours(fonts, "bEnableInGameScaling") {
-        user.set(fonts, "InGameScalingFactor", "1.000000", Some("1"));
+        user.set(fonts, "InGameScalingFactor", texts_99(made), Some("1"));
+    }
+}
+
+/// How many times larger Unreal draws what lies over the picture: as large as
+/// leaves the room of the screens of its day. What is said and the scoreboard
+/// grow along.
+pub(crate) fn hud_of_unreal((width, height): (u32, u32)) -> u32 {
+    (width / 640).min(height / 400).clamp(1, 8)
+}
+
+/// How much larger than the game has them its texts in a match are: what is
+/// said, the scoreboard, who was killed. Looked at on a MacBook of 14 inches,
+/// where one and a half leaves the columns of the scoreboard apart.
+fn texts_99(made: bool) -> &'static str {
+    if made {
+        "1.500000"
+    } else {
+        "1.000000"
     }
 }
 
@@ -776,9 +802,13 @@ fn fonts(section: &str, line: &str, width: u32) -> Option<String> {
     Some(format!("{key}=({})", names.join(",")))
 }
 
-/// How much larger: there are fonts for every quarter from 1 to 3.
-fn menu_scale(height: u32) -> f64 {
-    (f64::from(height) / 540.0 * 4.0).round().clamp(4.0, 12.0) / 4.0
+/// How much larger, in quarters: there are ready made fonts for every one
+/// from 1 to 3.
+fn menu_scale(height: u32, most: f64) -> f64 {
+    (f64::from(height) / 540.0 * 4.0)
+        .round()
+        .clamp(4.0, most * 4.0)
+        / 4.0
 }
 
 /// What macOS calls the button in a place.
@@ -1207,7 +1237,13 @@ mod tests {
             ("ut99", "UnrealTournament", pawn, "DesiredFOV", wide),
             ("unreal", "Unreal", pawn, "MainFOV", wide),
             ("unreal2", "Unreal2", controller, "DesiredFOV", wide),
-            ("ut2003", "UT2003", controller, "DesiredFOV", wide.min(100.0)),
+            (
+                "ut2003",
+                "UT2003",
+                controller,
+                "DesiredFOV",
+                wide.min(100.0),
+            ),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let place = place(dir.path(), name);
@@ -1492,9 +1528,14 @@ mod tests {
 
     #[test]
     fn menus_grow_with_the_screen_in_quarters() {
-        assert_eq!(menu_scale(480), 1.0);
-        assert_eq!(menu_scale(1080), 2.0);
-        assert_eq!(menu_scale(1440), 2.75);
-        assert_eq!(menu_scale(4320), 3.0);
+        assert_eq!(menu_scale(480, 3.0), 1.0);
+        assert_eq!(menu_scale(1080, 3.0), 2.0);
+        assert_eq!(menu_scale(1440, 3.0), 2.75);
+        assert_eq!(menu_scale(4320, 3.0), 3.0);
+        assert_eq!(menu_scale(2168, 4.0), 4.0);
+        assert_eq!(menu_scale(4320, 4.0), 4.0);
+        assert_eq!(hud_of_unreal((3456, 2168)), 5);
+        assert_eq!(hud_of_unreal((1920, 1080)), 2);
+        assert_eq!(hud_of_unreal((640, 480)), 1);
     }
 }

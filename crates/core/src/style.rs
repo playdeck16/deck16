@@ -902,16 +902,14 @@ fn user_values(wish: &Wish) -> Values {
         }
         _ => {}
     }
-    let large = wish
-        .size
-        .filter(|_| tuning.large_hud)
-        .map(|(_, height)| height);
+    let large = wish.size.filter(|_| tuning.large_hud);
     match game {
         "unreal" => {
             // The HUD has the size of 1998: made for 480 lines.
-            let scale = large.map_or(1, |height| (height / 540).clamp(1, 4));
-            values.push(("Engine.HUD", "HudScaler", angle(scale.into())));
-            values.push(("Engine.HUD", "CrosshairScale", angle(scale.into())));
+            let hud = large.map_or(1, crate::classic::hud_of_unreal);
+            let cross = large.map_or(1, |(_, height)| (height / 540).clamp(1, 4));
+            values.push(("Engine.HUD", "HudScaler", angle(hud.into())));
+            values.push(("Engine.HUD", "CrosshairScale", angle(cross.into())));
         }
         "ut99" => {
             let on = yes(tuning.large_hud);

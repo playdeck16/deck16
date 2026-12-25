@@ -941,6 +941,11 @@ button.badge.newer:focus-visible {
   pointer-events: none;
 }
 
+/* Its darkness lies over the picture only, not over the words. */
+.curtain > .backdrop {
+  isolation: isolate;
+}
+
 .curtain > div {
   position: relative;
   display: grid;

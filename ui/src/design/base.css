@@ -37,10 +37,25 @@ button {
   cursor: pointer;
 }
 
-/* Inside the shape: most buttons are cut, and an outer line would be too. */
+/* What the keys or the controller are on is a little lighter. A line around
+   it looked like a fault, most of all around something cut or a whole list:
+   those that are only scrolled by keys show nothing. */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: none;
+}
+
+:is(button, a, select, summary, .rating, .level-info):focus-visible {
+  box-shadow: var(--lit);
+}
+
+/* Where a picture fills the button, the picture itself. */
+:is(.piece, .extra-cover, .mod-strip button):focus-visible {
+  box-shadow: none;
+  filter: brightness(1.45);
+}
+
+input[type="range"]:focus-visible {
+  filter: brightness(1.4);
 }
 
 img {

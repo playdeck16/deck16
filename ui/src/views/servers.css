@@ -60,8 +60,8 @@
 }
 
 .server-filters .search:focus-within {
-  color: var(--accent);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.14);
 }
 
 .server-filters input,
@@ -95,10 +95,6 @@
   font-size: 13px;
   background: rgb(8 11 14 / 0.7);
   clip-path: var(--cut-shape);
-}
-
-.server-filters select:focus-visible {
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .toggle {
@@ -211,17 +207,14 @@
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
+.server-heads button[aria-pressed="true"]:focus-visible {
+  box-shadow: inset 0 -2px 0 var(--accent), var(--lit);
+}
+
 .server-rows {
   flex: 1;
   overflow: hidden auto;
   scrollbar-gutter: stable;
-}
-
-/* The row that is chosen shows where the keys are. A line around the whole
-   list would say nothing, and a click on a row would draw it too. */
-.server-rows:focus,
-.server-rows:focus-visible {
-  outline: none;
 }
 
 .server-row {
@@ -356,8 +349,7 @@
 }
 
 .server-row:has([aria-current="true"]) {
-  background: rgb(70 211 234 / 0.13);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: rgb(255 255 255 / 0.13);
 }
 
 .server-row.silent .server {

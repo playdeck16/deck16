@@ -110,6 +110,7 @@
 }
 
 .edition-choice:hover,
+.edition-choice:focus-visible,
 .edition-choice[aria-pressed="true"] {
   opacity: 1;
 }
@@ -312,6 +313,10 @@
   background: rgb(0 0 0 / 25%);
   color: inherit;
   font: inherit;
+}
+
+.expert-search:focus {
+  background: rgb(255 255 255 / 12%);
 }
 
 .expert-editor {

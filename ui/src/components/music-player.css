@@ -328,10 +328,6 @@
   opacity: 1;
 }
 
-.music-seek:focus-visible {
-  outline: none;
-}
-
 .music-seek-small {
   position: absolute;
   left: 0;

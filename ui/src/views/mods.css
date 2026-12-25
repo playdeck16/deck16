@@ -192,8 +192,8 @@
 }
 
 .mod-find .search:focus-within {
-  color: var(--accent);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.14);
 }
 
 .mod-find input {
@@ -301,9 +301,17 @@
   filter: blur(16px) brightness(0.5);
 }
 
-.mod-card:hover > .mod-frame,
-.mod-card:focus-visible > .mod-frame {
+.mod-card:hover > .mod-frame {
   opacity: 0.86;
+}
+
+/* The picture gets lighter, not the strip of text below it. */
+.mod-card:focus-visible {
+  box-shadow: none;
+}
+
+.mod-card:focus-visible > :is(.mod-frame, .mod-plate) {
+  filter: brightness(1.45);
 }
 
 .mod-card b {
@@ -359,8 +367,7 @@
   color: rgb(255 255 255 / 0.86);
 }
 
-.mod-card:hover > .mod-plate,
-.mod-card:focus-visible > .mod-plate {
+.mod-card:hover > .mod-plate {
   opacity: 0.86;
 }
 
@@ -453,6 +460,10 @@
   cursor: pointer;
 }
 
+.essential-tick:has(:focus-visible) {
+  background: rgb(84 92 98 / 0.95);
+}
+
 .essential-tick input {
   width: 17px;
   height: 17px;
@@ -522,13 +533,9 @@
 }
 
 .mod-strip button:hover,
+.mod-strip button:focus-visible,
 .mod-strip button[aria-pressed="true"] {
   opacity: 1;
-}
-
-.mod-strip button[aria-pressed="true"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .mod-strip .mod-image {
@@ -703,6 +710,10 @@
   user-select: text;
 }
 
+.mod-keep input:focus {
+  background: rgb(255 255 255 / 0.14);
+}
+
 .mod-maps select,
 .mod-which select {
   padding-right: 34px;
@@ -820,6 +831,14 @@
 .tick:indeterminate {
   background: var(--accent);
   border-color: var(--accent);
+}
+
+.tick:focus-visible {
+  background: rgb(255 255 255 / 0.32);
+}
+
+.tick:is(:checked, :indeterminate):focus-visible {
+  background: color-mix(in srgb, var(--accent) 60%, #fff);
 }
 
 .tick:checked::after {

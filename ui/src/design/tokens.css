@@ -14,6 +14,8 @@
   --accent: #46d3ea;
   --accent-deep: #2fbfd8;
   --accent-ink: #03161b;
+  /* A little light on what the keys are on (design/base.css). */
+  --lit: inset 0 0 0 100vmax rgb(255 255 255 / 0.16);
   --line: rgb(255 255 255 / 0.09);
   --glass: rgb(14 20 26 / 0.52);
   --glass-solid: rgb(12 17 22 / 0.92);

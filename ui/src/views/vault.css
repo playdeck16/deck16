@@ -130,13 +130,9 @@
 }
 
 .looks button:hover,
+.looks button:focus-visible,
 .looks button[aria-pressed="true"] {
   opacity: 1;
-}
-
-.looks button[aria-pressed="true"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .looks button span {
@@ -685,10 +681,6 @@
   white-space: nowrap;
 }
 
-.stage-window h2:focus-visible {
-  outline: none;
-}
-
 .closer-frame {
   min-height: 0;
 }
@@ -770,13 +762,9 @@
 }
 
 .strip button:hover,
+.strip button:focus-visible,
 .strip button[aria-pressed="true"] {
   opacity: 1;
-}
-
-.strip button[aria-pressed="true"] {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 /* --------------------------------------------------------------- reader */

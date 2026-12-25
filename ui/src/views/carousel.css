@@ -175,13 +175,8 @@
     visibility 0s 0.95s;
 }
 
-.item:focus-visible {
-  outline: none;
-}
-
 .item:focus-visible .front {
-  outline: 3px solid var(--accent);
-  outline-offset: -3px;
+  filter: brightness(1.18);
 }
 
 .dragged .item {

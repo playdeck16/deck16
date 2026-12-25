@@ -76,8 +76,7 @@
 }
 
 .playlist-play:focus-visible {
-  outline-color: var(--accent-ink);
-  outline-offset: -5px;
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 0.38);
 }
 
 .playlist-list {
@@ -127,6 +126,10 @@
 .tracks li[data-current] .track {
   background: rgb(70 211 234 / 0.1);
   box-shadow: inset 2px 0 var(--accent);
+}
+
+.tracks li[data-current] button.track:focus-visible {
+  box-shadow: inset 2px 0 var(--accent), var(--lit);
 }
 
 .tracks li[data-current] button.track:hover {

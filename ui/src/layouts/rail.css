@@ -101,7 +101,8 @@
   transition: opacity 0.3s;
 }
 
-.cover:hover {
+.cover:hover,
+.cover:focus-visible {
   opacity: 0.85;
 }
 

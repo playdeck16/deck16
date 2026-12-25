@@ -182,18 +182,6 @@ fn links_are_names_from_the_fixed_list() {
     assert_eq!(used, links.keys().cloned().collect());
 }
 
-/// Epic's policy asks for exactly these words, so nobody may improve them.
-#[test]
-fn the_notice_for_epic_is_word_for_word() {
-    let settings = fs::read_to_string(interface().join("src/views/settings.ts")).unwrap();
-    let joined = settings.replace("\" +\n  \"", "");
-    assert!(joined.contains(
-        "Portions of the materials used are trademarks and/or copyrighted works of Epic Games, \
-         Inc. All rights reserved by Epic. This material is not official and is not endorsed by \
-         Epic."
-    ));
-}
-
 /// A command the window may not call fails only in the real app, not in the
 /// preview in a browser.
 #[test]

@@ -18,14 +18,6 @@ import { h } from "../design/dom.ts";
 import { wordmark } from "../design/icons.ts";
 import { LANGUAGES, type TextKey } from "../i18n/index.ts";
 
-/**
- * Required by Epic's Fan Content Policy in exactly these words, so it is
- * not translated.
- */
-const EPIC_NOTICE =
-  "Portions of the materials used are trademarks and/or copyrighted works of Epic Games, Inc. " +
-  "All rights reserved by Epic. This material is not official and is not endorsed by Epic.";
-
 type Connection = [string | { text: TextKey }, TextKey];
 
 /** Who this version talks to, and only while the servers page is open. */
@@ -290,16 +282,6 @@ function about(app: App): HTMLElement {
         label: app.text("about.licensesShow"),
         small: true,
         onClick: () => void showLicenses(app),
-      }),
-    ),
-    h(
-      "div",
-      { class: "row" },
-      h("div", {}, h("b", {}, app.text("about.fanContent")), h("span", { lang: "en" }, EPIC_NOTICE)),
-      button({
-        label: app.text("about.fanContentLink"),
-        small: true,
-        onClick: () => void app.openLink("epic-fan-content-policy"),
       }),
     ),
   );

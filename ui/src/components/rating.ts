@@ -59,6 +59,8 @@ export function ratingLine(app: App, game: Game): HTMLElement {
     ratingSign(rated),
     h("b", {}, app.text(`rating.${rated.rating}`)),
     numbers && h("span", {}, numbers),
+    // A slower or a faster Mac shows other numbers.
+    numbers && h("small", {}, app.text("rating.on")),
     rated.recommended && h("em", {}, icon("star", 12), app.text("rating.recommended")),
   );
 }

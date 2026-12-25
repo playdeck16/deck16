@@ -510,6 +510,11 @@
   border: 1px solid currentcolor;
 }
 
+.rating small {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
 .rating.none {
   color: var(--mute);
 }

@@ -120,18 +120,6 @@ function install(app: App, disc: InsertedDisc): void {
   const where = h("p", { class: "find-progress", hidden: true });
   const lead = h("p", { class: "lead", role: "status" }, app.text(disc.way === "catalog" ? "cd.leadCatalog" : "cd.lead", { game: name }));
   const problem = h("p", { class: "note problem", role: "alert", hidden: true });
-  // Where Deck16 does the work of a setup, nothing else shows the terms.
-  const terms = h(
-    "p",
-    { class: "note" },
-    `${app.text("finds.terms")} `,
-    h(
-      "button",
-      { type: "button", class: "link", on: { click: () => void app.openLink("epic-terms") } },
-      app.text("install.termsLink"),
-    ),
-  );
-  terms.hidden = disc.way === "image";
   const note = h("p", { class: "note", hidden: true }, app.text("cd.goesOn"));
   const go = button({
     label: app.text("cd.read"),
@@ -165,7 +153,7 @@ function install(app: App, disc: InsertedDisc): void {
   const read = async (number = disc.number) => {
     if (state === "reading" || state === "over") return;
     state = "reading";
-    problem.hidden = terms.hidden = go.hidden = true;
+    problem.hidden = go.hidden = true;
     bar.hidden = where.hidden = note.hidden = spin.hidden = false;
     lead.textContent = number
       ? app.text("cd.readingNumber", { game: name, number })
@@ -241,7 +229,6 @@ function install(app: App, disc: InsertedDisc): void {
     bar,
     where,
     note,
-    terms,
     problem,
     h("div", { class: "find-buttons" }, go, button({ label: app.text("install.cancel"), onClick: cancel })),
   );

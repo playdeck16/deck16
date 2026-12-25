@@ -111,16 +111,6 @@ export async function openInstallDialog(app: App, game: Game): Promise<void> {
     h(
       "p",
       { class: "note" },
-      `${app.text("install.terms")} `,
-      h(
-        "button",
-        { type: "button", class: "link", on: { click: () => void app.openLink("epic-terms") } },
-        app.text("install.termsLink"),
-      ),
-    ),
-    h(
-      "p",
-      { class: "note" },
       `${app.text("install.thanks")} `,
       h(
         "button",

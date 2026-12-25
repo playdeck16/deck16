@@ -433,19 +433,6 @@ export function showFinds(app: App, inView: string | null, onPage: boolean): Pro
           problem.textContent = app.errorText(thrown);
         }
       };
-      // Where Deck16 does the work of a setup, nothing else shows the terms.
-      const installs = usable.some(({ what }) => (what.kind === "download" && what.installs) ||
-        (what.kind === "game" && app.start.build.os === "macos" && ["unreal2", "ut2003"].includes(what.game)));
-      const terms = h(
-        "p",
-        { class: "note" },
-        `${app.text("finds.terms")} `,
-        h(
-          "button",
-          { type: "button", class: "link", on: { click: () => void app.openLink("epic-terms") } },
-          app.text("install.termsLink"),
-        ),
-      );
       bar.hidden = true;
       where.hidden = true;
       where.textContent = "";
@@ -453,7 +440,6 @@ export function showFinds(app: App, inView: string | null, onPage: boolean): Pro
         h("p", { class: "lead" }, app.text(usable.length > 0 ? "finds.lead" : "finds.none")),
         h("div", { class: "find-list" }, ...rows.map(({ element }) => element), others),
         ...(usable.length > 0 ? [copyRow, room] : []),
-        ...(installs ? [terms] : []),
         bar,
         where,
         problem,

@@ -194,8 +194,13 @@ pub fn can(game: &str) -> Can {
 /// the Macs it was measured on, also in the middle of a fight. Many more now
 /// and then, and fewer a moment later, is what feels rough.
 ///
-/// On a screen with 120 beats, Unreal II kept to 120, the Unreal Tournament
-/// of 2014 showed 63 to 107.
+/// On a screen with 120 beats, Unreal II kept to 120.
+///
+/// The Unreal Tournament of 2014 was held to 60 on such a screen, and showed
+/// 56 in a fight: its own limit and its own evening out of the pace stood in
+/// each other's way. At the screen's 120, and without holding itself back,
+/// it showed 107, 89 and 85 on three maps with eight bots, the last of them
+/// its heaviest, with 75, 71 and 49 in the weakest second.
 ///
 /// Unreal Tournament 2003 was held to 60 on such a screen, and in a fight
 /// with eight bots showed 58.6 to 58.9, with 55 to 57 in its weakest second:
@@ -207,8 +212,7 @@ pub fn can(game: &str) -> Can {
 /// to 185.
 fn steady(game: &str) -> Option<u32> {
     let most = match game {
-        "unreal2" | "ut2003" => 120,
-        "ut4" => 60,
+        "unreal2" | "ut2003" | "ut4" => 120,
         _ => return None,
     };
     crate::wine::is_quick_mac().then_some(most)

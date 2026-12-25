@@ -75,6 +75,7 @@ pub fn set_up(
             for file in ut4_settings(place) {
                 changed |= with_master(&file).map_err(write_error(&file))?;
                 changed |= fetched_fast(&file).map_err(write_error(&file))?;
+                changed |= unheld(&file).map_err(write_error(&file))?;
                 if on_metal {
                     let once = !wine::has_nearer();
                     changed |= drawn_once(&file, once).map_err(write_error(&file))?;
@@ -549,10 +550,29 @@ const UT4_DRAWING: &str = "SystemSettings";
 /// it is sharp after one, at the same speed.
 const UT4_ON_THE_WAY: (&str, &str) = ("r.Streaming.MaxTempMemoryAllowed", "400");
 
+/// The game holds itself back to keep its pictures even: after every one
+/// that took long it waits before each of the next ones, and lets go of that
+/// only slowly. Under Wine on a Mac its main thread slept a third of a fight
+/// that way. On one map, at the pace of a screen with 120 beats, a fight
+/// showed 85 and 101 pictures a second with it, 57 and 62 in the weakest
+/// second, and 113 and 105 without, 80 and 74 in the weakest.
+const UT4_OWN_PACE: (&str, &str) = ("ut.SmoothFrameRate", "0");
+
 /// Lets the game fetch its textures faster. A line of its owner stays.
 fn fetched_fast(file: &Path) -> io::Result<bool> {
+    told(file, UT4_ON_THE_WAY)
+}
+
+/// Lets the game draw every picture as soon as it can. A line of its owner
+/// stays.
+fn unheld(file: &Path) -> io::Result<bool> {
+    told(file, UT4_OWN_PACE)
+}
+
+/// Writes one line of ours among those for how the game draws, unless its
+/// owner has one for the same thing.
+fn told(file: &Path, (key, value): (&str, &str)) -> io::Result<bool> {
     let (text, encoding) = screen::read(file)?;
-    let (key, value) = UT4_ON_THE_WAY;
     let is = |line: &str| {
         line.split_once('=')
             .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
@@ -778,6 +798,24 @@ mod tests {
         )
         .unwrap();
         assert!(!fetched_fast(&file).unwrap());
+    }
+
+    #[test]
+    fn ut4_does_not_hold_itself_back_unless_its_owner_says_so() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Engine.ini");
+        fs::write(
+            &file,
+            "[SystemSettings]\nr.Streaming.MaxTempMemoryAllowed=400\n",
+        )
+        .unwrap();
+        assert!(unheld(&file).unwrap());
+        assert!(!unheld(&file).unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("ut.SmoothFrameRate=0").count(), 1);
+        assert!(text.contains("r.Streaming.MaxTempMemoryAllowed=400"));
+        fs::write(&file, "[SystemSettings]\nut.SmoothFrameRate=1\n").unwrap();
+        assert!(!unheld(&file).unwrap());
     }
 
     #[test]

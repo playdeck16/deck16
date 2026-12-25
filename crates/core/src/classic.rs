@@ -1319,7 +1319,7 @@ mod tests {
         for (game, kept) in [
             ("ut99", "OverrideClass=Botpack.CHSpectator\n"),
             ("unreal", "OverrideClass=UnrealShare.UnrealSpectator\n"),
-            ("ut2003", "SpectatorOnly=1\n"),
+            ("ut2003", "SpectatorOnly=true\n"),
             ("ut2004", "SpectatorOnly=1\n"),
         ] {
             for file in [&user, &crate::style::marked(&user)] {

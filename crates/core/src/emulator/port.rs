@@ -1656,7 +1656,10 @@ mod tests {
         assert_eq!(PORTS[0].patches.len(), said.len());
         for ((file, diff), said) in PORTS[0].patches.iter().zip(said) {
             let laid = copy.path().join(file.replace('/', "_"));
-            fs::copy(root.join(file), &laid).unwrap();
+            // One file can have two changes: the later one meets the earlier.
+            if !laid.is_file() {
+                fs::copy(root.join(file), &laid).unwrap();
+            }
             let before = fs::read_to_string(&laid).unwrap();
             patch(&laid, diff).unwrap_or_else(|error| panic!("{file}: {error}"));
             let once = fs::read_to_string(&laid).unwrap();

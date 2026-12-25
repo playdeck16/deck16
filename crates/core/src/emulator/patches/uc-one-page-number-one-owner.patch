@@ -87,8 +87,8 @@ chip does not read an effect where the music lies.
 +        memset(&g_heap_live_page[first], 1, (size_t)(last - first + 1));
 +    }
 +    ReleaseSRWLockShared(&g_heap_lock);
-+}
-+
+ }
+ 
 +/* Whether [va, va + size) touches a page number the window has handed out;
 + * *past is then the first address after that run of pages. Plain loads: the
 + * window cannot take a page meanwhile (g_phys_owner_lock), and one it frees
@@ -110,8 +110,8 @@ chip does not read an effect where the music lies.
 +            return 1;
 +        }
 +    return 0;
- }
- 
++}
++
  static int contig_page_free(uint32_t q, int avoid_image)
  {
      if (g_contig_used[q])
@@ -189,7 +189,7 @@ chip does not read an effect where the music lies.
      return r;
  }
  
-@@ -4581,16 +4678,20 @@
+@@ -4581,10 +4678,11 @@
      if (xbox_HeapReclaimEnabled()) {
          /* Take only what the request needs; see xbox_HeapReclaimEnabled(). */
          size = (size + 15) & ~15u;
@@ -202,23 +202,26 @@ chip does not read an effect where the music lies.
          for (int i = 0; i < g_heap_block_count; i++) {
              if (!g_heap_blocks[i].free || g_heap_blocks[i].size < size) {
                  continue;
-             }
+@@ -4592,6 +4690,9 @@
              if (g_heap_blocks[i].addr & (alignment - 1)) {
                  continue;   /* wrong alignment for this request */
-+            }
+             }
 +            if (heap_range_in_window(g_heap_blocks[i].addr, g_heap_blocks[i].size, &past)) {
 +                continue;   /* the window has handed out one of its page numbers */
-             }
++            }
              g_heap_blocks[i].free = 0; g_heap_blocks[i].named = 0;
              result = g_heap_blocks[i].addr;
-@@ -4603,6 +4704,43 @@
+             memset((void *)((uintptr_t)result + g_memory_offset), 0, size);
+@@ -4602,6 +4703,58 @@
+     /* Align the next pointer */
      if (!g_heap_next) xbox_heap_reset_base();
      result = (g_heap_next + alignment - 1) & ~(alignment - 1);
- 
++
 +    /* Step over the page numbers the window has handed out. What is stepped
 +     * over stays in the table as a free block, for when the window gives the
-+     * pages back. Where that leaves no room, the freed blocks are searched
-+     * once more without the rule, and then the pointer goes on as before. */
++     * pages back; where nothing is stepped over, nothing changes. Where that
++     * leaves no room, the freed blocks are searched once more without the
++     * rule, and then the pointer goes on as before. */
 +    {
 +        uint32_t apart = result, past;
 +        while ((uint64_t)apart + size <= XBOX_HEAP_TOP && heap_range_in_window(apart, size, &past)) {
@@ -227,19 +230,33 @@ chip does not read an effect where the music lies.
 +            apart = next;
 +        }
 +        if ((uint64_t)apart + size <= XBOX_HEAP_TOP) {
-+            if (apart > g_heap_next && apart - g_heap_next >= 16
++            if (apart > result && apart - result >= 16
 +                    && g_heap_block_count < XBOX_HEAP_MAX_BLOCKS - 1) {
-+                g_heap_blocks[g_heap_block_count].addr = g_heap_next;
-+                g_heap_blocks[g_heap_block_count].size = apart - g_heap_next;
++                g_heap_blocks[g_heap_block_count].addr = result;
++                g_heap_blocks[g_heap_block_count].size = apart - result;
 +                g_heap_blocks[g_heap_block_count].free = 1; g_heap_blocks[g_heap_block_count].named = 0;
 +                g_heap_block_count++;
 +            }
 +            result = apart;
 +        } else {
 +            static int told;
++            uint32_t again = 0;
 +            if (xbox_HeapReclaimEnabled()) {
-+                uint32_t again = heap_carve_free(size, alignment, 0);
++                again = heap_carve_free(size, alignment, 0);
 +                if (again) {
++                    if (told++ < 4)
++                        fprintf(stderr, "  [HEAP] 0x%08X (%u bytes) shares page numbers with the window: no room apart\n",
++                                again, size);
++                    return again;
++                }
++            } else {
++                for (int i = 0; i < g_heap_block_count; i++) {
++                    if (!g_heap_blocks[i].free || g_heap_blocks[i].size < size
++                            || (g_heap_blocks[i].addr & (alignment - 1)))
++                        continue;
++                    g_heap_blocks[i].free = 0; g_heap_blocks[i].named = 0;
++                    again = g_heap_blocks[i].addr;
++                    memset((void *)((uintptr_t)again + g_memory_offset), 0, size);
 +                    if (told++ < 4)
 +                        fprintf(stderr, "  [HEAP] 0x%08X (%u bytes) shares page numbers with the window: no room apart\n",
 +                                again, size);
@@ -251,7 +268,6 @@ chip does not read an effect where the music lies.
 +                        result, size);
 +        }
 +    }
-+
+ 
      if (result + size > XBOX_HEAP_TOP) {
          fprintf(stderr, "xbox_HeapAlloc: out of memory (requested %u, used %u/%u)\n",
-                 size, g_heap_next - XBOX_HEAP_BASE,

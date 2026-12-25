@@ -1788,7 +1788,13 @@ impl Shell {
             && extra.is_none()
             && !measured;
         let mut first = Vec::new();
-        let extra = server.and_then(|_| play::visits_with(game)).or(extra);
+        // What is on the servers of a game, or what shows its recordings,
+        // if that is not the game itself.
+        let shows = demo.as_ref().and_then(|_| demos::made_with(game));
+        let extra = server
+            .and_then(|_| play::visits_with(game))
+            .or(shows)
+            .or(extra);
         let is_xmp = extra == Some(Extra::Xmp);
         let xmp_is_ours = is_xmp && remove::is_ours(&installed, &self.data_dir);
         if let Some(extra) = extra {
@@ -2215,24 +2221,37 @@ impl Shell {
         Ok(installed.and_then(|installed| self.mods.quick_start(&installed)))
     }
 
+    /// A game as it is asked for its recorded matches, see [`demos::at`].
+    fn recorder(&self, game: &str) -> Result<Option<play::Installed>, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game);
+        Ok(installed.as_ref().and_then(demos::at))
+    }
+
     /// The recorded matches of a game, `None` for a game without.
     pub fn demos(&self, game: &str) -> Result<Option<Vec<demos::Demo>>, ErrorInfo> {
-        let installed = play::find(self.catalog()?, game);
+        let installed = self.recorder(game)?;
         Ok(installed.and_then(|installed| demos::list(game, &installed.place)))
+    }
+
+    /// The key a game records a match with, where a key is the way to it;
+    /// `None` for a game without, and where no key is left for it.
+    pub fn demo_key(&self, game: &str) -> Result<Option<String>, ErrorInfo> {
+        let installed = self.recorder(game)?;
+        Ok(installed.and_then(|installed| demos::record_key(game, &installed.place)))
     }
 
     /// The files a recorded match was made with that the game does not
     /// have; without them the game cannot show it. `None` for a recording
     /// that is not there.
     pub fn demo_lacks(&self, game: &str, name: &str) -> Result<Option<Vec<String>>, ErrorInfo> {
-        let installed = play::find(self.catalog()?, game);
+        let installed = self.recorder(game)?;
         Ok(installed.and_then(|installed| demos::lacks(game, &installed.place, name)))
     }
 
     /// Gives a recorded match another name, and answers with it.
     pub fn rename_demo(&self, game: &str, name: &str, to: &str) -> Result<String, ErrorInfo> {
         let gone = || demo_error("demo-gone", format!("{game}: no recording {name}"));
-        let installed = play::find(self.catalog()?, game).ok_or_else(gone)?;
+        let installed = self.recorder(game)?.ok_or_else(gone)?;
         demos::rename(game, &installed.place, name, to).map_err(|error| {
             let code = match &error {
                 demos::DemoError::Gone => "demo-gone",
@@ -2257,7 +2276,7 @@ impl Shell {
         put: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<(), ErrorInfo> {
         let gone = || demo_error("demo-gone", format!("{game}: no recording {name}"));
-        let installed = play::find(self.catalog()?, game).ok_or_else(gone)?;
+        let installed = self.recorder(game)?.ok_or_else(gone)?;
         let demo = demos::find(game, &installed.place, name).ok_or_else(gone)?;
         put(&demo.path).map_err(|error| {
             let told = demo_error("demo-not-changed", format!("{game}: {name}: {error}"));

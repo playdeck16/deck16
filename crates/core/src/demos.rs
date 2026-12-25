@@ -14,7 +14,8 @@ use serde::Serialize;
 
 use crate::early_pads;
 use crate::online;
-use crate::play::Place;
+use crate::play::{Extra, Installed, Place};
+use crate::screen;
 use crate::servers::ahead;
 use crate::servers::join::{self, Needs};
 
@@ -29,11 +30,14 @@ pub const ENDINGS: &[&str] = &["dem", "demo4", "demo"];
 ///
 /// All of them begin a recording with the list of their packages, in the
 /// words Unreal Tournament uses for it. Seen with recordings of each of
-/// the five games.
+/// the six games.
 const OWN: &[(&str, &str, Option<&str>)] = &[
     ("dem", "ut99", Some("Botpack")),
     ("dem", "ut2003", Some("UnrealGame")),
     ("dem", "unreal", Some("UnrealShare")),
+    // What is set up on the field in XMP: Unreal II itself has no such
+    // package, and no recordings.
+    ("dem", "unreal2", Some("Deployables")),
     ("demo4", "ut2004", None),
     ("demo", "ut3", Some("UTGame")),
 ];
@@ -71,6 +75,25 @@ const MAX_PACKET: usize = 4_096;
 const A_MOMENT: [u8; 8] = [0x6f, 0x12, 0x03, 0, 0, 0, 0x50, 0x07];
 /// Where Unreal Tournament 3 keeps what is the user's, in their documents.
 const OWN_3: &str = "My Games/Unreal Tournament 3/UTGame";
+/// The settings of XMP, the part of Unreal II for several, by which its
+/// place is told from the one of the game.
+const XMP_SETTINGS: &str = "U2XMP";
+/// The keys of XMP: the file the game comes with, and the one it keeps
+/// beside it for what the player changed, which counts before the first.
+const XMP_KEYS: &str = "User.ini";
+pub(crate) const XMP_OWN_KEYS: &str = "MyUser.ini";
+const INPUT: &str = "Engine.Input";
+/// The command that begins a recording.
+pub(crate) const RECORD: &str = "demorec";
+/// The keys Deck16 gives that command in XMP, the first that is free. The
+/// game comes with nothing on them; the keys with an F are all taken.
+const RECORD_KEYS: [&str; 3] = ["N", "B", "X"];
+/// The keys XMP is started with to show a recording, see [`watch_keys`].
+const WATCH_KEYS: &str = "deck16-watch.ini";
+/// What the keys for firing do while a recording made by a server is
+/// shown: the next player. The one who is shown in a recording of one's own
+/// does not know the command, and nothing happens.
+const NEXT_PLAYER: &str = "DemoViewNextPlayer";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Demo {
@@ -105,10 +128,17 @@ pub enum DemoError {
 /// beside their settings. Unreal writes them into `../Demo`, a folder
 /// beside that one, and Unreal Tournament 3 into `Demos` in its folder in
 /// the user's documents.
+///
+/// Unreal II has none: the two places in its program that put a spectator
+/// into a recording, and hand the picture to the one who was recorded, are
+/// empty. It answers the command with a recording nobody is in, and stays
+/// at "LOADING" when it is to show one. Its XMP has both and writes where
+/// it runs. Read in the programs of both, see [`made_with`].
 fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
     let system = || place.settings.as_ref().and_then(|file| file.parent());
     match game {
         "ut99" | "ut2003" => Some((system()?.to_owned(), "dem")),
+        "unreal2" if is_xmp(place) => Some((system()?.to_owned(), "dem")),
         "ut2004" => Some((system()?.parent()?.join("Demos"), "demo4")),
         "unreal" => Some((system()?.parent()?.join("Demo"), "dem")),
         "ut3" => {
@@ -119,6 +149,31 @@ fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
             Some((own.join("Demos"), "demo"))
         }
         _ => None,
+    }
+}
+
+/// Whether a place is the one of XMP.
+fn is_xmp(place: &Place) -> bool {
+    let stem = place.settings.as_deref().and_then(Path::file_stem);
+    stem.is_some_and(|stem| stem.eq_ignore_ascii_case(XMP_SETTINGS))
+}
+
+/// What of a game records and shows matches, where the game itself does
+/// not: Unreal II is played alone and can do neither, see [`kept`]. All its
+/// recordings are of XMP.
+pub fn made_with(game: &str) -> Option<Extra> {
+    (game == "unreal2").then_some(Extra::Xmp)
+}
+
+/// A game as it is asked for its recordings: at the place of what makes
+/// them, see [`made_with`]. `None` where that is not on this machine.
+pub fn at(installed: &Installed) -> Option<Installed> {
+    match made_with(&installed.game) {
+        Some(extra) => {
+            let with = installed.clone().with_extra(extra);
+            with.ok().map(|(installed, _)| installed)
+        }
+        None => Some(installed.clone()),
     }
 }
 
@@ -135,7 +190,7 @@ fn run_in<'a>(game: &str, place: &'a Place) -> Option<&'a Path> {
 /// Windows, wherever they run.
 fn line(game: &str, command: &str) -> String {
     match game {
-        "ut2003" | "ut3" => format!("{command}\r\n"),
+        "ut2003" | "ut3" | "unreal2" => format!("{command}\r\n"),
         _ => format!("{command}\n"),
     }
 }
@@ -289,6 +344,9 @@ pub fn prepare(
             // the game, as on the way to a map.
             arguments.push("-nomoviestartup".to_owned());
         }
+        if game == "unreal2" {
+            arguments.extend(watch_keys(folder)?);
+        }
     }
     if game == "unreal" {
         if let Some(demo) = find(game, place, name) {
@@ -296,6 +354,172 @@ pub fn prepare(
         }
     }
     Ok(told)
+}
+
+/// Writes the keys XMP shows a recording with, and answers with the
+/// argument that makes the game take them.
+///
+/// The one a recording shows begins it waiting to enter the field, and
+/// stays so in most. Firing means "let me in" there: the game asks its
+/// server, and with no server behind a recording the two functions that do
+/// so call one another without end. One click of the mouse, and the game
+/// ends with a window that names an error. Read in the scripts of XMP and
+/// seen on the screen: with the keys of the player the first click ended
+/// the game, with these two clicks changed nothing.
+///
+/// So the game is given keys of its own for that one start: the player's,
+/// both files of them, with what fires taken out, and the key that begins
+/// a recording, which has no business in one. Their own are not touched,
+/// and what is changed in the game while it shows a recording stays in the
+/// copies, which are made anew each time.
+fn watch_keys(system: &Path) -> io::Result<Option<String>> {
+    let keys = system.join(XMP_KEYS);
+    if !keys.is_file() {
+        // The game has not run yet and makes its keys now.
+        return Ok(None);
+    }
+    let (text, encoding) = screen::read(&keys)?;
+    let own = system.join(XMP_OWN_KEYS);
+    let own = own.is_file().then(|| screen::read(&own)).transpose()?;
+    // What fires, under its own name and under those the files give it.
+    let both = [Some(&text), own.as_ref().map(|(text, _)| text)];
+    let names = |command: &str| -> Vec<String> {
+        let given = both.iter().flatten().flat_map(|text| named(text, command));
+        std::iter::once(command.to_owned()).chain(given).collect()
+    };
+    let (first, second) = (names("Fire"), names("AltFire"));
+    let copy = system.join(WATCH_KEYS);
+    screen::write_as_is(&copy, &for_watching(&text, &first, &second), encoding)?;
+    // The game looks for the second file under the name of the first.
+    let own_copy = system.join(format!("My{WATCH_KEYS}"));
+    match own {
+        Some((text, encoding)) => {
+            screen::write_as_is(&own_copy, &for_watching(&text, &first, &second), encoding)?;
+        }
+        None if own_copy.exists() => fs::remove_file(&own_copy)?,
+        None => {}
+    }
+    Ok(Some(format!("-userini={WATCH_KEYS}")))
+}
+
+/// The lines of a settings file that say what the keys do, each as what
+/// stands before and after its sign.
+fn input_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let header = format!("[{INPUT}]");
+    text.lines()
+        .skip_while(move |line| !line.trim().eq_ignore_ascii_case(&header))
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .filter(|line| !line.trim_start().starts_with(';'))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, does)| (key.trim(), does.trim()))
+}
+
+/// The game's own names for several commands at once, which a key can be
+/// given like a command.
+fn is_name(key: &str) -> bool {
+    key.to_ascii_lowercase().starts_with("aliases")
+}
+
+/// The keys of a settings file, each with what it does.
+fn keys_in(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    input_lines(text).filter(|(key, _)| !is_name(key))
+}
+
+/// The names a settings file gives to something with this command in it.
+fn named(text: &str, command: &str) -> Vec<String> {
+    let name = |line: &str| {
+        let inner = line.strip_prefix('(')?.strip_suffix(')')?;
+        let (commands, name) = inner.rsplit_once(",Alias=")?;
+        let commands = commands.strip_prefix("Command=")?.trim_matches('"');
+        does(commands, command).then(|| name.trim_matches('"').to_owned())
+    };
+    input_lines(text)
+        .filter(|(key, _)| is_name(key))
+        .filter_map(|(_, line)| name(line))
+        .collect()
+}
+
+/// Whether what a key does has this command in it.
+fn does(binding: &str, command: &str) -> bool {
+    binding
+        .split('|')
+        .filter_map(|one| one.split_whitespace().next())
+        .any(|word| word.eq_ignore_ascii_case(command))
+}
+
+/// The same keys for a game that shows a recording: what fires first shows
+/// the next player, what fires second and the key that records do nothing.
+fn for_watching(text: &str, first: &[String], second: &[String]) -> String {
+    let any = |binding: &str, names: &[String]| names.iter().any(|name| does(binding, name));
+    let changed: Vec<(&str, &str)> = keys_in(text)
+        .filter_map(|(key, binding)| match () {
+            () if any(binding, first) => Some((key, NEXT_PLAYER)),
+            () if any(binding, second) || does(binding, RECORD) => Some((key, "")),
+            () => None,
+        })
+        .collect();
+    let header = format!("[{INPUT}]");
+    let mut input = false;
+    let lines = text.split_inclusive('\n').map(|line| {
+        let plain = line.trim_end_matches(['\r', '\n']);
+        if plain.trim_start().starts_with('[') {
+            input = plain.trim().eq_ignore_ascii_case(&header);
+        }
+        let key = plain.split_once('=').map(|(key, _)| key.trim());
+        let found = key.filter(|_| input && !plain.trim_start().starts_with(';'));
+        match found.and_then(|key| changed.iter().find(|(known, _)| *known == key)) {
+            Some((key, now)) => format!("{key}={now}{}", &line[plain.len()..]),
+            None => line.to_owned(),
+        }
+    });
+    lines.collect()
+}
+
+/// The key that begins a recording in XMP, and whether it does so already:
+/// one the player or Deck16 gave the command, else the first of
+/// [`RECORD_KEYS`] that nothing lies on. `own` is the file of what the
+/// player changed, which counts before `keys`; a key named there is theirs,
+/// also with nothing on it. `None`: all three are taken.
+pub(crate) fn record_key_in(keys: &str, own: Option<&str>) -> Option<(String, bool)> {
+    let on = |keys: &[(&str, &str)], key: &str| -> Option<String> {
+        let found = keys
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(key));
+        found.map(|(_, binding)| (*binding).to_owned())
+    };
+    let theirs: Vec<(&str, &str)> = own.into_iter().flat_map(keys_in).collect();
+    // What the game comes with counts where they have not chosen.
+    let usual: Vec<(&str, &str)> = keys_in(keys)
+        .filter(|(key, _)| on(&theirs, key).is_none())
+        .collect();
+    let mut all = theirs.iter().chain(&usual);
+    if let Some((key, _)) = all.find(|(_, binding)| does(binding, RECORD)) {
+        return Some(((*key).to_owned(), true));
+    }
+    let free = |key: &str| {
+        on(&theirs, key).is_none() && on(&usual, key).is_none_or(|binding| binding.is_empty())
+    };
+    let key = RECORD_KEYS.into_iter().find(|key| free(key))?;
+    Some((key.to_owned(), false))
+}
+
+/// The key a match of XMP is recorded with, as Deck16 lays it before the
+/// game starts (see [`crate::classic::prepare`]) or as the player has it.
+/// `None` for another game, and where no key is left for it: the console
+/// takes the command there.
+///
+/// XMP has nothing that records by itself. A recording that is begun
+/// before a server is joined ends when the map of the server comes: seen on
+/// the screen, the one begun at the title was over with it. So the command
+/// cannot be run at the start as for the other games, and a key is the way.
+pub fn record_key(game: &str, place: &Place) -> Option<String> {
+    let system = place.settings.as_deref().filter(|_| game == "unreal2")?;
+    let system = system.parent().filter(|_| is_xmp(place))?;
+    let (keys, _) = screen::read(&system.join(XMP_KEYS)).ok()?;
+    let own = screen::read(&system.join(XMP_OWN_KEYS)).ok();
+    let own = own.as_ref().map(|(text, _)| text.as_str());
+    record_key_in(&keys, own).map(|(key, _)| key)
 }
 
 /// What a game that is asked later is asked for to show a recording, see
@@ -967,12 +1191,18 @@ mod tests {
         );
         let third = ["Core", "Engine", "UTGame"];
         assert_eq!(whose("e.demo", "DM-Deck", &third), Some((game("ut3"), 3)));
+        // XMP has what is set up on its fields.
+        let xmp = ["Core", "Engine", "U2", "Deployables", "Pawns"];
+        assert_eq!(
+            whose("x.dem", "XMP-Lowlands", &xmp),
+            Some((game("unreal2"), 5))
+        );
         // A recording of another game with that ending is none of it.
         assert_eq!(whose("f.demo", "Map", &["Core", "Engine"]), None);
         // And one that names none of the three is one of them, or none.
         assert_eq!(
             whose("g.dem", "Map", &["Core", "Engine", "Own"]),
-            Some((Whose::OneOf(vec!["ut99", "ut2003", "unreal"]), 3))
+            Some((Whose::OneOf(vec!["ut99", "ut2003", "unreal", "unreal2"]), 3))
         );
         assert_eq!(whose("h.txt", "Map", &first), None);
     }
@@ -1233,6 +1463,147 @@ mod tests {
         assert_eq!(fs::read_to_string(system.join("Two.dem")).unwrap(), "2");
         assert_eq!(lacks("ut99", &place, "none"), None);
         assert_eq!(lacks("ut99", &place, "Two"), Some(Vec::new()));
+    }
+
+    /// The two places of Unreal II: the game played alone, and its XMP.
+    fn places_of_unreal_ii(dir: &Path) -> (Place, Place) {
+        let system = dir.join("System");
+        fs::create_dir_all(&system).unwrap();
+        let of = |program: &str| Place {
+            install_dir: dir.into(),
+            data_dir: dir.into(),
+            executable: system.join(format!("{program}.exe")),
+            settings: Some(system.join(format!("{program}.ini"))),
+        };
+        (of("Unreal2"), of("U2XMP"))
+    }
+
+    #[test]
+    fn the_recordings_of_unreal_ii_are_those_of_its_xmp() {
+        let dir = tempfile::tempdir().unwrap();
+        let (alone, xmp) = places_of_unreal_ii(dir.path());
+        let system = dir.path().join("System");
+        fs::write(system.join("first.dem"), "x").unwrap();
+        // The game played alone neither records nor shows.
+        assert_eq!(list("unreal2", &alone), None);
+        assert_eq!(folder("unreal2", &alone), None);
+        assert!(prepare("unreal2", &alone, "first", &mut Vec::new()).is_err());
+        assert_eq!(made_with("unreal2"), Some(Extra::Xmp));
+        assert_eq!(made_with("ut2003"), None);
+        let demos = list("unreal2", &xmp).unwrap();
+        assert_eq!((demos.len(), demos[0].playable), (1, true));
+
+        // Before the game has made its keys it is started with the
+        // recording alone, in the line endings of its system.
+        let mut arguments = Vec::new();
+        let told = prepare("unreal2", &xmp, "first", &mut arguments).unwrap();
+        assert_eq!(told, Told::AtStart);
+        assert_eq!(arguments, ["-exec=deck16-demo.txt"]);
+        let run = fs::read_to_string(system.join(FILE)).unwrap();
+        assert_eq!(run, "demoplay first\r\n");
+
+        // One of them is renamed and thrown away like any other.
+        assert_eq!(
+            rename("unreal2", &xmp, "first", "Second").unwrap(),
+            "Second"
+        );
+        assert!(system.join("Second.dem").is_file());
+        assert!(matches!(
+            rename("unreal2", &alone, "Second", "third"),
+            Err(DemoError::Gone)
+        ));
+    }
+
+    #[test]
+    fn xmp_shows_a_recording_with_keys_that_do_not_fire() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, xmp) = places_of_unreal_ii(dir.path());
+        let system = dir.path().join("System");
+        fs::write(system.join("first.dem"), "x").unwrap();
+        let names = "Aliases[0]=(Command=\"Button bFire | Fire\",Alias=\"Fire\")\r\n\
+            Aliases[1]=(Command=\"Button bAltFire | AltFire\",Alias=\"AltFire\")\r\n\
+            Aliases[2]=(Command=\"Button bJump | Jump\",Alias=\"Jump\")\r\n\
+            Aliases[3]=(Command=\"Fire | Jump\",Alias=\"Both\")\r\n";
+        let keys = format!(
+            "[DefaultPlayer]\r\nName=Fire\r\n[Engine.Input]\r\n{names}\
+            LeftMouse=Fire\r\nRightMouse=AltFire\r\nSpace=Jump\r\nN=demorec\r\n\
+            Joy1=fire | OnRelease StopFire\r\nG=Both\r\n;UnknownB8=fire\r\n\
+            [Engine.PlayerInput]\r\nFire=1\r\n"
+        );
+        fs::write(system.join(XMP_KEYS), &keys).unwrap();
+        let own = "[Engine.Input]\r\nF=AltFire\r\nH=Both\r\n\r\n[Engine.Pawn]\r\n";
+        fs::write(system.join(XMP_OWN_KEYS), own).unwrap();
+
+        let mut arguments = Vec::new();
+        prepare("unreal2", &xmp, "first", &mut arguments).unwrap();
+        assert_eq!(
+            arguments,
+            ["-exec=deck16-demo.txt", "-userini=deck16-watch.ini"]
+        );
+        // The first fire shows the next player, the second and the key
+        // that records do nothing; all else is as the player has it.
+        let watch = fs::read_to_string(system.join(WATCH_KEYS)).unwrap();
+        let expected = format!(
+            "[DefaultPlayer]\r\nName=Fire\r\n[Engine.Input]\r\n{names}\
+            LeftMouse=DemoViewNextPlayer\r\nRightMouse=\r\nSpace=Jump\r\nN=\r\n\
+            Joy1=DemoViewNextPlayer\r\nG=DemoViewNextPlayer\r\n;UnknownB8=fire\r\n\
+            [Engine.PlayerInput]\r\nFire=1\r\n"
+        );
+        assert_eq!(watch, expected);
+        // What they changed counts before it, and is seen with the names
+        // the first file gives.
+        let own_watch = fs::read_to_string(system.join("Mydeck16-watch.ini")).unwrap();
+        assert_eq!(
+            own_watch,
+            "[Engine.Input]\r\nF=\r\nH=DemoViewNextPlayer\r\n\r\n[Engine.Pawn]\r\n"
+        );
+        // Their own keys stay as they are.
+        assert_eq!(fs::read_to_string(system.join(XMP_KEYS)).unwrap(), keys);
+        assert_eq!(fs::read_to_string(system.join(XMP_OWN_KEYS)).unwrap(), own);
+
+        // Without changes of theirs, none of an earlier time may count.
+        fs::remove_file(system.join(XMP_OWN_KEYS)).unwrap();
+        prepare("unreal2", &xmp, "first", &mut Vec::new()).unwrap();
+        assert!(!system.join("Mydeck16-watch.ini").exists());
+    }
+
+    #[test]
+    fn xmp_records_with_the_first_key_that_is_free() {
+        let keys =
+            |rest: &str| format!("[Engine.Input]\r\nSpace=Jump\r\n{rest}[Engine.Pawn]\r\nN=1\r\n");
+        let key = |keys: &str, own: Option<&str>| record_key_in(keys, own);
+        let free = keys("B=\r\nN=\r\nX=\r\n");
+        assert_eq!(key(&free, None), Some(("N".to_owned(), false)));
+        // A key that is not named at all is free as well.
+        assert_eq!(key(&keys(""), None), Some(("N".to_owned(), false)));
+        // What lies on a key stays, in the game's file and in theirs.
+        let taken = keys("B=\r\nN=Say Hello\r\nX=\r\n");
+        assert_eq!(key(&taken, None), Some(("B".to_owned(), false)));
+        let theirs = "[Engine.Input]\r\nb=Jump\r\n";
+        assert_eq!(key(&taken, Some(theirs)), Some(("X".to_owned(), false)));
+        // A key they emptied is theirs too.
+        let emptied = "[Engine.Input]\r\nN=\r\nB=\r\nX=\r\n";
+        assert_eq!(key(&free, Some(emptied)), None);
+        // The key that records already is the one, whoever laid it.
+        let laid = keys("B=\r\nN=demorec\r\nX=\r\n");
+        assert_eq!(key(&laid, None), Some(("N".to_owned(), true)));
+        let own = "[Engine.Input]\r\nF12=DemoRec | Say Recording\r\n";
+        assert_eq!(key(&laid, Some(own)), Some(("F12".to_owned(), true)));
+        // Not if they put something else on it since.
+        let moved = "[Engine.Input]\r\nN=Jump\r\n";
+        assert_eq!(key(&laid, Some(moved)), Some(("B".to_owned(), false)));
+
+        // The card is told the key of XMP, and none for the game alone.
+        let dir = tempfile::tempdir().unwrap();
+        let (alone, xmp) = places_of_unreal_ii(dir.path());
+        let system = dir.path().join("System");
+        assert_eq!(record_key("unreal2", &xmp), None);
+        fs::write(system.join(XMP_KEYS), &taken).unwrap();
+        assert_eq!(record_key("unreal2", &xmp).as_deref(), Some("B"));
+        fs::write(system.join(XMP_OWN_KEYS), theirs).unwrap();
+        assert_eq!(record_key("unreal2", &xmp).as_deref(), Some("X"));
+        assert_eq!(record_key("unreal2", &alone), None);
+        assert_eq!(record_key("ut2003", &xmp), None);
     }
 
     #[test]

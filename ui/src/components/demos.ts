@@ -8,12 +8,13 @@
 import type { App } from "../app.ts";
 import * as commands from "../core/commands.ts";
 import type { Demo } from "../core/commands.ts";
+import type { Extra } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import { button, segment } from "./controls.ts";
 import { toast } from "./toast.ts";
 
 /** The games whose recordings Deck16 lists. */
-export const DEMO_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3"];
+export const DEMO_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3", "unreal2"];
 /** Of those, the ones Deck16 can have record: the match it starts, and with
  *  Unreal the mission of its story. */
 const RECORDING_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3"];
@@ -25,6 +26,10 @@ const SHOWN_IN_GAME: Readonly<Record<string, "demos.inGame" | "demos.inConsole">
   ut2004: "demos.inGame",
   unreal: "demos.inConsole",
 };
+/** The game that cannot record or show a match itself: the part of it for
+ *  several does, and there a key begins a recording. Its card says so, and
+ *  its recordings are watched in that part. */
+const MADE_WITH: Readonly<Record<string, Extra>> = { unreal2: "xmp" };
 /** The game that may hold a recording behind its table of scores until its
  *  button for being ready is pressed: one that begins before the match. */
 const WAITS_FOR_READY: readonly string[] = ["ut3"];
@@ -67,6 +72,9 @@ export function demoRows(app: App, game: string): HTMLElement {
   /** All of them, and whether more than the first are shown. */
   let demos: Demo[] = [];
   let all = false;
+  /** Where a part of the game records: whether it is here, and its key. */
+  let here = true;
+  let key: string | null = null;
   /** The one that is being renamed, and the one whose files are missing. */
   let renaming: string | null = null;
   let lacking: { name: string; missing: string[] } | null = null;
@@ -80,7 +88,7 @@ export function demoRows(app: App, game: string): HTMLElement {
         return;
       }
     }
-    void app.play(game, null, false, null, { demo: demo.name });
+    void app.play(game, null, false, MADE_WITH[game] ?? null, { demo: demo.name });
   };
   const trash = async (demo: Demo) => {
     try {
@@ -215,12 +223,36 @@ export function demoRows(app: App, game: string): HTMLElement {
       h("p", { class: "note" }, recordsText(app, game)),
     );
 
+  /** What the card of such a game says before its list. */
+  const byKey = () =>
+    h(
+      "p",
+      { class: "note" },
+      !here
+        ? app.text("demos.xmpMissing")
+        : key
+          ? app.text("demos.xmpKey", { key })
+          : app.text("demos.xmpConsole"),
+    );
+
   const draw = () => {
     const shown = all ? demos : demos.slice(0, FIRST);
     const more = demos.length - shown.length;
     const elsewhere = SHOWN_IN_GAME[game];
+    const keyed = game in MADE_WITH;
+    if (keyed && !here) {
+      // Nothing records here, and nothing would show what is dropped.
+      card.replaceChildren(
+        h("p", { class: "note" }, app.text("demos.lead")),
+        h("p", { class: "note" }, app.text("demos.xmpOnly")),
+        byKey(),
+      );
+      return;
+    }
     card.replaceChildren(
       h("p", { class: "note" }, app.text("demos.lead")),
+      keyed ? h("p", { class: "note" }, app.text("demos.xmpOnly")) : "",
+      keyed ? byKey() : "",
       RECORDING_GAMES.includes(game) ? auto() : "",
       demos.length
         ? h("div", { class: all ? "demo-list all" : "demo-list" }, ...shown.map(row))
@@ -237,12 +269,16 @@ export function demoRows(app: App, game: string): HTMLElement {
       WAITS_FOR_READY.includes(game) && demos.some((demo) => demo.playable)
         ? h("p", { class: "note" }, app.text("demos.readyFirst"))
         : "",
+      keyed && demos.some((demo) => demo.playable) ? h("p", { class: "note" }, app.text("demos.xmpEnd")) : "",
       h("p", { class: "note others" }, app.text("demos.others", { stop: STOPS[game] ?? "stopdemo" })),
     );
   };
   const load = async () => {
     try {
-      demos = (await commands.demos(game)) ?? [];
+      const found = await commands.demos(game);
+      here = found !== null;
+      demos = found ?? [];
+      if (game in MADE_WITH) key = await commands.demoKey(game).catch(() => null);
       if (lacking && !demos.some((demo) => demo.name === lacking?.name)) lacking = null;
       draw();
     } catch (thrown) {

@@ -755,6 +755,12 @@ fn show_demo(shell: State<'_, Shell>, game: String, name: String) -> Result<(), 
     }
 }
 
+/// The key a game records a match with, where a key is the way to it.
+#[tauri::command(async)]
+fn demo_key(shell: State<'_, Shell>, game: String) -> Result<Option<String>, ErrorInfo> {
+    shell.demo_key(&game)
+}
+
 /// The files a recorded match was made with that the game does not have.
 #[tauri::command(async)]
 fn demo_lacks(
@@ -1781,6 +1787,7 @@ pub fn run() {
             demos,
             quick_start,
             show_demo,
+            demo_key,
             demo_lacks,
             rename_demo,
             trash_demo,

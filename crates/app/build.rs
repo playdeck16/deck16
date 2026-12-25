@@ -92,6 +92,7 @@ const COMMANDS: &[&str] = &[
     "demos",
     "quick_start",
     "show_demo",
+    "demo_key",
     "demo_lacks",
     "rename_demo",
     "trash_demo",

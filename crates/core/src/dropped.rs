@@ -1026,10 +1026,13 @@ fn recording(file: &Path, context: &Context) -> (What, Option<Note>) {
             }
         }
     };
+    // Where the game keeps them: Unreal II in its XMP.
     let place = context
         .place(game)
-        .map(|installed| &installed.place)
+        .and_then(demos::at)
+        .map(|installed| installed.place)
         .filter(|place| demos::folder(game, place).is_some());
+    let place = place.as_ref();
     let what = What::Recording {
         game: game.to_owned(),
         sure,
@@ -1958,12 +1961,18 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
                 installed,
                 there,
                 ..
-            } => (
-                *installed && !*there,
-                context
-                    .place(game)
-                    .and_then(|installed| demos::folder(game, &installed.place)),
-            ),
+            } => {
+                let here = context.place(game);
+                let keeps = here.and_then(demos::at);
+                // The game is here, only what records in it is not.
+                if here.is_some() && keeps.is_none() {
+                    find.note = Some(Note::NeedsXmp);
+                }
+                (
+                    *installed && !*there,
+                    keeps.and_then(|installed| demos::folder(game, &installed.place)),
+                )
+            }
             What::ConsoleGame { .. } | What::System { .. } | What::Disc => {
                 (true, packed.then(|| context.brought_dir()))
             }
@@ -2160,7 +2169,7 @@ pub fn bring(
                 brought.kept += kept;
             }
             (What::Recording { game, .. }, source) => {
-                let Some(place) = context.place(game) else {
+                let Some(place) = context.place(game).and_then(demos::at) else {
                     continue;
                 };
                 let folder = demos::folder(game, &place.place).unwrap_or_default();
@@ -3177,7 +3186,8 @@ mod tests {
         let asked = |context: &Context| {
             let finds = look(&dropped[3..], context, &mut || true);
             assert_eq!(finds[0].what, What::Unknown);
-            let games = ["ut99", "ut2003", "unreal"].map(str::to_owned).to_vec();
+            let games = ["ut99", "ut2003", "unreal", "unreal2"];
+            let games = games.map(str::to_owned).to_vec();
             assert_eq!(finds[0].note, Some(Note::WhoseRecording { games }));
             assert!(!finds[0].usable);
         };
@@ -3186,6 +3196,53 @@ mod tests {
         context.in_view = Some("ut2004".to_owned());
         context.on_page = true;
         asked(&context);
+    }
+
+    #[test]
+    fn a_recorded_match_of_unreal_ii_goes_to_its_xmp() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut context = context(dir.path(), None, &["unreal2"]);
+        let guid = "46A54E61447D24626E236AAF3C7A7287";
+        let file = dir.path().join("from").join("match.dem");
+        let files = [
+            (guid, "Engine", "Engine.u"),
+            (guid, "Deployables", "Deployables.u"),
+        ];
+        put(&file, &demos::sample("XMP-Lowlands", &files));
+        let dropped = [file];
+        // The game played alone keeps none: without its XMP there is no
+        // place for one, and the find says what is missing.
+        let finds = look(&dropped, &context, &mut || true);
+        let whose = |find: &Find| match &find.what {
+            What::Recording {
+                game, installed, ..
+            } => Some((game.clone(), *installed)),
+            _ => None,
+        };
+        assert_eq!(whose(&finds[0]), Some(("unreal2".to_owned(), false)));
+        assert_eq!(
+            (finds[0].usable, &finds[0].note),
+            (false, &Some(Note::NeedsXmp))
+        );
+
+        let game = &mut context.installed[0];
+        let folder = game.place.install_dir.clone();
+        game.extras.push(Extra::Xmp);
+        put(&folder.join("XMP/System/U2XMP.exe"), b"program");
+        let finds = look(&dropped, &context, &mut || true);
+        assert_eq!(whose(&finds[0]), Some(("unreal2".to_owned(), true)));
+        assert_eq!(
+            (finds[0].usable, &finds[0].note, finds[0].target.clone()),
+            (true, &None, Some(folder.join("XMP/System")))
+        );
+        let cancel = Cancel::default();
+        let chosen = [finds[0].id];
+        let brought = bring(&finds, &chosen, false, &context, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(brought.recordings.get("unreal2"), Some(&1));
+        assert!(folder.join("XMP/System/match.dem").is_file());
+        // The second time it is there already.
+        let finds = look(&dropped, &context, &mut || true);
+        assert!(!finds[0].usable);
     }
 
     #[test]

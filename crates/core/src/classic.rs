@@ -13,7 +13,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::controls::{Control, Profile};
+use crate::demos;
 use crate::emulator::set_up::Written;
+use crate::fine;
 use crate::platform::Os;
 use crate::play::Place;
 use crate::screen::{self, value_of, Display, Encoding, Screen};
@@ -40,6 +42,10 @@ pub struct Wish<'a> {
 const USER: &str = "User.ini";
 const CLIENT: &str = "SDLDrv.SDLClient";
 const INPUT: &str = "Engine.Input";
+/// What writes the recording of a match, and the pace XMP comes with for
+/// it. It gets the one of [`fine::RECORDING_PACE`].
+const RECORDER: &str = "Engine.DemoRecDriver";
+const USUAL_PACE: &str = "30";
 /// What the game does first when it opens its window, beside its settings.
 const FIRST: &str = "deck16-start.txt";
 
@@ -58,12 +64,23 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     };
     if wish.game == "unreal2" {
         let file = own.with_file_name(USER);
-        if !wish.remastered && file.is_file() {
+        let xmp = own.file_stem().is_some_and(|stem| stem == "U2XMP");
+        // The view is of one style; the key XMP records with is of both.
+        if file.is_file() && (xmp || !wish.remastered) {
             let mut user = File::open(&file, None, false)?;
             // Its XMP comes with the angle of the games after it.
-            let xmp = own.file_stem().is_some_and(|stem| stem == "U2XMP");
             lay_view(&mut user, wish, if xmp { "85" } else { "90" });
+            if xmp {
+                lay_record_key(&mut user);
+            }
             user.save()?;
+        }
+        if xmp && own.is_file() {
+            let mut game = File::open(own, None, false)?;
+            for key in ["NetServerMaxTickRate", "LanServerMaxTickRate"] {
+                game.set(RECORDER, key, fine::RECORDING_PACE, Some(USUAL_PACE));
+            }
+            game.save()?;
         }
         return Ok(Vec::new());
     }
@@ -319,6 +336,18 @@ fn same(one: &str, other: &str) -> bool {
     let (one, other) = (one.trim(), other.trim());
     one.eq_ignore_ascii_case(other)
         || matches!((one.parse::<f64>(), other.parse::<f64>()), (Ok(one), Ok(other)) if one == other)
+}
+
+/// XMP records a match when a key says so, and comes with no key for it.
+/// Deck16 gives it the first of a few that nothing lies on, see
+/// [`demos::record_key`]. A key the player has given the command stays the
+/// one, and so does whatever they have on a key.
+fn lay_record_key(user: &mut File) {
+    let own = screen::read(&user.path.with_file_name(demos::XMP_OWN_KEYS)).ok();
+    let own = own.as_ref().map(|(text, _)| text.as_str());
+    if let Some((key, false)) = demos::record_key_in(&user.text, own) {
+        user.set(INPUT, &key, demos::RECORD, Some(""));
+    }
 }
 
 /// How far the view reaches to the sides. The games count it for the screens
@@ -1285,6 +1314,75 @@ mod tests {
             prepare(&place, &wish(game, &profile, None)).unwrap();
             assert_eq!(now(), 95.0, "{game}");
         }
+    }
+
+    #[test]
+    fn xmp_gets_a_key_and_a_pace_to_record_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path(), "U2XMP");
+        let system = dir.path().join("System");
+        let profile = Profile::default();
+        let wish = wish("unreal2", &profile, None);
+        let (user, game) = (system.join(USER), system.join("U2XMP.ini"));
+        let keys = "[Engine.Input]\r\nB=\r\nN=\r\nX=\r\nLeftMouse=Fire\r\n";
+        let pace = ["NetServerMaxTickRate", "LanServerMaxTickRate"];
+        let recorder = |pace: &str| {
+            format!(
+                "[{RECORDER}]\r\nNetServerMaxTickRate={pace}\r\nLanServerMaxTickRate={pace}\r\n"
+            )
+        };
+        fs::write(&user, keys).unwrap();
+        fs::write(&game, recorder("30")).unwrap();
+        let key = |key: &str| at(&place, USER, INPUT, key);
+
+        prepare(&place, &wish).unwrap();
+        assert_eq!(
+            (key("N"), key("B"), key("LeftMouse")),
+            ("demorec".into(), String::new(), "Fire".into())
+        );
+        for key in pace {
+            assert_eq!(at(&place, "U2XMP.ini", RECORDER, key), "90", "{key}");
+        }
+        // Once is enough: the next start lays no second key.
+        prepare(&place, &wish).unwrap();
+        assert_eq!(
+            (key("N"), key("B"), key("X")),
+            ("demorec".into(), String::new(), String::new())
+        );
+
+        // What the player put on the key since counts, and the next takes it.
+        let own = user.with_file_name("MyUser.ini");
+        fs::write(&own, "[Engine.Input]\r\nN=Jump\r\n").unwrap();
+        prepare(&place, &wish).unwrap();
+        assert_eq!(key("B"), "demorec");
+        assert_eq!(
+            fs::read_to_string(&own).unwrap(),
+            "[Engine.Input]\r\nN=Jump\r\n"
+        );
+        // A key of theirs that records is the one, and none is laid.
+        fs::write(&user, keys).unwrap();
+        fs::write(&own, "[Engine.Input]\r\nF12=demorec\r\n").unwrap();
+        prepare(&place, &wish).unwrap();
+        assert_eq!(
+            (key("N"), key("B"), key("X")),
+            (String::new(), String::new(), String::new())
+        );
+        // A pace of their own stays as well.
+        fs::write(&game, recorder("60")).unwrap();
+        prepare(&place, &wish).unwrap();
+        for key in pace {
+            assert_eq!(at(&place, "U2XMP.ini", RECORDER, key), "60", "{key}");
+        }
+
+        // The game played alone cannot record, and is given neither.
+        let dir = tempfile::tempdir().unwrap();
+        let place = self::place(dir.path(), "Unreal2");
+        let system = dir.path().join("System");
+        fs::write(system.join(USER), keys).unwrap();
+        fs::write(system.join("Unreal2.ini"), recorder("30")).unwrap();
+        prepare(&place, &wish).unwrap();
+        assert_eq!(at(&place, USER, INPUT, "N"), "");
+        assert_eq!(at(&place, "Unreal2.ini", RECORDER, pace[0]), "30");
     }
 
     #[test]

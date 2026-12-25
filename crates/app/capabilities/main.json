@@ -89,6 +89,7 @@
     "allow-demos",
     "allow-quick-start",
     "allow-show-demo",
+    "allow-demo-key",
     "allow-demo-lacks",
     "allow-rename-demo",
     "allow-trash-demo",

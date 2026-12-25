@@ -21,7 +21,9 @@ use crate::install::{epic, free_space, uz, Cancel};
 use crate::play::Place;
 use crate::{screen, web};
 
-const FOLDERS: [&str; 9] = [
+/// The last two are of Unreal II XMP: of the 121 packages one of its
+/// recordings named, 50 lay in the first and 2 in the second.
+const FOLDERS: [&str; 11] = [
     "System",
     "Maps",
     "Textures",
@@ -31,6 +33,8 @@ const FOLDERS: [&str; 9] = [
     "StaticMeshes",
     "Animations",
     "Speech",
+    "Particles",
+    "Fonts",
 ];
 const CACHE: &str = "Cache";
 const AT_ONCE: usize = 4;

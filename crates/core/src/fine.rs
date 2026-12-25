@@ -988,7 +988,12 @@ const CLIENTS: [&str; 2] = ["SDLDrv.SDLClient", "WinDrv.WindowsClient"];
 /// and by that rule of 75 and 144 too. It gave an even 66, recorded at 120
 /// and at 60: sixty moments a second, which the game plays a tenth faster
 /// than they were recorded.
-const RECORDING_PACE: &str = "90";
+///
+/// XMP comes with the same thirty and showed what it recorded so at 25 to
+/// 28 pictures a second. It is given the same pace, see
+/// [`crate::classic::prepare`]: a recording made so was shown, how evenly
+/// was not measured.
+pub(crate) const RECORDING_PACE: &str = "90";
 
 /// The settings of the recorder that comes with Unreal Tournament.
 const RECORDER: &str = "udemo.ini";

@@ -369,6 +369,9 @@ export const quickStart = (game: string) => call<QuickStart | null>("quick_start
 
 export const demos = (game: string) => call<Demo[] | null>("demos", { game });
 export const showDemo = (game: string, name: string) => call<void>("show_demo", { game, name });
+/** The key a game records a match with, where a key is the way to it;
+ *  `null` for a game without, and where no key is left for it. */
+export const demoKey = (game: string) => call<string | null>("demo_key", { game });
 /** The files a recorded match was made with that the game does not have:
  *  without them the game cannot show it. `null` if it is not there. */
 export const demoLacks = (game: string, name: string) => call<string[] | null>("demo_lacks", { game, name });

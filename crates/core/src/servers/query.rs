@@ -268,6 +268,9 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The first byte of an answer of Unreal II XMP.
+const XMP: u8 = 0x7e;
+
 /// The kind of an answer and what follows, if it is one of UT2004.
 fn ut2004_answer(packet: &[u8]) -> Option<(u8, &[u8])> {
     // The first byte differs between versions of the game.
@@ -296,11 +299,51 @@ fn read_ut2004_facts(body: &[u8]) -> Option<Facts> {
     })
 }
 
+fn read_ut2004_player(reader: &mut Reader) -> Option<Player> {
+    reader.u32()?;
+    Some(Player {
+        name: plain(&reader.string()?),
+        ping: Some(reader.u32()?),
+        score: reader.u32()? as i32,
+        // The upper bits of the last number are the team.
+        team: match reader.u32()? >> 29 {
+            1 => Some(0),
+            2 => Some(1),
+            _ => None,
+        },
+        bot: false,
+    })
+}
+
+/// XMP has one number more in front, and behind each player what they are,
+/// as pairs: the team, the class and whether they carry an artifact. The
+/// team is a word with a colour before it; the number UT2004 has it in is empty.
+fn read_xmp_player(reader: &mut Reader) -> Option<Player> {
+    reader.u32()?;
+    let mut player = read_ut2004_player(reader)?;
+    for _ in 0..reader.bytes(1)?[0] {
+        let (key, value) = (reader.string()?, reader.string()?);
+        if key.eq_ignore_ascii_case(b"team") {
+            let team = plain(&value).to_ascii_lowercase();
+            player.team = match () {
+                () if team.ends_with("red") => Some(0),
+                () if team.ends_with("blue") => Some(1),
+                () => None,
+            };
+        }
+    }
+    Some(player)
+}
+
 fn read_ut2004(packets: &[Vec<u8>]) -> Option<Details> {
     let mut details = Details::default();
     let mut password = None;
     let mut version = None;
-    for (kind, body) in packets.iter().filter_map(|packet| ut2004_answer(packet)) {
+    let answers = packets.iter().filter_map(|packet| {
+        let (kind, body) = ut2004_answer(packet)?;
+        Some((kind, body, packet[0] == XMP))
+    });
+    for (kind, body, xmp) in answers {
         match kind {
             0 => details.facts = read_ut2004_facts(body)?,
             1 => {
@@ -324,30 +367,13 @@ fn read_ut2004(packets: &[Vec<u8>]) -> Option<Details> {
             2 => {
                 let mut reader = Reader(body);
                 while details.players.len() < MAX_PLAYERS {
-                    let mut next = || {
-                        reader.u32()?;
-                        let name = plain(&reader.string()?);
-                        let ping = reader.u32()?;
-                        let score = reader.u32()? as i32;
-                        // The upper bits of the last number are the team.
-                        let team = match reader.u32()? >> 29 {
-                            1 => Some(0),
-                            2 => Some(1),
-                            _ => None,
-                        };
-                        Some(
-                            Player {
-                                name,
-                                score,
-                                ping: Some(ping),
-                                team,
-                                bot: false,
-                            }
-                            .recognised(),
-                        )
+                    let player = if xmp {
+                        read_xmp_player(&mut reader)
+                    } else {
+                        read_ut2004_player(&mut reader)
                     };
-                    match next() {
-                        Some(player) => details.players.push(player),
+                    match player {
+                        Some(player) => details.players.push(player.recognised()),
                         None => break,
                     }
                 }
@@ -784,6 +810,40 @@ mod tests {
         for end in 0..first.len() {
             let _ = read_unreal3(&[first[..end].to_vec()]);
         }
+    }
+
+    #[test]
+    fn players_of_xmp_are_understood() {
+        // As a server of XMP sent it with one player on it, given twice and
+        // the second time for the other team and with a score.
+        let player = |team: &[u8], score: u8| {
+            [
+                &[0; 8][..],
+                b"\x0aXMPPlayer\0\x62\0\0\0",
+                &[score, 0, 0, 0, 0, 0, 0, 0, 3],
+                b"\x05team\0",
+                team,
+                b"\x06class\0\x05tech\0\x09artifact\0\x06false\0",
+            ]
+            .concat()
+        };
+        let red = player(b"\x87^\0#\0\x72\x01r\0e\0d\0\0\0", 0);
+        assert_eq!(red.len(), 88 - 5);
+        let blue = player(b"\x88^\0#\0\x72\x01b\0l\0u\0e\0\0\0", 7);
+        let facts = b"\x7e\0\0\0\0\0\0\0\0\0\x61\x1e\0\0\0\0\0\0\x07A name\0\x0cXMP-Rampant\0\
+            \x08XMPGame\0\x02\0\0\0\x18\0\0\0\0\0\0\0\0"
+            .to_vec();
+        let players = [&b"\x7e\0\0\0\x02"[..], &red, &blue].concat();
+        let details = read_ut2004(&[facts, players]).unwrap();
+        let expected = |score, team| Player {
+            name: "XMPPlayer".into(),
+            score,
+            ping: Some(98),
+            team: Some(team),
+            bot: false,
+        };
+        assert_eq!(details.facts.map, "XMP-Rampant");
+        assert_eq!(details.players, [expected(0, 0), expected(7, 1)]);
     }
 
     #[test]

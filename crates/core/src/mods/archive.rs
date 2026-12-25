@@ -9,7 +9,7 @@
 //! is taken apart carefully, addresses lead only to the archive's own
 //! stores, and a file counts only with the checksum the page names.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use super::ModError;
 use crate::web;
@@ -145,9 +145,11 @@ pub struct Entry {
     pub page: String,
     pub name: String,
     pub kind: Kind,
+    #[serde(serialize_with = "shown")]
     pub author: String,
     /// `2002-09`, or only a year, or nothing.
     pub date: String,
+    #[serde(serialize_with = "shown")]
     pub description: String,
     /// The name of its picture for [`picture_address`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,6 +163,47 @@ pub struct Entry {
     /// That site: unrealarchive, utcc, gamebanana or moddb.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+}
+
+/// Words of an author as Deck16 hands them on: without mail addresses.
+fn shown<S: Serializer>(words: &str, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(&without_addresses(words))
+}
+
+/// Takes mail addresses out. Many wrote theirs into a map twenty years ago
+/// and never thought of a list that everybody carries around. An @ that only
+/// decorates a name stays.
+fn without_addresses(words: &str) -> String {
+    let mut left = String::from(words);
+    let mut from = 0;
+    while let Some(at) = left[from..].find('@').map(|at| at + from) {
+        let part = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+        let start = left[..at].trim_end_matches(part).len();
+        let host = &left[at + 1..];
+        let end = host.len() - host.trim_start_matches(part).len();
+        let end = at + 1 + host[..end].trim_end_matches(['.', '-', '_', '%', '+']).len();
+        let ending = left[at + 1..end].rsplit_once('.').map(|(_, ending)| ending);
+        let real = start < at
+            && ending.is_some_and(|e| e.len() >= 2 && e.bytes().all(|b| b.is_ascii_alphabetic()));
+        if !real {
+            from = at + 1;
+            continue;
+        }
+        let (mut a, mut b) = (start, end);
+        let around = (left[..a].chars().next_back(), left[b..].chars().next());
+        if matches!(around, (Some('('), Some(')')) | (Some('<'), Some('>')) | (Some('['), Some(']'))) {
+            (a, b) = (a - 1, b + 1);
+        }
+        if left[..a].ends_with(' ') && (left[b..].is_empty() || left[b..].starts_with([' ', '.', ','])) {
+            a -= 1;
+        }
+        left.replace_range(a..b, "");
+        from = a;
+    }
+    if left == words {
+        return left;
+    }
+    left.trim_matches([' ', ',', ':', '/', '-']).to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -701,6 +744,29 @@ fn encoded(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_addresses_of_authors_are_not_handed_on() {
+        for (words, left) in [
+            ("Cliff", "Cliff"),
+            ("Cliff (cliff@example.com)", "Cliff"),
+            ("Cliff <c.b-1@mail.example.co.uk>, Dave", "Cliff, Dave"),
+            ("cliff@example.com", ""),
+            ("Mail: cliff@example.com", "Mail"),
+            ("Write to cliff@example.com.", "Write to."),
+            ("a@example.com b@example.org", ""),
+            ("sniper@UT", "sniper@UT"),
+            ("DM-(_@_)_Map", "DM-(_@_)_Map"),
+            ("we play @ www.example.com !!", "we play @ www.example.com !!"),
+        ] {
+            assert_eq!(without_addresses(words), left, "{words}");
+        }
+        let entry: Entry = serde_json::from_str(
+            r#"{"page":"","name":"Map","kind":"map","author":"C, c@example.com","date":"","description":""}"#,
+        )
+        .unwrap();
+        assert!(!serde_json::to_string(&entry).unwrap().contains('@'));
+    }
 
     fn wish(words: &str) -> Wish {
         Wish {

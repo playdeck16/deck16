@@ -63,6 +63,12 @@ export interface Pad {
    * looks the same again, if it does.
    */
   turn?: { atlas: string; frames: number; columns: number; start: number; step: number; repeat?: number };
+  /**
+   * The outline of a top that is not round: corners in radii of the ring
+   * around its middle, y away from the viewer and drawn as flat as the ring.
+   * The light on the top follows it instead of a circle.
+   */
+  outline?: [number, number][];
   /** How flat a circle on the top looks: its height by its width. */
   flat?: number;
   /** Little lamps: x, y, and 1 for the bigger ones at the side. */
@@ -187,6 +193,7 @@ export const LOOKS: Record<string, Look> = {
     pad: {
       picture: "pad-ut2003.webp", centre: 0.4597, ring: 0.12, ratio: 0.3267, flat: 0.34,
       turn: { atlas: "pad-ut2003-turn.webp", frames: 37, columns: 7, start: -90, step: 5 },
+      outline: [[0, 1.22], [-1.06, -0.42], [1.06, -0.42]],
       light: "120,190,255", hue: "165deg",
       lamps: [],
     },
@@ -218,8 +225,9 @@ export const LOOKS: Record<string, Look> = {
       },
     ],
     pad: {
-      picture: "pad-unreal2.webp", glow: "pad-unreal2-glow.webp", centre: 0.5032, ring: 0.1461, ratio: 0.3312, flat: 0.347,
-      turn: { atlas: "pad-unreal2-turn.webp", frames: 24, columns: 6, start: 0, step: 3.75, repeat: 90 },
+      picture: "pad-unreal2.webp", glow: "pad-unreal2-glow.webp", centre: 0.4876, ring: 0.1457, ratio: 0.3354, flat: 0.342,
+      turn: { atlas: "pad-unreal2-turn.webp", frames: 37, columns: 7, start: -90, step: 5 },
+      outline: [[0.993, 0.411], [0.411, 0.993], [-0.411, 0.993], [-0.993, 0.411], [-0.993, -0.411], [-0.411, -0.993], [0.411, -0.993], [0.993, -0.411]],
       light: "255,70,50", hue: "-48deg",
       lamps: [],
     },
@@ -245,6 +253,8 @@ export const LOOKS: Record<string, Look> = {
     pad: {
       picture: "pad-ut2004.webp", centre: 0.4164, ring: 0.156, ratio: 0.3636, flat: 0.34,
       turn: { atlas: "pad-ut2004-turn.webp", frames: 37, columns: 7, start: -90, step: 5 },
+      // Taken from the picture: the front arms lie lower than the ones behind.
+      outline: [[-0.52, 1.39], [-1.27, 1.98], [-1.47, 1.71], [-0.76, 0.9], [-0.76, -1.24], [-1.47, -2.25], [-1.27, -2.46], [-0.39, -1.58], [0.39, -1.58], [1.27, -2.46], [1.47, -2.25], [0.76, -1.24], [0.76, 0.9], [1.47, 1.71], [1.27, 1.98], [0.52, 1.39]],
       light: "255,200,120", hue: "-12deg",
       lamps: [],
     },

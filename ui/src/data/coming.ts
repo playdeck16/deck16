@@ -35,10 +35,22 @@ const emulated = (program: string, windows: Level, macos: Level, linux: Level): 
 };
 
 
-// The two Championships stand on the rendered pads of their neighbours, so
-// that all pads are seen from the same height.
-const CHAMPIONSHIP: Pad = LOOKS["unreal2"]!.pad;
-const CHAMPIONSHIP_2: Pad = LOOKS["unreal"]!.pad;
+// The two Championships have no platform of their own in the games: these
+// are built for Deck16 from textures of their time (UT2003 for the first,
+// Unreal II and UT2003 for the second), in the colours their pads always had.
+const CHAMPIONSHIP: Pad = {
+  picture: "pad-championship.webp", glow: "pad-championship-glow.webp", centre: 0.4765, ring: 0.1437, ratio: 0.3428, flat: 0.342,
+  turn: { atlas: "pad-championship-turn.webp", frames: 37, columns: 7, start: -90, step: 5 },
+  outline: [[1.263, 0], [0, 1.263], [-1.263, 0], [0, -1.263]],
+  light: "255,138,60", hue: "-28deg",
+  lamps: [],
+};
+const CHAMPIONSHIP_2: Pad = {
+  picture: "pad-championship-2.webp", glow: "pad-championship-2-glow.webp", centre: 0.4593, ring: 0.1488, ratio: 0.3413, flat: 0.342,
+  turn: { atlas: "pad-championship-2-turn.webp", frames: 37, columns: 7, start: -90, step: 5 },
+  light: "110,232,245", hue: "145deg",
+  lamps: [],
+};
 const RED = LOOKS["ut3"]!.pad;
 
 // In the order they came out.

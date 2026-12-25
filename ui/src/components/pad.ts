@@ -31,6 +31,43 @@ function sheen(app: App, pad: Pad): HTMLElement[] {
   return picture ? [h("span", { class: "sheen" }, picture)] : [];
 }
 
+/**
+ * The light on the top: a soft pulse and a wave that runs out now and then.
+ * Round for a round top; a pad of another shape gives its outline, and the
+ * light takes that shape instead of a circle.
+ */
+function ring(pad: Pad): HTMLElement {
+  if (!pad.outline) {
+    return h(
+      "div",
+      { class: "ring" },
+      h("i", { class: "pulse" }),
+      h("i", { class: "wave" }),
+      h("i", { class: "wave later" }),
+    );
+  }
+  // Top view, in radii of the ring, y away from the viewer; the box of the
+  // ring squeezes it to the flat look of the top.
+  const points = pad.outline.map(([x, y]) => `${x},${-y}`).join(" ");
+  const shape = (kind: string) =>
+    svg(
+      "svg",
+      { class: kind, viewBox: "-1 -1 2 2", preserveAspectRatio: "none", "aria-hidden": "true" },
+      ...(kind.startsWith("wave")
+        ? [
+            svg("polygon", { points, class: "halo", "vector-effect": "non-scaling-stroke" }),
+            svg("polygon", { points, class: "line", "vector-effect": "non-scaling-stroke" }),
+          ]
+        : [
+            svg("polygon", { points, class: "fill" }),
+            svg("polygon", { points, class: "core", transform: "scale(0.6)" }),
+          ]),
+    );
+  const element = h("div", { class: "ring shaped" });
+  element.append(shape("pulse"), shape("wave"), shape("wave later"));
+  return element;
+}
+
 /** Stands in where there is no picture: a plain disc with a ring of light. */
 function drawnPad(pad: Pad): SVGElement {
   const width = 400;
@@ -92,13 +129,7 @@ export function createPad(app: App, pad: Pad, width: number): HTMLElement {
       "div",
       { class: "glow" },
       ...sheen(app, pad),
-      h(
-        "div",
-        { class: "ring" },
-        h("i", { class: "pulse" }),
-        h("i", { class: "wave" }),
-        h("i", { class: "wave later" }),
-      ),
+      ring(pad),
       h("div", { class: "lamps" }, ...lamps(pad)),
       h("div", { class: "beam" }, h("i", { class: "haze" })),
       sparks.far,

@@ -89,26 +89,31 @@ clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 
     -Wl,-U,_SDL_JoystickGetAxis -Wl,-U,_SDL_GetJoystickAxis \
     -Wl,-U,_SDL_JoystickGetButton -Wl,-U,_SDL_GetJoystickButton \
     -Wl,-U,_SDL_CreateWindow -Wl,-U,_SDL_SetWindowFullscreen \
+    -install_name @rpath/pads.dylib \
     -o "$work/image/Deck16.app/Contents/Resources/pads.dylib" packaging/mac/pads.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/pads.dylib"
 # The one that counts the pictures of a game.
 clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
     -mmacosx-version-min=13.0 -framework Foundation -Wl,-U,_SDL_GL_SwapWindow \
+    -install_name @rpath/meter.dylib \
     -o "$work/image/Deck16.app/Contents/Resources/meter.dylib" packaging/mac/meter.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/meter.dylib"
 # The one that lets Flycast take the mouse with a click.
 clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
     -mmacosx-version-min=13.0 -framework AppKit \
+    -install_name @rpath/catch.dylib \
     -o "$work/image/Deck16.app/Contents/Resources/catch.dylib" packaging/mac/catch.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/catch.dylib"
 # The one that lets RPCS3 put the pointer back into the middle.
 clang -dynamiclib -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
     -mmacosx-version-min=13.0 -framework CoreGraphics \
+    -install_name @rpath/centre.dylib \
     -o "$work/image/Deck16.app/Contents/Resources/centre.dylib" packaging/mac/centre.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/centre.dylib"
 # The one that keeps the pointer in a game that runs with Wine.
 clang -dynamiclib -fobjc-arc -Os -Wall -Wextra -Werror -arch arm64 -arch x86_64 \
     -mmacosx-version-min=13.0 -framework AppKit \
+    -install_name @rpath/hold.dylib \
     -o "$work/image/Deck16.app/Contents/Resources/hold.dylib" packaging/mac/hold.m
 codesign --force --sign - "$work/image/Deck16.app/Contents/Resources/hold.dylib"
 # Seals everything, the pictures included.

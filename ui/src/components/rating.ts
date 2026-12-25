@@ -22,13 +22,9 @@ export function ratingOf(app: App, game: Game): Rated | undefined {
 function pictures(app: App, { fps, size }: Rated): string {
   if (!fps) return "";
   const [fewest, most] = fps;
-  if (size) {
-    return fewest === most
-      ? app.text("rating.around", { count: most })
-      : app.text("rating.byMap", { fewest, most });
-  }
-  // Held to the screen, nobody sees how many more there could be.
-  if (fewest > 60) return app.text("rating.over", { count: 60 });
+  if (size && fewest !== most) return app.text("rating.byMap", { fewest, most });
+  // Not held to a number of its own, it is what a match showed on the whole.
+  if (most > 60 && fewest === most) return app.text("rating.around", { count: most });
   // One short of what it is held to is that number: nobody sees the one
   // picture. A wider span stays as it was measured.
   return most - fewest <= 1

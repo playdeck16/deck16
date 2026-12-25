@@ -4,8 +4,9 @@
 //! Deck16. Only what somebody has seen running is in `ratings.json`: a
 //! version without an entry has not been tried on that system.
 //!
-//! The numbers are those of the built-in screen of a MacBook Pro with an M1
-//! Pro, the game over the whole of it.
+//! The numbers are those of the built-in screen of a Mac with an M1 Pro and
+//! 16 GB, the game over the whole of it. Over 60 they are the average of its
+//! runs.
 //!
 //! * `perfect`: a steady 60 pictures a second, and nothing wrong with it.
 //! * `great`: 30 and more, or small faults that do not matter for playing.
@@ -104,6 +105,8 @@ mod tests {
             };
             assert!(fewest <= most, "{rated:?}");
             assert!(rated.size.is_none() || rated.in_match, "{rated:?}");
+            // Over 60 the page says "around", and that is one number.
+            assert!(most <= 60 || fewest == most, "{rated:?}");
             match rated.rating {
                 // Held to 60, a game shows 59 and a bit on the counter.
                 Rating::Perfect => assert!(fewest >= 59 && rated.in_match, "{rated:?}"),

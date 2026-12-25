@@ -36,8 +36,12 @@
 // has the keyboard. With Command and Tab, or any other change of program,
 // the pointer is free at once, and nothing has to be done for it here.
 //
-// Nothing here changes what the mouse says or looks at the pointer again and
-// again. It only chooses the area, when the game or Wine changes something.
+// And a game that keeps the pointer on one point, to take from the mouse only
+// how far it went, is told all of that way: see mouse_moved.
+//
+// Apart from that nothing here changes what the mouse says or looks at the
+// pointer again and again. It only chooses the area, when the game or Wine
+// changes something.
 // The pointer itself is moved in one case: the game comes to the front while
 // the pointer is on the other screen, where macOS would leave it until the
 // mouse is next moved. It is put into the window at once.
@@ -85,6 +89,13 @@ static BOOL never;
 /// and whether the mouse has not been moved since the game came up.
 static IMP hides, shows, moves;
 static BOOL unwanted, at_rest;
+/// Where the driver notes that it will pass the next move on as the place of
+/// the pointer, if it has such a note.
+static Ivar as_place;
+/// Up to how many points wide and high an area counts as one point: two
+/// pixels are one point on a screen with two pixels to the point, and two
+/// points on a plain one.
+static const CGFloat ONE_POINT = 2;
 /// The pointer is hidden from here.
 static BOOL covered;
 /// For looking at what happened: every change, if a file is named for it.
@@ -222,8 +233,21 @@ static void show_again(id self, SEL _cmd) {
     cover();
 }
 
-/// Wine first: it gives macOS the picture, which counts from this move on.
+/// After every click and every turn of the wheel Wine passes the next move
+/// on as the place of the pointer instead of as the way the mouse went: a
+/// click says where the pointer is, and Wine counts on from there. A pointer
+/// the game keeps on one point is always in that place, so that move said
+/// nothing, and the way the mouse went in it was lost. Counted in the port
+/// of Unreal Championship, which takes only the way: of a turn of 8000
+/// counts in two seconds, 7340 arrived with five clicks a second, and 8000
+/// without a click. For such a pointer the note is taken away before Wine
+/// looks at the move. There is no place to count on from: it cannot leave.
+///
+/// Then Wine: it gives macOS the picture, which counts from this move on.
 static void mouse_moved(id self, SEL _cmd, NSEvent *move) {
+    if (as_place && asked && named.size.width <= ONE_POINT && named.size.height <= ONE_POINT) {
+        *((BOOL *)((char *)(__bridge void *)self + ivar_getOffset(as_place))) = NO;
+    }
     ((void (*)(id, SEL, NSEvent *))moves)(self, _cmd, move);
     if (at_rest) {
         at_rest = NO;
@@ -446,6 +470,11 @@ static BOOL begin(void) {
             unwanted = *((BOOL *)((char *)(__bridge void *)driver + ivar_getOffset(wish)));
         }
         at_rest = YES;
+        Ivar place = class_getInstanceVariable(knows, "forceNextMouseMoveAbsolute");
+        kind = place ? ivar_getTypeEncoding(place) : NULL;
+        if (kind && (kind[0] == 'c' || kind[0] == 'B') && !kind[1]) {
+            as_place = place;
+        }
     }
     // The window comes, goes, is laid elsewhere or made larger; the game
     // comes to the front; a screen is plugged in or pulled out.

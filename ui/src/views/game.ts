@@ -118,7 +118,9 @@ export function gameView(app: App): View {
    *  also in a full screen. The pad goes with it. */
   const boxHeight = () => {
     const most = clamp(innerWidth * 0.3, 240, 620);
-    return Math.round(clamp(innerHeight * 0.46, 240, most));
+    // A low window leaves the box less, so that the versions below it fit.
+    const short = Math.max(0, 720 - innerHeight) * 0.6;
+    return Math.round(clamp(innerHeight * 0.46 - short, 200, most));
   };
   /** The buttons of the versions, and which they are. */
   let shownWays = "";

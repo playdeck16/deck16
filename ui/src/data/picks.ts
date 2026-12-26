@@ -76,7 +76,7 @@ export const PICKS: Record<ModGame, readonly Pick[]> = {
     pick(`${UT}/C/chaosut`, "ChaosUT", "Chaotic Dreams", "2002-09", "title.png", "pick.chaos99",
       { cover: "gallery/cut_lavabridge.jpeg" }),
     pick(`${UT}/T/tactical-ops-assault-on-terror`, "Tactical Ops: Assault on Terror", "Kamehan Studios",
-      "2000-06-17", "title.png", "pick.tacticalOps", { cover: "gallery/shot0061.jpg" }),
+      "2000-06-17", "title.png", "pick.tacticalOps", { cover: "gallery/dragon1.jpg" }),
     pick(`${UT}/I/infiltration`, "Infiltration", "Sentry Studios", "2003-12-03", "inf.png", "pick.infiltration",
       { cover: "gallery/Shot0092.JPG" }),
     pick(`${UT}/M/marathon-resurrection`, "Marathon Resurrection", "Team Unpfhorgiven", "2021-07-07", "title.jpg",

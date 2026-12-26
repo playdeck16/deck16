@@ -187,6 +187,14 @@ fn media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Where the app has its own copy of a recommended mod's picture, below the
+/// folder of its pictures. `name` is the one the archive has, which is too
+/// long for a file, so half of its checksum stands for it.
+pub fn pick_picture(name: &str) -> String {
+    let sum = format!("{:x}", Sha256::digest(name.as_bytes()));
+    format!("mods/picks/{}.jpg", &sum[..32])
+}
+
 /// Gives out the pictures and keeps them.
 #[derive(Debug)]
 pub struct Vault {

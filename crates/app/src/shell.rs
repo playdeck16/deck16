@@ -40,7 +40,7 @@ use deck16_core::servers::{
 };
 use deck16_core::settings::{self, Settings};
 use deck16_core::style::{self, Offer, Profile, Style, Styles, Tuning, Wish};
-use deck16_core::vault::{Vault, VaultError};
+use deck16_core::vault::{pick_picture, Vault, VaultError};
 use deck16_core::versions;
 use deck16_core::wine;
 use serde::Serialize;
@@ -2856,16 +2856,28 @@ impl Shell {
             return Ok(art);
         }
         let name = name.strip_suffix("/show").unwrap_or(name);
-        self.vault.picture(name).inspect_err(|error| {
+        self.vault.picture(name).or_else(|error| {
             self.write(Level::Warning, "vault-picture-missing", &error.to_string());
+            // Without the archive the one for a card has to do.
+            self.of_a_pick(name).ok_or(error)
         })
+    }
+
+    /// The picture of a mod Deck16 recommends, `mods/s/<page>/<file>`, in the
+    /// size for a card. These come with the app, so that they are there at
+    /// the first start and without the archive too.
+    fn of_a_pick(&self, name: &str) -> Option<Art> {
+        let name = name.strip_prefix("mods/")?;
+        let name = name.strip_suffix("/small").unwrap_or(name);
+        self.art.read(&pick_picture(name))
     }
 
     /// The picture of The Vault with this name, if the app brought it along,
     /// in the size asked for or else in the one it has.
     fn came_along(&self, name: &str) -> Option<Art> {
         if name.starts_with("mods/") {
-            return None;
+            // Whole ones stay with the archive.
+            return self.of_a_pick(name.strip_suffix("/small")?);
         }
         let own = |name: &str| {
             self.art
@@ -3087,10 +3099,25 @@ mod tests {
             shell.vault_picture("unreal-en/3/small").unwrap().bytes,
             b"page"
         );
-        // Those of mods never come with the app.
         assert!(shell.came_along("mods/disc-te").is_none());
         // And nothing was kept as if it had been fetched.
         assert!(!dir.path().join("data/vault").exists());
+    }
+
+    #[test]
+    fn the_picture_of_a_pick_comes_with_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("art/mods/picks")).unwrap();
+        let name = "mods/s/ut/T/tactical/gallery/dragon1.jpg";
+        let file = pick_picture("s/ut/T/tactical/gallery/dragon1.jpg");
+        fs::write(dir.path().join("art").join(file), b"card").unwrap();
+        let shell = shell(&dir);
+        let small = shell.vault_picture(&format!("{name}/small")).unwrap();
+        assert_eq!(small.bytes, b"card");
+        // The whole one is the archive's; this one does if it does not answer.
+        assert!(shell.came_along(name).is_none());
+        assert_eq!(shell.of_a_pick(name).unwrap().bytes, b"card");
+        assert!(shell.of_a_pick("mods/s/other.jpg").is_none());
     }
 
     #[test]

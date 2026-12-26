@@ -102,19 +102,24 @@ export function demoRows(app: App, game: string): HTMLElement {
         far(0);
         draw();
         let after = { names: missing, looked: false };
+        let failed = false;
         try {
           after = await commands.demoFetch(game, demo.name, keyOf(demo.name), ({ done, total }) =>
             far(total > 0 ? Math.min(99, Math.floor((done / total) * 100)) : 0));
         } catch (thrown) {
+          failed = true;
           toast(app.errorText(thrown));
         }
+        // Whoever went to another page meanwhile does not wait for it.
+        const left = !status.isConnected;
         looking = null;
-        if (after.names.length > 0) {
-          // One that was stopped has not looked everywhere.
-          lacking = { name: demo.name, missing: after.names, looked: after.looked && !mine.stopped };
+        // Stopped or not online, nothing is known yet: the next click looks
+        // again.
+        if (after.names.length > 0 && !mine.stopped && !failed) {
+          lacking = { name: demo.name, missing: after.names, looked: after.looked };
         }
         draw();
-        if (after.names.length > 0 || mine.stopped) return;
+        if (after.names.length > 0 || mine.stopped || failed || left) return;
       }
     }
     void app.play(game, null, false, MADE_WITH[game] ?? null, { demo: demo.name });

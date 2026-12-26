@@ -13,10 +13,12 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::join::{Needs, Piece};
+use crate::install::download::{read_aside, PATIENCE};
 use crate::install::{epic, free_space, uz, Cancel};
 use crate::play::Place;
 use crate::{screen, web};
@@ -190,8 +192,12 @@ pub fn fetch(
     }
     let cache = place.data_dir.join(CACHE);
     fs::create_dir_all(&cache)?;
-    let total: u64 = missing.iter().map(|piece| piece.size).sum();
-    if free_space(&cache).is_some_and(|free| free < total + total / 4 + 256 * 1024 * 1024) {
+    // The sizes are only what somebody said.
+    let total = missing
+        .iter()
+        .fold(0u64, |sum, piece| sum.saturating_add(piece.size));
+    let room = total.saturating_add(total / 4 + 256 * 1024 * 1024);
+    if free_space(&cache).is_some_and(|free| free < room) {
         return Err(io::ErrorKind::StorageFull.into());
     }
     // How far each file is, in bytes of the plain one.
@@ -291,22 +297,25 @@ fn one_named(
         return Err(refused("no size to believe"));
     }
     let address = format!("{shelf}{}{ending}", in_address(name));
-    let (mut from, length) = web::open_from_server(&address).map_err(|error| match error {
+    let (from, length) = web::open_from_server(&address).map_err(|error| match error {
         web::WebError::Status { status: 404, .. } => io::Error::new(io::ErrorKind::NotFound, error),
         error => io::Error::other(error),
     })?;
     let limit = piece.size + piece.size / 4 + SLACK;
     let mut bytes = Vec::new();
-    let mut part = vec![0; 64 * 1024];
+    let chunks = read_aside(from);
+    let mut last = Instant::now();
     loop {
         if cancel.is_set() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let count = from.read(&mut part)?;
-        if count == 0 {
-            break;
+        match chunks.recv_timeout(Duration::from_millis(250)) {
+            Ok(chunk) => bytes.extend_from_slice(&chunk?),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) if last.elapsed() < PATIENCE => continue,
+            Err(RecvTimeoutError::Timeout) => return Err(io::ErrorKind::TimedOut.into()),
         }
-        bytes.extend_from_slice(&part[..count]);
+        last = Instant::now();
         if bytes.len() as u64 > limit {
             return Err(refused("larger than announced"));
         }

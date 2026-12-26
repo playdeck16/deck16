@@ -605,7 +605,8 @@ export class App {
     }
     if (brought.recordings.length > 0) this.store.set({ demosBrought: this.state.demosBrought + 1 });
     if (brought.kept > 0) said.push(this.text("finds.kept", { count: brought.kept }));
-    if (brought.remembered > 0) said.push(this.text("finds.remembered", { count: brought.remembered }));
+    if (brought.remembered === 1) said.push(this.text("finds.rememberedOne"));
+    if (brought.remembered > 1) said.push(this.text("finds.remembered", { count: brought.remembered }));
     if (brought.nothing.length > 0) {
       said.push(this.text("finds.nothing", { names: list.format(brought.nothing) }));
     }

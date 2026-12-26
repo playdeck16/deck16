@@ -304,10 +304,12 @@ pub fn plan(installed: &Installed, data_directory: &Path) -> Result<Plan, Remove
     let job = Job::new(installed, data_directory, &play::environment)?;
     let places = job.everything();
     let all: Vec<PathBuf> = places.iter().flat_map(|place| files_in(place)).collect();
+    // Goes in both ways.
+    let copy = crate::early_pads::room_of(&installed.game, &job.program, data_directory);
     Ok(Plan {
         game: installed.game.clone(),
-        frees_keeping: size_of(&job.without_settings()),
-        frees_all: size_of(&all),
+        frees_keeping: size_of(&job.without_settings()) + copy,
+        frees_all: size_of(&all) + copy,
         places,
         stays: Vec::new(),
     })
@@ -352,7 +354,8 @@ fn remove_with(
     if let Some(file) = going.into_iter().find(|file| in_use(file)) {
         return Err(RemoveError::InUse(file));
     }
-    let mut freed = 0;
+    // Asked before the game goes, which it is compared with.
+    let mut freed = crate::early_pads::room_of(&installed.game, &job.program, data_directory);
     if keep_settings {
         for file in job.without_settings() {
             let size = fs::symlink_metadata(&file).map_or(0, |file| file.len());
@@ -561,7 +564,16 @@ mod tests {
         let data = folder.join("deck16");
         let game = game(&folder);
         note(&data, &game, SystemTime::now());
-        remove_with(&game, &data, false, &env(&folder)).unwrap();
+        // What the copy it is started from holds of its own goes too, and counts.
+        let copy = crate::early_pads::copy_of("game", &data);
+        let kept = copy.join("Game.app/Contents/Resources/Cache.bin");
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, [7; 5000]).unwrap();
+        let files = [&game.place.data_dir, &program_of(&game.place)].map(|place| files_in(place));
+        let whole: u64 = files.iter().map(|files| size_of(files)).sum();
+        let freed = remove_with(&game, &data, false, &env(&folder)).unwrap();
+        assert_eq!(freed, whole + 5000);
+        assert!(!copy.exists());
         assert!(!game.place.data_dir.exists());
         assert!(!folder.join("home/Applications/Game.app").exists());
         assert!(folder.join("home/Applications").is_dir());

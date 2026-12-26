@@ -18,9 +18,14 @@
 //! Unreal Tournament 2004 for a recording once their picture stands, see
 //! [`asks_later`]. Unreal Tournament 2004 is always started from the copy, see
 //! [`keeps_a_file`].
+//!
+//! What is written into a copy breaks its seal, and macOS may call a program
+//! with a broken one damaged. So the seal is looked at before every start and
+//! made anew where it does not fit, see [`seal`].
 
 use std::ffi::OsString;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -30,13 +35,15 @@ use std::time::UNIX_EPOCH;
 
 use crate::controls::Profile;
 use crate::play::Place;
-use crate::remove::program_of;
+use crate::remove::{files_in, program_of};
 use crate::screen::Area;
 
 /// Where the copies are, in Deck16's folder.
 const FOLDER: &str = "with-controller";
 /// Beside a copy: what it was made from.
 const STAMP: &str = "made-from.txt";
+/// Beside it: what the copy looked like when its seal was last known to fit.
+const SEALED: &str = "sealed.txt";
 
 static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
 /// The one for Flycast, see `packaging/mac/catch.m`.
@@ -308,9 +315,13 @@ pub fn program(
         later.map(|command| (command.to_owned(), waits(game)));
     *CHANGED.lock().unwrap_or_else(PoisonError::into_inner) =
         pad.and_then(|(_, pad)| crate::classic::within_reach(pad));
-    if let Some((profile, pad)) = pad {
-        crate::classic::lay_defaults(&copy, place, game, profile, &seen(pad))?;
+    match pad {
+        Some((profile, pad)) => {
+            crate::classic::lay_defaults(&copy, place, game, profile, &seen(pad))?;
+        }
+        None => crate::classic::own_defaults(&copy, place)?,
     }
+    seal(&copy, place)?;
     Ok(Some(program))
 }
 
@@ -368,7 +379,13 @@ pub(crate) fn with_mouse(
 /// The copy of a game alone, for what else Deck16 loads into it, see
 /// [`crate::measure`].
 pub fn plain_copy(game: &str, place: &Place, data_dir: &Path) -> io::Result<PathBuf> {
-    copy(place, &data_dir.join(FOLDER).join(game))
+    let program = copy(place, &data_dir.join(FOLDER).join(game))?;
+    let copy = Place {
+        executable: program.clone(),
+        ..place.clone()
+    };
+    seal(&copy, place)?;
+    Ok(program)
 }
 
 /// Where the copy of a game or an emulator lies, if there is one.
@@ -379,6 +396,95 @@ pub(crate) fn copy_of(name: &str, data_dir: &Path) -> PathBuf {
 /// The game is being removed, and its copy goes with it.
 pub(crate) fn forget(game: &str, data_dir: &Path) {
     let _ = fs::remove_dir_all(data_dir.join(FOLDER).join(game));
+}
+
+/// The bytes that become free with the copy of a game: the files that are
+/// not as in `application`, which it was made from. The others are clones,
+/// and share the room of the original.
+pub(crate) fn room_of(game: &str, application: &Path, data_dir: &Path) -> u64 {
+    let folder = copy_of(game, data_dir);
+    let Some(beside) = application.parent() else {
+        return 0;
+    };
+    crate::remove::size_of(&own_files(&folder, beside))
+}
+
+/// The room the copies only seem to take, see [`room_of`].
+pub(crate) fn shared_room(data_dir: &Path) -> u64 {
+    copies(data_dir)
+        .filter_map(|(folder, application)| {
+            let own = crate::remove::size_of(&own_files(&folder, application.parent()?));
+            let all = crate::remove::size_of(&files_in(&folder));
+            Some(all.saturating_sub(own))
+        })
+        .sum()
+}
+
+/// The files below `copy` that are not the very same below `original`. A
+/// copy on another disk shares nothing.
+fn own_files(copy: &Path, original: &Path) -> Vec<PathBuf> {
+    let same = |file: &PathBuf| {
+        let inside = file.strip_prefix(copy).ok()?;
+        let one = fs::symlink_metadata(file).ok()?;
+        let other = fs::symlink_metadata(original.join(inside)).ok()?;
+        let as_it_was = one.len() == other.len()
+            && one.modified().ok()? == other.modified().ok()?
+            && on_one_disk(&one, &other);
+        Some(as_it_was)
+    };
+    let mut files = files_in(copy);
+    files.retain(|file| same(file) != Some(true));
+    files
+}
+
+#[cfg(unix)]
+fn on_one_disk(one: &fs::Metadata, other: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    one.dev() == other.dev()
+}
+
+/// There are copies on the Mac only.
+#[cfg(not(unix))]
+fn on_one_disk(_: &fs::Metadata, _: &fs::Metadata) -> bool {
+    false
+}
+
+/// Every copy that is whole, and the application it was made from.
+fn copies(data_dir: &Path) -> impl Iterator<Item = (PathBuf, PathBuf)> {
+    fs::read_dir(data_dir.join(FOLDER))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let made_from = fs::read_to_string(entry.path().join(STAMP)).ok()?;
+            let application = made_from.lines().next()?.into();
+            Some((entry.path(), application))
+        })
+}
+
+/// The copies of what somebody has deleted without Deck16. A disk that is
+/// not there now is no reason: then the folder of the original is missing
+/// too. Nor is a copy taken away while it runs.
+pub(crate) fn orphans(data_dir: &Path) -> Vec<PathBuf> {
+    let gone = |application: &Path| {
+        let known = application.starts_with(data_dir)
+            || application.parent().is_some_and(|folder| folder.is_dir());
+        known && fs::symlink_metadata(application).is_err()
+    };
+    let runs = |folder: &Path, application: &Path| {
+        let name = application.file_name().unwrap_or_default();
+        let programs = fs::read_dir(folder.join(name).join("Contents/MacOS"));
+        programs
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .any(|entry| crate::play::is_running(&entry.path()))
+    };
+    copies(data_dir)
+        .filter(|(folder, application)| gone(application) && !runs(folder, application))
+        .map(|(folder, _)| folder)
+        .collect()
 }
 
 /// What a program needs in its surroundings, if it is one of the copies.
@@ -462,16 +568,7 @@ fn copy(place: &Place, folder: &Path) -> io::Result<PathBuf> {
         .arg("-cRp")
         .arg(&application)
         .arg(folder))
-    .and_then(|()| {
-        run(Command::new("/usr/bin/codesign")
-            .args([
-                "--force",
-                "--sign",
-                "-",
-                "--preserve-metadata=identifier,entitlements",
-            ])
-            .arg(&program))
-    })
+    .and_then(|()| sign(&program))
     // Last, so that half a copy is never taken for a whole one.
     .and_then(|()| fs::write(&mark, wanted));
     if let Err(error) = made {
@@ -479,6 +576,66 @@ fn copy(place: &Place, folder: &Path) -> io::Result<PathBuf> {
         return Err(error);
     }
     Ok(program)
+}
+
+/// Makes the seal of a copy fit what is in it, if it does not. The game may
+/// have written there since, or Deck16 has laid its defaults. Asking macOS
+/// takes two seconds with Unreal Tournament, so it is asked only if a file
+/// is not as it was the last time.
+fn seal(copy: &Place, original: &Place) -> io::Result<()> {
+    let application = program_of(copy);
+    let mark = application.with_file_name(SEALED);
+    if fs::read_to_string(&mark).is_ok_and(|then| then == looks(&application)) {
+        return Ok(());
+    }
+    make_fit(copy, original, &application)?;
+    fs::write(&mark, looks(&application))
+}
+
+/// Every file of an application by its name, size and time, made short.
+fn looks(application: &Path) -> String {
+    let mut files = files_in(application);
+    files.sort();
+    let mut all = DefaultHasher::new();
+    for file in files {
+        let about = fs::symlink_metadata(&file).ok();
+        let time = about.as_ref().and_then(|about| about.modified().ok());
+        (&file, about.map(|about| about.len()), time).hash(&mut all);
+    }
+    format!("{:016x}\n", all.finish())
+}
+
+fn make_fit(copy: &Place, original: &Place, application: &Path) -> io::Result<()> {
+    let fits = run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(application));
+    if fits.is_ok() {
+        return Ok(());
+    }
+    // Beside the program, every file has a seal of its own, whatever it is.
+    let beside = Path::new("Contents/MacOS");
+    let changed = own_files(
+        &application.join(beside),
+        &program_of(original).join(beside),
+    );
+    for file in changed.iter().filter(|file| **file != copy.executable) {
+        run(Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(file))?;
+    }
+    sign(&copy.executable)
+}
+
+/// Gives the application of a program a plain seal over all of its files.
+fn sign(program: &Path) -> io::Result<()> {
+    run(Command::new("/usr/bin/codesign")
+        .args([
+            "--force",
+            "--sign",
+            "-",
+            "--preserve-metadata=identifier,entitlements",
+        ])
+        .arg(program))
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
@@ -536,6 +693,113 @@ mod tests {
         assert_eq!(copy(&place, &folder).unwrap(), program);
         assert!(!folder.join("here").exists());
         assert!(!Command::new(&program).status().unwrap().success());
+    }
+
+    /// An application that is sealed like the games: with a file among its
+    /// resources, and one beside the program that has a seal of its own.
+    fn sealed(home: &Path) -> Place {
+        let contents = home.join("Applications/Sealed Game.app/Contents");
+        let beside = contents.join("MacOS/System");
+        let resources = contents.join("Resources/System");
+        fs::create_dir_all(&beside).unwrap();
+        fs::create_dir_all(&resources).unwrap();
+        let about = "<plist><dict><key>CFBundleExecutable</key>\
+                     <string>SealedGameTest</string></dict></plist>";
+        fs::write(contents.join("Info.plist"), about).unwrap();
+        fs::write(beside.join("DefUser.ini"), "[Engine.Input]\nJoy1=\n").unwrap();
+        fs::write(resources.join("Default.ini"), "[Engine.Engine]\n").unwrap();
+        let executable = contents.join("MacOS/SealedGameTest");
+        fs::copy("/usr/bin/true", &executable).unwrap();
+        run(Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(beside.join("DefUser.ini")))
+        .unwrap();
+        sign(&executable).unwrap();
+        Place {
+            install_dir: home.join("Applications"),
+            data_dir: home.to_owned(),
+            executable,
+            settings: None,
+        }
+    }
+
+    fn seal_fits(program: &Path) -> bool {
+        let application = program.ancestors().nth(3).unwrap();
+        run(Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(application))
+        .is_ok()
+    }
+
+    #[test]
+    fn a_copy_that_was_written_into_gets_a_seal_that_fits_again() {
+        let home = tempfile::tempdir().unwrap();
+        let place = sealed(home.path());
+        assert!(seal_fits(&place.executable));
+        let program = plain_copy("ut2004", &place, home.path()).unwrap();
+        assert!(seal_fits(&program));
+        let inside = program.ancestors().nth(2).unwrap().to_owned();
+
+        // What the game keeps for the graphics card, and what Deck16 lays.
+        let kept = inside.join("Resources/System/MetalPipelineCache.bin");
+        fs::write(&kept, [7; 5000]).unwrap();
+        assert!(!seal_fits(&program));
+        assert_eq!(plain_copy("ut2004", &place, home.path()).unwrap(), program);
+        assert!(seal_fits(&program));
+        assert_eq!(fs::read(&kept).unwrap(), [7; 5000]);
+
+        let defaults = inside.join("MacOS/System/DefUser.ini");
+        fs::remove_file(&defaults).unwrap();
+        fs::write(&defaults, "[Engine.Input]\nJoy1=Jump\n").unwrap();
+        fs::write(&kept, [8; 6000]).unwrap();
+        assert!(!seal_fits(&program));
+        plain_copy("ut2004", &place, home.path()).unwrap();
+        assert!(seal_fits(&program));
+        assert!(fs::read_to_string(&defaults).unwrap().contains("Jump"));
+        assert!(Command::new(&program).status().unwrap().success());
+
+        // One that fits is left as it is, and macOS is not even asked.
+        let time = |file: &Path| fs::metadata(file).unwrap().modified().unwrap();
+        let mark = copy_of("ut2004", home.path()).join(SEALED);
+        let before = (time(&program), time(&mark));
+        plain_copy("ut2004", &place, home.path()).unwrap();
+        assert_eq!((time(&program), time(&mark)), before);
+        // And the game itself was never touched.
+        assert!(seal_fits(&place.executable));
+    }
+
+    #[test]
+    fn a_copy_takes_only_the_room_of_what_is_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        let place = sealed(home.path());
+        let application = program_of(&place);
+        assert_eq!(room_of("ut2004", &application, home.path()), 0);
+        let program = plain_copy("ut2004", &place, home.path()).unwrap();
+        let little = room_of("ut2004", &application, home.path());
+        let whole = crate::remove::size_of(&files_in(&copy_of("ut2004", home.path())));
+        assert!(little > 0 && little < whole, "{little} of {whole}");
+        assert_eq!(shared_room(home.path()), whole - little);
+        let inside = program.ancestors().nth(2).unwrap();
+        fs::write(inside.join("Resources/System/Cache.bin"), [7; 5000]).unwrap();
+        assert_eq!(room_of("ut2004", &application, home.path()), little + 5000);
+    }
+
+    #[test]
+    fn the_copy_of_a_game_somebody_deleted_goes() {
+        let home = tempfile::tempdir().unwrap();
+        let place = sealed(home.path());
+        plain_copy("ut2004", &place, home.path()).unwrap();
+        assert!(orphans(home.path()).is_empty());
+        // The disk with it is not there: nobody knows.
+        let away = home.path().join("elsewhere");
+        fs::rename(home.path().join("Applications"), &away).unwrap();
+        let data = home.path().join("deck16");
+        fs::create_dir(&data).unwrap();
+        fs::rename(home.path().join(FOLDER), data.join(FOLDER)).unwrap();
+        assert!(orphans(&data).is_empty());
+        // Deleted by hand.
+        fs::create_dir(home.path().join("Applications")).unwrap();
+        assert_eq!(orphans(&data), [data.join(FOLDER).join("ut2004")]);
     }
 
     #[test]

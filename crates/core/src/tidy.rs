@@ -10,6 +10,9 @@
 //! it, and gigabytes can lie where nobody looks. So Deck16 looks at every
 //! start.
 //!
+//! The copies Deck16 starts some games from go the same way, once the user
+//! has deleted the game itself.
+//!
 //! Only what is Deck16's own by its name is touched, never something the
 //! user made or a game: the folders named `.deck16-…`, what was being
 //! unpacked for a look, and files that are only written to be renamed.
@@ -88,7 +91,8 @@ const SPARE: [&str; 4] = [
 /// Looks how much there is. Takes a moment with many files.
 pub fn storage(data_dir: &Path) -> Storage {
     Storage {
-        all: size(data_dir),
+        // The copies of games share most of theirs with the originals.
+        all: size(data_dir).saturating_sub(crate::early_pads::shared_room(data_dir)),
         spare: SPARE.iter().map(|name| size(&data_dir.join(name))).sum(),
     }
 }
@@ -160,6 +164,8 @@ pub fn set_aside(data_dir: &Path, catalog: &Catalog, env: Env) -> Vec<PathBuf> {
     // follows; `install::own::tidy` removes them when their time has come.
     left.retain(|folder| !folder.join("disc").is_dir());
     left.push(data_dir.join("dropped"));
+    // Copies of games that somebody deleted by hand.
+    left.extend(crate::early_pads::orphans(data_dir));
     // What was unpacked to look into archives; a game still to be set up
     // from it was set up before Deck16 ended.
     left.push(data_dir.join(crate::dropped::OPENED_DIR_NAME));

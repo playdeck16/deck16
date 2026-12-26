@@ -11,6 +11,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::controls::{Control, Profile};
 use crate::demos;
@@ -1060,16 +1061,9 @@ pub(crate) fn lay_defaults(
     profile: &Profile,
     pad: &[String],
 ) -> io::Result<()> {
-    let find = |place: &Place| {
-        let file = screen::defaults(place, place.settings.as_deref()?)?;
-        Some(file.with_file_name("DefUser.ini"))
-    };
-    let (Some(target), Some(source)) = (find(copy), find(original)) else {
+    let Some((target, source)) = both_defaults(copy, original) else {
         return Ok(());
     };
-    if target == source {
-        return Ok(());
-    }
     let (mut text, encoding) = screen::read(&source)?;
     for (key, command) in bindings(game, profile, pad) {
         text = with_added(&text, INPUT, &key, &command);
@@ -1079,6 +1073,39 @@ pub(crate) fn lay_defaults(
         return Ok(());
     }
     screen::write_as_is(&target, &text, encoding)
+}
+
+/// The copy is started without a controller: what the game comes with is its
+/// own again, and "Reset" brings back no controller of an earlier start. The
+/// file is taken as it is, with the seal it has in the game.
+pub(crate) fn own_defaults(copy: &Place, original: &Place) -> io::Result<()> {
+    let Some((target, source)) = both_defaults(copy, original) else {
+        return Ok(());
+    };
+    if fs::read(&target)? == fs::read(&source)? {
+        return Ok(());
+    }
+    let temporary = target.with_extension("ini.new");
+    let status = Command::new("/bin/cp")
+        .arg("-p")
+        .args([&source, &temporary])
+        .stdin(Stdio::null())
+        .status()?;
+    if !status.success() {
+        let _ = fs::remove_file(&temporary);
+        return Err(io::Error::other("the defaults cannot be copied"));
+    }
+    fs::rename(&temporary, &target)
+}
+
+/// The keys the game comes with, in the copy and in the game itself. Nothing
+/// if there is no copy.
+fn both_defaults(copy: &Place, original: &Place) -> Option<(PathBuf, PathBuf)> {
+    let find = |place: &Place| {
+        let file = screen::defaults(place, place.settings.as_deref()?)?;
+        Some(file.with_file_name("DefUser.ini")).filter(|file| file.is_file())
+    };
+    Some((find(copy)?, find(original)?)).filter(|(target, source)| target != source)
 }
 
 /// The controller beside mouse and keyboard: the games read all three at any
@@ -1478,6 +1505,12 @@ mod tests {
             Some("Axis aStrafe Speed=1000.0")
         );
         assert_eq!(fs::read(file(&original)).unwrap(), before);
+
+        // Started without one, the copy brings none back either.
+        own_defaults(&copy, &original).unwrap();
+        assert_eq!(fs::read(file(&copy)).unwrap(), before);
+        let time = |place: &Place| fs::metadata(file(place)).unwrap().modified().unwrap();
+        assert_eq!(time(&copy), time(&original));
 
         // Without a copy nothing of the user's is touched.
         lay_defaults(&original, &original, "ut99", &profile, &pad).unwrap();

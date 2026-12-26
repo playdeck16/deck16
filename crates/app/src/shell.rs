@@ -1632,6 +1632,13 @@ impl Shell {
         }
     }
 
+    /// Stops everything that is being installed, because Deck16 is closed.
+    pub fn stop_installing(&self) {
+        let running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
+        running.values().for_each(Cancel::now);
+        deck16_core::emulator::port::Port::end_builds();
+    }
+
     /// Moves a game to the Wine this Deck16 has for it, where that is another
     /// than the one it was installed with. Nothing to do for most games and
     /// most starts. If it does not work, the game runs as before.

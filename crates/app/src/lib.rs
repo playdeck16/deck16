@@ -1835,6 +1835,9 @@ pub fn run() {
                     keeper.save();
                 }
             }
+            if let (tauri::RunEvent::Exit, Some(shell)) = (event, app.try_state::<Shell>()) {
+                shell.stop_installing();
+            }
         });
 }
 

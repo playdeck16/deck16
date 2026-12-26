@@ -406,6 +406,15 @@ impl Port {
         Turn::taken(&self.turn())
     }
 
+    /// Ends every build under way, before Deck16 itself ends: what builds is
+    /// no part of it and would go on alone, for half an hour with all the
+    /// processor has. The parts that are done stay done.
+    pub fn end_builds() {
+        for port in PORTS.iter().filter(|port| port.is_building()) {
+            crate::wine::end_all(port.title);
+        }
+    }
+
     /// Puts the program back as it was before a build that never came to an
     /// end, because Deck16 was closed in the middle of it. Only for whoever
     /// knows that no build is underway.
@@ -748,6 +757,9 @@ impl Port {
         cancel: &Cancel,
         tell: &mut dyn FnMut(Progress),
     ) -> Result<(), InstallError> {
+        // What is left of a build whose Deck16 was ended by force would work
+        // on the same files.
+        crate::wine::end_all(self.title);
         let driver = root.join(DRIVER);
         let text = match self.build {
             Build::OwnSetup { setup } => driver_text(setup),

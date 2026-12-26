@@ -1744,6 +1744,13 @@ fn arguments(emulator: &Emulator, data: &Path, game: &Game, screen: Screen) -> V
         sent.push("--storage_root".into());
         sent.push(xenia_home(Os::Windows, data).into());
     }
+    if cfg!(target_os = "macos") && emulator.id == "xenia" {
+        // Left to itself it writes its log beside its program, into an
+        // application. macOS refuses that and says so to the user.
+        let mut log = OsString::from("--log_file=");
+        log.push(xenia_home(Os::Macos, data).join("xenia.log"));
+        sent.push(log);
+    }
     let others = [&start.before, shown, &start.game]
         .into_iter()
         .flatten()
@@ -2441,6 +2448,19 @@ mod tests {
             home.join("config/config.yml")
         );
         assert_eq!(rpcs3_settings(Os::Linux, &home), home.join("config.yml"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn xenia_keeps_its_log_out_of_its_application() {
+        let xenia = Emulator::for_title("ut3x360").unwrap();
+        let game = Game {
+            path: "/games/ut3.iso".into(),
+            begins: None,
+        };
+        let sent = arguments(xenia, Path::new("/d"), &game, Screen::Window);
+        assert_eq!(sent[0], "--log_file=/d/.local/share/Xenia/xenia.log");
+        assert!(sent.contains(&"/games/ut3.iso".into()), "{sent:?}");
     }
 
     #[cfg(windows)]

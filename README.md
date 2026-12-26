@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/playdeck16/deck16/releases/latest/download/Deck16-macOS.dmg"><b>Download for Mac</b></a> ·
+  <a href="https://www.youtube.com/watch?v=6dGBbQH8H-c">Watch the video</a> ·
   <a href="https://playdeck16.github.io">Website</a> ·
   <a href="https://playdeck16.github.io/#discover">Try it in the browser</a>
 </p>

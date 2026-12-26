@@ -96,6 +96,25 @@ impl<'a> List<'a> {
     }
 }
 
+/// Whether a setup made with Inno Setup ends before it says it does. A
+/// signature behind it may make it longer, never shorter.
+pub(crate) fn is_cut_short(file: &Path) -> bool {
+    let mut front = Vec::new();
+    let Ok(length) = File::open(file).and_then(|file| {
+        let length = file.metadata()?.len();
+        file.take(FRONT).read_to_end(&mut front)?;
+        Ok(length)
+    }) else {
+        return false;
+    };
+    let Some(at) = front.windows(TABLE.len()).position(|bytes| bytes == TABLE) else {
+        return false;
+    };
+    let mut table = List(&front[at + TABLE.len()..]);
+    // Another revision may have its numbers in other places.
+    table.number() == Some(1) && table.number().is_some_and(|all| u64::from(all) > length)
+}
+
 /// Looks whether a file is such a setup. `None`: it is none, or one of a
 /// kind Deck16 does not know.
 pub fn open(file: &Path) -> Option<Setup> {
@@ -375,6 +394,27 @@ mod tests {
         fs::write(&file, [TABLE, &[0; 300]].concat()).unwrap();
         assert!(open(&file).is_none());
         assert!(read(&[0xff; 64], &[]).is_none());
+    }
+
+    #[test]
+    fn half_a_setup_is_told_from_a_whole_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("setup.exe");
+        assert!(!is_cut_short(&file));
+        let setup = |revision: u32, all: u32, length: usize| {
+            let numbers = [revision.to_le_bytes(), all.to_le_bytes()].concat();
+            let mut bytes = [b"MZ", TABLE, &numbers].concat();
+            bytes.resize(length, 0);
+            fs::write(&file, bytes).unwrap();
+            is_cut_short(&file)
+        };
+        assert!(setup(1, 5000, 4999));
+        assert!(!setup(1, 5000, 5000));
+        // With a signature behind it.
+        assert!(!setup(1, 5000, 7000));
+        assert!(!setup(2, 5000, 4999));
+        fs::write(&file, b"MZ").unwrap();
+        assert!(!is_cut_short(&file));
     }
 
     /// With a setup of one's own: `DECK16_GOG_SETUP=... cargo test -- --ignored`.

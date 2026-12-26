@@ -5,6 +5,7 @@
 //! nothing.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -503,6 +504,72 @@ fn xbox_program(file: &mut dyn Source, begins: u64) -> io::Result<Option<Program
     Ok(None)
 }
 
+/// Whether an image of a disc for the Xbox or the Xbox 360 ends before the
+/// files its folders name do. Only the folders are read for this.
+pub(crate) fn is_cut_short(path: &Path) -> bool {
+    File::open(path)
+        .and_then(|mut file| {
+            let size = file.metadata()?.len();
+            ends_too_early(&mut file, size)
+        })
+        .unwrap_or(false)
+}
+
+fn ends_too_early(file: &mut dyn Source, size: u64) -> io::Result<bool> {
+    let [second, third] = XBOX_360_GAME_PARTS;
+    let mut begins = None;
+    for place in [0, XBOX_GAME_PART, second, third] {
+        if read_at(file, place + XBOX_HEADER, 20)? == XBOX_MARK {
+            begins = Some(place);
+            break;
+        }
+    }
+    let Some(begins) = begins else {
+        return Ok(false);
+    };
+    let header = read_at(file, begins + XBOX_HEADER, 28)?;
+    let (Some(root), Some(length)) = (number(&header, 20), number(&header, 24)) else {
+        return Ok(true);
+    };
+    let mut folders = vec![(root, length)];
+    let mut known = HashSet::from([root]);
+    while let Some((sector, length)) = folders.pop() {
+        let start = begins + sector * SECTOR;
+        if start + length > size {
+            return Ok(true);
+        }
+        let folder = read_at(file, start, length)?;
+        let mut open = vec![0];
+        let mut seen = HashSet::new();
+        while let Some(at) = open.pop() {
+            let Some(entry) = folder.get(at..at + 14).filter(|_| seen.insert(at)) else {
+                continue;
+            };
+            for link in [&entry[0..2], &entry[2..4]] {
+                let link = usize::from(u16::from_le_bytes([link[0], link[1]]));
+                if link != 0 && link != 0xffff {
+                    open.push(link * 4);
+                }
+            }
+            let (Some(sector), Some(length)) = (number(entry, 4), number(entry, 8)) else {
+                continue;
+            };
+            // Without a name it is the empty end of a list.
+            if entry[13] == 0 || entry[13] == 0xff || length == 0 {
+                continue;
+            }
+            if entry[12] & 0x10 == 0 {
+                if begins + sector * SECTOR + length > size {
+                    return Ok(true);
+                }
+            } else if known.len() < MOST_ENTRIES && known.insert(sector) {
+                folders.push((sector, length));
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The number of the title in a program for the Xbox 360. Everything in it
 /// is written with the large end first.
 fn title_number(program: &[u8]) -> Option<u32> {
@@ -790,6 +857,35 @@ pub(crate) mod tests {
             serde_json::to_string(&Console::Xbox360).unwrap(),
             "\"xbox360\""
         );
+    }
+
+    #[test]
+    fn half_a_disc_of_an_xbox_is_told_from_a_whole_one() {
+        let short =
+            |disc: &[u8]| ends_too_early(&mut Cursor::new(disc), disc.len() as u64).unwrap();
+        for begins in [0, XBOX_360_GAME_PARTS[1] as usize] {
+            let mut disc = xbox_360_disc(begins, UT3_FOR_XBOX_360);
+            let folder = begins + 40 * 2048;
+            // The program has a length, and a folder beside it a film.
+            put(&mut disc, folder, &[8, 0, 0, 0]);
+            put(&mut disc, folder + 8, &4096u32.to_le_bytes());
+            put(&mut disc, folder + 32 + 4, &50u32.to_le_bytes());
+            put(&mut disc, folder + 32 + 8, &2048u32.to_le_bytes());
+            put(&mut disc, folder + 32 + 12, b"\x10\x06Movies");
+            let movies = begins + 50 * 2048;
+            put(&mut disc, movies + 4, &60u32.to_le_bytes());
+            put(&mut disc, movies + 8, &2500u32.to_le_bytes());
+            put(&mut disc, movies + 13, b"\x09intro.bik");
+            // Whole, and whole without the empty end of the disc.
+            assert!(!short(&disc));
+            assert!(!short(&disc[..begins + 60 * 2048 + 2500]));
+            // The film, the folder and the first folder end too early.
+            assert!(short(&disc[..begins + 60 * 2048 + 2499]));
+            assert!(short(&disc[..begins + 50 * 2048 + 100]));
+            assert!(short(&disc[..begins + 40 * 2048 + 100]));
+        }
+        assert!(!short(&[0; 4096]));
+        assert!(!short(b""));
     }
 
     #[test]

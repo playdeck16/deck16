@@ -433,9 +433,7 @@ pub fn look_and_tell(
             Source::Packed { archive, .. } => std::slice::from_ref(archive),
         };
         // A game on half a disc would only fail later, after a long wait.
-        let cut_short = files
-            .iter()
-            .any(|file| crate::extract::iso::is_cut_short(file));
+        let cut_short = files.iter().any(|file| is_cut_short(file));
         if cut_short || (silent && files.first().is_some_and(|file| is_damaged(file, context))) {
             find.what = What::Unknown;
             find.note = Some(Note::Damaged);
@@ -1017,6 +1015,14 @@ fn carried_on(image: &Path, context: &Context, go_on: &mut dyn FnMut() -> bool) 
     matches!(found.what, What::Additions { .. } | What::Textures { .. }).then_some(found)
 }
 
+/// Whether a disc or a setup ends before it says it does.
+fn is_cut_short(file: &Path) -> bool {
+    let name = file_name(file);
+    crate::extract::iso::is_cut_short(file)
+        || (has(&name, IMAGES) && recognise::is_cut_short(file))
+        || (has(&name, &["exe"]) && crate::install::gog::is_cut_short(file))
+}
+
 /// Whether a file nobody could read anything out of is a damaged one: an
 /// archive that cannot be listed though it begins like one, or a disc of
 /// exactly the size of a known one.
@@ -1045,7 +1051,6 @@ fn is_closed(file: &Path) -> bool {
     fs::File::open(file).is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
-/// The game a disc or a setup is for, by the names around it.
 /// A recorded match, told by its ending and by what it names: which game
 /// it is of, and what that game lacks to show it. Three of the games end
 /// their recordings alike; one that does not say whose it is goes to the
@@ -1087,6 +1092,7 @@ fn recording(file: &Path, context: &Context) -> (What, Option<Note>) {
     (what, None)
 }
 
+/// The game a disc or a setup is for, by the names around it.
 fn game_of(names: &[String], files: &[PathBuf], context: &Context) -> What {
     if let Some(game) = names.iter().find_map(|name| game_named(name)) {
         return What::Game {
@@ -4083,6 +4089,18 @@ mod tests {
         // Some programs leave out the empty end of a disc.
         image.resize(3800 * 2048, 0);
         assert_eq!(note("disc.iso", &image, &context), None);
+        // A disc for a console whose first folder lies behind its end, and a
+        // setup by its right name that says it is longer.
+        let mut image = vec![0; 34 * 2048];
+        image[32 * 2048..32 * 2048 + 20].copy_from_slice(b"MICROSOFT*XBOX*MEDIA");
+        image[32 * 2048 + 20..32 * 2048 + 24].copy_from_slice(&40u32.to_le_bytes());
+        image[32 * 2048 + 24..32 * 2048 + 28].copy_from_slice(&2048u32.to_le_bytes());
+        let name = "Unreal Tournament 3 (Xbox 360).iso";
+        assert_eq!(note(name, &image, &context), Some(Note::Damaged));
+        let mark = b"rDlPtS\xcd\xe6\xd7\x7b\x0b\x2a\x01\0\0\0\0\0\0\x01";
+        let half = [&program::tests::front()[..], b"Inno Setup", mark].concat();
+        let name = "setup_unreal_2_-_the_awakening.exe";
+        assert_eq!(note(name, &half, &context), Some(Note::Damaged));
         // The size of a small file says nothing.
         context.known.clear();
         assert_eq!(note("disc.iso", &[0; 9000], &context), None);

@@ -406,8 +406,9 @@ export class App {
     this.#asking = true;
     try {
       if (this.state.installed[game]?.needs_key && !(await askKey(this, game))) return;
-      // What UT4's says is about playing online; a map of one's own is not.
-      const apart = game === "ut4" && first.map !== undefined;
+      // What UT4's says is about playing online; a map of one's own is not,
+      // nor is a demo.
+      const apart = game === "ut4" && (first.map !== undefined || first.demo !== undefined);
       if (hasHint(game) && !apart && !this.#hinted.has(game) && !this.start.settings.interface[`hint-${game}`]) {
         if (!(await tellBefore(this, game))) return;
         this.#hinted.add(game);

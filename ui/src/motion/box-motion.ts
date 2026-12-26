@@ -164,6 +164,8 @@ export class BoxMotion {
     this.#turnTarget = this.#rest;
     this.#tilt = { position: 0, velocity: 0 };
     this.#springing = false;
+    // The throw is over: the next hand begins anew.
+    this.#thrown = false;
   }
 
   // ------------------------------------------------------------ grabbing

@@ -2,9 +2,10 @@
 
 # Getting Deck16
 
-There is no download yet. When there is one, it will be under
-[Releases](https://github.com/playdeck16/deck16/releases). Until then you can
-[build it yourself](building.md).
+[Download the DMG](https://github.com/playdeck16/deck16/releases/latest/download/Deck16-macOS.dmg),
+open it and drag Deck16 into your Applications folder. All versions are under
+[Releases](https://github.com/playdeck16/deck16/releases), each with its checksum. If you'd
+rather [build it yourself](building.md), you can do that too.
 
 ## Why does macOS warn me?
 

@@ -17,6 +17,7 @@ the code, or build it yourself.
 
 | Who | What for |
 | --- | --- |
+| Deck16's own website | once a day, whether there is a newer list of versions. It learns the name "Deck16", nothing about you. Like with every website, its host GitHub sees your IP address |
 | GitHub | OldUnreal's patches, Wine, emulators |
 | Internet Archive | Unreal Gold and UT99, whole or in parts, pictures and manuals in The Vault |
 | OldUnreal | UT2004 |

@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
@@ -119,7 +120,7 @@ pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
                 composer: known.composer.clone(),
                 uncertain: known.verify,
                 number: file,
-                kind: file.map(|_| kind(&music.format)),
+                kind: file.map(|at| files[at].kind()),
                 parts: file.and_then(parts),
             }
         })
@@ -133,7 +134,7 @@ pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
                 composer: None,
                 uncertain: false,
                 number: Some(at),
-                kind: Some(kind(&music.format)),
+                kind: Some(files[at].kind()),
                 parts: parts(at),
             }),
     );
@@ -183,6 +184,12 @@ pub fn recording(
             },
             bytes: fs::read(path)?,
         }),
+        Source::Packed(path) => Ok(Recording {
+            bytes: ue3::ogg_in(&fs::read(path)?)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(missing)?,
+            media_type: "audio/ogg",
+        }),
         Source::Wave(path, wave) => Ok(Recording {
             bytes: ue3::recording(path, wave)?,
             media_type: "audio/ogg",
@@ -201,6 +208,8 @@ pub fn recording(
 /// Where a recording is.
 enum Source {
     Whole(PathBuf),
+    /// An Ogg recording in a package of the older games.
+    Packed(PathBuf),
     Wave(PathBuf, ue3::Wave),
     Asset(PathBuf, ue4::Asset),
     Banked(PathBuf, xbox::Wave),
@@ -212,14 +221,29 @@ struct Piece {
     parts: Vec<Source>,
 }
 
-/// Tracker modules go to their own player; Ogg recordings, those in UT3's
-/// packages too, are streams.
-fn kind(format: &str) -> &'static str {
-    if format == "umx" {
-        "module"
-    } else {
-        "stream"
+impl Piece {
+    /// Tracker modules go to their own player; Ogg recordings, those in
+    /// packages too, are streams.
+    fn kind(&self) -> &'static str {
+        let module = |part: &Source| {
+            matches!(part, Source::Whole(path)
+                if path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("umx")))
+        };
+        if self.parts.iter().any(module) {
+            "module"
+        } else {
+            "stream"
+        }
     }
+}
+
+/// Unreal's patches can play Ogg recordings too, and bring some in packages
+/// that look like those of the modules from outside.
+fn holds_a_recording(path: &Path) -> bool {
+    let mut start = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(4096).read_to_end(&mut start))
+        .is_ok_and(|_| start.windows(4).any(|four| four == b"OggS"))
 }
 
 /// What was found in each game, by its program. Looking through the packages
@@ -253,7 +277,11 @@ fn found(place: &Place, format: &str) -> Vec<Piece> {
             .into_iter()
             .map(|path| Piece {
                 name: stem(&path).to_owned(),
-                parts: vec![Source::Whole(path)],
+                parts: vec![if format == "umx" && holds_a_recording(&path) {
+                    Source::Packed(path)
+                } else {
+                    Source::Whole(path)
+                }],
             })
             .collect(),
         "upk" => packages(place),
@@ -731,6 +759,27 @@ mod tests {
             println!("{} {:?}", track.title, begun.elapsed());
             fs::write(out.join(format!("{game}-{}.wav", track.title)), music.bytes).unwrap();
         }
+    }
+
+    #[test]
+    fn a_recording_in_a_package_of_the_older_games_plays_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let music = place.data_dir.join("Music");
+        fs::create_dir_all(&music).unwrap();
+        let ogg = ue3::tests::two_pages();
+        let package = [b"package of music".to_vec(), ogg.clone(), b"end".to_vec()].concat();
+        fs::write(music.join("BeyondTheSun.umx"), package).unwrap();
+        fs::write(music.join("Neve.umx"), b"a module").unwrap();
+
+        let tracks = soundtrack("unreal", Some(&place)).unwrap().tracks;
+        let named = |title: &str| tracks.iter().find(|track| track.title == title).unwrap();
+        let recorded = named("Beyond the Sun (Short Version)");
+        assert_eq!(recorded.kind, Some("stream"));
+        let played = recording("unreal", &place, recorded.number.unwrap(), 0).unwrap();
+        assert_eq!(played.media_type, "audio/ogg");
+        assert_eq!(played.bytes, ogg);
+        assert_eq!(named("Red Blossom").kind, Some("module"));
     }
 
     #[test]

@@ -8,7 +8,11 @@
   "https://liandri.beyondunreal.com/Unreal_music",
   "Wikipedia: Unreal (series) soundtracks",
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Championship.html",
-  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Championship_2:_The_Liandri_Conflict.html"
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Championship_2:_The_Liandri_Conflict.html",
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_-_Return_to_Na_Pali.html",
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament_2003.html",
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament_3.html",
+  "https://vgmonline.net/?p=13639"
  ],
  "official_releases": [
   {
@@ -178,9 +182,94 @@
      "file": "Newmca16",
      "title": "Unreal #16",
      "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Title",
+     "title": "Return to Na Pali",
+     "composer": "Alexander Brandon & Michiel van den Bos"
+    },
+    {
+     "file": "Return",
+     "title": "Interlude II",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Inter",
+     "title": "Intermission",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Twilight",
+     "title": "Twilight Horizon",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Neve",
+     "title": "Red Blossom",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Starseek",
+     "title": "Star Seeker",
+     "composer": "Alexander Brandon",
+     "verify": true
+    },
+    {
+     "file": "Moroset",
+     "title": "Infiltration",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Opal",
+     "title": "ALF",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "SpaceMarines",
+     "title": "Dirt (Shock Troops)",
+     "composer": "Khyron"
+    },
+    {
+     "file": "Sacred",
+     "title": "Desert Sunset",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Journey",
+     "title": "Savana",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Found99",
+     "title": "Circuitry",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Boundary",
+     "title": "Black Wind",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Watcher",
+     "title": "Watcher of the Skies",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "Gala",
+     "title": "The Walking",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Mountain",
+     "title": "Jump In The Void",
+     "composer": "Michiel van den Bos"
+    },
+    {
+     "file": "BeyondTheSun",
+     "title": "Beyond the Sun (Short Version)",
+     "composer": "Shivaxi & DJ K.R."
     }
-   ],
-   "todo": "Return to Na Pali / Unreal Gold extra tracks not mapped yet; show file name as fallback title."
+   ]
   },
   "ut99": {
    "format": "umx",
@@ -656,9 +745,17 @@
      "file": "SDG-ONS08",
      "title": "Onslaught 8",
      "composer": "Will Nevins"
+    },
+    {
+     "file": "KR-UT2004_Intro_v2",
+     "title": "Intro (Version 2)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "APubWithNoBeer",
+     "title": "A Pub with No Beer"
     }
-   ],
-   "todo": "Album also has 'Menu UT2K4 Version 2' and 'Intro UT2K4 Version 2'; file names unknown, use file name as fallback."
+   ]
   },
   "ut3": {
    "format": "upk",
@@ -791,7 +888,7 @@
     },
     {
      "file": "A_Music_RomNecris01",
-     "title": "Nekrimanci",
+     "title": "Necrimanci",
      "composer": "Rom Di Prisco"
     },
     {
@@ -802,12 +899,12 @@
     {
      "file": null,
      "title": "Necris Attacks (Extended Version)",
-     "composer": "Rom Di Prisco"
+     "composer": "Jesper Kyd"
     },
     {
      "file": null,
      "title": "Outpost (Extended Version)",
-     "composer": "Rom Di Prisco"
+     "composer": "Jesper Kyd"
     },
     {
      "file": null,
@@ -821,7 +918,7 @@
     },
     {
      "file": "A_Music_RomAsia01",
-     "title": "Temple of Shambala",
+     "title": "Temple of Shambhala",
      "composer": "Rom Di Prisco"
     },
     {
@@ -1028,6 +1125,41 @@
      "file": "Menu1",
      "title": "Menu 1",
      "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-CollisionCourse",
+     "title": "Collision Course",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Infiltrate",
+     "title": "Infiltrate",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-SkyScraper",
+     "title": "Sky Scraper",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-Slaughter",
+     "title": "Slaughter",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "KR-MenuMusic-v2",
+     "title": "Menu Music (V2)",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Intro Music",
+     "title": "Intro",
+     "composer": "Kevin Riepl"
+    },
+    {
+     "file": "Mech8",
+     "title": "Mechanism Eight",
+     "composer": "Andrew Sega (Necros)"
     },
     {
      "file": "Level1",

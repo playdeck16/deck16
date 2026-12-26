@@ -387,6 +387,8 @@ fn exact(game: &str) -> Can {
             line: true,
             straight: true,
             turn: true,
+            // By what Deck16 lays beside it, see [`crate::demos`].
+            record: crate::wine::has_nearer(),
             ..Can::default()
         },
         _ => Can::default(),

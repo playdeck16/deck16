@@ -38,6 +38,18 @@
  * to go there once its menu is open and the player is signed in, just as if
  * the address had been typed into its console.
  *
+ * And its recordings: the game can record a match and show it again, but
+ * as it was left there is no way to either. Its menu for them wants a
+ * sign-in first, a recording goes to a place on the net, and what the
+ * engine offers for the start of the program this game passes over, or it
+ * breaks the match. Here its own two functions for it are called from
+ * inside, once it is ready, and told to keep the recording on the disk,
+ * which the engine can do as well: in the folder `Saved/Demos` of the game
+ * in the user's documents, a folder for each. Started with -Deck16Record
+ * the game records every match that is played on this machine alone, from
+ * where it begins; started with -Deck16Replay= and a name it shows that
+ * recording, with the bar the game has for it.
+ *
  * And the colours of its films, see film.h.
  *
  * Nothing of the game and nothing of DXMT is changed on the disk.
@@ -528,6 +540,159 @@ static DWORD WINAPI to_server(void *unused)
     return 0;
 }
 
+/* A text and a list of texts the way the game holds them: where it is, how
+ * many letters with the zero that ends it, and how much room there is. These
+ * are only read by it. */
+struct text {
+    const WCHAR *at;
+    int count;
+    int room;
+};
+
+struct texts {
+    const struct text *at;
+    int count;
+    int room;
+};
+
+static struct text text_of(const WCHAR *words)
+{
+    struct text is = { words, lstrlenW(words) + 1, lstrlenW(words) + 1 };
+    return is;
+}
+
+/* What follows a word the game was started with, or nothing. */
+static const WCHAR *after(const WCHAR *word)
+{
+    const WCHAR *line = GetCommandLineW();
+    int i;
+    for (; *line; line++) {
+        if (*line != ' ')
+            continue;
+        for (i = 0; word[i] && line[1 + i] == word[i]; i++)
+            ;
+        if (!word[i])
+            return line + 1 + i;
+    }
+    return NULL;
+}
+
+/* For its recordings, see above. */
+static struct {
+    void **engine;
+    void **world;
+    void *(*player)(void *engine, void *world);
+    char (*in_menu)(void *player);
+    void *(*instance)(void *world);
+    char (*begun)(void *world);
+    int (*others)(void *world);
+    void *(*state)(void *world);
+    char (*started)(void *state);
+    void (*record)(void *instance, const struct text *name, const struct text *shown,
+        const struct texts *more);
+    void (*show)(void *instance, const struct text *name, void *world,
+        const struct texts *more);
+} tape;
+
+/* The recording to show, if the game was started with one. */
+static WCHAR shown[128];
+
+/* Keeps a recording on the disk: the place of the engine for that, not the
+ * one on the net the game would take. */
+#define ON_DISK L"ReplayStreamerOverride=NullNetworkReplayStreaming"
+
+static void CALLBACK roll(HWND window, UINT message, UINT_PTR id, DWORD now)
+{
+    static void *recorded;
+    static int ready;
+    void *engine = *tape.engine, *world = *tape.world, *player, *instance, *state;
+    struct text on_disk = text_of(ON_DISK), name;
+    struct texts more = { &on_disk, 1, 1 };
+    WCHAR called[64];
+    SYSTEMTIME at;
+    (void)message;
+    (void)now;
+    player = engine && world ? tape.player(engine, world) : NULL;
+    instance = player ? tape.instance(world) : NULL;
+    if (!instance || !tape.begun(world)) {
+        ready = 0;
+        return;
+    }
+    if (shown[0]) {
+        /* From its menu, as from its own list of recordings. */
+        if (!tape.in_menu(player))
+            ready = 0;
+        else if (++ready >= READY_FOR) {
+            KillTimer(window, id);
+            name = text_of(shown);
+            tape.show(instance, &name, NULL, &more);
+        }
+        return;
+    }
+    /* A match on this machine alone that has begun, each of them once. The
+     * next one may live where this one did: it has not begun at first. */
+    state = tape.state(world);
+    if (tape.in_menu(player) || tape.others(world) || !state || !tape.started(state)) {
+        ready = 0;
+        recorded = NULL;
+        return;
+    }
+    if (world == recorded || ++ready < READY_FOR)
+        return;
+    ready = 0;
+    recorded = world;
+    /* The game puts the name of the map where the two letters stand. */
+    GetLocalTime(&at);
+    wsprintfW(called, L"%%m-%04d%02d%02d-%02d%02d%02d", at.wYear, at.wMonth, at.wDay,
+        at.wHour, at.wMinute, at.wSecond);
+    name = text_of(called);
+    tape.record(instance, &name, &name, &more);
+}
+
+static DWORD WINAPI recordings(void *unused)
+{
+    HMODULE engine = GetModuleHandleW(L"UE4-Engine-Win64-Shipping.dll"), own = NULL;
+    const WCHAR *records = after(L"-Deck16Record"), *name = after(L"-Deck16Replay=");
+    HWND window = NULL;
+    int i;
+    (void)unused;
+    for (i = 0; name && name[i] && name[i] != ' ' && name[i] != '"'; i++) {
+        if (i == sizeof shown / sizeof *shown - 1)
+            return 0;
+        shown[i] = name[i];
+    }
+    if (!engine || !(shown[0] || (records && (!*records || *records == ' '))))
+        return 0;
+    for (i = 0; i < 600 && !(window && own); i++) {
+        Sleep(500);
+        own = GetModuleHandleW(L"UE4-UnrealTournament-Win64-Shipping.dll");
+        EnumWindows(largest_of_game, (LPARAM)&window);
+    }
+    if (!window || !own)
+        return 0;
+    tape.engine = (void *)GetProcAddress(engine, "?GEngine@@3PEAVUEngine@@EA");
+    tape.world = (void *)GetProcAddress(engine, "?GWorld@@3VUWorldProxy@@A");
+    tape.player = (void *)GetProcAddress(engine,
+        "?GetFirstGamePlayer@UEngine@@QEAAPEAVULocalPlayer@@PEAVUWorld@@@Z");
+    tape.instance = (void *)GetProcAddress(engine,
+        "?GetGameInstance@UWorld@@QEBAPEAVUGameInstance@@XZ");
+    tape.begun = (void *)GetProcAddress(engine, "?HasBegunPlay@UWorld@@QEBA_NXZ");
+    /* Nothing where it is played on this machine alone. */
+    tape.others = (void *)GetProcAddress(engine, "?GetNetMode@UWorld@@QEBA?AW4ENetMode@@XZ");
+    tape.state = (void *)GetProcAddress(engine,
+        "?GetGameState@UWorld@@QEBAPEAVAGameStateBase@@XZ");
+    tape.in_menu = (void *)GetProcAddress(own, "?IsMenuGame@UUTLocalPlayer@@UEAA_NXZ");
+    tape.started = (void *)GetProcAddress(own, "?HasMatchStarted@AUTGameState@@UEBA_NXZ");
+    tape.record = (void *)GetProcAddress(own,
+        "?StartRecordingReplay@UUTGameInstance@@UEAAXAEBVFString@@0AEBV?$TArray@VFString@@VFDefaultAllocator@@@@@Z");
+    tape.show = (void *)GetProcAddress(own,
+        "?PlayReplay@UUTGameInstance@@UEAAXAEBVFString@@PEAVUWorld@@AEBV?$TArray@VFString@@VFDefaultAllocator@@@@@Z");
+    if (tape.engine && tape.world && tape.player && tape.instance && tape.begun &&
+        tape.others && tape.state && tape.in_menu && tape.started && tape.record && tape.show)
+        SetTimer(window, (UINT_PTR)&tape, ASK_EVERY, roll);
+    return 0;
+}
+
 static DWORD WINAPI films(void *unused)
 {
     (void)unused;
@@ -564,6 +729,7 @@ static DWORD WINAPI start(void *unused)
     answers_may_be_older();
     besides(films);
     besides(to_server);
+    besides(recordings);
     direct3d = LoadLibraryW(L"d3d11.dll");
     create = direct3d ? GetProcAddress(direct3d, "D3D11CreateDevice") : NULL;
     if (!create)

@@ -77,6 +77,19 @@ const MAX_PACKET: usize = 4_096;
 const A_MOMENT: [u8; 8] = [0x6f, 0x12, 0x03, 0, 0, 0, 0x50, 0x07];
 /// Where Unreal Tournament 3 keeps what is the user's, in their documents.
 const OWN_3: &str = "My Games/Unreal Tournament 3/UTGame";
+/// And the one of 2014 keeps there.
+const OWN_4: &str = "UnrealTournament/Saved";
+/// What the game of 2014 is started with to record its matches, and to
+/// show a recording by its name. The game knows neither: they are read by
+/// what Deck16 lays beside it, see `packaging/wine/near.c`.
+const RECORD_4: &str = "-Deck16Record";
+const SHOW_4: &str = "-Deck16Replay=";
+
+/// Whether that is there to be laid beside the game: it comes with the app
+/// for the Mac. The tests go without the file.
+fn has_tape() -> bool {
+    cfg!(test) || crate::wine::has_nearer()
+}
 /// The settings of XMP, the part of Unreal II for several, by which its
 /// place is told from the one of the game.
 const XMP_SETTINGS: &str = "U2XMP";
@@ -140,7 +153,8 @@ pub enum DemoError {
 /// Unreal Tournament and Unreal Tournament 2003 write them where they run,
 /// beside their settings. Unreal writes them into `../Demo`, a folder
 /// beside that one, and Unreal Tournament 3 into `Demos` in its folder in
-/// the user's documents.
+/// the user's documents. So does the game of 2014 once it is told to keep
+/// them on the disk, each as a folder, see [`in_folders`].
 ///
 /// Unreal II has none: the two places in its program that put a spectator
 /// into a recording, and hand the picture to the one who was recorded, are
@@ -161,8 +175,36 @@ fn kept(game: &str, place: &Place) -> Option<(PathBuf, &'static str)> {
                 .find(|own| own.is_dir())?;
             Some((own.join("Demos"), "demo"))
         }
+        "ut4" => {
+            let own = online::documents(place)
+                .into_iter()
+                .map(|documents| documents.join(OWN_4))
+                .find(|own| own.is_dir())?;
+            Some((own.join("Demos"), "demo"))
+        }
         _ => None,
     }
+}
+
+/// Whether a game keeps each recording as a folder. The one of 2014 does:
+/// in it lie the recording under the name of the folder, what it says of
+/// itself, and the moments one can jump to.
+fn in_folders(game: &str) -> bool {
+    game == "ut4"
+}
+
+/// The size of everything in a folder.
+fn size_of(folder: &Path) -> u64 {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            Some(match meta.is_dir() {
+                true => size_of(&entry.path()),
+                false => meta.len(),
+            })
+        })
+        .sum()
 }
 
 /// Whether a place is the one of XMP.
@@ -235,6 +277,13 @@ pub enum Told {
 /// time it looks for it. Read in the program of version 227k; started with
 /// such a file, its notes had no word of it. It is asked later as well.
 ///
+/// The game of 2014 is told by a word it is started with, which what Deck16
+/// lays beside it reads, see [`RECORD_4`]: in its menu a sign-in stands
+/// before its recordings, and what the engine takes at its start for one
+/// this game passes over. Seen on the screen on 2026-12-26: a match against
+/// bots recorded from its beginning, closed with the window, and shown
+/// again with the game's own bar for it.
+///
 /// Unreal Tournament 3 shows its table of scores first where a recording
 /// begins before its match, and holds the recording until "READY" is
 /// pressed there; one made by [`record`] begins that way. The game counts
@@ -244,6 +293,7 @@ pub enum Told {
 pub fn shows(game: &str, place: &Place) -> Option<Told> {
     match game {
         "ut2004" | "unreal" => early_pads::asks_later(game, place).then_some(Told::Later),
+        "ut4" => has_tape().then_some(Told::AtStart),
         _ => Some(Told::AtStart),
     }
 }
@@ -276,18 +326,29 @@ pub fn list(game: &str, place: &Place) -> Option<Vec<Demo>> {
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            let right = path.extension()?.eq_ignore_ascii_case(ending);
-            let meta = entry.metadata().ok()?;
-            if !right || !meta.is_file() {
-                return None;
-            }
-            let name = path.file_stem()?.to_string_lossy().into_owned();
+            let (name, file) = match in_folders(game) {
+                true => {
+                    let name = path.file_name()?.to_string_lossy().into_owned();
+                    let file = path.join(format!("{name}.{ending}"));
+                    (name, file)
+                }
+                false => {
+                    let right = path.extension()?.eq_ignore_ascii_case(ending);
+                    let name = path.file_stem()?.to_string_lossy().into_owned();
+                    right.then(|| (name, path.clone()))?
+                }
+            };
+            let meta = fs::metadata(&file).ok().filter(fs::Metadata::is_file)?;
             let time = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+            let size = match in_folders(game) {
+                true => size_of(&path),
+                false => meta.len(),
+            };
             Some(Demo {
                 playable: shown && is_plain(&name),
                 name,
                 path,
-                size: meta.len(),
+                size,
                 time: time.as_secs(),
             })
         })
@@ -343,6 +404,10 @@ pub fn prepare(
         .into_iter()
         .flatten()
         .any(|demo| demo.playable && demo.name == name);
+    if known && game == "ut4" {
+        arguments.push(format!("{SHOW_4}{name}"));
+        return Ok(Told::AtStart);
+    }
     let folder = run_in(game, place);
     let (Some(folder), Some(told)) = (folder.filter(|_| known), shows(game, place)) else {
         return Err(io::Error::new(
@@ -638,6 +703,12 @@ pub fn record(
     arguments: &mut Vec<String>,
 ) -> io::Result<Option<String>> {
     let command = match (game, map) {
+        ("ut4", _) => {
+            if has_tape() {
+                arguments.push(RECORD_4.to_owned());
+            }
+            return Ok(None);
+        }
         ("ut99", _) => "ShowObjectives".to_owned(),
         ("ut2004", Some(_)) => format!("demorec {PATTERN}"),
         ("ut3", Some(map)) => format!("demorec {}-{PATTERN_3}", fitting(map)),
@@ -881,6 +952,10 @@ pub fn missing(place: &Place, inside: &Inside) -> Vec<String> {
 /// [`missing`]. `None`: there is no such recording.
 pub fn lacks(game: &str, place: &Place, name: &str) -> Option<Vec<String>> {
     let demo = find(game, place, name)?;
+    if in_folders(game) {
+        // Such a recording does not begin with a list of files.
+        return Some(Vec::new());
+    }
     // Only the game of 2004 keeps files with their generation in the name.
     let inside = inside(&demo.path, game == "ut2004").ok()?;
     Some(missing(place, &inside))
@@ -941,7 +1016,7 @@ pub struct Taken {
 /// Whether this very recording is among the game's own already, under the
 /// name it would get there.
 pub fn is_there(game: &str, place: &Place, file: &Path) -> bool {
-    let Some((folder, ending)) = kept(game, place) else {
+    let Some((folder, ending)) = kept(game, place).filter(|_| !in_folders(game)) else {
         return false;
     };
     let name = fitting(&stem(&file.to_string_lossy()));
@@ -952,7 +1027,8 @@ pub fn is_there(game: &str, place: &Place, file: &Path) -> bool {
 /// the game can be told. Nothing that is there is replaced: the same
 /// recording stays as it is, and another one of the same name gets a number.
 pub fn take(game: &str, place: &Place, file: &Path) -> io::Result<Taken> {
-    let Some((folder, ending)) = kept(game, place) else {
+    // A recording that is a folder is not brought as one file.
+    let Some((folder, ending)) = kept(game, place).filter(|_| !in_folders(game)) else {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "the game keeps no recordings",
@@ -1020,13 +1096,38 @@ pub fn rename(game: &str, place: &Place, name: &str, to: &str) -> Result<String,
     if to == name {
         return Ok(to.to_owned());
     }
-    let target = folder.join(format!("{to}.{ending}"));
+    let target = match in_folders(game) {
+        true => folder.join(to),
+        false => folder.join(format!("{to}.{ending}")),
+    };
     // Where capitals do not count, the old name is in the way of itself.
     if target.exists() && !one_file(&target, &demo.path) {
         return Err(DemoError::Taken);
     }
     fs::rename(&demo.path, &target)?;
+    if in_folders(game) {
+        // The game looks in the folder for files of the same name.
+        if let Err(error) = named_anew(&target, name, to) {
+            let _ = named_anew(&target, to, name);
+            let _ = fs::rename(&target, &demo.path);
+            return Err(error.into());
+        }
+    }
     Ok(to.to_owned())
+}
+
+/// Gives the files in a folder that are called like it another name; what
+/// follows the first dot stays.
+fn named_anew(folder: &Path, from: &str, to: &str) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let rest = name.strip_prefix(from).filter(|rest| rest.starts_with('.'));
+        if let Some(rest) = rest.filter(|_| entry.path().is_file()) {
+            fs::rename(entry.path(), folder.join(format!("{to}{rest}")))?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether two names stand for one and the same file.
@@ -1580,6 +1681,84 @@ mod tests {
         assert!(fits("DM-Deck-12-23-2026-38467123"));
         assert_eq!(rename("ut3", &place, "cup", "final").unwrap(), "final");
         assert!(own.join("Demos/final.demo").is_file());
+    }
+
+    /// The game of 2014 as Deck16 keeps it on a Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_game_of_2014_keeps_each_recording_as_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let drive = dir.path().join("windows/ut4/drive_c");
+        let game = drive.join("Games/UT4");
+        let binaries = game.join("Engine/Binaries/Win64");
+        fs::create_dir_all(&binaries).unwrap();
+        let place = Place {
+            install_dir: game.clone(),
+            data_dir: game.clone(),
+            executable: binaries.join("UE4-Win64-Shipping.exe"),
+            settings: None,
+        };
+        assert_eq!(list("ut4", &place), None);
+        let own = drive.join("users/somebody/Documents").join(OWN_4);
+        fs::create_dir_all(own.join("Config")).unwrap();
+        assert_eq!(list("ut4", &place), Some(Vec::new()));
+        let demos = own.join("Demos");
+        let made = demos.join("Deck16-20261226-031500");
+        fs::create_dir_all(made.join("checkpoints")).unwrap();
+        for (file, bytes) in [
+            ("Deck16-20261226-031500.demo", 700),
+            ("Deck16-20261226-031500.header", 20),
+            ("Deck16-20261226-031500.replayinfo", 9),
+            ("checkpoints/checkpoint0.cp", 100),
+        ] {
+            fs::write(made.join(file), vec![0; bytes]).unwrap();
+        }
+        // A folder without a recording of its name is none, nor is a file.
+        fs::create_dir_all(demos.join("empty")).unwrap();
+        fs::write(demos.join("loose.demo"), "x").unwrap();
+        let all = list("ut4", &place).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (all[0].name.as_str(), all[0].size),
+            ("Deck16-20261226-031500", 829)
+        );
+        assert_eq!(all[0].path, made);
+        assert!(all[0].playable);
+        // It names no files, and is not brought as a file.
+        assert_eq!(lacks("ut4", &place, &all[0].name), Some(Vec::new()));
+        assert!(take("ut4", &place, &demos.join("loose.demo")).is_err());
+        assert!(!is_there("ut4", &place, &demos.join("loose.demo")));
+
+        // The game is told by what it is started with: no file, no map.
+        let mut arguments = Vec::new();
+        let told = prepare("ut4", &place, &all[0].name, &mut arguments).unwrap();
+        assert_eq!(told, Told::AtStart);
+        assert_eq!(arguments, ["-Deck16Replay=Deck16-20261226-031500"]);
+        assert!(prepare("ut4", &place, "never", &mut Vec::new()).is_err());
+        let mut arguments = Vec::new();
+        assert_eq!(record("ut4", &place, None, &mut arguments).unwrap(), None);
+        assert_eq!(arguments, ["-Deck16Record"]);
+
+        // Another name goes to the folder and to the files called like it.
+        assert_eq!(
+            rename("ut4", &place, &all[0].name, "final").unwrap(),
+            "final"
+        );
+        let after = demos.join("final");
+        for file in [
+            "final.demo",
+            "final.header",
+            "final.replayinfo",
+            "checkpoints/checkpoint0.cp",
+        ] {
+            assert!(after.join(file).is_file(), "{file}");
+        }
+        assert!(!made.exists());
+        assert_eq!(list("ut4", &place).unwrap()[0].name, "final");
+        fs::create_dir_all(demos.join("other")).unwrap();
+        fs::write(demos.join("other/other.demo"), "x").unwrap();
+        let taken = rename("ut4", &place, "final", "other").unwrap_err();
+        assert!(matches!(taken, DemoError::Taken));
     }
 
     #[test]

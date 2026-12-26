@@ -14,10 +14,10 @@ import { button, segment } from "./controls.ts";
 import { toast } from "./toast.ts";
 
 /** The games whose recordings Deck16 lists. */
-export const DEMO_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3", "unreal2"];
+export const DEMO_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3", "ut4", "unreal2"];
 /** Of those, the ones Deck16 can have record: the match it starts, and with
  *  Unreal the mission of its story. */
-const RECORDING_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3"];
+const RECORDING_GAMES: readonly string[] = ["ut99", "unreal", "ut2003", "ut2004", "ut3", "ut4"];
 /** The word that ends a recording in the console, where it is another. */
 const STOPS: Readonly<Record<string, string>> = { ut3: "demostop" };
 /** Where the core cannot have a game show a recording, the card says where
@@ -41,13 +41,20 @@ const FIRST = 3;
 const NAMED = 3;
 
 /** What a game records once it is told to. Unreal Tournament records
- *  everything, the one of 2004 also on servers, the others only what Deck16
- *  starts: a match, or a mission of Unreal. */
-const RECORDS: Readonly<Record<string, "demos.autoAll" | "demos.autoStarted" | "demos.autoMission">> = {
+ *  everything, the one of 2004 also on servers, the one of 2014 every match
+ *  against bots, the others only what Deck16 starts: a match, or a mission
+ *  of Unreal. */
+type Records = "demos.autoAll" | "demos.autoStarted" | "demos.autoMission" | "demos.autoBots";
+const RECORDS: Readonly<Record<string, Records>> = {
   ut99: "demos.autoAll",
   ut2004: "demos.autoStarted",
   unreal: "demos.autoMission",
+  ut4: "demos.autoBots",
 };
+/** The game that keeps a recording as a folder and has no console command
+ *  for one: nothing is dropped there, and what its card says of both is
+ *  another line. */
+const IN_FOLDERS: readonly string[] = ["ut4"];
 const recordsText = (app: App, game: string): string => app.text(RECORDS[game] ?? "demos.autoMatch");
 
 /** Files a game lacks, the first by name. `one` and `more` are the texts
@@ -316,7 +323,9 @@ export function demoRows(app: App, game: string): HTMLElement {
         ? h("p", { class: "note" }, app.text("demos.readyFirst"))
         : "",
       keyed && demos.some((demo) => demo.playable) ? h("p", { class: "note" }, app.text("demos.xmpEnd")) : "",
-      h("p", { class: "note others" }, app.text("demos.others", { stop: STOPS[game] ?? "stopdemo" })),
+      IN_FOLDERS.includes(game)
+        ? h("p", { class: "note others" }, app.text("demos.ownBar"))
+        : h("p", { class: "note others" }, app.text("demos.others", { stop: STOPS[game] ?? "stopdemo" })),
     );
   };
   const load = async () => {

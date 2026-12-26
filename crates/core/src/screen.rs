@@ -517,6 +517,31 @@ pub fn takes_full_screen(game: &str, size: (u32, u32)) -> bool {
 /// Where the second engine keeps how it draws with Direct3D.
 const DIRECT3D: &str = "D3DDrv.D3DRenderDevice";
 
+/// The version of Unreal II, which it notes as its first run.
+const UNREAL2_VERSION: &str = "2001";
+
+/// What Unreal II lays by itself on its first run, beside a full screen of
+/// 800 x 600 whatever its settings say: it does not know the graphics of
+/// today and goes by the most careful of its choices.
+const UNREAL2_FIRST: [(&str, &str); 4] = [
+    ("TextureDetail", "Medium"),
+    ("SkinDetail", "Medium"),
+    ("BlobShadows", "True"),
+    ("ShadowResolution", "64"),
+];
+
+/// The settings of Unreal II as they are after its first run, but with the
+/// size that was laid. Settings of a game that has run stay.
+fn after_first_run(text: &str) -> String {
+    if value_of(text, "FirstRun", "FirstRun") != Some("0") {
+        return text.to_owned();
+    }
+    let answered = with_value(text, "FirstRun", "FirstRun", UNREAL2_VERSION);
+    UNREAL2_FIRST.iter().fold(answered, |text, (key, value)| {
+        with_value(&text, SECTIONS[1], key, value)
+    })
+}
+
 /// Writes that size into the settings of a game that takes a full screen of
 /// its own in it, whatever was there: the one the game comes with is larger
 /// than the screen, and the game then takes the screen's own, where nothing
@@ -539,7 +564,8 @@ pub fn lay_full_screen(
     let source = fs::canonicalize(file)?;
     let (text, encoding) = read(&source)?;
     let section = SECTIONS[1];
-    let mut after = with_value(&text, section, "StartupFullscreen", "True");
+    let mut after = after_first_run(&text);
+    after = with_value(&after, section, "StartupFullscreen", "True");
     after = with_value(&after, section, "FullscreenViewportX", &size.0.to_string());
     after = with_value(&after, section, "FullscreenViewportY", &size.1.to_string());
     after = with_value(
@@ -1449,6 +1475,24 @@ mod tests {
             value_of(&text, "D3DDrv.D3DRenderDevice", "DesiredRefreshRate"),
             Some("60")
         );
+        // Never run: it would go back to 800 x 600 by itself, once. Told that
+        // it has run, it keeps the size, with the details it would have taken.
+        let fresh = came.replace('\n', "\r\n");
+        let fresh = format!("[FirstRun]\r\nFirstRun=0\r\n{fresh}");
+        let fresh = fresh.replace("StartupFull", "TextureDetail=High\r\nStartupFull");
+        let details = |text: &str| {
+            fs::write(&file, text).unwrap();
+            lay_full_screen("unreal2", &place, own.size, None).unwrap();
+            let text = fs::read_to_string(&file).unwrap();
+            ["FirstRun FirstRun", "WinDrv.WindowsClient TextureDetail"].map(|name| {
+                let (section, key) = name.split_once(' ').unwrap();
+                value_of(&text, section, key).unwrap().to_owned()
+            })
+        };
+        assert_eq!(details(&fresh), ["2001", "Medium"]);
+        // What somebody chose after that stays.
+        let run = fresh.replace("FirstRun=0", "FirstRun=2001");
+        assert_eq!(details(&run), ["2001", "High"]);
         // Not for another size, and not for another game.
         fs::write(&file, came).unwrap();
         assert!(!takes_full_screen("unreal2", (1728, 1084)));

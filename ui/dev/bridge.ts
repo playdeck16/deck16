@@ -563,6 +563,16 @@ export async function callAndFollow<T, P>(
     filesCame = true;
     return 0 as T;
   }
+  if (command === "demo_fetch") {
+    // Of the two files a demo lacks here, the map is found and the other is not.
+    const key = args["key"] as string;
+    stoppedMods.delete(key);
+    for (let done = 0; done <= 6_400_000 && !stoppedMods.has(key); done += 800_000) {
+      onProgress({ done, total: 6_400_000 } as P);
+      await wait(120);
+    }
+    return { names: ["MorphTex.utx"], looked: true } as T;
+  }
   if (command === "make_ready") {
     // ?wine: the game moves to another Wine first.
     for (let at = 0; wishes.has("wine") && at <= 1000 && !stopped.delete(args["game"] as string); at += 20) {

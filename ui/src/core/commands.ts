@@ -375,6 +375,17 @@ export const demoKey = (game: string) => call<string | null>("demo_key", { game 
 /** The files a recorded match was made with that the game does not have:
  *  without them the game cannot show it. `null` if it is not there. */
 export const demoLacks = (game: string, name: string) => call<string[] | null>("demo_lacks", { game, name });
+/** What a recorded match lacks after it was looked for. */
+export interface DemoLacking {
+  names: string[];
+  /** Whether there is a place the files were looked for at. */
+  looked: boolean;
+}
+/** Looks for the files a recorded match lacks and fetches those that are
+ *  found. Answers with what it lacks after that; stopped by `cancelMod(key)`. */
+export const demoFetch = (
+  game: string, name: string, key: string, onProgress: (progress: ServerFilesProgress) => void,
+) => callAndFollow<DemoLacking, ServerFilesProgress>("demo_fetch", { game, name, key }, onProgress);
 /** Answers with the name it has now. */
 export const renameDemo = (game: string, name: string, to: string) => call<string>("rename_demo", { game, name, to });
 /** Into the wastebasket of the system, from where it can be taken back. */

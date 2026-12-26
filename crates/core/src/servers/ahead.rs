@@ -72,7 +72,7 @@ pub fn look(place: &Place, needs: &Needs) -> Ahead {
         missing: missing(place, needs)
             .into_iter()
             .map(|piece| Missing {
-                name: piece.file.clone(),
+                name: piece.shown().to_owned(),
                 size: piece.size,
             })
             .collect(),
@@ -206,11 +206,15 @@ pub fn fetch(
                 let at = next.fetch_add(1, Ordering::Relaxed);
                 let Some(piece) = missing.get(at) else { break };
                 // Such places are often small; a second try mostly helps.
-                let bytes = one(shelf, ending, piece, cancel, &done[at])
-                    .or_else(|_| one(shelf, ending, piece, cancel, &done[at]));
-                let came = bytes.and_then(|bytes| {
+                // Not where the place said that it has no such file.
+                let again = |error: io::Error| match error.kind() {
+                    io::ErrorKind::NotFound => Err(error),
+                    _ => one(shelf, ending, piece, cancel, &done[at]),
+                };
+                let bytes = one(shelf, ending, piece, cancel, &done[at]).or_else(again);
+                let came = bytes.and_then(|(bytes, name)| {
                     let _alone = list.lock().unwrap_or_else(|e| e.into_inner());
-                    keep(&cache, piece, &bytes)
+                    keep(&cache, piece, &name, &bytes)
                 });
                 if came.is_err() {
                     failed.fetch_add(1, Ordering::Relaxed);
@@ -253,10 +257,32 @@ fn is_out_there(address: &str) -> bool {
         })
 }
 
+/// Fetches one file, under the first of its names the place has it by, and
+/// answers with that name as well. If the place has it under none of them,
+/// or only in another version, the failure says so by its kind.
 fn one(
     shelf: &str,
     ending: &str,
     piece: &Piece,
+    cancel: &Cancel,
+    done: &AtomicU64,
+) -> io::Result<(Vec<u8>, String)> {
+    let mut nowhere = None;
+    for name in piece.names() {
+        match one_named(shelf, ending, piece, &name, cancel, done) {
+            Ok(bytes) => return Ok((bytes, name)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => nowhere = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(nowhere.unwrap_or_else(|| io::ErrorKind::NotFound.into()))
+}
+
+fn one_named(
+    shelf: &str,
+    ending: &str,
+    piece: &Piece,
+    name: &str,
     cancel: &Cancel,
     done: &AtomicU64,
 ) -> io::Result<Vec<u8>> {
@@ -264,8 +290,11 @@ fn one(
     if piece.size == 0 || piece.size > MAX_FILE {
         return Err(refused("no size to believe"));
     }
-    let address = format!("{shelf}{}{ending}", in_address(&piece.file));
-    let (mut from, length) = web::open_from_server(&address).map_err(io::Error::other)?;
+    let address = format!("{shelf}{}{ending}", in_address(name));
+    let (mut from, length) = web::open_from_server(&address).map_err(|error| match error {
+        web::WebError::Status { status: 404, .. } => io::Error::new(io::ErrorKind::NotFound, error),
+        error => io::Error::other(error),
+    })?;
     let limit = piece.size + piece.size / 4 + SLACK;
     let mut bytes = Vec::new();
     let mut part = vec![0; 64 * 1024];
@@ -292,13 +321,15 @@ fn one(
     };
     let own = guid(&mut io::Cursor::new(&bytes)).ok().flatten();
     if bytes.len() as u64 != piece.size || own.as_ref() != Some(&piece.guid) {
-        return Err(refused("another file than the server has"));
+        // Another version under the same name: the one asked for is not there.
+        let other = "another file than the server has";
+        return Err(io::Error::new(io::ErrorKind::NotFound, other));
     }
     Ok(bytes)
 }
 
 /// Lays a file where the game looks for it, and writes down its name.
-fn keep(cache: &Path, piece: &Piece, bytes: &[u8]) -> io::Result<()> {
+fn keep(cache: &Path, piece: &Piece, name: &str, bytes: &[u8]) -> io::Result<()> {
     screen::replace(&cache.join(format!("{}.uxx", piece.kept_as)), bytes)?;
     let list = cache.join("cache.ini");
     let (text, encoding) = if list.is_file() {
@@ -306,7 +337,7 @@ fn keep(cache: &Path, piece: &Piece, bytes: &[u8]) -> io::Result<()> {
     } else {
         (String::new(), screen::Encoding::Bytes)
     };
-    let text = crate::style::with_added(&text, CACHE, &piece.kept_as, &piece.file);
+    let text = crate::style::with_added(&text, CACHE, &piece.kept_as, name);
     screen::write_as_is(&list, &text, encoding)
 }
 
@@ -391,13 +422,75 @@ mod tests {
         let cache = dir.path().join(CACHE);
         fs::create_dir_all(&cache).unwrap();
         fs::write(cache.join("cache.ini"), "[Cache]\nABC=Other.u\n").unwrap();
-        keep(&cache, &needs.pieces[0], &package(69)).unwrap();
+        keep(&cache, &needs.pieces[0], "BP1H262.u", &package(69)).unwrap();
         assert_eq!(look(&place, &needs).missing.len(), 0);
         let list = fs::read_to_string(cache.join("cache.ini")).unwrap();
         assert!(
             list.contains("ABC=Other.u") && list.contains(&format!("{GUID}=BP1H262.u")),
             "{list}"
         );
+    }
+
+    /// A place on this machine that answers one question after the other:
+    /// with a file, or that it has none. Gives back what it was asked for.
+    fn shelf(answers: Vec<Option<Vec<u8>>>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        let heard = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for answer in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let first = lines.next().unwrap().unwrap();
+                asked.push(first.split(' ').nth(1).unwrap_or_default().to_owned());
+                while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
+                let (status, body) = match answer {
+                    Some(body) => ("200 OK", body),
+                    None => ("404 Not Found", Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(&body).unwrap();
+            }
+            asked
+        });
+        (address, heard)
+    }
+
+    #[test]
+    fn a_file_is_asked_for_under_each_name_it_may_have() {
+        let (cancel, done) = (Cancel::default(), AtomicU64::new(0));
+        // One a recording names as the game kept it: the place has no map
+        // of that name, but the package.
+        let kept = Piece {
+            file: format!("{GUID}.uxx"),
+            ..piece("BP1H262")
+        };
+        let (address, heard) = shelf(vec![None, Some(package(69))]);
+        let (bytes, name) = one(&address, "", &kept, &cancel, &done).unwrap();
+        assert_eq!((bytes, name.as_str()), (package(69), "BP1H262.u"));
+        assert_eq!(heard.join().unwrap(), ["/BP1H262.unr", "/BP1H262.u"]);
+        // It is written down under the name it was found by.
+        let dir = tempfile::tempdir().unwrap();
+        keep(dir.path(), &kept, &name, &package(69)).unwrap();
+        let list = fs::read_to_string(dir.path().join("cache.ini")).unwrap();
+        assert!(list.contains(&format!("{GUID}=BP1H262.u")), "{list}");
+
+        // Another version under the name is not the file: that is said the
+        // way a place says that it has none, and asked only once.
+        let other = [&package(69)[..36], &[1; 16]].concat();
+        let (address, heard) = shelf(vec![Some(other)]);
+        let failed = one(&address, "", &piece("BP1H262"), &cancel, &done).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::NotFound);
+        assert_eq!(heard.join().unwrap(), ["/BP1H262.u"]);
+        let (address, heard) = shelf(vec![None]);
+        let failed = one(&address, "", &piece("BP1H262"), &cancel, &done).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::NotFound);
+        assert_eq!(heard.join().unwrap(), ["/BP1H262.u"]);
     }
 
     #[test]

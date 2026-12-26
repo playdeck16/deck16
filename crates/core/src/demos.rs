@@ -13,6 +13,7 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use crate::early_pads;
+use crate::install::Cancel;
 use crate::online;
 use crate::play::{Extra, Installed, Place};
 use crate::screen;
@@ -84,6 +85,16 @@ const XMP_SETTINGS: &str = "U2XMP";
 const XMP_KEYS: &str = "User.ini";
 pub(crate) const XMP_OWN_KEYS: &str = "MyUser.ini";
 const INPUT: &str = "Engine.Input";
+/// Where the files servers play with can be had from, for the two games
+/// that have such a place, and what their names end in there: ut-files.com
+/// keeps them for the servers of Unreal Tournament and of Unreal Tournament
+/// 2004 to send their visitors to, each file under its own name, packed.
+/// Both answered on 2026-12-26. The one for the game of 2003 answers no
+/// more, and how the other games keep what servers send was not looked at.
+const STORES: [(&str, &str, &str); 2] = [
+    ("ut99", "https://uz.ut-files.com/", ".uz"),
+    ("ut2004", "https://uz2.ut-files.com/", ".uz2"),
+];
 /// The command that begins a recording.
 pub(crate) const RECORD: &str = "demorec";
 /// The keys Deck16 gives that command in XMP, the first that is free. The
@@ -853,12 +864,14 @@ pub fn missing(place: &Place, inside: &Inside) -> Vec<String> {
     let mut names: Vec<String> = look.missing.into_iter().map(|file| file.name).collect();
     let is_map = |name: &String| {
         let map = inside.map.as_deref();
-        map.is_some_and(|map| stem(name).eq_ignore_ascii_case(map))
-            || ["unr", "ut2"].iter().any(|ending| {
-                Path::new(name)
-                    .extension()
-                    .is_some_and(|own| own.eq_ignore_ascii_case(ending))
-            })
+        // With its ending, or as a package alone, see [`join::Piece::shown`].
+        map.is_some_and(|map| {
+            stem(name).eq_ignore_ascii_case(map) || name.eq_ignore_ascii_case(map)
+        }) || ["unr", "ut2"].iter().any(|ending| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|own| own.eq_ignore_ascii_case(ending))
+        })
     };
     names.sort_by_key(|name| !is_map(name));
     names
@@ -871,6 +884,49 @@ pub fn lacks(game: &str, place: &Place, name: &str) -> Option<Vec<String>> {
     // Only the game of 2004 keeps files with their generation in the name.
     let inside = inside(&demo.path, game == "ut2004").ok()?;
     Some(missing(place, &inside))
+}
+
+/// What a recording lacks after it was looked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Lacking {
+    /// The files, like [`missing`].
+    pub names: Vec<String>,
+    /// Whether there is a place they were looked for at.
+    pub looked: bool,
+}
+
+/// Looks for the files one of the game's own recordings lacks, fetches
+/// those that are found, and answers with what it lacks after that.
+///
+/// A recording is a visit that was written down, and what it lacks is what
+/// the game would have fetched on the server the match was played on. So
+/// it is fetched the same way, from the place servers send their visitors
+/// to, see [`STORES`], and laid where the game keeps what servers send:
+/// nothing of the game is replaced by it. Only the very version the
+/// recording names counts, see [`ahead::fetch`]. A game without such a
+/// place is only asked what it lacks.
+pub fn fetch_lacking(
+    game: &str,
+    place: &Place,
+    name: &str,
+    cancel: &Cancel,
+    tell: &mut dyn FnMut(ahead::Progress),
+) -> io::Result<Lacking> {
+    let gone = || io::Error::new(io::ErrorKind::NotFound, "there is no such recording");
+    let demo = find(game, place, name).ok_or_else(gone)?;
+    let inside = inside(&demo.path, game == "ut2004")?;
+    let store = STORES.iter().find(|(theirs, ..)| *theirs == game);
+    if let Some((_, address, ending)) = store {
+        let needs = Needs {
+            pieces: inside.needs.pieces.clone(),
+            shelf: Some(((*address).to_owned(), *ending)),
+        };
+        ahead::fetch(place, &needs, cancel, tell)?;
+    }
+    Ok(Lacking {
+        names: missing(place, &inside),
+        looked: store.is_some(),
+    })
 }
 
 /// What became of a recording that was brought.
@@ -1167,6 +1223,150 @@ mod tests {
             (game, inside.map.as_deref()),
             (Whose::Game("ut2004"), Some("DM-1on1-Lea-v1.1"))
         );
+    }
+
+    #[test]
+    fn what_a_recording_lacks_is_only_said_where_no_place_keeps_such_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let files = [
+            (BOTPACK, "UnrealGame", "UnrealGame.u"),
+            (MAP, "DM-Far", "DM-Far.ut2"),
+        ];
+        fs::write(dir.path().join("System/away.dem"), sample("DM-Far", &files)).unwrap();
+        let mut told = 0;
+        let fetch = |name: &str, told: &mut u32| {
+            fetch_lacking("ut2003", &place, name, &Cancel::default(), &mut |_| {
+                *told += 1
+            })
+        };
+        // The game of 2003 has no such place: nothing is asked anywhere.
+        let lacking = fetch("away", &mut told).unwrap();
+        assert_eq!(lacking.names, ["DM-Far.ut2", "UnrealGame.u"]);
+        assert!(!lacking.looked);
+        assert_eq!(told, 0);
+        let gone = fetch("never", &mut told).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+        // Each place is one the games fetch from themselves, encrypted.
+        for (game, address, ending) in STORES {
+            assert!(
+                address.starts_with("https://") && address.ends_with('/'),
+                "{game}"
+            );
+            assert!(join::can_ask(game), "{game}");
+            assert!([".uz", ".uz2"].contains(&ending), "{game}");
+        }
+    }
+
+    /// Looks for what a real recording lacks, and fetches it into a folder
+    /// of its own; the game in DECK16_GAME is only read:
+    /// DECK16_ID=ut99 DECK16_DEMO=file DECK16_GAME=folder DECK16_INTO=folder cargo test fetches_for_a_real_recording -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs a real recording and the web"]
+    fn fetches_for_a_real_recording() {
+        let game = std::env::var("DECK16_ID").unwrap();
+        let demo = PathBuf::from(std::env::var("DECK16_DEMO").unwrap());
+        let install = PathBuf::from(std::env::var("DECK16_GAME").unwrap());
+        let into = PathBuf::from(std::env::var("DECK16_INTO").unwrap());
+        let system = into.join("System");
+        fs::create_dir_all(&system).unwrap();
+        let place = Place {
+            executable: install.join("System/program"),
+            install_dir: install,
+            data_dir: into.clone(),
+            settings: Some(system.join("UnrealTournament.ini")),
+        };
+        let (folder, ending) = kept(&game, &place).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::copy(&demo, folder.join(format!("real.{ending}"))).unwrap();
+        let before = lacks(&game, &place, "real").unwrap();
+        println!("lacks {}: {before:?}", before.len());
+        let began = std::time::Instant::now();
+        let mut last = ahead::Progress::default();
+        let after = fetch_lacking(&game, &place, "real", &Cancel::default(), &mut |now| {
+            assert!(now.done >= last.done && now.done <= now.total);
+            last = now;
+        });
+        println!("after {:?}, {last:?}: {after:?}", began.elapsed());
+        let cache = into.join("Cache");
+        let list = fs::read_to_string(cache.join("cache.ini")).unwrap_or_default();
+        println!(
+            "{} files kept\n{list}",
+            fs::read_dir(&cache).map_or(0, Iterator::count)
+        );
+    }
+
+    /// How much of what real servers play with the store of their game
+    /// has, in the very version: asks each server as a visitor does, and
+    /// fetches from the store what the game in DECK16_GAME lacks, into
+    /// DECK16_INTO. Files of DECK16_MOST bytes and more are left out.
+    /// DECK16_ID=ut99 DECK16_SERVERS=ip:port,ip:port DECK16_GAME=folder DECK16_INTO=folder DECK16_MOST=3000000 cargo test the_stores_for_real -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs real servers and the web"]
+    fn the_stores_for_real() {
+        let said = |name: &str| std::env::var(name).unwrap();
+        let (game, install, into) = (said("DECK16_ID"), said("DECK16_GAME"), said("DECK16_INTO"));
+        let most: u64 = said("DECK16_MOST").parse().unwrap();
+        let place = Place {
+            executable: Path::new(&install).join("System/program"),
+            install_dir: PathBuf::from(&install),
+            data_dir: PathBuf::from(&into),
+            settings: None,
+        };
+        let store = STORES.iter().find(|(theirs, ..)| *theirs == game);
+        let (_, address, ending) = store.unwrap();
+        for server in said("DECK16_SERVERS").split(',') {
+            let needs = match join::ask(&game, server.parse().unwrap()) {
+                Ok(needs) => needs,
+                Err(error) => {
+                    println!("{server}: {error}");
+                    continue;
+                }
+            };
+            let own = needs.shelf.clone();
+            let all = needs.pieces.len();
+            let needs = Needs {
+                pieces: needs
+                    .pieces
+                    .into_iter()
+                    .filter(|piece| piece.size < most)
+                    .collect(),
+                shelf: Some(((*address).to_owned(), *ending)),
+            };
+            let before = ahead::look(&place, &needs).missing;
+            let size: u64 = before.iter().map(|one| one.size).sum();
+            let began = std::time::Instant::now();
+            let failed = ahead::fetch(&place, &needs, &Cancel::default(), &mut |_| ());
+            let after = ahead::look(&place, &needs).missing;
+            let left: Vec<&str> = after.iter().map(|one| one.name.as_str()).collect();
+            println!(
+                "{server}: names {all}, {} small enough, lacking {} ({size} bytes), came {}, {failed:?} in {:?}, its own place {own:?}\n  left: {left:?}",
+                needs.pieces.len(),
+                before.len(),
+                before.len() - after.len(),
+                began.elapsed(),
+            );
+        }
+    }
+
+    #[test]
+    fn what_the_player_had_from_a_server_is_called_by_its_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        // As the game kept them, by their numbers.
+        let (texture, map) = (format!("{BOTPACK}.uxx"), format!("{MAP}.uxx"));
+        let files = [
+            (BOTPACK, "FarTex", texture.as_str()),
+            (MAP, "DM-Far][", map.as_str()),
+        ];
+        let file = dir.path().join("System/away.dem");
+        fs::write(&file, sample("DM-Far][", &files)).unwrap();
+        let inside = inside(&file, false).unwrap();
+        assert_eq!(missing(&place, &inside), ["DM-Far][", "FarTex"]);
+        // What lies where the game keeps such files is there.
+        fs::create_dir_all(dir.path().join("Cache")).unwrap();
+        fs::write(dir.path().join("Cache").join(&map), package(MAP)).unwrap();
+        assert_eq!(missing(&place, &inside), ["FarTex"]);
     }
 
     #[test]

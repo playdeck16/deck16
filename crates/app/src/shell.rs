@@ -2261,6 +2261,57 @@ impl Shell {
         Ok(installed.and_then(|installed| demos::lacks(game, &installed.place, name)))
     }
 
+    /// Looks for the files a recorded match lacks, fetches those that are
+    /// found and answers with what it lacks after that, see
+    /// [`demos::fetch_lacking`]. Stopped by its `key`, like a mod.
+    pub fn demo_fetch(
+        &self,
+        game: &str,
+        name: &str,
+        key: &str,
+        tell: &mut dyn FnMut(ahead::Progress),
+    ) -> Result<demos::Lacking, ErrorInfo> {
+        let gone = || demo_error("demo-gone", format!("{game}: no recording {name}"));
+        let installed = self.recorder(game)?.ok_or_else(gone)?;
+        if installed.running {
+            // The game writes the list of what it keeps when it ends.
+            return Err(ErrorInfo::from(&PlayError::AlreadyRunning(game.to_owned())));
+        }
+        let cancel = Cancel::default();
+        {
+            let mut fetching = self.fetching.lock().unwrap_or_else(|e| e.into_inner());
+            if fetching.contains_key(key) {
+                return Err(ErrorInfo {
+                    code: "install-running",
+                    message: "these files are being fetched already".to_owned(),
+                    details: Vec::new(),
+                });
+            }
+            fetching.insert(key.to_owned(), cancel.clone());
+        }
+        let fetched = demos::fetch_lacking(game, &installed.place, name, &cancel, tell);
+        self.fetching
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
+        let lacking = fetched.map_err(|error| {
+            let code = match error.kind() {
+                std::io::ErrorKind::NotFound => return gone(),
+                std::io::ErrorKind::StorageFull => "not-enough-space",
+                // The place the files lie at could not be found.
+                std::io::ErrorKind::PermissionDenied => "web-unreachable",
+                _ => "io-error",
+            };
+            self.logged(
+                "demo-files-failed",
+                demo_error(code, format!("{game}: {name}: {error}")),
+            )
+        })?;
+        let message = format!("{game}: {name}, still lacks {}", lacking.names.len());
+        self.write(Level::Info, "demo-files-fetched", &message);
+        Ok(lacking)
+    }
+
     /// Gives a recorded match another name, and answers with it.
     pub fn rename_demo(&self, game: &str, name: &str, to: &str) -> Result<String, ErrorInfo> {
         let gone = || demo_error("demo-gone", format!("{game}: no recording {name}"));

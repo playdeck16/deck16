@@ -771,6 +771,21 @@ fn demo_lacks(
     shell.demo_lacks(&game, &name)
 }
 
+/// Looks for the files a recorded match lacks, fetches those that are
+/// found, and answers with what it lacks after that.
+#[tauri::command(async)]
+fn demo_fetch(
+    shell: State<'_, Shell>,
+    game: String,
+    name: String,
+    key: String,
+    progress: Channel<ahead::Progress>,
+) -> Result<deck16_core::demos::Lacking, ErrorInfo> {
+    shell.demo_fetch(&game, &name, &key, &mut |now| {
+        let _ = progress.send(now);
+    })
+}
+
 /// Gives a recorded match another name.
 #[tauri::command(async)]
 fn rename_demo(
@@ -1789,6 +1804,7 @@ pub fn run() {
             show_demo,
             demo_key,
             demo_lacks,
+            demo_fetch,
             rename_demo,
             trash_demo,
             measured,

@@ -53,8 +53,8 @@ const recordsText = (app: App, game: string): string => app.text(RECORDS[game] ?
 /** Files a game lacks, the first by name. `one` and `more` are the texts
  *  for a few and for many. */
 export function lacksText(
-  app: App, missing: readonly string[], one: "demos.lacks" | "finds.recordingLacks",
-  more: "demos.lacksMore" | "finds.recordingLacksMore",
+  app: App, missing: readonly string[], one: "demos.lacks" | "demos.notFound" | "finds.recordingLacks",
+  more: "demos.lacksMore" | "demos.notFoundMore" | "finds.recordingLacksMore",
 ): string {
   const list = new Intl.ListFormat(app.state.i18n.language, { type: "conjunction" });
   const rest = missing.length - NAMED;
@@ -75,20 +75,54 @@ export function demoRows(app: App, game: string): HTMLElement {
   /** Where a part of the game records: whether it is here, and its key. */
   let here = true;
   let key: string | null = null;
-  /** The one that is being renamed, and the one whose files are missing. */
+  /** The one that is being renamed, and the one whose files are missing:
+   *  which, and whether they were looked for on the web. */
   let renaming: string | null = null;
-  let lacking: { name: string; missing: string[] } | null = null;
+  let lacking: { name: string; missing: string[]; looked: boolean } | null = null;
+  /** The one whose missing files are being looked for, and whether that was
+   *  stopped. How far it is stands in `status`, which outlives a new drawing. */
+  let looking: { name: string; stopped: boolean } | null = null;
+  const status = h("span", { role: "status" });
+  /** What the search for the files of one is stopped by. */
+  const keyOf = (name: string) => `demo:${game}:${name}`;
 
+  /** Before a demo is watched, what it lacks is looked for and fetched. Only
+   *  what was not found is said, and the game stays closed then. */
   const watch = async (demo: Demo, anyway: boolean) => {
+    if (looking) return;
     if (!anyway) {
       const missing = await commands.demoLacks(game, demo.name).catch(() => null);
+      // A second click may have come while that was asked.
+      if (looking) return;
       if (missing && missing.length > 0) {
-        lacking = { name: demo.name, missing };
+        const mine = { name: demo.name, stopped: false };
+        const far = (percent: number) => (status.textContent = app.text("demos.looking", { percent }));
+        looking = mine;
+        lacking = null;
+        far(0);
         draw();
-        return;
+        let after = { names: missing, looked: false };
+        try {
+          after = await commands.demoFetch(game, demo.name, keyOf(demo.name), ({ done, total }) =>
+            far(total > 0 ? Math.min(99, Math.floor((done / total) * 100)) : 0));
+        } catch (thrown) {
+          toast(app.errorText(thrown));
+        }
+        looking = null;
+        if (after.names.length > 0) {
+          // One that was stopped has not looked everywhere.
+          lacking = { name: demo.name, missing: after.names, looked: after.looked && !mine.stopped };
+        }
+        draw();
+        if (after.names.length > 0 || mine.stopped) return;
       }
     }
     void app.play(game, null, false, MADE_WITH[game] ?? null, { demo: demo.name });
+  };
+  const stopLooking = () => {
+    if (!looking) return;
+    looking.stopped = true;
+    void commands.cancelMod(keyOf(looking.name));
   };
   const trash = async (demo: Demo) => {
     try {
@@ -167,6 +201,7 @@ export function demoRows(app: App, game: string): HTMLElement {
   const row = (demo: Demo) => {
     if (renaming === demo.name) return renameRow(demo);
     const missing = lacking?.name === demo.name ? lacking.missing : null;
+    const looked = lacking?.looked === true;
     return h(
       "div",
       { class: missing ? "demo lacking" : "demo" },
@@ -198,10 +233,16 @@ export function demoRows(app: App, game: string): HTMLElement {
           label: app.text(missing ? "demos.anyway" : "demos.watch"),
           icon: "play",
           small: true,
-          disabled: !app.canPlay(game),
+          disabled: !app.canPlay(game) || looking !== null,
           onClick: () => watch(demo, missing !== null),
         }),
-      missing && h("p", { class: "note problem", role: "alert" }, lacksText(app, missing, "demos.lacks", "demos.lacksMore")),
+      looking?.name === demo.name && h("p", { class: "note" }, status, " ", word(app.text("install.cancel"), stopLooking)),
+      missing &&
+        h(
+          "p",
+          { class: "note problem", role: "alert" },
+          lacksText(app, missing, looked ? "demos.notFound" : "demos.lacks", looked ? "demos.notFoundMore" : "demos.lacksMore"),
+        ),
     );
   };
 

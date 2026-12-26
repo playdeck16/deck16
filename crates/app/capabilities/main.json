@@ -91,6 +91,7 @@
     "allow-show-demo",
     "allow-demo-key",
     "allow-demo-lacks",
+    "allow-demo-fetch",
     "allow-rename-demo",
     "allow-trash-demo",
     "allow-measured",

@@ -40,6 +40,46 @@ pub struct Piece {
     pub size: u64,
 }
 
+/// What a package of the games ends in: of the two that keep such files
+/// with their generation in the name, and of those before them. A map
+/// comes first.
+const ENDINGS_LATER: [&str; 6] = ["ut2", "u", "utx", "uax", "usx", "ukx"];
+const ENDINGS: [&str; 5] = ["unr", "u", "utx", "uax", "umx"];
+
+impl Piece {
+    /// Whether the file is named the way the game keeps what a server sent:
+    /// by its number. A recording may name a file so that its player had
+    /// from a server; the name the file was made with is not in it then,
+    /// only that of its package.
+    fn is_named_as_kept(&self) -> bool {
+        let (stem, ending) = self.file.rsplit_once('.').unwrap_or((&self.file, ""));
+        ending.eq_ignore_ascii_case("uxx")
+            && (stem.eq_ignore_ascii_case(&self.kept_as) || stem.eq_ignore_ascii_case(&self.guid))
+    }
+
+    /// What the file is called for the user.
+    pub fn shown(&self) -> &str {
+        match self.is_named_as_kept() {
+            true => &self.package,
+            false => &self.file,
+        }
+    }
+
+    /// The names the file may have where it is fetched from: its own, or
+    /// that of its package with each of the endings of its game.
+    pub(crate) fn names(&self) -> Vec<String> {
+        if !self.is_named_as_kept() {
+            return vec![self.file.clone()];
+        }
+        let endings: &[&str] = match self.kept_as == self.guid {
+            true => &ENDINGS,
+            false => &ENDINGS_LATER,
+        };
+        let named = |ending: &&str| format!("{}.{ending}", self.package);
+        endings.iter().map(named).collect()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Needs {
     pub pieces: Vec<Piece>,
@@ -612,6 +652,39 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_file_named_as_the_game_keeps_it_goes_by_its_package() {
+        let guid = "46A54E61447D24626E236AAF3C7A7287";
+        let uses = |file: &str, generations: bool| {
+            let words = format!("GUID={guid} PKG=CTF-Far FLAGS=1 SIZE=22806 GEN=3 FNAME={file}");
+            piece(&words, generations).unwrap()
+        };
+        // As the two games before the generations keep it.
+        let kept = uses(&format!("{guid}.uxx"), false);
+        assert_eq!(kept.shown(), "CTF-Far");
+        assert_eq!(
+            kept.names(),
+            [
+                "CTF-Far.unr",
+                "CTF-Far.u",
+                "CTF-Far.utx",
+                "CTF-Far.uax",
+                "CTF-Far.umx"
+            ]
+        );
+        // And as the later ones do, whatever the capitals.
+        let kept = uses(&format!("\"{}-3.UXX\"", guid.to_lowercase()), true);
+        assert_eq!(kept.shown(), "CTF-Far");
+        assert_eq!(kept.names().len(), 6);
+        assert_eq!(kept.names()[0], "CTF-Far.ut2");
+        // A file with a name of its own is asked for by that alone, also
+        // one that only ends like a kept one.
+        for own in ["CTF-Far.unr", "Other.uxx"] {
+            let plain = uses(own, false);
+            assert_eq!((plain.shown(), plain.names()), (own, vec![own.to_owned()]));
+        }
     }
 
     /// Asks a real server: DECK16_ID=ut2004 DECK16_SERVER=ip:port cargo test asks_for_real -- --ignored --nocapture

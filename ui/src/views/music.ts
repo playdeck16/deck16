@@ -41,10 +41,11 @@ const INTROS: Record<string, TextKey> = {
   unreal2: "music.intro.unreal2",
 };
 
-/** Who made most of it, the busiest first. */
+/** Who made most of it, the busiest first. Nobody if that is known of only a few pieces. */
 function makers(tracks: readonly Track[]): string[] {
   const count = new Map<string, number>();
   for (const { composer } of tracks) if (composer) count.set(composer, (count.get(composer) ?? 0) + 1);
+  if (tracks.filter(({ composer }) => composer).length * 2 < tracks.length) return [];
   return [...count].sort((a, b) => b[1] - a[1]).map(([name]) => name);
 }
 

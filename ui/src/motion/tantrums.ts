@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Three small surprises: a box that is shaken stomps its foot, one that is
-// spun too fast gets dizzy, falls over and hops back up, and one that is
-// poked shies away.
+// Three small surprises: a box that is shaken to and fro stomps its foot, one
+// that is spun twice around gets dizzy, falls over and hops back up, and one
+// that is poked shies away.
 
 import type { BoxParts } from "./box-motion.ts";
 

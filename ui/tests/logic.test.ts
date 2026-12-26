@@ -17,7 +17,7 @@ import { isPort, listTitles } from "../src/data/titles.ts";
 import { ROOMS } from "../src/data/vault.ts";
 import { loadLanguage, pickLanguage } from "../src/i18n/index.ts";
 import { anglesOf,
-  approach, carouselPlace, nearestTurn, nearness, shortestTo, springStep, swipeTarget,
+  approach, carouselPlace, nearestTurn, nearness, shortestTo, springStep, swipeTarget, Temper,
 } from "../src/motion/physics.ts";
 
 const entry = (id: string, changes: Partial<GameOverview> = {}): GameOverview => ({
@@ -369,4 +369,64 @@ test("missing packages are told in few words, and only those nobody brings", () 
   assert.deepEqual(nobodyBrings(missing, from, new Set(["1", "2"])), ["Gone"]);
   assert.deepEqual(nobodyBrings(missing, from, new Set(["1"])), ["Mech", "Gone"]);
   assert.deepEqual(nobodyBrings(missing, from, new Set()), missing);
+});
+
+/** Moves a box through `points`, each `[position, milliseconds]`, 60 times a second. */
+function treat(points: [number, number][], held = true, temper = new Temper(), from = 0, start = 0) {
+  let [position, now] = [from, start];
+  if (temper) temper.calm(position, now);
+  for (const [target, time] of points) {
+    const steps = Math.max(1, Math.round(time / 16));
+    const [before, began] = [position, now];
+    for (let i = 1; i <= steps; i++) {
+      position = before + ((target - before) * i) / steps;
+      now = began + i * 16;
+      const upset = temper.moved(position, now, held);
+      if (upset) return { upset, position };
+    }
+  }
+  return null;
+}
+
+test("two fast full turns make a box dizzy, one does not", () => {
+  for (const way of [1, -1]) {
+    const spun = treat([[way * 1000, 1400]]);
+    assert.equal(spun?.upset, "dizzy");
+    assert.ok(Math.abs(spun.position) >= 700 && Math.abs(spun.position) < 740);
+    assert.equal(treat([[way * 360, 400], [way * 360, 900]]), null);
+  }
+  // From a throw it counts just the same.
+  assert.equal(treat([[720, 900]], false)?.upset, "dizzy");
+});
+
+test("a box that is looked at from all sides stays calm", () => {
+  // Slowly round and round, there and back, and a bit to and fro.
+  assert.equal(treat([[1440, 7000]]), null);
+  assert.equal(treat([[180, 500], [180, 800], [0, 500], [0, 800], [-180, 500], [0, 900]]), null);
+  assert.equal(treat([[40, 700], [-40, 800], [40, 800], [-40, 800], [40, 800], [-40, 800], [40, 800]]), null);
+  // A trembling hand while turning.
+  assert.equal(treat(Array.from({ length: 40 }, (_, i): [number, number] => [i % 2 ? 6 : -6, 30])), null);
+});
+
+test("shaking a box makes it angry the third time to and fro", () => {
+  const shake = (times: number, wide = 40) =>
+    treat(Array.from({ length: times * 2 }, (_, i): [number, number] => [i % 2 ? -wide : wide, 130]));
+  assert.equal(shake(2), null);
+  assert.equal(shake(3)?.upset, "angry");
+  assert.equal(shake(4, 15)?.upset, "angry");
+  // The spring swings too, but nobody shakes it.
+  assert.equal(treat(Array.from({ length: 12 }, (_, i): [number, number] => [i % 2 ? -40 : 40, 130]), false), null);
+});
+
+test("a spin goes on over several swipes of a finger, a shake does not", () => {
+  const temper = new Temper();
+  temper.calm(0, 0);
+  let [position, now] = [0, 0];
+  let upset: string | null = null;
+  for (let swipe = 0; swipe < 4 && !upset; swipe++) {
+    temper.grabbed();
+    for (let i = 0; i < 12 && !upset; i++) upset = temper.moved((position += 18), (now += 16), true);
+    now += 250;
+  }
+  assert.equal(upset, "dizzy");
 });

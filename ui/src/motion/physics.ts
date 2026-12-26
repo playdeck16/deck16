@@ -76,3 +76,78 @@ export function swipeTarget(
 ): number {
   return clamp(Math.round(index - moved / spacing - (speed * 75) / spacing), 0, last);
 }
+
+/** What a box has had enough of: being shaken, or being spun. */
+export type Upset = "angry" | "dizzy";
+
+/** Less than this is a trembling hand and no change of direction. In degrees. */
+const SWING = 18;
+/** Turning slower than this is looking. In degrees per second. */
+const FAST = 300;
+/** So long it may be slower without being forgotten: a finger has to lift. */
+const PAUSE = 500;
+/** Two full turns, less what is missing when somebody lets go early. */
+const TURNS = 2 * 360 - 20;
+/** The third time to and fro is under way: five changes of direction. */
+const CHANGES = 5;
+
+/**
+ * Notices when a box is spun or shaken instead of looked at. Two fast full
+ * turns the same way make it dizzy, over several grabs too, since a phone is
+ * too narrow for them in one go. Three times to and fro make it angry.
+ */
+export class Temper {
+  /** Where this way of turning began, and the furthest it has come. */
+  #start = 0;
+  #end = 0;
+  #way = 0;
+  /** When it last was fast, and when each change of direction was. */
+  #fast = 0;
+  #changed = 0;
+  #changes: number[] = [];
+  #last = { position: 0, at: 0 };
+
+  /** From here on, with nothing held against anybody. */
+  calm(position: number, now: number): void {
+    this.#start = this.#end = position;
+    this.#way = 0;
+    this.#fast = this.#changed = now;
+    this.#changes = [];
+    this.#last = { position, at: now };
+  }
+
+  /** The box was grabbed: a new shake, but maybe still the same spin. */
+  grabbed(): void {
+    this.#changes = [];
+  }
+
+  /** The box stands at `position` now; `held` while a hand moves it. */
+  moved(position: number, now: number, held: boolean): Upset | null {
+    const { position: before, at } = this.#last;
+    this.#last = { position, at: now };
+    if (now > at && (Math.abs(position - before) / (now - at)) * 1000 >= FAST) this.#fast = now;
+    if (now - this.#fast > PAUSE) {
+      this.calm(position, now);
+      return null;
+    }
+
+    const step = position - this.#end;
+    if (!this.#way || Math.sign(step) === this.#way) {
+      if (step) this.#way = Math.sign(step);
+      this.#end = position;
+    } else if (Math.abs(step) >= SWING) {
+      // A quick swing the other way, however short. Only a hand can shake,
+      // not the spring.
+      if (now - this.#changed < PAUSE) this.#fast = now;
+      this.#changed = now;
+      const swing = Math.abs(this.#end - this.#start) >= SWING;
+      this.#changes = this.#changes.filter((time) => now - time < CHANGES * PAUSE);
+      if (held && swing) this.#changes.push(now);
+      this.#start = this.#end;
+      this.#end = position;
+      this.#way = -this.#way;
+    }
+    if (held && this.#changes.length >= CHANGES) return "angry";
+    return Math.abs(this.#end - this.#start) >= TURNS ? "dizzy" : null;
+  }
+}

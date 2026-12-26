@@ -3,7 +3,9 @@
 // Turns a box: follows the pointer a little, can be grabbed and thrown, and
 // settles like a real thing. Draws only while something moves.
 
-import { approach, clamp, nearestTurn, nearness, shortestTo, springStep } from "./physics.ts";
+import {
+  approach, clamp, nearestTurn, nearness, shortestTo, springStep, Temper, type Upset,
+} from "./physics.ts";
 import { reducedMotion } from "./reduced.ts";
 import { falls, shies, stomps } from "./tantrums.ts";
 
@@ -42,19 +44,18 @@ export class BoxMotion {
   #lookTarget = { x: 0, y: 0 };
   #drag: { x: number; y: number; turn: number; tilt: number } | null = null;
   #springing = false;
+  /** Turning from a throw, not because a button asked for another side. */
+  #thrown = false;
   #busy = false;
   #frame = 0;
   #lastFrame = 0;
   #listeners = new AbortController();
   #bounds: { rect: DOMRect; at: number } | null = null;
 
-  // For the surprises: direction changes and speed of the current drag.
+  // For the surprises: how the box is being treated.
+  #temper = new Temper();
   #lastX = 0;
   #lastMove = 0;
-  #direction = 0;
-  #changes: number[] = [];
-  #peak = 0;
-  #grabbedAt = 0;
   #pressedAt = 0;
 
   constructor(parts: BoxParts, base: { x: number; y: number }, look = { x: 0, y: 0 }) {
@@ -87,6 +88,7 @@ export class BoxMotion {
   /** Turns the short way round to show another side, and stays there. */
   show(angle: number): void {
     this.#rest = angle;
+    this.#thrown = false;
     this.#turnTo(shortestTo(this.#turn.position, angle));
   }
 
@@ -150,6 +152,7 @@ export class BoxMotion {
   #spring(seconds: number): void {
     springStep(this.#turn, this.#turnTarget, TURN.stiffness, TURN.damping, seconds);
     springStep(this.#tilt, 0, TILT.stiffness, TILT.damping, seconds);
+    if (this.#thrown && this.#upset(false)) return;
     const still =
       Math.abs(this.#turnTarget - this.#turn.position) < 0.05 &&
       Math.abs(this.#turn.velocity) < 0.5 &&
@@ -169,10 +172,6 @@ export class BoxMotion {
     if (this.#busy || event.button !== 0) return;
     event.preventDefault();
     this.dragged = false;
-    this.#changes = [];
-    this.#direction = 0;
-    this.#peak = 0;
-    this.#grabbedAt = this.#turn.position;
     this.#drag = {
       x: event.clientX,
       y: event.clientY,
@@ -184,6 +183,9 @@ export class BoxMotion {
     this.#lastX = event.clientX;
     this.#lastMove = performance.now();
     this.#pressedAt = this.#lastMove;
+    if (this.#thrown) this.#temper.grabbed();
+    else this.#temper.calm(this.#turn.position, this.#lastMove);
+    this.#thrown = false;
     this.#parts.grip.setPointerCapture(event.pointerId);
     this.#wake();
   }
@@ -201,15 +203,6 @@ export class BoxMotion {
       const speed = (step * DRAG_TURN) / ((now - this.#lastMove) / 1000);
       this.#turn.velocity = (this.#turn.velocity + speed) / 2;
     }
-    this.#peak = Math.max(this.#peak, Math.abs(this.#turn.velocity));
-    if (Math.abs(step) > 2) {
-      const direction = Math.sign(step);
-      if (this.#direction && direction !== this.#direction && Math.abs(this.#turn.velocity) > 150) {
-        this.#changes.push(now);
-      }
-      this.#direction = direction;
-      this.#changes = this.#changes.filter((time) => now - time < 1000);
-    }
     this.#lastX = event.clientX;
     this.#lastMove = now;
     if (Math.abs(event.clientX - this.#drag.x) > 5) this.dragged = true;
@@ -217,7 +210,7 @@ export class BoxMotion {
     // Tilting gets heavier the further it goes.
     const tilt = -(event.clientY - this.#drag.y) * DRAG_TILT;
     this.#tilt.position = this.#drag.tilt + 32 * Math.tanh(tilt / 32);
-    this.#wake();
+    if (!this.#upset(true)) this.#wake();
   }
 
   #release(lifted = false): void {
@@ -233,15 +226,22 @@ export class BoxMotion {
     if (performance.now() - this.#lastMove > 90) this.#turn.velocity = 0;
     this.#turn.velocity = clamp(this.#turn.velocity, -2600, 2600);
 
-    let target = nearestTurn(this.#turn.position + this.#turn.velocity * 0.55, this.#rest);
-    const angry = this.#changes.length >= 4;
-    const dizzy = !angry && Math.abs(target - this.#grabbedAt) >= 1080 && this.#peak > 1000;
-    if (angry || dizzy) {
-      target = nearestTurn(this.#turn.position, this.#rest);
-      this.#turn.velocity *= angry ? 0.3 : 0.5;
-    }
-    this.#turnTo(target);
-    if ((angry || dizzy) && !reducedMotion()) void this.#surprise(angry ? stomps : falls);
+    this.#turnTo(nearestTurn(this.#turn.position + this.#turn.velocity * 0.55, this.#rest));
+    this.#thrown = this.#springing;
+  }
+
+  /** Asks the box whether it has had enough, and lets it show that at once. */
+  #upset(held: boolean): boolean {
+    if (this.#busy || reducedMotion()) return false;
+    const upset: Upset | null = this.#temper.moved(this.#turn.position, performance.now(), held);
+    if (!upset) return false;
+    // It slips out of the hand; what the hand still does is no click.
+    this.#drag = null;
+    this.#thrown = false;
+    this.#turn.velocity = clamp(this.#turn.velocity, -2600, 2600) * (upset === "angry" ? 0.3 : 0.5);
+    this.#turnTo(nearestTurn(this.#turn.position, this.#rest));
+    void this.#surprise(upset === "angry" ? stomps : falls);
+    return true;
   }
 
   async #surprise(play: (parts: BoxParts) => Promise<void>): Promise<void> {

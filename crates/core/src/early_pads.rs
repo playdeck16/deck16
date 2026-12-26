@@ -16,7 +16,8 @@
 //! screen while a menu is open, see [`lets_go`]. It tells Unreal Tournament
 //! how large its texts are to be, see [`tells_inch`]. And it asks Unreal and
 //! Unreal Tournament 2004 for a recording once their picture stands, see
-//! [`asks_later`].
+//! [`asks_later`]. Unreal Tournament 2004 is always started from the copy, see
+//! [`keeps_a_file`].
 
 use std::ffi::OsString;
 use std::fs;
@@ -117,6 +118,19 @@ fn waits(game: &str) -> bool {
 /// its menus as well and draws a pointer of its own.
 fn lets_go(game: &str) -> bool {
     matches!(game, "unreal" | "ut99")
+}
+
+/// Whether a game writes into its own application, and is therefore always
+/// started from the copy.
+///
+/// Unreal Tournament 2004 keeps there what its Metal renderer has made ready
+/// for the graphics card, when it ends. macOS lets nobody change a sealed
+/// application that has run once but those who made it, and a game counts as
+/// the one who started it: the file was refused, and the user read that
+/// Deck16 was kept from changing apps. The copy is not guarded that way, as
+/// tried with a program sealed and copied like this one.
+fn keeps_a_file(game: &str) -> bool {
+    game == "ut2004"
 }
 
 /// Whether a game can be asked for a recording after its start, by the
@@ -277,7 +291,8 @@ pub fn program(
     let keeps = beside && lets_go(game);
     let later = later.filter(|_| asks_later(game, place));
     let inch = tells_inch(game);
-    let wanted = pad.is_some() || area.is_some() || keeps || later.is_some() || inch;
+    let asked = pad.is_some() || area.is_some() || keeps || later.is_some() || inch;
+    let wanted = asked || keeps_a_file(game);
     if !cfg!(target_os = "macos") || LIBRARY.get().is_none() || !wanted {
         return Ok(None);
     }
@@ -638,5 +653,13 @@ mod tests {
         assert!(!lets_go("ut2004"));
         // With Wine: see packaging/mac/hold.m.
         assert!(!lets_go("ut2003"));
+    }
+
+    #[test]
+    fn only_the_game_that_writes_into_itself_always_gets_the_copy() {
+        assert!(keeps_a_file("ut2004"));
+        for game in ["ut99", "unreal", "ut2003", "ut3", "ut4"] {
+            assert!(!keeps_a_file(game), "{game}");
+        }
     }
 }

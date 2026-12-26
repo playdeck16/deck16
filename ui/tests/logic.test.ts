@@ -399,6 +399,26 @@ test("two fast full turns make a box dizzy, one does not", () => {
   assert.equal(treat([[720, 900]], false)?.upset, "dizzy");
 });
 
+test("the way the spring turns back does not count for the hand that goes on with it", () => {
+  // Swung almost once around, sprung back a good part, grabbed and turned on.
+  const temper = new Temper();
+  temper.calm(0, 0);
+  let [position, now] = [0, 0];
+  const go = (by: number, time: number, held: boolean) => {
+    for (let i = 0; i < time / 16; i++) {
+      const upset = temper.moved((position += (by * 16) / time), (now += 16), held);
+      if (upset) return upset;
+    }
+    return null;
+  };
+  assert.equal(go(170, 160, true), null);
+  assert.equal(go(180, 160, false), null);
+  assert.equal(go(-350, 480, false), null);
+  temper.grabbed();
+  assert.equal(go(-640, 640, true), null);
+  assert.equal(go(-100, 96, true), "dizzy");
+});
+
 test("a box that is looked at from all sides stays calm", () => {
   // Slowly round and round, there and back, and a bit to and fro.
   assert.equal(treat([[1440, 7000]]), null);

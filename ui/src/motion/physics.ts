@@ -101,6 +101,8 @@ export class Temper {
   #start = 0;
   #end = 0;
   #way = 0;
+  /** Whether a hand turned it this way, and not only the spring back. */
+  #turned = true;
   /** When it last was fast, and when each change of direction was. */
   #fast = 0;
   #changed = 0;
@@ -111,6 +113,7 @@ export class Temper {
   calm(position: number, now: number): void {
     this.#start = this.#end = position;
     this.#way = 0;
+    this.#turned = true;
     this.#fast = this.#changed = now;
     this.#changes = [];
     this.#last = { position, at: now };
@@ -146,7 +149,12 @@ export class Temper {
       this.#start = this.#end;
       this.#end = position;
       this.#way = -this.#way;
+      this.#turned = held;
     }
+    // What the spring does on its way back is nobody's fault, and does not
+    // count when a hand goes on with it.
+    if (!this.#turned) this.#start = this.#end;
+    this.#turned ||= held;
     if (held && this.#changes.length >= CHANGES) return "angry";
     return Math.abs(this.#end - this.#start) >= TURNS ? "dizzy" : null;
   }

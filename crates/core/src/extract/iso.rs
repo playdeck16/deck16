@@ -73,6 +73,21 @@ pub(crate) fn is_image(path: &Path) -> bool {
         .is_ok_and(|start| &start[1..] == b"CD001")
 }
 
+/// Whether an image ends well before the disc it is of does.
+pub(crate) fn is_cut_short(path: &Path) -> bool {
+    /// What may be missing: the empty sectors at the end of a disc.
+    const SPARE: u64 = 1024 * 1024;
+    let volume = File::open(path).and_then(|mut file| {
+        let length = file.metadata()?.len();
+        Ok((read_at(&mut file, FIRST * SECTOR, SECTOR as usize)?, length))
+    });
+    // How many sectors the disc has, and how large they are.
+    volume.is_ok_and(|(volume, length)| {
+        let sector = u64::from(u16::from_le_bytes([volume[128], volume[129]]));
+        volume[0] == 1 && &volume[1..6] == b"CD001" && number(&volume, 80) * sector > length + SPARE
+    })
+}
+
 /// The root folder (where its list begins, how long that is) and whether the
 /// names are Joliet's.
 fn root(file: &mut File) -> Result<(u64, u64, bool), ExtractError> {

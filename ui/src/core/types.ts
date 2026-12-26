@@ -293,6 +293,7 @@ export type FindNote =
   | { kind: "setup"; maker: string }
   | { kind: "program" }
   | { kind: "broken" }
+  | { kind: "damaged" }
   | { kind: "nothing" }
   | { kind: "solid" }
   | { kind: "sealed"; ending: string }

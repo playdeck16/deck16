@@ -135,6 +135,7 @@ function noteText(app: App, { note, copy, what }: Find): string {
     case "program":
       return app.text("finds.program");
     case "broken":
+    case "damaged":
       return app.text("finds.broken");
     case "nothing":
       return app.text("finds.nothingInside");

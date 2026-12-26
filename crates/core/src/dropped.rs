@@ -176,6 +176,9 @@ pub enum Note {
     Program,
     /// A setup that is broken off or damaged.
     Broken,
+    /// An archive or the image of a disc that ends too early or that has the
+    /// size of one Deck16 knows, but not its content.
+    Damaged,
     /// Deck16 could look into the setup, but nothing in it is for a game.
     Nothing,
     /// An archive whose files are packed in one go, of a kind Deck16 cannot
@@ -423,6 +426,21 @@ pub fn look_and_tell(
     name_known_games(&mut finds, context, &mut |archive| {
         mods::known_game(archive, &mut go_on)
     });
+    for find in &mut finds {
+        let silent = find.what == What::Unknown && find.note.is_none() && find.more == 0;
+        let files = match &find.source {
+            Source::Files(files) => files.as_slice(),
+            Source::Packed { archive, .. } => std::slice::from_ref(archive),
+        };
+        // A game on half a disc would only fail later, after a long wait.
+        let cut_short = files
+            .iter()
+            .any(|file| crate::extract::iso::is_cut_short(file));
+        if cut_short || (silent && files.first().is_some_and(|file| is_damaged(file, context))) {
+            find.what = What::Unknown;
+            find.note = Some(Note::Damaged);
+        }
+    }
     finish(finds, context)
 }
 
@@ -997,6 +1015,29 @@ fn carried_on(image: &Path, context: &Context, go_on: &mut dyn FnMut() -> bool) 
     };
     let [found] = <[Find; 1]>::try_from(found).ok()?;
     matches!(found.what, What::Additions { .. } | What::Textures { .. }).then_some(found)
+}
+
+/// Whether a file nobody could read anything out of is a damaged one: an
+/// archive that cannot be listed though it begins like one, or a disc of
+/// exactly the size of a known one.
+fn is_damaged(file: &Path, context: &Context) -> bool {
+    /// Below this, files of the same size are no wonder.
+    const LARGE: u64 = 100 * 1024 * 1024;
+    let mut start = [0u8; 6];
+    let begins_like_one = fs::File::open(file)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut start))
+        .is_ok_and(|()| {
+            start.starts_with(b"PK\x03\x04")
+                || start.starts_with(b"Rar!\x1a\x07")
+                || start == *b"7z\xBC\xAF\x27\x1C"
+        });
+    let unreadable = || {
+        let limits = ExtractLimits::default();
+        !is_solid_rar(file) && list_archive(file, &limits, &mut |_, _| 0, &mut || true).is_err()
+    };
+    let size = size_of(&[file.to_owned()]);
+    (begins_like_one && unreadable())
+        || (size >= LARGE && context.known.iter().any(|known| known.size == size))
 }
 
 /// Whether a file is kept from this account.
@@ -4015,6 +4056,38 @@ mod tests {
                 .all(|file| !has(&file_name(file), &["exe", "dll"])));
             fs::remove_dir_all(dir.path().join("ut2004")).unwrap();
         }
+    }
+
+    #[test]
+    fn a_damaged_file_is_told_from_one_deck16_does_not_know() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut context = context(dir.path(), None, &[]);
+        let note = |name: &str, bytes: &[u8], context: &Context| {
+            let file = dir.path().join("mine").join(name);
+            put(&file, bytes);
+            let finds = look_at(&file, context);
+            assert_eq!(finds.len(), 1, "{name}");
+            assert_eq!((&finds[0].what, finds[0].usable), (&What::Unknown, false));
+            finds[0].note.clone()
+        };
+        let noise = [b"PK\x03\x04".to_vec(), vec![7; 500]].concat();
+        assert_eq!(note("game.zip", &noise, &context), Some(Note::Damaged));
+        assert_eq!(note("notes.txt", b"hello", &context), None);
+        // An image that says it has 4000 sectors of 2048 bytes.
+        let mut image = vec![0; 40 * 2048];
+        image[16 * 2048] = 1;
+        image[16 * 2048 + 1..16 * 2048 + 6].copy_from_slice(b"CD001");
+        image[16 * 2048 + 80..16 * 2048 + 84].copy_from_slice(&4000u32.to_le_bytes());
+        image[16 * 2048 + 128..16 * 2048 + 130].copy_from_slice(&2048u16.to_le_bytes());
+        assert_eq!(note("disc.iso", &image, &context), Some(Note::Damaged));
+        // Some programs leave out the empty end of a disc.
+        image.resize(3800 * 2048, 0);
+        assert_eq!(note("disc.iso", &image, &context), None);
+        // The size of a small file says nothing.
+        context.known.clear();
+        assert_eq!(note("disc.iso", &[0; 9000], &context), None);
+        let told = serde_json::to_value(Note::Damaged).unwrap();
+        assert_eq!(told, serde_json::json!({"kind": "damaged"}));
     }
 
     #[test]

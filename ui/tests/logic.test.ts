@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { readPreferences } from "../src/core/preferences.ts";
 import { atWork, canMoveUp, inLine, type Installs, lineOf, nextInLine, roomFor, toFront, without } from "../src/core/queue.ts";
 import { Store } from "../src/core/store.ts";
+import { named } from "../src/core/systems.ts";
 import type { GameOverview, Mod, Server, Settings } from "../src/core/types.ts";
 import { COMING } from "../src/data/coming.ts";
 import { picturesOf } from "../src/components/exhibit.ts";
@@ -104,6 +105,20 @@ test("Linux starts with light effects, but a choice counts", () => {
   assert.equal(readPreferences(settings({ effects: "full" }), "linux").effects, "full");
   const read = readPreferences(settings({ "box.ut99": "goty" }), "linux");
   assert.deepEqual(read.boxes, { ut99: "goty" });
+});
+
+test("a Mac names only itself, and Linux is spoken of on Linux alone", () => {
+  const all = ["macos", "windows", "linux"] as const;
+  assert.deepEqual(named(all, "macos"), ["macos"]);
+  assert.deepEqual(named(all, "windows"), ["macos", "windows"]);
+  assert.deepEqual(named(all, "linux"), [...all]);
+  for (const language of ["de", "en", "es", "fr", "it", "pl"]) {
+    const texts: Record<string, string> = JSON.parse(
+      readFileSync(new URL(`../src/i18n/${language}.json`, import.meta.url), "utf8"),
+    );
+    const told = Object.entries(texts).filter(([, text]) => /linu[xk]/i.test(text)).map(([key]) => key);
+    assert.deepEqual(told, [], language);
+  }
 });
 
 test("screen and mouse are kept per game, nonsense is left out", () => {

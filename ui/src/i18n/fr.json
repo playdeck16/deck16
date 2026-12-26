@@ -1398,5 +1398,6 @@
   "music.intro.ut4": "La musique de la pré-alpha d'Unreal Tournament (2014), depuis ta propre installation. Le jeu ne dit pas qui a composé les morceaux ; les titres viennent des fichiers du jeu.",
   "music.intro.ut2003": "UT2003 a apporté à la série la musique diffusée en Ogg Vorbis. Kevin Riepl en a écrit l'essentiel, Starsky Partridge les morceaux Level numérotés. Une grande partie est revenue dans UT2004.",
   "music.intro.uc": "La musique d'Unreal Championship a été écrite par Starsky Partridge. Les titres sont les noms que le jeu lui-même donne aux morceaux. Deck16 les lit depuis votre propre disque.",
-  "music.intro.uc2": "La musique d'Unreal Championship 2 a été écrite par Kevin Riepl, dont une nouvelle version du thème d'Unreal Tournament. La plupart des morceaux portent le nom de leur arène. Deck16 les lit depuis votre propre disque."
+  "music.intro.uc2": "La musique d'Unreal Championship 2 a été écrite par Kevin Riepl, dont une nouvelle version du thème d'Unreal Tournament. La plupart des morceaux portent le nom de leur arène. Deck16 les lit depuis votre propre disque.",
+  "music.intro.unreal2": "La musique d'Unreal II a été écrite par Jeremy Soule, Crispin Hands, Jack Wall et Clint Bajakian, avec d'autres comme Alexander Brandon, déjà présent sur Unreal. On ne sait que pour quelques morceaux qui les a composés. La musique qui suit l'action utilise un format de Microsoft que Deck16 ne peut pas lire. Voici les enregistrements des cinématiques et de XMP, et quelques morceaux que le jeu n'a jamais utilisés."
 }

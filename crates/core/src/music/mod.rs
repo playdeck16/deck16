@@ -48,6 +48,9 @@ struct Known {
     composer: Option<String>,
     #[serde(default)]
     verify: bool,
+    /// Files with the very same recording. Not listed again.
+    #[serde(default)]
+    also: Vec<String>,
 }
 
 /// A record made of the music, to be had elsewhere.
@@ -113,6 +116,10 @@ pub fn soundtrack(game: &str, place: Option<&Place>) -> Option<Soundtrack> {
             let file = known.file.as_deref().and_then(|name| {
                 let at = files.iter().position(|piece| same(&piece.name, name))?;
                 taken.insert(at);
+                taken.extend(files.iter().enumerate().filter_map(|(at, piece)| {
+                    let twin = known.also.iter().any(|name| same(&piece.name, name));
+                    twin.then_some(at)
+                }));
                 Some(at)
             });
             Track {
@@ -297,6 +304,13 @@ fn roots(place: &Place) -> Vec<PathBuf> {
     let mut folders = vec![place.data_dir.clone(), place.install_dir.clone()];
     folders.extend(program.map(Path::to_path_buf));
     folders.extend(program.and_then(Path::parent).map(Path::to_path_buf));
+    // Unreal II's multiplayer has a folder of its own, and pieces of its own.
+    let main = &place.install_dir;
+    folders.extend(
+        [main.join("XMP"), main.with_file_name("multiplayer")]
+            .into_iter()
+            .filter(|folder| folder.join("System").join("U2XMP.exe").is_file()),
+    );
     folders
 }
 
@@ -668,6 +682,35 @@ mod tests {
         assert!(soundtrack.tracks.len() > 3);
         assert!(soundtrack.tracks.last().unwrap().number.is_none());
         assert!(recording("ut99", &place, 3, 0).is_err());
+    }
+
+    #[test]
+    fn the_music_of_unreal_ii_comes_from_both_its_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut place = place(dir.path());
+        place.install_dir = dir.path().join("singleplayer");
+        place.data_dir = place.install_dir.clone();
+        place.executable = place.install_dir.join("System/Unreal2.exe");
+        let multiplayer = dir.path().join("multiplayer");
+        for (folder, names) in [
+            (&place.install_dir, &["DutyCalls", "hawkins_death"][..]),
+            (&multiplayer, &["GameOverWin", "Hawkins_Death"][..]),
+        ] {
+            fs::create_dir_all(folder.join("Music")).unwrap();
+            for name in names {
+                fs::write(folder.join("Music").join(format!("{name}.ogg")), name).unwrap();
+            }
+        }
+        let titles = || {
+            let tracks = soundtrack("unreal2", Some(&place)).unwrap().tracks;
+            let playable = tracks.into_iter().filter(|track| track.number.is_some());
+            playable.map(|track| track.title).collect::<Vec<_>>()
+        };
+        // The same recording under two names counts once.
+        assert_eq!(titles(), ["Hawkins' Death"]);
+        fs::create_dir_all(multiplayer.join("System")).unwrap();
+        fs::write(multiplayer.join("System/U2XMP.exe"), "").unwrap();
+        assert_eq!(titles(), ["Hawkins' Death", "Game Over - Win"]);
     }
 
     #[test]

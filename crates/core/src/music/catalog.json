@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "generated": "2026-12-18",
- "note": "Playback only from the user's own installation. Never bundle audio. 'verify': attribution marked uncertain in the source. UT3: 'file' is the package (A_Music_…) or, in A_Music, the recording; matched by the maps each plays on.",
+ "note": "Playback only from the user's own installation. Never bundle audio. 'verify': attribution marked uncertain in the source. UT3: 'file' is the package (A_Music_…) or, in A_Music, the recording; matched by the maps each plays on. 'also': files with the very same recording, not listed twice.",
  "credits_sources": [
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal.html",
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament.html",
@@ -12,7 +12,8 @@
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_-_Return_to_Na_Pali.html",
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament_2003.html",
   "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_Tournament_3.html",
-  "https://vgmonline.net/?p=13639"
+  "https://vgmonline.net/?p=13639",
+  "https://unrealarchive.org/wikis/the-liandri-archives/Unreal_II:_The_Awakening.html"
  ],
  "official_releases": [
   {
@@ -1447,6 +1448,234 @@
      "file": null,
      "title": "UC2 Theme (UT Theme Redux)",
      "composer": "Kevin Riepl"
+    }
+   ]
+  },
+  "unreal2": {
+   "format": "ogg",
+   "intro": "Unreal II's music is by Jeremy Soule and Crispin Hands, Jack Wall and Clint Bajakian, with others beside them such as Alexander Brandon of the first Unreal. Who wrote which piece is known of only a few. Its music that follows the action is in a format of Microsoft's that Deck16 cannot play; the recordings are here, some of them never used in the game.",
+   "tracks": [
+    {
+     "file": "unreal2",
+     "title": "Unreal II"
+    },
+    {
+     "file": "tutorial A",
+     "title": "Tutorial A"
+    },
+    {
+     "file": "PA_AVALONB_Music",
+     "title": "Return to Avalon"
+    },
+    {
+     "file": "PA_SHORT_Music",
+     "title": "PA Short Music"
+    },
+    {
+     "file": "DutyCallsA",
+     "title": "Duty Calls A"
+    },
+    {
+     "file": "DutyCallsB",
+     "title": "Duty Calls B"
+    },
+    {
+     "file": "hawkins_death",
+     "title": "Hawkins' Death",
+     "also": [
+      "DutyCalls"
+     ]
+    },
+    {
+     "file": "PD_ACHER",
+     "title": "Return from Acheron"
+    },
+    {
+     "file": "PDHELL2",
+     "title": "Return from Hell"
+    },
+    {
+     "file": "PD_AVALO",
+     "title": "Return from Avalon"
+    },
+    {
+     "file": "Mission_03B",
+     "title": "Sanctuary Ambient"
+    },
+    {
+     "file": "marsh_outro",
+     "title": "Marshal Outro"
+    },
+    {
+     "file": "m03b1_intro",
+     "title": "Na Koja Abad Intro"
+    },
+    {
+     "file": "Mission_03A",
+     "title": "Na Koja Abad Ambient"
+    },
+    {
+     "file": "M03_fite_loop",
+     "title": "Na Koja Abad Fight Loop"
+    },
+    {
+     "file": "M03_fite_loop2",
+     "title": "Na Koja Abad Fight Loop 2"
+    },
+    {
+     "file": "M03BTemp",
+     "title": "Na Koja Abad Temporary"
+    },
+    {
+     "file": "drakkcinem",
+     "title": "Drakk Cinematics"
+    },
+    {
+     "file": "M3_walk_loop",
+     "title": "Drakk Hive"
+    },
+    {
+     "file": "DRAKKAWAKEN",
+     "title": "Drakk Awaken",
+     "also": [
+      "M03A3-01"
+     ]
+    },
+    {
+     "file": "DRAKKATTACK",
+     "title": "Drakk Attack",
+     "also": [
+      "M03A3-02"
+     ]
+    },
+    {
+     "file": "atlantis_shotdown",
+     "title": "Atlantis Shot Down",
+     "also": [
+      "M10_FinalScene"
+     ]
+    },
+    {
+     "file": "burst_transmission",
+     "title": "Burst Transmission"
+    },
+    {
+     "file": "CreditsMusic",
+     "title": "Credits Music"
+    },
+    {
+     "file": "m09f_outro",
+     "title": "Mission 09 Outro"
+    },
+    {
+     "file": "Mission_01",
+     "title": "Mission 01"
+    },
+    {
+     "file": "m02_idle",
+     "title": "Mission 02 Idle"
+    },
+    {
+     "file": "Mission_07Underwater",
+     "title": "Hazardous Water 1"
+    },
+    {
+     "file": "Mission_07Battle",
+     "title": "Hazardous Water 2"
+    },
+    {
+     "file": "Mission_07Ambient",
+     "title": "Hazardous Water 3"
+    },
+    {
+     "file": "PA_HELL",
+     "title": "PA Hell"
+    },
+    {
+     "file": "PAHELL",
+     "title": "PAHell"
+    },
+    {
+     "file": "PD_HELL",
+     "title": "PD Hell"
+    },
+    {
+     "file": "PD_Triumph_Music",
+     "title": "PD Triumph Music"
+    },
+    {
+     "file": "Skaarj",
+     "title": "The Skaarj",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Tension",
+     "title": "Tension"
+    },
+    {
+     "file": "Tension2",
+     "title": "Tension 2",
+     "composer": "Alexander Brandon"
+    },
+    {
+     "file": "Rhythm",
+     "title": "Rhythm"
+    },
+    {
+     "file": "Upward",
+     "title": "Upward"
+    },
+    {
+     "file": "Caution",
+     "title": "Caution"
+    },
+    {
+     "file": "facegrabber",
+     "title": "Face Grabber"
+    },
+    {
+     "file": "hybrid",
+     "title": "Hybrid"
+    },
+    {
+     "file": "01u2ambient1",
+     "title": "Ambient Music 1"
+    },
+    {
+     "file": "01u2ambient2",
+     "title": "Ambient Music 2"
+    },
+    {
+     "file": "01u2ambient3",
+     "title": "Ambient Music 3"
+    },
+    {
+     "file": "01u2ambient4",
+     "title": "Ambient Music 4"
+    },
+    {
+     "file": "DEATH_1",
+     "title": "Death 1"
+    },
+    {
+     "file": "DEATH_2",
+     "title": "Death 2"
+    },
+    {
+     "file": "DEATH_3",
+     "title": "Death 3"
+    },
+    {
+     "file": "DEATH_4",
+     "title": "Death 4"
+    },
+    {
+     "file": "GameOverWin",
+     "title": "Game Over - Win"
+    },
+    {
+     "file": "GameOverLose",
+     "title": "Game Over - Lose"
     }
    ]
   }

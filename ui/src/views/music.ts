@@ -25,6 +25,7 @@ const CREDITS: Record<string, { link: string }> = {
   ut3: { link: "music-ut3" },
   uc: { link: "music-uc" },
   uc2: { link: "music-uc2" },
+  unreal2: { link: "music-unreal2" },
 };
 
 /** A word about the music of each game, in the user's language. */
@@ -37,6 +38,7 @@ const INTROS: Record<string, TextKey> = {
   ut4: "music.intro.ut4",
   uc: "music.intro.uc",
   uc2: "music.intro.uc2",
+  unreal2: "music.intro.unreal2",
 };
 
 /** Who made most of it, the busiest first. */

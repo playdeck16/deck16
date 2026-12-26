@@ -48,7 +48,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -263,6 +263,8 @@ pub struct Shell {
     mods: Mods,
     log: Log,
     reported: AtomicU32,
+    /// Deck16 is being closed.
+    closing: AtomicBool,
     /// The catalog in use since the start.
     catalog: OnceLock<Catalog>,
     servers: ServerBook,
@@ -391,6 +393,7 @@ impl Shell {
             data_dir,
             built_in_catalog,
             reported: AtomicU32::new(0),
+            closing: AtomicBool::new(false),
         }
     }
 
@@ -823,8 +826,11 @@ impl Shell {
 
     /// What installing a game would fetch and need.
     pub fn install_plan(&self, game: &str) -> Result<Plan, ErrorInfo> {
-        install::plan(self.catalog()?, game, &self.data_dir)
-            .map_err(|error| self.logged("install-not-planned", ErrorInfo::from(&error)))
+        install::plan(self.catalog()?, game, &self.data_dir).map_err(|error| match error {
+            // The page asked just as the installation was done.
+            InstallError::AlreadyThere(_) => ErrorInfo::from(&error),
+            error => self.logged("install-not-planned", ErrorInfo::from(&error)),
+        })
     }
 
     /// Lets the user choose the image of an original disc with `choose` and
@@ -1457,7 +1463,10 @@ impl Shell {
                 Ok(installed)
             }
             Err(error @ InstallError::Cancelled) => {
-                self.keep_again(game, None);
+                // Whoever closes Deck16 has not given up on it.
+                if !self.closing.load(Ordering::Relaxed) {
+                    self.keep_again(game, None);
+                }
                 self.write(Level::Info, "install-cancelled", game);
                 Err(ErrorInfo::from(&error))
             }
@@ -1632,10 +1641,10 @@ impl Shell {
         }
     }
 
-    /// Stops everything that is being installed, because Deck16 is closed.
-    pub fn stop_installing(&self) {
-        let running = self.installing.lock().unwrap_or_else(|e| e.into_inner());
-        running.values().for_each(Cancel::now);
+    /// Ends what would go on alone when Deck16 is closed. An installation
+    /// ends with Deck16 by itself, and is there to go on with next time.
+    pub fn close(&self) {
+        self.closing.store(true, Ordering::Relaxed);
         deck16_core::emulator::port::Port::end_builds();
     }
 

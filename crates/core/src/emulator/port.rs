@@ -14,6 +14,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::extract::{extract_archive_watched, ExtractLimits};
 use crate::install::common::{fetch, write_error, Scratch, Turn};
@@ -99,6 +100,9 @@ enum Build {
         builder: &'static str,
     },
 }
+
+/// Deck16 is being closed, see [`Port::end_builds`].
+static ENDING: AtomicBool = AtomicBool::new(false);
 
 /// Every port Deck16 knows.
 pub static PORTS: &[Port] = &[Port {
@@ -408,8 +412,10 @@ impl Port {
 
     /// Ends every build under way, before Deck16 itself ends: what builds is
     /// no part of it and would go on alone, for half an hour with all the
-    /// processor has. The parts that are done stay done.
+    /// processor has. The parts that are done stay done, and to whoever waits
+    /// for the build it was cancelled: it did not fail.
     pub fn end_builds() {
+        ENDING.store(true, Ordering::Relaxed);
         for port in PORTS.iter().filter(|port| port.is_building()) {
             crate::wine::end_all(port.title);
         }
@@ -812,6 +818,11 @@ impl Port {
         }
         let status = child.wait().map_err(write_error(python))?;
         crate::wine::end_all(self.title);
+        // Ended from outside is no sign that it cannot be built here.
+        cancel.check()?;
+        if ENDING.load(Ordering::Relaxed) {
+            return Err(InstallError::Cancelled);
+        }
         let _ = fs::remove_file(&driver);
         if refused {
             Err(InstallError::WrongDisc(disc.to_owned()))

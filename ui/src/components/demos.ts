@@ -85,7 +85,7 @@ export function demoRows(app: App, game: string): HTMLElement {
   /** The one that is being renamed, and the one whose files are missing:
    *  which, and whether they were looked for on the web. */
   let renaming: string | null = null;
-  let lacking: { name: string; missing: string[]; looked: boolean } | null = null;
+  let lacking: { name: string; missing: string[]; looked: boolean; again: boolean } | null = null;
   /** The one whose missing files are being looked for, and whether that was
    *  stopped. How far it is stands in `status`, which outlives a new drawing. */
   let looking: { name: string; stopped: boolean } | null = null;
@@ -120,13 +120,14 @@ export function demoRows(app: App, game: string): HTMLElement {
         // Whoever went to another page meanwhile does not wait for it.
         const left = !status.isConnected;
         looking = null;
-        // Stopped or not online, nothing is known yet: the next click looks
-        // again.
-        if (after.names.length > 0 && !mine.stopped && !failed) {
-          lacking = { name: demo.name, missing: after.names, looked: after.looked };
+        // Stopped or not online, it is not known whether there is a place
+        // that has them: it can be looked for again, or watched without.
+        const again = mine.stopped || failed;
+        if (after.names.length > 0) {
+          lacking = { name: demo.name, missing: after.names, looked: after.looked && !again, again };
         }
         draw();
-        if (after.names.length > 0 || mine.stopped || failed || left) return;
+        if (after.names.length > 0 || again || left) return;
       }
     }
     void app.play(game, null, false, MADE_WITH[game] ?? null, { demo: demo.name });
@@ -254,6 +255,8 @@ export function demoRows(app: App, game: string): HTMLElement {
           "p",
           { class: "note problem", role: "alert" },
           lacksText(app, missing, looked ? "demos.notFound" : "demos.lacks", looked ? "demos.notFoundMore" : "demos.lacksMore"),
+          " ",
+          lacking?.again && word(app.text("common.retry"), () => void watch(demo, false)),
         ),
     );
   };

@@ -215,6 +215,7 @@ pub fn fetch(
                 // Not where the place said that it has no such file.
                 let again = |error: io::Error| match error.kind() {
                     io::ErrorKind::NotFound => Err(error),
+                    _ if cancel.is_set() => Err(error),
                     _ => one(shelf, ending, piece, cancel, &done[at]),
                 };
                 let bytes = one(shelf, ending, piece, cancel, &done[at]).or_else(again);

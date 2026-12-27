@@ -282,17 +282,21 @@ mod system {
 
 #[cfg(windows)]
 mod system {
+    use std::time::Duration;
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_MOUSE, VK_RETURN,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
         SetForegroundWindow, SetWindowPos, ShowWindow, GWL_STYLE, HWND_TOP, HWND_TOPMOST,
         SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WM_CLOSE,
-        WS_CAPTION,
+        WM_SYSKEYDOWN, WM_SYSKEYUP, WS_CAPTION,
     };
 
     /// Where the window of a game is.
@@ -312,6 +316,17 @@ mod system {
 
     pub fn deck16_in_use() -> bool {
         in_use() == std::process::id()
+    }
+
+    /// The window in front, whoever it belongs to.
+    pub fn in_front() -> isize {
+        // SAFETY: a plain question.
+        unsafe { GetForegroundWindow() as isize }
+    }
+
+    pub fn is_open(window: isize) -> bool {
+        // SAFETY: plain questions, also about a window that is gone.
+        unsafe { IsWindow(window as HWND) != 0 && IsWindowVisible(window as HWND) != 0 }
     }
 
     pub fn place_of(process: u32) -> Place {
@@ -364,6 +379,141 @@ mod system {
                 };
             }
         }
+    }
+
+    /// The screen a window of the game covers: left, top, width and height.
+    pub fn covered_screen(process: u32) -> Option<[i32; 4]> {
+        windows(process).into_iter().find_map(covered)
+    }
+
+    fn covered(window: HWND) -> Option<[i32; 4]> {
+        let mut place = RECT::default();
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: plain questions about a window; both answers are owned
+        // here, and a window gone meanwhile only makes them fail.
+        let known = unsafe {
+            IsIconic(window) == 0
+                && GetWindowRect(window, &mut place) != 0
+                && GetMonitorInfoW(
+                    MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                    &mut monitor,
+                ) != 0
+        };
+        let screen = monitor.rcMonitor;
+        let covers = known
+            && place.left <= screen.left
+            && place.top <= screen.top
+            && place.right >= screen.right
+            && place.bottom >= screen.bottom;
+        covers.then_some([
+            screen.left,
+            screen.top,
+            screen.right - screen.left,
+            screen.bottom - screen.top,
+        ])
+    }
+
+    /// What is still missing until the game covers its screen again.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Missing {
+        Nothing,
+        /// It is still small, or not the one in front.
+        Patience,
+        /// It has no frame any more, but stands somewhere else.
+        Place(isize),
+        /// It came back as a window with a frame.
+        FullScreen(isize),
+    }
+
+    fn missing(process: u32) -> Missing {
+        let all = windows(process);
+        if all.iter().any(|&window| covered(window).is_some()) {
+            return Missing::Nothing;
+        }
+        let Some(&window) = all.iter().find(|&&window| !is_message(window)) else {
+            return Missing::Patience;
+        };
+        // SAFETY: plain questions; for a window that is gone the answer is 0.
+        let (small, style) = unsafe {
+            (
+                IsIconic(window) != 0,
+                GetWindowLongW(window, GWL_STYLE) as u32,
+            )
+        };
+        if small || in_use() != process {
+            Missing::Patience
+        } else if style & WS_CAPTION == WS_CAPTION {
+            Missing::FullScreen(window as isize)
+        } else {
+            Missing::Place(window as isize)
+        }
+    }
+
+    /// The games of the first two engines give up the full screen when
+    /// another window comes to the front. Some come back as a window with a
+    /// frame: told so by the keys they have for it, Alt and Enter, they take
+    /// the screen again. Others lose the place of their frameless window: it
+    /// is put over the `screen` it was on. Each is done once, and only when
+    /// nothing changes by itself any more: most games manage it alone, and
+    /// need a moment.
+    /// Says what it did, for the log.
+    pub fn cover_again(process: u32, screen: [i32; 4], runs: impl Fn() -> bool) -> &'static str {
+        // What a key pressed together with Alt says of itself.
+        const WITH_ALT: LPARAM = 1 << 29 | 0x1c << 16 | 1;
+        const LET_GO: LPARAM = 1 << 31 | 1 << 30 | WITH_ALT;
+        const LOOK_EVERY: Duration = Duration::from_millis(250);
+        const STILL: u32 = 6;
+        const LOOKS: u32 = 60;
+        let (mut before, mut since) = (Missing::Patience, 0);
+        let (mut placed, mut told) = (false, false);
+        for _ in 0..LOOKS {
+            std::thread::sleep(LOOK_EVERY);
+            if !runs() {
+                return "it has ended, or was left again";
+            }
+            let now = missing(process);
+            since = if now == before { since + 1 } else { 0 };
+            before = now;
+            if since < STILL {
+                continue;
+            }
+            since = 0;
+            match now {
+                Missing::Nothing if placed => return "put over the screen",
+                Missing::Nothing if told => return "told to take the screen",
+                Missing::Nothing => return "took the screen by itself",
+                Missing::Place(window) if !placed => {
+                    placed = true;
+                    let [left, top, width, height] = screen;
+                    // SAFETY: moves that window; one that is gone is refused.
+                    unsafe {
+                        SetWindowPos(
+                            window as HWND,
+                            HWND_TOP,
+                            left,
+                            top,
+                            width,
+                            height,
+                            SWP_ASYNCWINDOWPOS,
+                        )
+                    };
+                }
+                Missing::FullScreen(window) if !told => {
+                    told = true;
+                    let window = window as HWND;
+                    // SAFETY: two messages to it; as above.
+                    unsafe {
+                        PostMessageW(window, WM_SYSKEYDOWN, VK_RETURN.into(), WITH_ALT);
+                        PostMessageW(window, WM_SYSKEYUP, VK_RETURN.into(), LET_GO);
+                    }
+                }
+                _ => {}
+            }
+        }
+        "it does not cover the screen"
     }
 
     /// Whether it is a message of Windows, as a game shows one before it ends.
@@ -449,12 +599,26 @@ mod system {
 
     pub fn bring_forward(process: u32) -> bool {
         windows(process).first().is_some_and(|&window| {
-            // SAFETY: a window that is gone by now is only refused.
+            // Windows lets a program hand the front on only right after the
+            // user has done something in it. Deck16 may have come there by
+            // itself, when the game closed its window to open the next. A
+            // movement of the mouse by nothing counts as well.
+            let nothing = INPUT {
+                r#type: INPUT_MOUSE,
+                ..Default::default()
+            };
+            // SAFETY: a window that is gone by now is only refused, and the
+            // size is that of the one input.
             unsafe {
+                if deck16_in_use() {
+                    SendInput(1, &nothing, size_of::<INPUT>() as i32);
+                }
                 if IsIconic(window) != 0 {
                     ShowWindow(window, SW_RESTORE);
                 }
-                SetForegroundWindow(window) != 0
+                // One that was small may be in front by now, and then this
+                // is no longer for Deck16 to say.
+                SetForegroundWindow(window) != 0 || GetForegroundWindow() == window
             }
         })
     }
@@ -487,7 +651,7 @@ mod system {
 #[cfg(target_os = "macos")]
 pub use system::hide;
 pub use system::{ask_to_close, bring_forward};
+#[cfg(windows)]
+pub use system::{cover_again, covered_screen, in_front, is_open, show_message, straighten};
 #[cfg(any(windows, target_os = "macos"))]
 pub use system::{deck16_in_use, number_of, place_of, Place};
-#[cfg(windows)]
-pub use system::{show_message, straighten};

@@ -317,7 +317,7 @@ test("the rooms of The Vault fit what the core can fetch", () => {
 
 const mod = (changes: Partial<Mod> = {}): Mod => ({
   page: "a/index.html", name: "A", kind: "map", author: "", date: "", description: "", id: "1", game: "ut99", on: true,
-  file: "a.zip", size: 1, folders: {}, maps: [], kept: [], needs: [], programs: [], own_start: false, broken: false,
+  file: "a.zip", size: 1, folders: {}, maps: [], begins: null, kept: [], needs: [], programs: [], own_start: false, broken: false,
   readme: false, ...changes,
 });
 

@@ -30,7 +30,7 @@ struct Job {
     /// The user's own file or folder.
     stays: Vec<PathBuf>,
     /// The Windows folder of a port, with its settings and saves.
-    port_saves: Option<PathBuf>,
+    port_saves: Vec<PathBuf>,
 }
 
 impl Job {
@@ -80,12 +80,18 @@ impl Job {
             saves = Some(data).filter(|data| data.is_dir());
         }
         // A port is built for this title alone.
-        let mut port_saves = None;
+        let mut port_saves = Vec::new();
         if Port::known(title).is_some() {
             copies.push(super::port::folder(title, data_dir));
             if cfg!(target_os = "macos") {
-                port_saves = Some(crate::wine::folder_in(data_dir, title)).filter(|f| f.is_dir());
+                port_saves.push(crate::wine::folder_in(data_dir, title));
             }
+            if cfg!(windows) {
+                let own = super::finished::settings(title);
+                port_saves.extend(own.and_then(|file| Some(file.parent()?.to_owned())));
+                port_saves.extend(super::port::saves_of_built(title));
+            }
+            port_saves.retain(|folder| folder.is_dir());
         }
         let job = Job {
             emulator,
@@ -106,7 +112,7 @@ impl Job {
         places.extend(self.programs.iter().cloned());
         if !keep_saves {
             places.extend(self.saves.clone());
-            places.extend(self.port_saves.clone());
+            places.extend(self.port_saves.iter().cloned());
         }
         places
     }
@@ -219,7 +225,7 @@ pub fn remove(title: &str, data_dir: &Path, keep_saves: bool) -> Result<u64, Rem
     if job.programs.iter().all(|folder| !folder.exists()) && !job.programs.is_empty() {
         versions::forget(data_dir, &job.emulator.id);
     }
-    if job.port_saves.is_some() && !keep_saves {
+    if !job.port_saves.is_empty() && !keep_saves && cfg!(target_os = "macos") {
         crate::wine::tidy(&play::environment);
     }
     Ok(freed)

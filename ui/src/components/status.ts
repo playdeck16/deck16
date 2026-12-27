@@ -7,7 +7,7 @@ import type { Game } from "../data/games.ts";
 /** In a few words: is this game on this computer, or can it be? */
 export function statusText(app: App, game: Game): string {
   const { availability } = game;
-  if (app.state.playing === game.id) return app.text("game.running");
+  if (app.state.playing === game.id) return app.text(app.state.leaving ? "leave.leaving" : "game.running");
   const installing = app.state.installing[game.id];
   if (installing) return app.text(installing.waiting ? "install.waiting" : "install.running");
   if (app.state.installed[game.id]) return app.text("game.installed");

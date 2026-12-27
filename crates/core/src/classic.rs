@@ -11,6 +11,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
 use crate::controls::{Control, Profile};
@@ -129,6 +130,9 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     }
     if wish.game == "ut99" {
         lay_fonts_99(&mut user);
+        if wish.os == Os::Windows {
+            lay_steps_99(&mut user);
+        }
     }
     if matches!(wish.game, "ut99" | "ut2004") && wish.large {
         lay_size(&mut game, &mut user, wish);
@@ -493,6 +497,27 @@ fn lay_fonts_99(user: &mut File) {
     let (hud, key) = ("Botpack.ChallengeHUD", "FontInfoClass");
     if !user.value(hud, key).is_some_and(|now| now.contains('.')) {
         user.force(hud, key, "Botpack.FontInfo");
+    }
+}
+
+/// Of 1999 are the keys the game comes with: it is walked with the arrows, and
+/// W, A and D do nothing. As long as nobody has given them anything to do they
+/// do what they do in all the games after it. The arrows stay.
+fn lay_steps_99(user: &mut File) {
+    let free = |key| {
+        user.value(INPUT, key)
+            .is_none_or(|now| now.trim().is_empty())
+    };
+    let swims = |now: &str| now.to_ascii_lowercase().starts_with("axis aup");
+    if ["W", "A", "D"].into_iter().all(free) && user.value(INPUT, "S").is_none_or(swims) {
+        for (key, does) in [
+            ("W", "MoveForward"),
+            ("A", "StrafeLeft"),
+            ("S", "MoveBackward"),
+            ("D", "StrafeRight"),
+        ] {
+            user.force(INPUT, key, does);
+        }
     }
 }
 
@@ -1239,14 +1264,19 @@ pub(crate) fn own_defaults(copy: &Place, original: &Place) -> io::Result<()> {
         return Ok(());
     }
     let temporary = target.with_extension("ini.new");
-    let status = Command::new("/bin/cp")
-        .arg("-p")
-        .args([&source, &temporary])
-        .stdin(Stdio::null())
-        .status()?;
-    if !status.success() {
-        let _ = fs::remove_file(&temporary);
-        return Err(io::Error::other("the defaults cannot be copied"));
+    #[cfg(windows)]
+    fs::copy(&source, &temporary)?;
+    #[cfg(not(windows))]
+    {
+        let status = Command::new("/bin/cp")
+            .arg("-p")
+            .args([&source, &temporary])
+            .stdin(Stdio::null())
+            .status()?;
+        if !status.success() {
+            let _ = fs::remove_file(&temporary);
+            return Err(io::Error::other("the defaults cannot be copied"));
+        }
     }
     crate::patient::rename(&temporary, &target)
 }
@@ -1870,5 +1900,35 @@ mod tests {
         assert_eq!(hud_of_unreal((3456, 2168)), 5);
         assert_eq!(hud_of_unreal((1920, 1080)), 2);
         assert_eq!(hud_of_unreal((640, 480)), 1);
+    }
+
+    #[test]
+    fn the_keys_of_1999_get_those_of_today() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("User.ini");
+        let after = |text: &str| {
+            fs::write(&file, text).unwrap();
+            let mut user = File::open(&file, None, false).unwrap();
+            lay_steps_99(&mut user);
+            user.save().unwrap();
+            fs::read_to_string(&file).unwrap()
+        };
+        let fresh =
+            "[Engine.Input]\r\nS=Axis aUp Speed=+300.0\r\nA=\r\nD=\r\nW=\r\nUp=MoveForward\r\n";
+        let now = after(fresh);
+        for line in [
+            "W=MoveForward",
+            "A=StrafeLeft",
+            "S=MoveBackward",
+            "D=StrafeRight",
+            "Up=MoveForward",
+        ] {
+            assert!(now.contains(line), "{line}");
+        }
+        assert_eq!(after(&now), now);
+        let own = "[Engine.Input]\r\nS=Axis aUp Speed=+300.0\r\nA=\r\nD=\r\nW=Fire\r\n";
+        assert_eq!(after(own), own);
+        let emptied = "[Engine.Input]\r\nS=MoveBackward\r\nA=\r\nD=\r\nW=\r\n";
+        assert_eq!(after(emptied), emptied);
     }
 }

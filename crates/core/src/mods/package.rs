@@ -43,6 +43,37 @@ pub fn names_in_texts(file: &Path, packages: &[String]) -> io::Result<Vec<String
     Ok(named)
 }
 
+/// To which of these maps a level leads: the way out of it names the next
+/// one, as `Ortican2#start` or by the name alone.
+pub fn leads_to(file: &Path, maps: &[String]) -> io::Result<Vec<usize>> {
+    let mut all = std::fs::read(file)?;
+    all.make_ascii_lowercase();
+    let within = |byte: Option<&u8>| {
+        byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))
+    };
+    let names: Vec<String> = maps.iter().map(|map| map.to_ascii_lowercase()).collect();
+    // A file has millions of places where a name could end, and hardly one of
+    // them comes after a letter one of the names ends with.
+    let mut last = [false; 256];
+    for byte in names.iter().filter_map(|name| name.as_bytes().last()) {
+        last[usize::from(*byte)] = true;
+    }
+    let mut found = vec![false; names.len()];
+    for (at, pair) in all.windows(2).enumerate() {
+        if !last[usize::from(pair[0])] || !matches!(pair[1], 0 | b'#' | b'?' | b'.') {
+            continue;
+        }
+        let before = &all[..=at];
+        for (name, found) in names.iter().zip(&mut found) {
+            *found |= !name.is_empty()
+                && before
+                    .strip_suffix(name.as_bytes())
+                    .is_some_and(|rest| !within(rest.last()));
+        }
+    }
+    Ok((0..names.len()).filter(|at| found[*at]).collect())
+}
+
 /// The number a package was written with, and the one of its makers. `None`
 /// for a file that is none.
 pub fn version(start: &[u8]) -> Option<(u16, u16)> {
@@ -214,6 +245,19 @@ pub(crate) fn package_of(version: u16, by: u16, needs: &[&str]) -> Vec<u8> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn a_level_says_where_its_way_out_leads() {
+        let maps = ["End", "Level", "Level2", "Lev"].map(str::to_owned);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Level.unr");
+        // The next one, its own name inside a longer one, and one that is
+        // only a part of a word.
+        std::fs::write(&file, b"\x06level2#start\0MyLevel.Texture\0EndGame\0").unwrap();
+        assert_eq!(leads_to(&file, &maps).unwrap(), [2]);
+        std::fs::write(&file, b"\x04END\0").unwrap();
+        assert_eq!(leads_to(&file, &maps).unwrap(), [0]);
+    }
 
     #[test]
     fn a_package_names_the_ones_it_needs() {

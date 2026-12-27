@@ -599,6 +599,12 @@ fn fits(kind: &Kind, map: &str) -> bool {
     })
 }
 
+/// Whether a map is for one of the matches Deck16 knows, by its name.
+pub(crate) fn for_a_match(game: &str, map: &str) -> bool {
+    let mut kinds = KINDS.iter().filter(|kind| kind.game == game);
+    kinds.any(|kind| fits(kind, map))
+}
+
 /// What a match can be started with. Nothing for a game without bots to
 /// start with, or without a map to play on.
 pub fn look(installed: &Installed, folder: &Path, maps: &[String]) -> Option<QuickStart> {

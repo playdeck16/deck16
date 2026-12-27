@@ -10,6 +10,7 @@
 //! where they are, and says what is missing. It neither offers nor copies
 //! them.
 
+mod finished;
 pub mod port;
 pub mod ps2_card;
 pub mod recognise;

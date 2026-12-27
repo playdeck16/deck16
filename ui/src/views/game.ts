@@ -14,7 +14,7 @@ import { askWhere, choiceOf } from "../components/missions.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
 import {
-  levelChoices, levelOf, levelTuning, openRemastered, type Preset, tuningLines,
+  LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset, tuningLines,
 } from "../components/remastered.ts";
 import { createPad, light } from "../components/pad.ts";
 import { extraRating, ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
@@ -149,8 +149,10 @@ export function gameView(app: App): View {
     });
     const [best, ...others] = cards;
     if (!best) return;
-    const how = ({ version, rated }: Card): string => {
+    const how = ({ version, port, rated }: Card): string => {
       if (rated) return ratingText(app, rated);
+      // What is known of the system is of the port.
+      if (port === false) return app.text("coming.open");
       const way = os === "unknown" ? undefined : COMING[version.id]?.ways[os];
       return way ? app.text(LEVELS[way.level]) : "";
     };
@@ -389,7 +391,8 @@ export function gameView(app: App): View {
     const wine = app.start.build.os === "macos" && look.windowsOnly === true;
     // The level can be chosen before the game is there: it is then started
     // that way the first time.
-    const levels = !installing && !running && app.state.styles.games[game.id] ? styleChoice() : null;
+    const levels = !installing && !running && app.state.styles.games[game.id] ? styleChoice()
+      : !installing && !running && installed && LEVEL_GAMES.includes(game.id) ? levelChoice() : null;
     if (installing) {
       actions.push(progress.element);
       progress.update();
@@ -404,7 +407,9 @@ export function gameView(app: App): View {
       if (availability.kind === "available") {
         facts.push([app.text("game.patchedBy"), entry!.maintainer]);
       }
-      if (running && app.holdsGame) {
+      if (running && app.state.leaving) {
+        actions.push(button({ label: app.text("leave.leaving"), disabled: true }));
+      } else if (running && app.holdsGame) {
         actions.push(
           button({
             label: app.text("leave.back"),
@@ -445,11 +450,17 @@ export function gameView(app: App): View {
           ),
         );
       }
+      const onWindows = app.start.build.os === "windows";
+      // While a build of before is played, what is said of that one holds.
+      const finished = title?.finished === true && !title.again;
       notes.push(
         title && !running
-          ? app.text(title.port ? "console.portPlayText" : "console.playText", program)
+          ? app.text(!title.port ? "console.playText" : finished ? "console.finishedPlayText" : "console.portPlayText", program)
           : app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
+      const other = !running && onWindows && app.state.playing;
+      if (other) notes.push(app.text("game.otherRuns", { game: app.nameOf(other) }));
+      if (installed.complete && !running && onWindows) notes.push(app.wayOut);
       if (title?.menu_key && !running) {
         const key = title.port ? "console.portMenuKey" : "console.menuKey";
         notes.push(app.text(key, { name: title.emulator, key: title.menu_key }));
@@ -458,7 +469,8 @@ export function gameView(app: App): View {
         const held = app.start.build.os === "macos" ? "console.mouseClick" : "console.mouseKeys";
         notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held), game.id === "ut3ps3" && app.text("console.mouseMenus")].filter(Boolean).join(" "));
       }
-      if (title?.port && !running) notes.push(app.text("console.portKeys"));
+      if (game.id === "ut3ps3" && !running && onWindows) notes.push(app.text("console.firstStart"));
+      if (title?.port && !running) notes.push(app.text(finished ? "console.finishedKeys" : "console.portKeys"));
       if (title?.kept && !running) notes.push(app.text("console.portKept"));
       // Built before Deck16 improved it: it plays as it is, and whoever wants
       // the better one has it built when there is time for that.
@@ -467,11 +479,11 @@ export function gameView(app: App): View {
           h(
             "span",
             {},
-            `${app.text("console.portAgainText")} `,
+            `${app.text(title.finished ? "console.finishedAgainText" : "console.portAgainText")} `,
             h(
               "button",
               { type: "button", class: "link", on: { click: () => app.install(game.id) } },
-              app.text("console.portAgain"),
+              app.text(title.finished ? "console.finishedAgain" : "console.portAgain"),
             ),
           ),
         );
@@ -569,7 +581,7 @@ export function gameView(app: App): View {
           onClick: () => app.install(game.id),
         }),
       );
-      notes.push(app.text(title.port ? "console.portSetUpText" : "console.setUpText", program));
+      notes.push(app.text(!title.port ? "console.setUpText" : title.finished ? "console.finishedSetUpText" : "console.portSetUpText", program));
       if (title.system_software) notes.push(app.text("console.systemSoftware"));
     } else if (availability.kind === "available") {
       const { build } = availability;
@@ -807,6 +819,20 @@ export function gameView(app: App): View {
     );
   };
 
+  /** The same for the two games that draw by levels of their own. */
+  const levelChoice = (): HTMLElement => {
+    const { id } = app.game;
+    const level = app.state.levels[id] ?? "original";
+    return h(
+      "div",
+      { class: "levels" },
+      h("div", { class: "levels-row" }, levelSwitch(app, id)),
+      h("p", { class: "level-text" }, app.text(`level.${level}`),
+        // UT2004 was measured there: it holds 60 pictures at its best level.
+        app.start.modest_graphics && id !== "ut2004" && (level === "original" || level === "maximum") ? ` ${app.text("level.advice")}` : ""),
+    );
+  };
+
   /** How much is going on online, from the list that is there anyway. */
   const putOnline = async () => {
     const { id } = app.game;
@@ -850,13 +876,13 @@ export function gameView(app: App): View {
       }
     },
     update: (_, changed) => {
-      if (["game", "installed", "consoles", "turning", "playing", "installing"].some((part) => changed.has(part as "game"))) putWays();
+      if (["game", "installed", "consoles", "turning", "playing", "leaving", "installing"].some((part) => changed.has(part as "game"))) putWays();
       if (changed.has("game") || changed.has("boxes")) {
         if (changed.has("game")) shownSide = "play";
         swapBox();
         putInfo();
         void putOnline();
-      } else if (["installed", "consoles", "playing", "styles", "recording"].some((part) => changed.has(part as "styles"))) putInfo();
+      } else if (["installed", "consoles", "playing", "leaving", "styles", "levels", "recording"].some((part) => changed.has(part as "styles"))) putInfo();
       else if (changed.has("installing")) {
         // Built anew only when it begins or ends, not with every step.
         if (installState() !== shownInstall) putInfo();

@@ -54,7 +54,7 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     ].map((text) => h("p", { class: "note problem" }, text));
   };
 
-  /** Which of several maps to begin on; a single one starts in its row. */
+  /** Which of several maps to begin on; the first one starts in the row. */
   const maps = (mod: Mod): HTMLElement | null => {
     const all = mapsOf(mod);
     if (!mod.on || mod.own_start || all.length < 2) return null;
@@ -115,7 +115,7 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
 
   const row = (one: Brought): HTMLElement => {
     const { key, mod } = one;
-    const start = mod?.on && (mod.own_start ? null : mapsOf(mod).length === 1 && mapsOf(mod)[0]);
+    const start = mod?.on && (mod.own_start ? null : mapsOf(mod)[0]);
     const starts = mod && (start || (mod.on && mod.own_start));
     const picture = mod
       ? modImage(pictureOf(mod), 96, () => picture.replaceWith(modPlate(app, mod)), true)

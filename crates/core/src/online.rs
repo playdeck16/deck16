@@ -164,23 +164,46 @@ fn fully_drawn(place: &Place, strong: bool) -> bool {
     changed
 }
 
-fn lifted(mut settings: String, levels: &str) -> Option<String> {
-    const SAID: [&str; 3] = ["CompatLevelComposite", "CompatLevelCPU", "CompatLevelGPU"];
-    if value_of(&settings, "AppCompat", SAID[0]) != Some("0") {
-        return None;
-    }
-    let header = format!("[AppCompatBucket{UT3_BEST}]");
-    let mut best = levels
+/// What one of its five levels says about the picture.
+pub(crate) fn ut3_level(levels: &str, level: &str) -> Vec<(String, String)> {
+    let header = format!("[AppCompatBucket{level}]");
+    levels
         .lines()
         .skip_while(|line| line.trim() != header)
         .skip(1)
         .take_while(|line| !line.trim_start().starts_with('['))
         .filter_map(|line| line.trim().split_once('='))
         .filter(|(key, _)| !UT3_NOT_PICTURE.contains(key))
-        .peekable();
-    best.peek()?;
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
+
+/// The settings of the player, each with the text of those levels.
+pub(crate) fn ut3_steps(place: &Place) -> Vec<(PathBuf, String)> {
+    let files = ut3_settings(place);
+    let Some((defaults, settings)) = files.split_first() else {
+        return Vec::new();
+    };
+    let Ok((levels, _)) = screen::read(&defaults.with_file_name("DefaultCompat.ini")) else {
+        return Vec::new();
+    };
+    settings
+        .iter()
+        .map(|file| (file.clone(), levels.clone()))
+        .collect()
+}
+
+fn lifted(mut settings: String, levels: &str) -> Option<String> {
+    const SAID: [&str; 3] = ["CompatLevelComposite", "CompatLevelCPU", "CompatLevelGPU"];
+    if value_of(&settings, "AppCompat", SAID[0]) != Some("0") {
+        return None;
+    }
+    let best = ut3_level(levels, UT3_BEST);
+    if best.is_empty() {
+        return None;
+    }
     for (key, value) in best {
-        settings = with_added(&settings, "SystemSettings", key, value);
+        settings = with_added(&settings, "SystemSettings", &key, &value);
     }
     for level in SAID {
         settings = with_added(&settings, "AppCompat", level, UT3_BEST);

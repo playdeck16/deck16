@@ -507,9 +507,9 @@ const WIDE_OF_ITS_DAYS: (u32, u32) = (1280, 720);
 fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<Display> {
     if cfg!(windows) {
         // There every game counts the pixels of the screen, and most screens
-        // have many. The game opens on the one the launcher is on.
-        let here = screens.here;
-        let (width, height) = here.size;
+        // have many. The game opens on the main one.
+        let main = screens.main;
+        let (width, height) = main.size;
         let size = match width * 10 > height * 17 {
             true => WIDE_OF_ITS_DAYS,
             false => OF_ITS_DAYS,
@@ -519,7 +519,7 @@ fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<
         return own.then_some(Display {
             size,
             origin: None,
-            ..here
+            ..main
         });
     }
     let main = screens.main;
@@ -626,10 +626,11 @@ pub fn display_for(game: &str, screen: Option<Screen>, screens: &Screens) -> Dis
 /// full screen of its own.
 pub fn laid_display(game: &str, screen: Option<Screen>, screens: &Screens) -> Display {
     if !cfg!(target_os = "macos") {
-        // As it always was there: nothing is sent anywhere.
+        // Nothing is sent anywhere there, and by itself a game opens on the
+        // main screen. Another one may be slower or smaller.
         return Display {
             origin: None,
-            ..screens.here
+            ..screens.main
         };
     }
     // A full screen of these games lands on the main screen whatever they
@@ -1272,9 +1273,9 @@ mod tests {
         assert_eq!(size(), "2560");
         // Chosen in the game since then.
         let text = fs::read_to_string(&file).unwrap();
-        fs::write(&file, text.replace("2560", "800")).unwrap();
+        fs::write(&file, text.replace("2560", "1600").replace("1440", "900")).unwrap();
         prepare(&place, Screen::Fullscreen, Some((2560, 1440))).unwrap();
-        assert_eq!(size(), "800");
+        assert_eq!(size(), "1600");
     }
 
     #[test]
@@ -1587,8 +1588,7 @@ mod tests {
             let old = display_for("ut99", window, &screens);
             assert_eq!((old.size, old.origin), (BUILT_IN.size, None));
         } else {
-            assert_eq!(placed.size, SECOND.size);
-            assert_eq!(placed.origin, None);
+            assert_eq!((placed.size, placed.origin), (BUILT_IN.size, None));
         }
         assert_eq!(stays.origin, None);
         // Too slow for every pixel of a sharp screen.

@@ -194,26 +194,70 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
     area.value = withLine(area.value, section, key, value);
     repaint();
   };
+  // What was typed there and not kept yet.
+  const typed = new Map<string, [string, string, string]>();
+  const take = () => {
+    for (const [section, key, value] of typed.values()) set(section, key, value);
+    typed.clear();
+  };
+  /** Keeps this one value at once. What else was changed in the text waits. */
+  const keep = (section: string, key: string, value: string) => {
+    // One after the other: each begins with what the one before has written.
+    kept = kept.then(() => keepNow(section, key, value));
+    return kept;
+  };
+  let kept: Promise<void> = Promise.resolve();
+  const keepNow = async (section: string, key: string, value: string) => {
+    const text = withLine(original, section, key, value);
+    if (!(await write(text))) return;
+    original = text;
+    typed.delete(`${section}\n${key}`);
+    set(section, key, value);
+    list();
+  };
   const list = () => {
     const found = usual === null ? [] : differences(area.value, usual);
     changes.replaceChildren(
       ...(found.length ? [] : [h("p", { class: "note" }, app.text("expert.noChanges"))]),
       ...found.map(({ section, key, value, usual: before }) => {
         const meaning = MEANING[key.toLowerCase()];
-        const input = h("input", {
+        const id = `${section}\n${key}`;
+        const waiting = typed.get(id)?.[2];
+        const input: HTMLInputElement = h("input", {
           type: "text",
           class: "style-name",
           spellcheck: "false",
           autocomplete: "off",
           "aria-label": key,
-          value,
+          value: waiting ?? value,
           on: {
-            change: () => {
-              set(section, key, input.value.trim());
-              list();
+            input: () => {
+              const now = input.value.trim();
+              if (now === value) typed.delete(id);
+              else typed.set(id, [section, key, now]);
+              save.hidden = !typed.has(id);
+              reset.hidden = !save.hidden;
+            },
+            keydown: (event) => {
+              if ((event as KeyboardEvent).key !== "Enter" || !typed.has(id)) return;
+              event.preventDefault();
+              void keep(section, key, input.value.trim());
             },
           },
         });
+        const save = button({
+          label: app.text("expert.save"),
+          kind: "primary",
+          small: true,
+          onClick: () => void keep(section, key, input.value.trim()),
+        });
+        const reset = button({
+          label: app.text("expert.reset"),
+          small: true,
+          onClick: () => void keep(section, key, before),
+        });
+        save.hidden = waiting === undefined;
+        reset.hidden = !save.hidden;
         return h(
           "div",
           { class: "expert-change" },
@@ -226,20 +270,15 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
             h("p", {}, app.text("expert.usual", { value: before || "–" })),
           ),
           input,
-          button({
-            label: app.text("expert.reset"),
-            small: true,
-            onClick: () => {
-              set(section, key, before);
-              list();
-            },
-          }),
+          save,
+          reset,
         );
       }),
     );
   };
   const show = (only: boolean) => {
     if (only) list();
+    else take();
     changes.hidden = !only;
     editor.hidden = bar.hidden = only;
     choice.replaceChildren(
@@ -256,18 +295,26 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
   };
 
   const running = app.state.playing === game;
-  const save = async () => {
+  const write = async (text: string): Promise<boolean> => {
     try {
-      await commands.expertSave(game, file.path, area.value);
-      original = area.value;
+      await commands.expertSave(game, file.path, text);
       toast(app.text("expert.saved", { name: file.name }));
       void app.refreshInstalled();
       void app.refreshStyles();
       saved();
-      dialog.close();
+      return true;
     } catch (thrown) {
       toast(app.errorText(thrown));
+      return false;
     }
+  };
+  const save = async () => {
+    // A line that is just being kept comes first.
+    await kept;
+    take();
+    if (!(await write(area.value))) return;
+    original = area.value;
+    dialog.close();
   };
   const dialog = openWorkDialog(
     app,
@@ -275,7 +322,7 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
     {
       // Asked once; the second time it closes.
       leave: () => {
-        if (area.value === original || warned) return true;
+        if ((area.value === original && !typed.size) || warned) return true;
         warned = true;
         toast(app.text("expert.discard"));
         return false;

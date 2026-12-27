@@ -152,6 +152,53 @@ impl Keeper {
     }
 }
 
+/// The window, whose `inside` has `frame` around it, moved and made smaller
+/// until all of it can be seen in the `free` part of the screen.
+#[cfg(any(windows, test))]
+fn within(free: Area, inside: Area, frame: (f64, f64)) -> Area {
+    let width = inside.width.min(free.width - frame.0).max(SMALLEST.0);
+    let height = inside.height.min(free.height - frame.1).max(SMALLEST.1);
+    let along = |at: f64, long: f64, from: f64, room: f64| at.min(from + room - long).max(from);
+    Area {
+        x: along(inside.x, width + frame.0, free.x, free.width),
+        y: along(inside.y, height + frame.1, free.y, free.height),
+        width,
+        height,
+    }
+}
+
+/// Keeps the window clear of the taskbar, which lies over it otherwise.
+#[cfg(windows)]
+fn clear_of_the_taskbar<R: Runtime>(window: &WebviewWindow<R>) -> Option<()> {
+    let monitor = window.current_monitor().ok()??;
+    let free = monitor.work_area();
+    let scale = window.scale_factor().ok()?;
+    let at = window.outer_position().ok()?.to_logical::<f64>(scale);
+    let inner = window.inner_size().ok()?.to_logical::<f64>(scale);
+    let outer = window.outer_size().ok()?.to_logical::<f64>(scale);
+    let corner = free.position.to_logical::<f64>(scale);
+    let room = free.size.to_logical::<f64>(scale);
+    let now = Area {
+        x: at.x,
+        y: at.y,
+        width: inner.width,
+        height: inner.height,
+    };
+    let free = Area {
+        x: corner.x,
+        y: corner.y,
+        width: room.width,
+        height: room.height,
+    };
+    let frame = (outer.width - inner.width, outer.height - inner.height);
+    let better = within(free, now, frame);
+    if better != now {
+        let _ = window.set_size(tauri::LogicalSize::new(better.width, better.height));
+        let _ = window.set_position(tauri::LogicalPosition::new(better.x, better.y));
+    }
+    Some(())
+}
+
 /// Puts the window where it was last time and follows it from now on.
 /// Returns whether it covered the screen.
 pub fn restore<R: Runtime>(window: &WebviewWindow<R>, data_dir: &Path) -> bool {
@@ -166,6 +213,10 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>, data_dir: &Path) -> bool {
         if maximized {
             let _ = window.maximize();
         }
+    }
+    #[cfg(windows)]
+    if !place.is_some_and(|place| place.maximized) {
+        clear_of_the_taskbar(window);
     }
     window.manage(Keeper {
         file: data_dir.join(FILE_NAME),
@@ -240,6 +291,20 @@ mod tests {
         assert_eq!(over, Some(place(0.0, 30.0, 1728.0, 900.0)));
         let small = fit(place(100.0, 100.0, 300.0, 200.0), &[BOOK]).unwrap();
         assert_eq!((small.area.width, small.area.height), SMALLEST);
+    }
+
+    #[test]
+    fn a_window_stays_clear_of_the_taskbar() {
+        // A laptop of 1920 x 1080 at 125 %, and the bar at its foot.
+        let free = area(0.0, 0.0, 1536.0, 816.0);
+        let frame = (16.0, 39.0);
+        let middle = area(120.0, 12.0, 1280.0, 800.0);
+        assert_eq!(within(free, middle, frame), area(120.0, 0.0, 1280.0, 777.0));
+        let fits = area(50.0, 40.0, 1000.0, 700.0);
+        assert_eq!(within(free, fits, frame), fits);
+        // Above the bar, but reaching below it: moved up.
+        let low = area(50.0, 300.0, 1000.0, 700.0);
+        assert_eq!(within(free, low, frame).y, 77.0);
     }
 
     #[test]

@@ -148,6 +148,8 @@ impl Reader {
             }
         }
 
+        let formats: &[&CStr] = if rar { &[c"rar"] } else { &[c"zip", c"rar"] };
+        names_of_dos(raw, formats)?;
         let result = open_files(raw, &volumes(path))?;
         if result != sys::ARCHIVE_OK {
             return Err(ExtractError::Open {
@@ -196,10 +198,16 @@ impl Reader {
                 sys::archive_read_set_read_callback(raw, read_within),
                 sys::archive_read_set_seek_callback(raw, seek_within),
                 sys::archive_read_set_callback_data(raw, data.as_ptr().cast()),
-                sys::archive_read_open1(raw),
             ]
         };
-        if states.iter().any(|state| *state != sys::ARCHIVE_OK) {
+        match kind {
+            Kind::Zip => names_of_dos(raw, &[c"zip"])?,
+            Kind::Rar => names_of_dos(raw, &[c"rar"])?,
+            Kind::SevenZip | Kind::Cab => {}
+        }
+        // SAFETY: as above, and now it is opened.
+        let opened = unsafe { sys::archive_read_open1(raw) };
+        if opened != sys::ARCHIVE_OK || states.iter().any(|state| *state != sys::ARCHIVE_OK) {
             return Err(ExtractError::Open {
                 path: path.to_owned(),
                 message: reader.error(),
@@ -744,9 +752,57 @@ fn entry_name(entry: *mut sys::archive_entry) -> Result<String, ExtractError> {
     }
     // SAFETY: as above, and it is not null.
     let name = unsafe { CStr::from_ptr(pointer) };
-    Ok(name
+    let name = name
         .to_str()
-        .map_or_else(|_| from_dos(name.to_bytes()), str::to_owned))
+        .map_or_else(|_| from_dos(name.to_bytes()), str::to_owned);
+    #[cfg(windows)]
+    let name = from_unsaid(&name).unwrap_or(name);
+    Ok(name)
+}
+
+/// On Windows libarchive takes a name that does not say its letters for one of
+/// the language Windows runs in. It has to be told that they are of MS-DOS;
+/// elsewhere such a name comes out as it is, see `from_dos`.
+#[cfg(windows)]
+fn names_of_dos(raw: *mut sys::archive, formats: &[&CStr]) -> Result<(), ExtractError> {
+    for format in formats {
+        // SAFETY: `raw` is a valid reader that is not open yet, and all three
+        // texts end with a zero.
+        let result = unsafe {
+            sys::archive_read_set_format_option(
+                raw,
+                format.as_ptr(),
+                c"hdrcharset".as_ptr(),
+                c"CP437".as_ptr(),
+            )
+        };
+        if result != sys::ARCHIVE_OK {
+            return Err(ExtractError::Read(
+                "libarchive does not know the letters of MS-DOS".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)]
+fn names_of_dos(_: *mut sys::archive, _: &[&CStr]) -> Result<(), ExtractError> {
+    Ok(())
+}
+
+/// A name in UTF-8 that did not say so, read as one of MS-DOS.
+#[cfg(windows)]
+fn from_unsaid(name: &str) -> Option<String> {
+    let byte = |letter: char| match letter {
+        '\0'..='\u{7f}' => u8::try_from(letter).ok(),
+        _ => DOS
+            .chars()
+            .position(|one| one == letter)
+            .and_then(|at| u8::try_from(at + 0x80).ok()),
+    };
+    let bytes = name.chars().map(byte).collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// The upper half of the letters of MS-DOS, code page 437.

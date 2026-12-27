@@ -11,7 +11,7 @@ import { MEASURE_GAMES, measureRows } from "../components/measure.ts";
 import { expertRows } from "../components/expert.ts";
 import { FINE_GAMES, fineGroups } from "../components/fine.ts";
 import { button, segment } from "../components/controls.ts";
-import { levelChoices, levelOf, levelTuning, openRemastered, type Preset } from "../components/remastered.ts";
+import { LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset } from "../components/remastered.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import type { Screen } from "../core/types.ts";
 import { systemOf } from "../data/titles.ts";
@@ -87,6 +87,10 @@ export function gameSettingsView(app: App): View {
           ),
         ),
       );
+    }
+    if (installed && LEVEL_GAMES.includes(game.id)) {
+      const level = app.state.levels[game.id] ?? "original";
+      start.push(row(app.text("gameSettings.level"), app.text(`level.${level}`), levelSwitch(app, game.id)));
     }
     const screen = app.state.gameScreens[game.id];
     start.push(
@@ -214,7 +218,7 @@ export function gameSettingsView(app: App): View {
   return {
     element,
     update: (_, changed) => {
-      const watched = ["game", "boxes", "styles", "installed", "playing", "gameScreens", "rawInput", "voiceChat"] as const;
+      const watched = ["game", "boxes", "styles", "levels", "installed", "playing", "gameScreens", "rawInput", "voiceChat"] as const;
       if (watched.some((key) => changed.has(key))) {
         const scrolled = element.scrollTop;
         draw();

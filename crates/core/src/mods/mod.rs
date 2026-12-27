@@ -62,6 +62,11 @@ pub use archive::{Details, Entry, Found, Kind, Wish};
 /// Directory of the library inside the Deck16 data directory.
 pub const DIR_NAME: &str = "mods";
 const FILE: &str = "library.json";
+/// Where the stories of several levels begin, so that no level has to be read
+/// for it twice. Without the file they are read once more.
+const BEGINNINGS: &str = "beginnings.json";
+/// By mod: how large it is, and its first level.
+type Beginnings = BTreeMap<String, (u64, Option<String>)>;
 const README: &str = "readme.txt";
 /// Where a mod is unpacked in the folder of the work.
 const UNPACKED: &str = "unpacked";
@@ -288,6 +293,8 @@ pub struct Shown {
     pub folders: BTreeMap<String, u32>,
     /// Its maps, by the names the game starts them with.
     pub maps: Vec<String>,
+    /// The map a story of several begins on.
+    pub begins: Option<String>,
     /// Files it does without, because the game keeps its own.
     pub kept: Vec<String>,
     /// Packages that are neither in the game nor in a mod that is on.
@@ -642,6 +649,43 @@ impl Mods {
         all
     }
 
+    /// Where a story of several levels begins, by what the levels say. Asked
+    /// for with every look at the library, so it is only read once and kept.
+    fn beginning(&self, owned: &Owned) -> Option<String> {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let maps = owned.map_names();
+        if maps.len() < 2 || maps.iter().any(|map| quick::for_a_match(&owned.game, map)) {
+            return None;
+        }
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = self.folder.join(BEGINNINGS);
+        let mut known: Beginnings = fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let size = owned.pieces.iter().map(|piece| piece.size).sum();
+        if let Some((_, begins)) = known.get(&owned.id).filter(|(then, _)| *then == size) {
+            return begins.clone();
+        }
+        let ways = maps.iter().map(|map| {
+            let piece = owned.pieces.iter().find(|piece| {
+                piece.folder == sort::MAPS
+                    && piece
+                        .name
+                        .rsplit_once('.')
+                        .is_some_and(|(stem, _)| stem == map)
+            })?;
+            let file = self.folder.join(&owned.id).join(piece.path());
+            package::leads_to(&file, &maps).ok()
+        });
+        let ways: Vec<_> = ways.map(Option::unwrap_or_default).collect();
+        let begins = sort::beginning(&ways).map(|at| maps[at].clone());
+        known.insert(owned.id.clone(), (size, begins.clone()));
+        // Where it cannot be written, the next start reads the levels again.
+        let _ = serde_json::to_vec(&known).map(|text| fs::write(&file, text));
+        begins
+    }
+
     /// Everything in the library. `games` are the ones on this machine.
     pub fn view(&self, games: &[Installed]) -> View {
         let Library { mods, sets } = self.load();
@@ -672,6 +716,7 @@ impl Mods {
                 size: owned.pieces.iter().map(|piece| piece.size).sum(),
                 folders,
                 maps: owned.map_names(),
+                begins: self.beginning(owned),
                 kept: owned
                     .pieces
                     .iter()

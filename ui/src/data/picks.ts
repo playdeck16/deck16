@@ -138,7 +138,7 @@ export const PICKS: Record<ModGame, readonly Pick[]> = {
 };
 
 /** The maps of a mod, the one it begins on first. */
-export function mapsOf({ page, maps }: Mod): string[] {
-  const begins = Object.values(PICKS).flat().find(({ entry }) => entry.page === page)?.begins;
+export function mapsOf({ page, maps, begins: said }: Mod): string[] {
+  const begins = Object.values(PICKS).flat().find(({ entry }) => entry.page === page)?.begins ?? said;
   return begins && maps.includes(begins) ? [begins, ...maps.filter((map) => map !== begins)] : [...maps];
 }

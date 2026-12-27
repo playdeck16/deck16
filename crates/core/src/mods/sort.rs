@@ -367,6 +367,31 @@ pub(super) fn to_play(mut maps: Vec<String>) -> Vec<String> {
     maps
 }
 
+/// Where a story of several levels begins: the one from which most of the
+/// others are reached. `ways` says for each level to which ones it leads.
+/// `None` for maps that have nothing to do with each other.
+pub(super) fn beginning(ways: &[Vec<usize>]) -> Option<usize> {
+    let reached = |from: usize| {
+        let mut seen = vec![false; ways.len()];
+        let mut open = vec![from];
+        while let Some(at) = open.pop() {
+            if !std::mem::replace(&mut seen[at], true) {
+                open.extend(&ways[at]);
+            }
+        }
+        seen.iter().filter(|seen| **seen).count()
+    };
+    let into = |to: usize| {
+        let others = ways.iter().enumerate().filter(|(from, _)| *from != to);
+        others.filter(|(_, ways)| ways.contains(&to)).count()
+    };
+    (0..ways.len())
+        .map(|at| (reached(at), std::cmp::Reverse((into(at), at))))
+        .max()
+        .filter(|(reached, _)| *reached > 1)
+        .map(|(_, std::cmp::Reverse((_, at)))| at)
+}
+
 /// Where in such a folder a file is: `KFMod20/System`.
 fn inside((folder, name): &(PathBuf, String), file: &Path) -> Option<String> {
     let mut place = name.clone();
@@ -423,6 +448,19 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_story_begins_where_all_of_it_is_reached_from() {
+        // The end comes first by name, and the way back into a level counts
+        // for nothing.
+        let ways = [vec![], vec![2], vec![0, 1], vec![1]];
+        assert_eq!(beginning(&ways), Some(3));
+        // A round trip: the first by name.
+        assert_eq!(beginning(&[vec![1], vec![0]]), Some(0));
+        assert_eq!(beginning(&[vec![], vec![]]), None);
+        assert_eq!(beginning(&[vec![0], vec![1]]), None);
+        assert_eq!(beginning(&[]), None);
     }
 
     #[test]

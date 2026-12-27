@@ -67,6 +67,12 @@ extern "C" {
     pub fn archive_read_support_filter_xz(a: *mut archive) -> c_int;
     pub fn archive_read_support_format_iso9660(a: *mut archive) -> c_int;
     pub fn archive_read_support_format_zip(a: *mut archive) -> c_int;
+    pub fn archive_read_set_format_option(
+        a: *mut archive,
+        module: *const c_char,
+        option: *const c_char,
+        value: *const c_char,
+    ) -> c_int;
     pub fn archive_read_support_format_7zip(a: *mut archive) -> c_int;
     pub fn archive_read_support_format_rar(a: *mut archive) -> c_int;
     pub fn archive_read_support_format_rar5(a: *mut archive) -> c_int;

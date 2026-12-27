@@ -116,20 +116,20 @@ let fine: Fine = { mouse: { turn: null, dpi: 800, straight: false }, player: nul
 const fineCan = (view: [number, number] | null, change = {}) => ({
   view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false,
   sensitivity: [0.25, 12] as [number, number], invert: true, music: true, effects: true, voice: true, sync: true,
-  show_fps: false, size: true, clear: false, quick_maps: false, name: true, steady: null, ...change,
+  show_fps: false, size: true, level: false, quick_maps: false, name: true, steady: null, ...change,
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
   ut2003: fineCan([80, 100], { show_fps: true, steady: 60 }),
   ut3: fineCan([80, 100], { sensitivity: [1, 60], invert: false, music: false, effects: false, voice: false, show_fps: true, name: false }),
-  ut4: fineCan([80, 120], { clear: true, quick_maps: true, sensitivity: [0.01, 0.5], invert: false, show_fps: true, name: false }),
+  ut4: fineCan([80, 120], { level: true, quick_maps: true, sensitivity: [0.01, 0.5], invert: false, show_fps: true, name: false }),
 };
 
 const archive = recordedMods as (ModEntry & { game: string })[];
 const asMod = (entry: ModEntry, game: string, on: boolean, change: Partial<Mod> = {}): Mod => ({
   ...entry, id: entry.page, game, on, file: "example.zip", size: 48_200_000,
   folders: { Maps: 3, Textures: 2, System: 4 }, maps: entry.kind === "map" ? [entry.name] : ["DM-One", "CTF-Two"],
-  kept: [], needs: [], programs: [], own_start: false, broken: false, readme: true, ...change,
+  begins: null, kept: [], needs: [], programs: [], own_start: false, broken: false, readme: true, ...change,
 });
 const library: ModLibrary = { mods: [], sets: [] };
 if (wishes.has("mods")) {
@@ -175,6 +175,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         machine: { ...start.machine, os },
         settings,
         art: wishes.has("no-art") ? [] : pictures,
+        modest_graphics: false,
         server_games: ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"],
         consoles: consoles(),
         installs: os === "macos",

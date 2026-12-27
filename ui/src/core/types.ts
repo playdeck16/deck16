@@ -141,6 +141,8 @@ export interface Start {
   newer_version?: string;
   /** Whether Deck16 can install games on this system. */
   installs: boolean;
+  /** The pictures are drawn by what is built into the processor. */
+  modest_graphics: boolean;
   /** How well the versions run on this system, as far as they were tried. */
   ratings: Rated[];
 }
@@ -403,6 +405,9 @@ export interface ConsoleTitle {
   /** The port in use is the build from before: the improved one could not be
    *  made on this machine. */
   kept?: boolean;
+  /** The port comes ready to run: nothing is built, and its settings are in
+   *  the game's own menu. */
+  finished?: boolean;
   /** Setting up also fetches the console's system software from its maker. */
   system_software?: boolean;
   /** The key that opens the emulator's own menu while the game runs. */
@@ -441,6 +446,8 @@ export interface GameEnd {
   back?: VersionOffer;
   /** It fell over right at its start, and this draws it next time. */
   drawn_by?: Renderer;
+  /** The next start goes without the graphics level. */
+  plain?: boolean;
   /** The demo it was to show, where it was left so soon that its picture
    *  may have stayed black. */
   again?: string;
@@ -579,6 +586,8 @@ export interface Mod extends ModEntry {
   /** How many files go to which folder of the game. */
   folders: Record<string, number>;
   maps: string[];
+  /** The map a story of several begins on. */
+  begins: string | null;
   /** Files it does without, because the game keeps its own. */
   kept: string[];
   /** Packages that are nowhere to be found. */

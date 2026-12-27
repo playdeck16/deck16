@@ -1017,6 +1017,11 @@ fn play(
                 }
             });
         }
+        #[cfg(windows)]
+        {
+            let session = session.clone();
+            std::thread::spawn(move || watch_window(&session));
+        }
         // A game with Wine keeps its pointer itself, where nothing waits:
         // from outside it would only be put back once it has been away.
         #[cfg(target_os = "macos")]
@@ -1158,6 +1163,62 @@ fn listen_while_ahead(session: &crate::session::Session, ahead: &AtomicBool, app
     window_mode::cover_menu_bar(app, false);
 }
 
+/// A game whose window is long gone has ended, only not all of it: that is
+/// taken away, or nothing else could be played. It comes to that when a game
+/// ends itself, as with Alt and F4, which Windows keeps to itself: Deck16
+/// cannot take these keys and ask before.
+#[cfg(windows)]
+fn watch_window(session: &crate::session::Session) {
+    const LOOK_EVERY: Duration = Duration::from_millis(500);
+    const GONE: Duration = Duration::from_secs(20);
+    // One that works on something may only be slow to open the next window.
+    const GONE_AT_WORK: Duration = Duration::from_secs(60);
+    let mut seen: Option<(u32, std::time::Instant)> = None;
+    let mut worked = Duration::ZERO;
+    // Its window that was in front last, and how often the way back to it had
+    // been asked for by then.
+    let mut ahead: Option<(isize, u32)> = None;
+    while let Some(process) = session.process() {
+        let place = game_window::place_of(process);
+        let ways = WAYS_BACK.load(Ordering::Relaxed);
+        match place {
+            game_window::Place::InFront => ahead = Some((game_window::in_front(), ways)),
+            // One that starts itself again for the next map closes its window
+            // for that, and once more when the curtain before it falls. Each
+            // time the front goes to whatever is behind, and that is Deck16.
+            // Where the window is still open, the user has left it.
+            game_window::Place::Behind => match ahead {
+                Some((window, then)) if then == ways && !game_window::is_open(window) => {
+                    if session.comes_again() && game_window::deck16_in_use() {
+                        game_window::bring_forward(process);
+                    }
+                }
+                _ => ahead = None,
+            },
+            game_window::Place::NotYet => {}
+        }
+        match (place, seen) {
+            (game_window::Place::NotYet, Some((of, last))) if of == process => {
+                let away = last.elapsed();
+                if away > GONE {
+                    let now = deck16_core::worked(process).unwrap_or_default();
+                    let is_idle = now.saturating_sub(worked) < away / 20;
+                    if is_idle || away > GONE_AT_WORK {
+                        session.end(|_| false);
+                        seen = None;
+                    }
+                }
+            }
+            (game_window::Place::NotYet, _) => {}
+            _ => {
+                seen = Some((process, std::time::Instant::now()));
+                worked = deck16_core::worked(process).unwrap_or_default();
+            }
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
 /// The keys for leaving a game work only while one is running.
 fn listen_for_keys(app: &AppHandle, on: bool) {
     let told = app.clone();
@@ -1170,19 +1231,49 @@ fn listen_for_keys(app: &AppHandle, on: bool) {
 
 /// Comes to the front with the question whether to leave the game.
 fn ask_to_leave(window: &WebviewWindow) {
+    let session = window.state::<Shell>().session();
+    #[cfg(windows)]
+    WAYS_BACK.fetch_add(1, Ordering::Relaxed);
+    #[cfg(windows)]
+    if let Some(process) = session.process() {
+        // Pressed once more with the question already there, the game has
+        // left its screen, and the first answer is the one that counts.
+        if !game_window::deck16_in_use() {
+            session.note_covered(game_window::covered_screen(process));
+        }
+    }
     // An emulated console waits while Deck16 asks.
-    window.state::<Shell>().session().pause();
+    session.pause();
     let _ = window.unminimize();
     let _ = window.set_focus();
     window.state::<Mode>().send(News::AskToLeave);
 }
 
+/// Counts the ways out of the running game and back: whoever still watches
+/// over an earlier one leaves it to the next.
+#[cfg(windows)]
+static WAYS_BACK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Goes back to the running game.
 #[tauri::command]
-fn return_to_game(shell: State<'_, Shell>) -> bool {
+fn return_to_game(#[allow(unused)] app: AppHandle, shell: State<'_, Shell>) -> bool {
     let session = shell.session();
     session.resume();
-    session.process().is_some_and(game_window::bring_forward)
+    let back = session.process().is_some_and(game_window::bring_forward);
+    #[cfg(windows)]
+    if let Some(screen) = session.covered() {
+        let this = WAYS_BACK.fetch_add(1, Ordering::Relaxed) + 1;
+        std::thread::spawn(move || {
+            if let Some(process) = session.process() {
+                let runs = || {
+                    session.process() == Some(process) && WAYS_BACK.load(Ordering::Relaxed) == this
+                };
+                let how = game_window::cover_again(process, screen, runs);
+                app.state::<Shell>().write(Level::Info, "game-back", how);
+            }
+        });
+    }
+    back
 }
 
 /// Ends the running game.
@@ -1681,6 +1772,20 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
     let asked = window.clone();
     game_window::on_keys(move || ask_to_leave(&asked));
     pad::prepare();
+    // Whoever holds Alt and F4 a moment too long to end a game means only the
+    // game, and Deck16 is in front the moment it is gone.
+    #[cfg(windows)]
+    {
+        const TOO_SOON: Duration = Duration::from_millis(1500);
+        let session = window.state::<Shell>().session();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if session.ended_within(TOO_SOON) {
+                    api.prevent_close();
+                }
+            }
+        });
+    }
     // Where the sound goes may change at any time, with a game or without:
     // one watcher for as long as Deck16 runs.
     #[cfg(target_os = "macos")]

@@ -11,6 +11,9 @@ use std::time::Instant;
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// How long a game may be away that ends and starts itself again.
 const AWAY: Duration = Duration::from_secs(5);
+/// How long a game that Deck16 has ended may still be there. Windows keeps a
+/// program until its drivers let go of it, and that can take minutes.
+const LINGERS: Duration = Duration::from_secs(3);
 
 /// Finds the process such a game runs in now.
 type Finder = Box<dyn Fn() -> Option<u32> + Send>;
@@ -33,6 +36,9 @@ pub struct GameEnd {
     /// It fell over right at its start, and next time this draws it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawn_by: Option<deck16_core::style::Renderer>,
+    /// It fell over right at its start, and the next one goes without the
+    /// graphics level chosen for it.
+    pub plain: bool,
     /// The recording it was to show, where it was left so soon that its
     /// picture may have stayed black: worth one more start.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -46,9 +52,13 @@ struct Inner {
     child: Option<Child>,
     /// The user wanted it to end, so any end is a good one.
     told_to_end: bool,
+    /// It was ended without asking, and from then on it counts as over.
+    over: Option<Instant>,
     /// How long it may take to end by itself.
     patience: Duration,
     last: Option<GameEnd>,
+    /// When that was.
+    last_at: Option<Instant>,
     /// An emulated console can be held while Deck16 asks something; a
     /// game on a server cannot.
     pausable: bool,
@@ -57,6 +67,9 @@ struct Inner {
     anew: Option<Finder>,
     /// It is held right now.
     paused: bool,
+    /// The screen it covered when Deck16 came to the front with its question.
+    #[cfg(windows)]
+    covered: Option<[i32; 4]>,
     /// It ends and starts itself again in between.
     finder: Option<Finder>,
     /// The process it runs in since it did.
@@ -95,10 +108,15 @@ impl Session {
             let mut inner = session.lock();
             inner.running = true;
             inner.told_to_end = false;
+            inner.over = None;
             inner.patience = patience;
             inner.pausable = false;
             inner.anew = None;
             inner.paused = false;
+            #[cfg(windows)]
+            {
+                inner.covered = None;
+            }
             inner.finder = None;
             inner.heir = None;
             inner.child = Some(child);
@@ -110,8 +128,12 @@ impl Session {
             let status = loop {
                 // Looking now and then instead of waiting keeps the program
                 // in reach for `end`.
-                let status = session.lock().child.as_mut().map(Child::try_wait);
+                let mut inner = session.lock();
+                let over = inner.over.is_some_and(|over| Instant::now() >= over);
+                let status = inner.child.as_mut().map(Child::try_wait);
+                drop(inner);
                 match status {
+                    Some(Ok(None)) if over => break None,
                     Some(Ok(None)) => std::thread::sleep(LOOK_EVERY),
                     Some(Ok(Some(status))) => break Some(status),
                     _ => break None,
@@ -121,12 +143,20 @@ impl Session {
             // What becomes of it after that nobody can tell.
             let heirs = session.follow_heirs();
             let told = session.lock().told_to_end;
-            let mut left = status.map_or_else(|| "not seen".to_owned(), how_it_left);
+            let over = session.lock().over.is_some();
+            let mut left = match status {
+                Some(status) => how_it_left(status),
+                None if over => "still there after its end".to_owned(),
+                None => "not seen".to_owned(),
+            };
             if heirs {
                 left.push_str(", then its successors");
             }
             if told {
                 left.push_str(", told to end");
+            }
+            if over {
+                left.push_str(", did not by itself");
             }
             let mut end = GameEnd {
                 game,
@@ -135,6 +165,7 @@ impl Session {
                 left,
                 back: None,
                 drawn_by: None,
+                plain: false,
                 again: None,
             };
             at_end(&mut end);
@@ -143,8 +174,15 @@ impl Session {
             inner.child = None;
             inner.heir = None;
             inner.last = Some(end);
+            inner.last_at = Some(Instant::now());
             session.ended.notify_all();
         });
+    }
+
+    /// Whether a game has ended just now.
+    #[cfg(windows)]
+    pub fn ended_within(&self, time: Duration) -> bool {
+        self.lock().last_at.is_some_and(|at| at.elapsed() < time)
     }
 
     /// The process of the running game.
@@ -158,6 +196,12 @@ impl Session {
         self.lock().finder = Some(Box::new(finder));
     }
 
+    /// Whether the running game is one of those.
+    #[cfg(windows)]
+    pub fn comes_again(&self) -> bool {
+        self.lock().finder.is_some()
+    }
+
     /// Follows such a game from one process to the next, until it stays
     /// away. `false` if it never came back.
     fn follow_heirs(&self) -> bool {
@@ -169,6 +213,10 @@ impl Session {
                 let Some(found) = inner.finder.as_ref().map(|find| find()) else {
                     return came_back;
                 };
+                // Ended without asking, and Windows does not let it go.
+                if inner.over.is_some_and(|over| Instant::now() >= over) {
+                    return came_back;
+                }
                 if found.is_some() {
                     inner.heir = found;
                     came_back = true;
@@ -204,6 +252,17 @@ impl Session {
     /// Says that the running game may be held while Deck16 asks something.
     pub fn may_pause(&self) {
         self.lock().pausable = true;
+    }
+
+    /// Notes which screen the game covered before it was left.
+    #[cfg(windows)]
+    pub fn note_covered(&self, covered: Option<[i32; 4]>) {
+        self.lock().covered = covered;
+    }
+
+    #[cfg(windows)]
+    pub fn covered(&self) -> Option<[i32; 4]> {
+        self.lock().covered
     }
 
     /// Holds the game where it is, if it may be held.
@@ -251,10 +310,12 @@ impl Session {
                 return;
             }
             if Instant::now() >= until {
-                match inner.child.as_mut().filter(|child| child.id() == process) {
-                    Some(child) => drop(child.kill()),
-                    None => deck16_core::emulator::port::end(process),
+                // With what it has started, where the system knows that.
+                deck16_core::emulator::port::end(process);
+                if let Some(child) = inner.child.as_mut().filter(|child| child.id() == process) {
+                    let _ = child.kill();
                 }
+                inner.over = Some(Instant::now() + LINGERS);
                 return;
             }
             drop(inner);
@@ -335,7 +396,22 @@ mod tests {
         session.end(|_| false);
         let end = session.wait().unwrap();
         assert!(end.clean && end.seconds < 5);
+        assert_eq!(end.left, "signal 9, told to end, did not by itself");
         assert_eq!(session.process(), None);
+    }
+
+    #[test]
+    fn a_game_the_system_does_not_let_go_counts_as_over() {
+        let session = Arc::new(Session::default());
+        let child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let process = child.id();
+        Session::begin(&session, "ut4", child, PATIENCE, |_| {});
+        // As if its end had been to no avail.
+        session.lock().over = Some(Instant::now() + LOOK_EVERY);
+        let end = session.wait().unwrap();
+        assert!(end.left.starts_with("still there") && end.seconds < 5);
+        assert_eq!(session.process(), None);
+        signal(process, "-KILL");
     }
 }
 

@@ -681,7 +681,13 @@ pub fn start(
         // Straight to the menu instead of the window that asks for a
         // password. That window came also for somebody who had asked it to
         // keep them signed in. Its "Sign In" in the menu goes online.
-        command.arg("-playoffline");
+        // On Windows whoever asked for that is signed in at once without
+        // this, and never with it. A map of one's own needs nobody.
+        let to_map = more.iter().any(|one| !one.starts_with('-'));
+        let signs_in = cfg!(windows) && !to_map && is_remembered(game, place);
+        if !signs_in {
+            command.arg("-playoffline");
+        }
     }
     if game == "ut4" {
         // A mod that asks for a file this last version of the game does not
@@ -759,12 +765,28 @@ pub(crate) fn is_map_name(name: &str) -> bool {
             .any(|c| c.is_control() || "?#=/\\\":,".contains(c))
 }
 
+/// Whether Unreal Tournament 4 was asked to remember who signed in. What it
+/// notes for that opens the account: it is only looked at, and goes nowhere.
+fn is_remembered(game: &str, place: &Place) -> bool {
+    let folders = crate::online::settings_folders(game, place);
+    folders.iter().any(|folder| {
+        let text = crate::screen::read(&folder.join("Engine.ini"));
+        text.is_ok_and(|(text, _)| {
+            let section = "/Script/UnrealTournament.UTLocalPlayer";
+            crate::screen::value_of(&text, section, "LastEpicRememberMeToken")
+                .is_some_and(|noted| !noted.trim().trim_matches('"').is_empty())
+        })
+    })
+}
+
 /// Starts a program that goes on when Deck16 is closed.
 pub(crate) fn launch(mut command: Command) -> Result<Child, PlayError> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(windows)]
+    crate::windows::draw_with_the_stronger_card(Path::new(command.get_program()));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

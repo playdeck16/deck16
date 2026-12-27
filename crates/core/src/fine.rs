@@ -58,6 +58,16 @@ impl Default for Mouse {
     }
 }
 
+/// How much a game draws, for the two that have no other place for it: as
+/// the levels of the older ones, see [`crate::style`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    Balanced,
+    Maximum,
+    Competitive,
+}
+
 /// The choices for one game.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -86,10 +96,20 @@ pub struct Choice {
     /// The size of the picture on the full screen, in pixels. `None`: that of
     /// the screen.
     pub size: Option<(u32, u32)>,
-    /// Less that shines and hides others, more pictures: as in matches.
+    /// `None`: as it is set in the game itself.
+    pub level: Option<Level>,
+    /// What [`Level::Competitive`] was called before there were others.
+    #[serde(skip_serializing)]
     pub clear: bool,
     /// Maps are there sooner. Some kinds of match need it off.
     pub quick_maps: bool,
+}
+
+impl Choice {
+    fn level(&self) -> Option<Level> {
+        self.level
+            .or_else(|| self.clear.then_some(Level::Competitive))
+    }
 }
 
 /// The longest name all these games take.
@@ -124,7 +144,7 @@ pub struct Can {
     pub sync: bool,
     pub show_fps: bool,
     pub size: bool,
-    pub clear: bool,
+    pub level: bool,
     pub quick_maps: bool,
     pub name: bool,
     /// The pictures a second Deck16 holds the game to by itself, on a screen
@@ -185,8 +205,8 @@ pub fn can(game: &str) -> Can {
                     || (matches!(game, "ut3" | "ut2003" | "unreal2")
                         && crate::wine::is_quick_mac())),
         size: sized(game),
-        // For the others "Competitive" is one of the levels of the picture.
-        clear: game == "ut4",
+        // The others have theirs with the two styles.
+        level: matches!(game, "ut3" | "ut4"),
         quick_maps: game == "ut4",
         name: old,
         steady: steady(game),
@@ -405,10 +425,16 @@ fn exact(game: &str) -> Can {
 impl Fine {
     /// What is remembered. A file that cannot be read counts as none.
     pub fn load(data_dir: &Path) -> Self {
-        fs::read(data_dir.join(FILE))
+        let mut fine: Self = fs::read(data_dir.join(FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // By its present name, or the interface would not know of it.
+        for choice in fine.games.values_mut() {
+            choice.level = choice.level();
+            choice.clear = false;
+        }
+        fine
     }
 
     pub fn save(&self, data_dir: &Path) -> io::Result<()> {
@@ -446,7 +472,8 @@ impl Fine {
             choice.invert = choice.invert.filter(|_| can.invert);
             choice.sync = choice.sync.filter(|_| can.sync);
             choice.show_fps &= can.show_fps;
-            choice.clear &= can.clear;
+            choice.level = choice.level().filter(|_| can.level);
+            choice.clear = false;
             choice.quick_maps &= can.quick_maps;
             choice.size = choice.size.filter(|_| can.size).map(|(width, height)| {
                 (width.clamp(LEAST.0, 16_384), height.clamp(LEAST.1, 16_384))
@@ -515,6 +542,18 @@ impl Set {
             && self.section.eq_ignore_ascii_case(&other.section)
             && self.key.eq_ignore_ascii_case(&other.key)
     }
+
+    /// Unreal Tournament 4 leaves out what is as it would be anyway when it
+    /// writes its settings. Such a value is gone from the file and still the
+    /// one Deck16 set.
+    fn is_left_out(&self) -> bool {
+        let usual = match self.key.as_str() {
+            "sg.ResolutionQuality" | "ScreenPercentage" => "100",
+            key if key.starts_with("sg.") => "1",
+            _ => return false,
+        };
+        is_same(&self.value, usual)
+    }
 }
 
 /// Writes the choices into the settings files of a game, and puts back what
@@ -525,7 +564,7 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
     let mut all = noted(data_dir);
     let noted = all.remove(wish.game).unwrap_or_default();
     let files = Files::of(place, wish);
-    let wanted = wanted(fine, wish, &files);
+    let wanted = wanted(place, fine, wish, &files);
     if wanted.is_empty() && noted.is_empty() {
         return Ok(false);
     }
@@ -546,7 +585,11 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
         let Some((_, text, _)) = texts.get_mut(&old.file) else {
             continue;
         };
-        if value_of(text, &old.section, &old.key).is_some_and(|now| is_same(now, &old.value)) {
+        let ours = match value_of(text, &old.section, &old.key) {
+            Some(now) => is_same(now, &old.value),
+            None => old.is_left_out(),
+        };
+        if ours {
             *text = match &old.before {
                 Some(before) => with_added(text, &old.section, &old.key, before),
                 None => without(text, &old.section, &old.key),
@@ -616,8 +659,8 @@ pub fn after_game(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> O
         if less == kept {
             continue;
         }
-        let without = wanted(&less, wish, &files);
-        let changed = wanted(&kept, wish, &files).into_iter().any(|set| {
+        let without = wanted(place, &less, wish, &files);
+        let changed = wanted(place, &kept, wish, &files).into_iter().any(|set| {
             let Some(ours) = noted.iter().find(|old| old.is_for(&set)) else {
                 return false;
             };
@@ -934,6 +977,14 @@ fn mouse_section(game: &str) -> &'static str {
     }
 }
 
+/// Whether a game is told by Deck16 to wait for the beat of the screen where
+/// nobody says otherwise. These two have no limit of their own at all: a
+/// strong card would draw many hundreds, and nobody has tried how they play
+/// then. A weak one would only fall to half the beat.
+fn is_endless(game: &str) -> bool {
+    cfg!(windows) && matches!(game, "ut2003" | "unreal2") && !crate::card::is_modest()
+}
+
 /// Where a game says whether it waits for the beat of the screen, and how
 /// it calls that.
 fn whole_pictures(game: &str, files: &Files) -> Vec<(Option<PathBuf>, String, &'static str)> {
@@ -1006,7 +1057,9 @@ pub fn now(data_dir: &Path, place: &Place, wish: &Wish) -> Now {
         sync: sync
             .iter()
             .find_map(|(file, section, key)| yes(of(file.as_deref()?, section, key)))
-            .map(|sync| sync || steady(game).is_some()),
+            .map(|sync| sync || steady(game).is_some())
+            .or(is_endless(game).then_some(false))
+            .map(|sync| sync || is_endless(game)),
         name: in_user("DefaultPlayer", "Name").filter(|name| can.name && !name.is_empty()),
     }
 }
@@ -1066,9 +1119,78 @@ const CLEAR_UT4: [(&str, &str, &str); 17] = [
     (GARBAGE, "gc.ActorClusteringEnabled", "True"),
     (GARBAGE, "gc.BlueprintClusteringEnabled", "True"),
 ];
+/// The parts of the picture the game itself sorts into steps from 0 to 3.
+const PARTS_UT4: [&str; 7] = [
+    "sg.ViewDistanceQuality",
+    "sg.AntiAliasingQuality",
+    "sg.ShadowQuality",
+    "sg.PostProcessQuality",
+    "sg.TextureQuality",
+    "sg.EffectsQuality",
+    "sg.FoliageQuality",
+];
+
+/// How the Unreal Tournament of 2014 draws at a level. How many of the
+/// pixels it draws is left as the game measured it for this machine, but for
+/// the most there is.
+fn drawing_ut4(level: Level) -> Vec<(&'static str, &'static str, &'static str)> {
+    const SETTINGS: &str = "/Script/UnrealTournament.UTGameUserSettings";
+    let step = match level {
+        // Measured on such a Mac: it draws the second best all the time.
+        Level::Balanced if crate::wine::is_quick_mac() => "2",
+        Level::Balanced => "1",
+        Level::Maximum => "3",
+        Level::Competitive => "0",
+    };
+    let mut all: Vec<_> = PARTS_UT4
+        .iter()
+        .map(|part| match (level, *part) {
+            // Coarse surfaces make it no quicker, and others at a distance
+            // are to be seen in a match.
+            (Level::Balanced, "sg.TextureQuality") => (SCALES, *part, "2"),
+            (Level::Competitive, "sg.TextureQuality" | "sg.ViewDistanceQuality") => {
+                (SCALES, *part, "1")
+            }
+            _ => (SCALES, *part, step),
+        })
+        .collect();
+    if level == Level::Maximum {
+        all.push((SCALES, "sg.ResolutionQuality", "100.000000"));
+        all.push((SETTINGS, "ScreenPercentage", "100"));
+        all.push((SETTINGS, "AAMode", "2"));
+    }
+    all
+}
+const SCALES: &str = "ScalabilityGroups";
+
+/// How Unreal Tournament 3 draws at a level: by the five steps it has for
+/// this itself, which stand in a file beside its settings.
+fn drawing_ut3(level: Level, steps: &str) -> Vec<(String, String)> {
+    let of = |step: &str| crate::online::ut3_level(steps, step);
+    match level {
+        Level::Balanced => of("4"),
+        Level::Maximum => of("5"),
+        // Little that glares or hides others, on surfaces that are not
+        // coarse: those make it no quicker.
+        Level::Competitive => {
+            let sharp = of("4");
+            let is_surface = |key: &str| key.starts_with("TEXTUREGROUP_");
+            let mut all = of("2");
+            all.retain(|(key, _)| !is_surface(key));
+            for (key, value) in &mut all {
+                if matches!(key.as_str(), "Bloom" | "DepthOfField" | "Distortion") {
+                    *value = "False".into();
+                }
+            }
+            all.extend(sharp.into_iter().filter(|(key, _)| is_surface(key)));
+            all
+        }
+    }
+}
+
 const GARBAGE: &str = "/Script/Engine.GarbageCollectionSettings";
 
-fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
+fn wanted(place: &Place, fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     let can = can(wish.game);
     let choice = fine.games.get(wish.game).copied().unwrap_or_default();
     let mut sets: Vec<Set> = Vec::new();
@@ -1233,7 +1355,7 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     };
     // Held to a number without the beat of the screen, a picture misses it
     // now and then, and the one before stays twice as long.
-    let beat = matches!(hold, Hold::At(_)).then_some(true);
+    let beat = (is_endless(wish.game) || matches!(hold, Hold::At(_))).then_some(true);
     if let Some(sync) = choice.sync.or(beat).filter(|_| can.sync) {
         for (file, section, key) in whole_pictures(wish.game, files) {
             // One of the drivers says it in its own way.
@@ -1333,10 +1455,58 @@ fn wanted(fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     }
 
     // ------------------------------------------- as those in matches play it
+    let level = choice.level().filter(|_| can.level);
+    if let Some(level) = level.filter(|_| wish.game == "ut3") {
+        for (file, steps) in crate::online::ut3_steps(place) {
+            // Measured on such a one at 1920 x 1080, in a fight: 60 pictures a
+            // second instead of 50, and 52 instead of 37 in the slowest one.
+            // Texts and signs stay sharp.
+            let less = level == Level::Balanced && crate::card::is_modest();
+            if less && wish.chosen.is_none() {
+                let percent = "67.000000".to_owned();
+                add(
+                    &Some(file.clone()),
+                    "SystemSettings",
+                    "ScreenPercentage",
+                    percent,
+                );
+            }
+            for (key, value) in drawing_ut3(level, &steps) {
+                // A size of its own was chosen; and on a Mac this blur draws
+                // nothing but black.
+                if key == "ScreenPercentage" && (less || wish.chosen.is_some())
+                    || key == "MotionBlur" && cfg!(target_os = "macos")
+                {
+                    continue;
+                }
+                add(&Some(file.clone()), "SystemSettings", &key, value);
+            }
+        }
+    }
     if wish.game == "ut4" {
         for folder in &files.folders {
             let file = Some(folder.join("Engine.ini"));
-            if choice.clear && can.clear {
+            if let Some(level) = level {
+                let own = Some(folder.join("GameUserSettings.ini"));
+                // As it was measured on such a one at 1920 x 1080: 60 pictures
+                // a second instead of 34. Menus and texts stay sharp.
+                let less = level == Level::Balanced && crate::card::is_modest();
+                for (section, key, value) in drawing_ut4(match less {
+                    true => Level::Competitive,
+                    false => level,
+                }) {
+                    // A size chosen by hand comes before that of a level.
+                    let is_size = matches!(key, "sg.ResolutionQuality" | "ScreenPercentage");
+                    if !(is_size && wish.chosen.is_some()) {
+                        add(&own, section, key, value.into());
+                    }
+                }
+                if less && wish.chosen.is_none() {
+                    add(&own, SCALES, "sg.ResolutionQuality", "50.000000".into());
+                    add(&own, UT4_OWN, "ScreenPercentage", "50".into());
+                }
+            }
+            if level == Some(Level::Competitive) {
                 for (section, key, value) in CLEAR_UT4 {
                     add(&file, section, key, value.into());
                 }
@@ -1870,7 +2040,7 @@ mod tests {
         };
         let mut fine = Fine::default();
         let has = |fine: &Fine, key: &str| {
-            let all = wanted(&fine.clone().checked(), &wish, &files);
+            let all = wanted(&place, &fine.clone().checked(), &wish, &files);
             all.into_iter()
                 .find(|set| set.key == key)
                 .map(|set| set.value)
@@ -1882,9 +2052,55 @@ mod tests {
         };
         fine.games.insert("ut4".into(), choice);
         assert_eq!(has(&fine, "r.ShadowQuality").as_deref(), Some("0"));
+        assert_eq!(has(&fine, "sg.ShadowQuality").as_deref(), Some("0"));
         assert_eq!(has(&fine, "net.AllowAsyncLoading"), None);
-        // No other game knows it.
-        fine.games.insert("ut3".into(), choice);
-        assert!(!fine.checked().games.contains_key("ut3"));
+        // It is kept under its new name.
+        let kept = fine.clone().checked().games["ut4"];
+        assert_eq!((kept.level, kept.clear), (Some(Level::Competitive), false));
+        let at = |level| Choice {
+            level: Some(level),
+            ..Choice::default()
+        };
+        fine.games.insert("ut4".into(), at(Level::Maximum));
+        assert_eq!(has(&fine, "sg.ShadowQuality").as_deref(), Some("3"));
+        assert_eq!(has(&fine, "ScreenPercentage").as_deref(), Some("100"));
+        assert_eq!(has(&fine, "r.ShadowQuality"), None);
+        fine.games.insert("ut4".into(), at(Level::Balanced));
+        assert_eq!(has(&fine, "ScreenPercentage"), None);
+        // The game leaves out of its file what is as usual anyway.
+        let left_out = |key: &str, value: &str| {
+            let set = Set {
+                file: PathBuf::new(),
+                section: String::new(),
+                key: key.to_owned(),
+                value: value.to_owned(),
+                before: None,
+            };
+            set.is_left_out()
+        };
+        assert!(left_out("sg.TextureQuality", "1") && left_out("ScreenPercentage", "100"));
+        assert!(!left_out("sg.TextureQuality", "2") && !left_out("FrameRateLimit", "1"));
+        // An older one has it elsewhere.
+        fine.games.insert("ut99".into(), at(Level::Maximum));
+        assert!(!fine.checked().games.contains_key("ut99"));
+    }
+
+    #[test]
+    fn ut3_is_drawn_by_its_own_steps() {
+        let steps = "[AppCompatBucket2]\r\nBloom=True\r\nDynamicLights=True\r\nResX=800\r\n\
+                     TEXTUREGROUP_World=(LODBias=2)\r\n[AppCompatBucket4]\r\nBloom=True\r\n\
+                     TEXTUREGROUP_World=(LODBias=0)\r\n[AppCompatBucket5]\r\nQualityBloom=True\r\n";
+        let all = |level| {
+            let all = drawing_ut3(level, steps);
+            let all = all.iter().map(|(key, value)| format!("{key}={value}"));
+            all.collect::<Vec<_>>()
+        };
+        assert_eq!(all(Level::Maximum), ["QualityBloom=True"]);
+        let sharp = "TEXTUREGROUP_World=(LODBias=0)";
+        assert_eq!(all(Level::Balanced), ["Bloom=True", sharp]);
+        assert_eq!(
+            all(Level::Competitive),
+            ["Bloom=False", "DynamicLights=True", sharp]
+        );
     }
 }

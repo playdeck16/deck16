@@ -12,7 +12,7 @@ let open = false;
 
 export function askToLeave(app: App): void {
   const game = app.state.playing;
-  if (!game || open || !app.holdsGame) return;
+  if (!game || open || !app.holdsGame || app.state.leaving) return;
   open = true;
   let leave = false;
   const goOn = button({ label: app.text("leave.goOn"), icon: "play", kind: "primary", onClick: () => close() });
@@ -57,6 +57,9 @@ export function askToLeave(app: App): void {
     forget();
     if (app.state.playing !== game) return;
     // Closing the question in any other way means: go on.
-    void (leave ? endGame() : returnToGame());
+    if (!leave) return void returnToGame();
+    // That can take a moment, and whoever sees nothing happen clicks again.
+    app.store.set({ leaving: true });
+    void endGame();
   });
 }

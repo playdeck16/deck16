@@ -28,10 +28,65 @@ fn is_unwanted(c: char) -> bool {
 
 /// UTF-8 if it is, otherwise what old Windows programs wrote.
 pub fn decode(bytes: &[u8]) -> String {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_owned(),
-        Err(_) => bytes.iter().map(|&b| b as char).collect(),
+    unfold(&as_sent(bytes))
+}
+
+fn as_sent(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
     }
+    // Some send both at once, and cut the name off in the middle of a letter.
+    let mut text = String::new();
+    let mut modern = false;
+    for chunk in bytes.utf8_chunks() {
+        modern |= !chunk.valid().is_ascii();
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|&b| b as char));
+    }
+    if modern && bytes.last().is_some_and(|last| *last >= 0xc2) {
+        text.pop();
+    }
+    text
+}
+
+/// Some names were taken for old text once and made into UTF-8 a second time:
+/// `»` arrives as `Â»`. Undoes that where every letter beyond the plain ones
+/// says so. Only the starts that Western names come to count, as `ß»` or
+/// `É®` would be such a pair as well.
+fn unfold(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    meant(&chars).map_or_else(
+        || text.to_owned(),
+        |letters| letters.into_iter().map(|(_, letter)| letter).collect(),
+    )
+}
+
+/// The letters that were meant, each with the place it began at. `None` if
+/// the text is right as it is. A last letter that was cut in half is left out
+/// where one before it was put together.
+fn meant(chars: &[char]) -> Option<Vec<(usize, char)>> {
+    let mut out = Vec::with_capacity(chars.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let length = match chars[at] {
+            c if c.is_ascii() => 1,
+            '\u{c2}' | '\u{c3}' => 2,
+            '\u{e2}' => 3,
+            _ => return None,
+        };
+        let rest = &chars[at..];
+        if rest.len() < length {
+            let halves = rest[1..].iter().all(|c| matches!(c, '\u{80}'..='\u{bf}'));
+            return (halves && out.len() < at).then_some(out);
+        }
+        let bytes: Vec<u8> = rest[..length]
+            .iter()
+            .map(|&c| u8::try_from(c).ok())
+            .collect::<Option<_>>()?;
+        out.push((at, std::str::from_utf8(&bytes).ok()?.chars().next()?));
+        at += length;
+    }
+    Some(out)
 }
 
 /// Single spaces, no control characters, at most [`MAX_TEXT`] characters.
@@ -62,11 +117,23 @@ pub fn pieces(bytes: &[u8]) -> Vec<Piece> {
             at += 1;
         }
     }
+    // A name that changes its colour with every letter has the two halves of
+    // one in two pieces: what was meant shows only in the whole of it.
+    let (mut chars, mut from) = (Vec::new(), Vec::new());
+    for (piece, (_, raw)) in found.iter().enumerate() {
+        chars.extend(as_sent(raw).chars());
+        from.resize(chars.len(), piece);
+    }
+    let letters = meant(&chars).unwrap_or_else(|| chars.into_iter().enumerate().collect());
+    let mut texts = vec![String::new(); found.len()];
+    for (at, letter) in letters {
+        texts[from[at]].push(letter);
+    }
     let mut out: Vec<Piece> = Vec::new();
     let mut length = 0;
-    for (colour, raw) in found {
+    for ((colour, _), raw) in found.into_iter().zip(texts) {
         let mut text = String::new();
-        for c in decode(&raw).chars() {
+        for c in raw.chars() {
             let c = if c.is_whitespace() { ' ' } else { c };
             let before = text
                 .chars()
@@ -132,7 +199,7 @@ pub fn from_web(text: &str) -> String {
             }
         }
     }
-    clean(&out)
+    clean(&unfold(&out))
 }
 
 #[cfg(test)]
@@ -157,9 +224,27 @@ mod tests {
     fn old_encodings_and_tricks_are_harmless() {
         assert_eq!(plain(&pieces(b"Stra\xdfe")), "Straße");
         assert_eq!(plain(&pieces("Straße".as_bytes())), "Straße");
+        // Both in one name, as a server really sends it.
+        let both = b"\xc2\xabBrothers\xbb\xa0TAM\xa0Chicago\xc2";
+        assert_eq!(plain(&pieces(both)), "«Brothers» TAM Chicago");
         assert_eq!(clean("a\u{202e}b\0c\n  d"), "abc d");
         assert_eq!(clean(&"x".repeat(500)).len(), MAX_TEXT);
         assert_eq!(plain(&pieces(&[b'x'; 500])).len(), MAX_TEXT);
+        // Made into UTF-8 twice, as a server and the web list show it.
+        let twice = "Elite \u{c2}» Server \u{c2}« \u{c3}\u{bc}ber";
+        assert_eq!(plain(&pieces(twice.as_bytes())), "Elite » Server « über");
+        assert_eq!(from_web(twice), "Elite » Server « über");
+        for name in [
+            "CAFÉ Âme né à 5€",
+            "Spaß» Server",
+            "¤Ø¤ Clan",
+            "É®",
+            "Â",
+            "»Âme«",
+        ] {
+            assert_eq!(from_web(name), name);
+            assert_eq!(plain(&pieces(name.as_bytes())), name);
+        }
         // Markup stays what it is: text.
         assert_eq!(
             clean("<img src=x onerror=alert(1)>"),
@@ -181,5 +266,28 @@ mod tests {
         // Two of the three bytes happened to be one valid character.
         assert_eq!(from_web("\u{1b}é@Name"), "Name");
         assert_eq!(from_web("end\u{1b}"), "end");
+    }
+
+    /// As a server of Unreal Tournament 2004 sends it, with a colour for
+    /// every letter.
+    #[test]
+    fn a_letter_torn_in_two_by_a_colour_is_put_together() {
+        let sent = b"\x1b\xe6\x48\x8fFails \x1b\xe6\x4d\x79\xc3\x82\x1b\xe7\x4d\x74\xc2\xbb \x1b\xe6\x4f\x6aElite";
+        let pieces = pieces(sent);
+        assert_eq!(plain(&pieces), "Fails » Elite");
+        assert_eq!(pieces[1].text, "»");
+        assert_eq!(pieces[1].colour.as_deref(), Some("#e64d79"));
+        // Cut off in the middle of the last one.
+        for end in ["\u{c2}", "\u{e2}\u{80}"] {
+            let cut = format!("Fails \u{c2}» Elite{end}");
+            assert_eq!(plain(&super::pieces(cut.as_bytes())), "Fails » Elite");
+            assert_eq!(from_web(&cut), "Fails » Elite");
+        }
+        assert_eq!(from_web("\u{c2}» \u{e2}x"), "\u{c2}» \u{e2}x");
+        // One that is right stays, its colours too.
+        let sent = "\u{1b}abcÂ\u{1b}abdme »";
+        let right = super::pieces(sent.as_bytes());
+        assert_eq!(plain(&right), "Âme »");
+        assert_eq!(right.len(), 2);
     }
 }

@@ -97,6 +97,8 @@ pub mod versions;
 pub mod web;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::{card_asked_for, worked};
 pub mod wine;
 mod xmp_camera;
 

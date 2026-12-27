@@ -411,8 +411,8 @@ export interface FineChoice {
   showFps: boolean;
   /** The size of the picture on the full screen, null for that of the screen. */
   size: [number, number] | null;
-  /** Less that glares and hides others, as in matches. */
-  clear: boolean;
+  /** How much is drawn, in the games without the two styles. */
+  level: "balanced" | "maximum" | "competitive" | null;
   quickMaps: boolean;
 }
 
@@ -431,7 +431,7 @@ export interface FineView extends Fine {
   can: Record<string, {
     view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean; record: boolean;
     sensitivity: [number, number] | null; invert: boolean; music: boolean; effects: boolean; voice: boolean;
-    sync: boolean; show_fps: boolean; size: boolean; clear: boolean; quick_maps: boolean; name: boolean; steady: number | null;
+    sync: boolean; show_fps: boolean; size: boolean; level: boolean; quick_maps: boolean; name: boolean; steady: number | null;
   }>;
   /** What the game is set to by itself, where it says so. */
   now: {

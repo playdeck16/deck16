@@ -40,6 +40,26 @@ pub fn cards() -> Vec<Card> {
         .collect()
 }
 
+/// Whether the pictures are drawn by what Intel builds into its processors,
+/// and by nothing stronger. Known by the names: a measurement would take
+/// longer and say less.
+pub fn is_modest() -> bool {
+    let names: Vec<String> = cards().into_iter().map(|card| card.name).collect();
+    are_modest(&names)
+}
+
+fn are_modest(names: &[String]) -> bool {
+    let built_in = |name: &String| {
+        let own = ["HD Graphics", "Iris"];
+        name.contains("Intel") && own.iter().any(|one| name.contains(one))
+    };
+    let stronger = |name: &String| {
+        let makers = ["NVIDIA", "GeForce", "Radeon", "AMD", "Arc"];
+        makers.iter().any(|one| name.contains(one))
+    };
+    names.iter().any(built_in) && !names.iter().any(stronger)
+}
+
 /// `date` as Windows notes it: `5-31-2024`. `today` in days since 1970.
 fn card(name: String, driver: String, date: &str, today: i64) -> Card {
     let parts: Vec<i64> = date.split('-').filter_map(|one| one.parse().ok()).collect();
@@ -69,6 +89,23 @@ fn card(name: String, driver: String, date: &str, today: i64) -> Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_built_into_a_processor_is_modest() {
+        let are = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+            are_modest(&names)
+        };
+        assert!(are(&["Intel(R) UHD Graphics 620"]));
+        assert!(are(&["Intel(R) Iris(R) Xe Graphics"]));
+        assert!(!are(&[
+            "Intel(R) UHD Graphics 630",
+            "NVIDIA GeForce GTX 1050"
+        ]));
+        assert!(!are(&["Intel(R) Arc(TM) A750 Graphics"]));
+        assert!(!are(&["Microsoft Basic Display Adapter"]));
+        assert!(!are(&[]));
+    }
 
     #[test]
     fn an_old_driver_is_told_from_a_new_one() {

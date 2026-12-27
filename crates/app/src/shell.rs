@@ -49,7 +49,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use crate::graphics;
@@ -90,7 +90,7 @@ const MAX_REPORTED_PROBLEMS: u32 = 50;
 const AT_ITS_START: u64 = 20;
 
 /// How long a game may take to end by itself.
-const PATIENCE: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(10);
 /// The same for an emulator, which may have to write the saves of a console.
 const PATIENCE_EMULATOR: Duration = Duration::from_secs(20);
 /// For an emulator that does not end when asked: RPCS3 plays on behind
@@ -127,6 +127,8 @@ pub struct Start {
     pub newer_version: Option<String>,
     /// Whether Deck16 can install games on this system.
     pub installs: bool,
+    /// The pictures are drawn by what is built into the processor.
+    pub modest_graphics: bool,
     /// How well the versions run on this system.
     pub ratings: Vec<&'static Rated>,
 }
@@ -269,6 +271,9 @@ pub struct Shell {
     catalog: OnceLock<Catalog>,
     servers: ServerBook,
     session: Arc<Session>,
+    /// The games that fell over right at their start with a graphics level:
+    /// `true` until one start without it, `false` during that one.
+    plain: Arc<Mutex<BTreeMap<String, bool>>>,
     /// Stops the installations that are running, by game.
     installing: Mutex<BTreeMap<String, Cancel>>,
     /// Stops the mods that are on their way, by their page, and the files of
@@ -374,6 +379,7 @@ impl Shell {
             fetching: Mutex::default(),
             servers: ServerBook::new(&data_dir),
             session: Arc::default(),
+            plain: Arc::default(),
             installing: Mutex::default(),
             discs: Mutex::default(),
             dropped: Mutex::default(),
@@ -421,6 +427,7 @@ impl Shell {
             consoles: self.consoles(),
             newer_version: listed::newer_app(),
             installs: install::POSSIBLE,
+            modest_graphics: deck16_core::card::is_modest(),
             ratings: ratings(Os::current()),
         };
         self.write(Level::Info, graphics::READY, deck16_core::APP_VERSION);
@@ -1728,7 +1735,7 @@ impl Shell {
             });
             let port = consoles.port_of(game);
             let display = screens.map(|screens| screen::display_for(game, Some(screen), &screens));
-            if let Some(display) = display.filter(|_| port.is_some() && cfg!(target_os = "macos")) {
+            if let Some(display) = display.filter(|_| port.is_some()) {
                 wine::screen_is_sharp(display.sharp);
                 // A port of a console game shows as many as the screen.
                 wine::show_at_most(display.hertz, false);
@@ -1784,7 +1791,10 @@ impl Shell {
             if let Some(port) = consoles.port_of(game).filter(|_| cfg!(target_os = "macos")) {
                 self.session.goes_on_anew(|| port.process());
             }
-            if let Some(port) = consoles.port_of(game).filter(|_| cfg!(windows)) {
+            let again = |port: &&emulator::port::Port| {
+                cfg!(windows) && port.starts_itself_again(&self.data_dir)
+            };
+            if let Some(port) = consoles.port_of(game).filter(again) {
                 self.session.comes_back(|| port.process());
             }
             return Ok(Vec::new());
@@ -2011,6 +2021,17 @@ impl Shell {
                 // Kept or not, the last word said in the game counts.
                 let _ = kept.save(&self.data_dir);
                 fine = kept;
+            }
+            {
+                let mut plain = self.plain.lock().unwrap_or_else(PoisonError::into_inner);
+                if plain.get(game) == Some(&true) {
+                    plain.insert(game.to_owned(), false);
+                    if let Some(choice) = fine.games.get_mut(game) {
+                        choice.level = None;
+                    }
+                } else {
+                    plain.remove(game);
+                }
             }
             match fine::prepare(&self.data_dir, &installed.place, &fine, &wish) {
                 Ok(_) => {}
@@ -2404,7 +2425,11 @@ impl Shell {
 
     pub fn fine(&self, game: Option<&str>, screens: Option<Screens>) -> FineView {
         let screens = screens.map(|screens| screens.for_game(game.unwrap_or_default()));
-        let hertz = screens.and_then(|screens| screens.here.hertz);
+        // Outside the Mac a game opens on the main screen.
+        let hertz = screens.and_then(|screens| match cfg!(target_os = "macos") {
+            true => screens.here.hertz,
+            false => screens.main.hertz,
+        });
         let held = game.is_some_and(|game| {
             let styles = Styles::load(&self.data_dir);
             let remastered = styles.last.get(game) == Some(&Style::Remastered);
@@ -2471,7 +2496,14 @@ impl Shell {
     ) {
         let log = Log::in_data_dir(&self.data_dir);
         let data_dir = self.data_dir.clone();
+        let plain = self.plain.clone();
+        #[cfg(windows)]
+        if let Some(asked) = deck16_core::card_asked_for(child.id()) {
+            self.write(Level::Info, "card-asked-for", &format!("{game}: {asked}"));
+        }
+        emulator::port::at_play(true);
         Session::begin(&self.session, game, child, patience, move |end| {
+            emulator::port::at_play(false);
             wine::end_all(&end.game);
             needs::take_sound_back(&data_dir);
             if let Err(error) = quick::put_back(&data_dir, &end.game) {
@@ -2497,6 +2529,22 @@ impl Shell {
                 if let Some(next) = end.drawn_by {
                     let message = format!("{} is drawn by {next:?} from now on", end.game);
                     let _ = log.write(Level::Warning, "renderer-changed", &message);
+                }
+            }
+            // These two have no other renderer. What a level sets is the
+            // likeliest reason left, and one start without it shows that.
+            let fell = end.back.is_none() && !end.clean && end.seconds < AT_ITS_START;
+            if cfg!(windows) && fell && matches!(&*end.game, "ut3" | "ut4") {
+                let level = Fine::load(&data_dir)
+                    .games
+                    .get(&end.game)
+                    .and_then(|choice| choice.level);
+                let mut plain = plain.lock().unwrap_or_else(PoisonError::into_inner);
+                if level.is_some() && !plain.contains_key(&end.game) {
+                    plain.insert(end.game.clone(), true);
+                    end.plain = true;
+                    let message = format!("{} goes without its level next time", end.game);
+                    let _ = log.write(Level::Warning, "level-left-out", &message);
                 }
             }
             // Left that soon, its picture may have stayed black.

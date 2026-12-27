@@ -72,6 +72,14 @@ x86_64-w64-mingw32-gcc "${strict[@]}" -mwindows -o "$helpers/hand.exe" packaging
     -lxinput1_4 -lwinmm
 i686-w64-mingw32-gcc "${strict[@]}" -o "$helpers/key.exe" packaging/wine/key.c -lcrypt32 -liphlpapi
 
+# How the installer looks, see packaging/windows/look.c. NSIS is a program of
+# 32 bits, and so are its plug-ins. The logo comes from the outlines of the app.
+plugins="target/windows/plugins"
+mkdir -p "$plugins"
+sed -n 's/^ *"\([a-z]*\)" *: *"\(.*\)",\{0,1\}$/#define LOGO_\1 "\2"/p' ui/src/design/logo-paths.json >"$plugins/logo.h"
+i686-w64-mingw32-gcc "${strict[@]}" -Wno-unused-parameter -static -shared -I"$plugins" -o "$plugins/look.dll" \
+    packaging/windows/look.c packaging/windows/look.def -lgdiplus -lcomctl32 -lgdi32 -ldwmapi -luxtheme
+
 # What the program says of its own code names the folders it was built from,
 # and with them whoever built it. It is told other names for them.
 fold="${CARGO_HOME:-$HOME/.cargo}"

@@ -24,7 +24,7 @@ import { PLAIN } from "./components/fine.ts";
 import { showFinds } from "./components/finds.ts";
 import { completeMods, tellMissing } from "./components/mod-parts.ts";
 import { refreshMods } from "./components/mod-work.ts";
-import { RENDERERS } from "./components/remastered.ts";
+import { type Preset, RENDERERS } from "./components/remastered.ts";
 import { hasHint, tellBefore } from "./components/before.ts";
 import { askAgain } from "./components/demo-again.ts";
 import { askKey } from "./components/key.ts";
@@ -51,6 +51,8 @@ export interface State extends Preferences {
   turning: Readonly<Record<string, boolean>>;
   /** The id of a game that is open right now. Deck16 keeps still then. */
   playing: string | null;
+  /** It was told to end, and has not yet. */
+  leaving: boolean;
   /** The installations that are running or waiting, and how far they are. */
   installing: Installs;
   /** What became of the ones that ended since the line last was empty. */
@@ -59,6 +61,8 @@ export interface State extends Preferences {
   styles: Styles;
   /** The games that record their matches by themselves, as far as they can. */
   recording: Readonly<Record<string, boolean>>;
+  /** How much is drawn, in the games without the two styles. */
+  levels: Readonly<Record<string, Preset>>;
   /** Counts up when recorded matches were dropped: their lists are read anew. */
   demosBrought: number;
   /** The full server a free place is wanted on. */
@@ -145,10 +149,12 @@ export class App {
       consoles: byTitle(start.consoles),
       turning: {},
       playing: null,
+      leaving: false,
       installing: {},
       finished: [],
       styles: { profile: { name: null, team: null }, last: {}, games: {} },
       recording: {},
+      levels: {},
       demosBrought: 0,
       wanted: null,
       mods: null,
@@ -371,7 +377,20 @@ export class App {
       ...(!isSame(now.consoles, state.consoles) && { consoles: now.consoles }),
       ...(newer && !this.#waiting && { playing: this.#found.find((game) => game.running)?.game ?? null }),
     });
+    this.#watchOther();
   }
+
+  /** A game that was not started from here says nothing when it ends: while
+   *  one runs, Deck16 looks now and then, or nothing could be played. */
+  #watchOther(): void {
+    clearTimeout(this.#looksAgain);
+    if (this.start.build.os !== "windows" || this.state.playing === null || this.#waiting) return;
+    this.#looksAgain = setTimeout(() => {
+      if (this.state.playing === null || this.#waiting) return;
+      void this.refreshInstalled().catch(() => this.#watchOther());
+    }, 3000);
+  }
+  #looksAgain: ReturnType<typeof setTimeout> | undefined;
 
   /** The running game was started from here, so it can be ended from here. */
   get holdsGame(): boolean {
@@ -457,6 +476,8 @@ export class App {
       const end = await commands.waitForGame();
       if (end?.back) {
         offerWayBack(this, name, end.back);
+      } else if (end?.plain) {
+        toast(this.text("game.plainNext", { game: name }));
       } else if (end?.drawn_by) {
         toast(this.text("game.otherRenderer", { game: name, renderer: RENDERERS[end.drawn_by] }));
         await this.refreshStyles();
@@ -469,7 +490,7 @@ export class App {
     }
     lift();
     this.#waiting = false;
-    this.store.set({ playing: null });
+    this.store.set({ playing: null, leaving: false });
     await this.refreshInstalled();
     // Once more, opened the same way, without asking for that again.
     if (again !== undefined && (await askAgain(this, name))) {
@@ -485,12 +506,18 @@ export class App {
 
   /** How to get out of a game again, told at the first three starts. */
   #wayOut(): string | undefined {
-    const { settings, build } = this.start;
+    const { settings } = this.start;
     const told = Number(settings.interface["way-out"] ?? 0) + this.#told;
     if (told >= 3) return undefined;
     this.#told += 1;
     void this.#save(SETTING.wayOut, String(told + 1));
-    return this.text("game.wayOut", { keys: build.os === "macos" ? "⌘Q" : "Shift+Esc" });
+    return this.wayOut;
+  }
+
+  /** The keys and buttons that lead out of a game. */
+  get wayOut(): string {
+    const keys = this.start.build.os === "macos" ? "⌘Q" : this.text("game.wayOutKeys");
+    return this.text("game.wayOut", { keys });
   }
 
   /** How often that was in this run. */
@@ -525,12 +552,30 @@ export class App {
     if (JSON.stringify(styles) !== JSON.stringify(this.state.styles)) this.store.set({ styles });
   }
 
-  /** Reads which games record their matches by themselves. */
+  /** Reads which games record their matches by themselves, and the levels. */
   async refreshRecording(): Promise<void> {
     const { games } = await commands.fine();
     const on = Object.entries(games).filter(([, choice]) => choice.record);
     const recording = Object.fromEntries(on.map(([game]) => [game, true]));
     if (!isSame(recording, this.state.recording)) this.store.set({ recording });
+    const levels = Object.fromEntries(Object.entries(games).flatMap(([game, { level }]) => (level ? [[game, level]] : [])));
+    if (!isSame(levels, this.state.levels)) this.store.set({ levels });
+  }
+
+  /** How much a game draws from its next start on; null is as it is set in
+   *  the game itself. */
+  async setLevel(game: string, level: Preset | null): Promise<void> {
+    const before = this.state.levels;
+    const { [game]: _, ...others } = before;
+    this.store.set({ levels: level ? { ...others, [game]: level } : others });
+    try {
+      const { mouse, player, games } = await commands.fine();
+      await commands.setFine({ mouse, player, games: { ...games, [game]: { ...(games[game] ?? PLAIN), level } } });
+      await this.refreshRecording();
+    } catch (thrown) {
+      this.store.set({ levels: before });
+      toast(this.errorText(thrown));
+    }
   }
 
   /** Lets a game record its matches from its next start on, or no longer. */

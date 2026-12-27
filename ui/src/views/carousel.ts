@@ -59,7 +59,7 @@ export function carousel(app: App): View {
       void app.music.startTheme();
     },
     update: (state, changed) => {
-      const parts = ["game", "installed", "consoles", "playing", "installing"] as const;
+      const parts = ["game", "installed", "consoles", "playing", "leaving", "installing"] as const;
       if (parts.some((part) => changed.has(part))) putMeta();
       // Back from a game: the title again.
       if (changed.has("playing") && !state.playing) void app.music.startTheme();

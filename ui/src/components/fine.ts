@@ -19,7 +19,7 @@ import { toast } from "./toast.ts";
 export const PLAIN: FineChoice = {
   view: null, pace: null, slowLine: false, record: false,
   sensitivity: null, invert: null, music: null, effects: null, voice: null, sync: null, showFps: false,
-  size: null, clear: false, quickMaps: false,
+  size: null, level: null, quickMaps: false,
 };
 
 /** Whether there is anything to choose for a game. */
@@ -269,13 +269,6 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
           )
         : null,
       ...more.exact,
-      can.clear
-        ? row(
-            app.text("fine.clear"),
-            app.text("fine.clearText"),
-            onOff(app.text("fine.clear"), choice.clear, (clear) => change({ clear }), app.text("fine.asGame")),
-          )
-        : null,
       can.quick_maps
         ? row(
             app.text("fine.quickMaps"),

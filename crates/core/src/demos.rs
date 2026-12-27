@@ -1248,14 +1248,19 @@ mod tests {
             .map(|d| (d.name.as_str(), d.playable))
             .collect();
         assert_eq!(names, [("final", true), ("two words", false)]);
-        assert_eq!(list("ut4", &place), None);
-        // Unreal Tournament 2004 has its recordings listed, but is not
-        // started with one.
+        // On Windows it has a folder of its own, whatever is told here.
+        assert!(cfg!(windows) || list("ut4", &place).is_none());
+        // Unreal Tournament 2004 has its recordings listed, but on a Mac it
+        // is not started with one.
         fs::create_dir_all(dir.path().join("Demos")).unwrap();
         fs::write(dir.path().join("Demos/final.demo4"), "x").unwrap();
         let theirs = list("ut2004", &place).unwrap();
-        assert_eq!((theirs.len(), theirs[0].playable), (1, false));
-        assert!(prepare("ut2004", &place, "final", &mut Vec::new()).is_err());
+        let shown = cfg!(windows);
+        assert_eq!((theirs.len(), theirs[0].playable), (1, shown));
+        assert_eq!(
+            prepare("ut2004", &place, "final", &mut Vec::new()).is_ok(),
+            shown
+        );
 
         let mut arguments = Vec::new();
         prepare("ut99", &place, "final", &mut arguments).unwrap();
@@ -1559,16 +1564,19 @@ mod tests {
         // Told at its start it would not listen. Without what Deck16 loads
         // into it on a Mac, it is not started with a recording, and is
         // given no file for one.
-        assert!(!list("unreal", &place).unwrap()[0].playable);
-        let mut arguments = Vec::new();
-        assert!(prepare("unreal", &place, "Nali_Castle", &mut arguments).is_err());
-        assert_eq!(arguments, [] as [&str; 0]);
-        assert!(!system.join(FILE).exists());
-        // Nor is it told at its start to record: it would not listen.
-        let mut arguments = Vec::new();
-        let asked = record("unreal", &place, Some("Vortex2"), &mut arguments).unwrap();
-        assert_eq!(asked, None);
-        assert_eq!(arguments, [] as [&str; 0]);
+        let there = list("unreal", &place).unwrap()[0].playable;
+        assert_eq!(there, cfg!(windows));
+        if !there {
+            let mut arguments = Vec::new();
+            assert!(prepare("unreal", &place, "Nali_Castle", &mut arguments).is_err());
+            assert_eq!(arguments, [] as [&str; 0]);
+            assert!(!system.join(FILE).exists());
+            // Nor is it told at its start to record: it would not listen.
+            let mut arguments = Vec::new();
+            let asked = record("unreal", &place, Some("Vortex2"), &mut arguments).unwrap();
+            assert_eq!(asked, None);
+            assert_eq!(arguments, [] as [&str; 0]);
+        }
         assert_eq!(fresh("unreal", &place, "Vortex2").unwrap(), "Vortex2-1");
         fs::write(dir.path().join("Demo/Vortex2-1.dem"), "x").unwrap();
         assert_eq!(fresh("unreal", &place, "Vortex2").unwrap(), "Vortex2-2");

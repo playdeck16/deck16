@@ -196,6 +196,10 @@ pub struct TitleState {
     /// be made on this machine.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
+    /// The port comes ready to run: setting it up takes a minute, and its
+    /// settings are in the game's own menu.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub finished: bool,
     /// The other way to play it, which the user may try instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub also: Option<&'static str>,
@@ -490,6 +494,7 @@ impl Consoles {
                         port: false,
                         again: false,
                         kept: false,
+                        finished: false,
                         also: port.map(|port| port.name),
                         sharp: SHARPER
                             .iter()
@@ -507,9 +512,11 @@ impl Consoles {
                             ready: port.is_playable(data_dir),
                             again: port.is_older(data_dir),
                             kept: port.is_kept(data_dir),
+                            finished: port.is_finished(),
                             system_software: false,
                             // Its own settings, in the game.
-                            menu_key: Some("F1"),
+                            menu_key: (!port.is_finished() || port.is_older(data_dir))
+                                .then_some("F1"),
                             port: true,
                             also: Some(&emulator.name),
                             sharp: None,
@@ -545,14 +552,9 @@ impl Consoles {
     ) -> Result<Child, PlayError> {
         let missing = || PlayError::NotInstalled(title.to_owned());
         if let Some(port) = self.port_of(title) {
-            if !self
-                .games
-                .get(title)
-                .is_some_and(|game| game.path.is_file())
-            {
-                return Err(PlayError::NoData(title.to_owned()));
-            }
-            return port.play(data_dir, screen);
+            let disc = self.games.get(title).filter(|game| game.path.is_file());
+            let disc = disc.ok_or_else(|| PlayError::NoData(title.to_owned()))?;
+            return port.play(data_dir, &disc.path, screen);
         }
         let emulator = Emulator::for_title(title).ok_or_else(missing)?;
         let build = emulator
@@ -846,11 +848,21 @@ impl Consoles {
                     "",
                     &values,
                 )?;
-                rpcs3_controller(&home, pad)?;
                 // Full screen only when Deck16 asks for it, and gone with
                 // the game.
+                let settings = rpcs3_settings(Os::current(), &home);
+                // What the controllers do lies beside the settings.
+                rpcs3_controller(settings.parent().unwrap_or(&home), pad)?;
+                if cfg!(windows) {
+                    // By itself it first makes thousands of general shaders
+                    // for this. Measured with the graphics of an Intel
+                    // processor, that takes hours before the first picture.
+                    // Without them something may be seen a moment later.
+                    let mode = "Async Recompiler (multi-threaded)";
+                    Self::rpcs3_config(&settings, &[("Video", "Shader Mode", mode)])?;
+                }
                 Self::rpcs3_config(
-                    &rpcs3_settings(Os::current(), &home),
+                    &settings,
                     &[
                         ("Miscellaneous", "Start games in fullscreen mode", "false"),
                         ("Miscellaneous", "Exit RPCS3 when process finishes", "true"),
@@ -1280,8 +1292,9 @@ const RPCS3_OURS: &str = "# Written by Deck16 at every start.";
 /// keyboard and a mouse, but wants to see a controller, asks some questions
 /// only of that one, and starts a match only with its Start button. So the
 /// keyboard presses just what the game takes from nothing else.
-fn rpcs3_controller(home: &Path, pad: Option<&str>) -> io::Result<()> {
-    let file = home
+/// `beside`: the folder with RPCS3's settings.
+fn rpcs3_controller(beside: &Path, pad: Option<&str>) -> io::Result<()> {
+    let file = beside
         .join("input_configs")
         .join("global")
         .join("Default.yml");
@@ -2523,7 +2536,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn the_keyboard_plays_in_xenia_on_windows() {
+    fn no_key_presses_a_button_in_xenia_on_windows() {
         let dir = tempfile::tempdir().unwrap();
         let emulator = Emulator::for_title("ut3x360").unwrap();
         let program = dir.path().join("xenia_canary.exe");
@@ -2542,9 +2555,9 @@ mod tests {
             .unwrap();
         let home = xenia_home(Os::Windows, dir.path());
         let text = fs::read_to_string(home.join("xenia-canary.config.toml")).unwrap();
-        assert!(text.contains("keyboard_mode=1"), "{text}");
+        assert!(text.contains("keyboard_mode=0"), "{text}");
         assert!(text.contains("[HID.WinKey]"), "{text}");
-        assert!(text.contains("keybind_left_thumb_up=\"W\""), "{text}");
+        assert!(text.contains("keybind_left_thumb_up=\"\""), "{text}");
     }
 
     #[test]

@@ -2,14 +2,15 @@
 
 //! The few questions only Windows itself can answer.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
 };
@@ -18,8 +19,10 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectCpuRateControlInformation,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_CPU_RATE_CONTROL_ENABLE, JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Registry::{
@@ -27,7 +30,10 @@ use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RRF_RT_REG_QWORD, RRF_RT_REG_SZ,
     RRF_SUBKEY_WOW6432KEY,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+use windows_sys::Win32::System::Threading::{
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -189,7 +195,7 @@ pub fn forget_noted(key: &str) {
 /// The graphics cards Windows has a driver for: name, version of the driver
 /// and its date. One that was taken out may still be among them.
 pub fn graphics_drivers() -> Vec<[String; 3]> {
-    (0..8)
+    (0..32)
         .filter_map(|number| {
             let key = wide(format!(
                 "SYSTEM\\CurrentControlSet\\Control\\Class\\\
@@ -227,10 +233,50 @@ fn text_at(root: HKEY, key: &[u16], name: &str) -> Option<String> {
     (result == 0 && length > 0).then(|| String::from_utf16_lossy(&text[..length]))
 }
 
+/// Which card Windows was asked to draw a running program with, for the log.
+/// `None`: there is only one, or it goes by its own guess.
+pub fn card_asked_for(process: u32) -> Option<String> {
+    let key = wide("Software\\Microsoft\\DirectX\\UserGpuPreferences");
+    text_at(
+        HKEY_CURRENT_USER,
+        &key,
+        &program_of(process)?.to_string_lossy(),
+    )
+}
+
+/// Has Windows draw a program with the stronger of two graphics cards. It
+/// goes by its own guess otherwise, and for games this old that is often the
+/// one built into the processor. This is what "Graphics" in the settings of
+/// Windows writes; what somebody has chosen there stays.
+pub fn draw_with_the_stronger_card(program: &Path) {
+    let key = wide("Software\\Microsoft\\DirectX\\UserGpuPreferences");
+    let program = program.to_string_lossy().replace('/', "\\");
+    let absolute = program.get(1..3) == Some(":\\");
+    if !absolute
+        || graphics_drivers().len() < 2
+        || text_at(HKEY_CURRENT_USER, &key, &program).is_some()
+    {
+        return;
+    }
+    let (name, value) = (wide(program), wide("GpuPreference=2;"));
+    // SAFETY: all texts end with a zero, and the size is that of `value` in
+    // bytes. Failing is fine: Windows then guesses as before.
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            REG_SZ,
+            value.as_ptr().cast(),
+            std::mem::size_of_val(value.as_slice()) as u32,
+        );
+    }
+}
+
 /// The memory of the largest graphics card, in bytes.
 pub fn graphics_memory() -> Option<u64> {
     let name = wide("HardwareInformation.qwMemorySize");
-    (0..8)
+    (0..32)
         .filter_map(|number| {
             let key = wide(format!(
                 "SYSTEM\\CurrentControlSet\\Control\\Class\\\
@@ -523,6 +569,25 @@ impl Together {
             in_it.then_some(together)
         }
     }
+
+    /// Leaves them next to nothing of the processor, or all they want.
+    pub fn hold_back(&self, on: bool) {
+        /// In hundredths of a percent of the whole computer. None at all is
+        /// no choice Windows gives.
+        const LITTLE: u32 = 300;
+        // SAFETY: nothing but numbers, and `size` is what they take.
+        unsafe {
+            let mut rate: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
+            if on {
+                rate.ControlFlags =
+                    JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+                rate.Anonymous.CpuRate = LITTLE;
+            }
+            let size = std::mem::size_of_val(&rate) as u32;
+            let kind = JobObjectCpuRateControlInformation;
+            SetInformationJobObject(self.0, kind, (&raw const rate).cast(), size);
+        }
+    }
 }
 
 impl Drop for Together {
@@ -537,36 +602,165 @@ pub fn is_running(name: &OsStr) -> bool {
     process_of(name).is_some()
 }
 
-/// Ends a program without asking it.
+/// Ends a program without asking it, and what it has started.
 pub fn end(process: u32) {
-    // SAFETY: the handle is checked, and closed right after.
-    unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE, 0, process);
-        if !handle.is_null() {
-            TerminateProcess(handle, 1);
-            CloseHandle(handle);
+    let all: Vec<(u32, u32)> = processes()
+        .into_iter()
+        .map(|(process, parent, _)| (process, parent))
+        .collect();
+    // Not the browser a game has opened, only what belongs to it: programs
+    // from its own folder. They lie up to two folders below that.
+    // Windows does not mind how a path is written, large or small.
+    let program_of = |process| {
+        program_of(process).map(|path| PathBuf::from(path.to_string_lossy().to_lowercase()))
+    };
+    let home = program_of(process).and_then(|program| home_of(&program, &everybodys()));
+    let belongs = |child: u32| {
+        let program = program_of(child);
+        let both = home.as_ref().zip(program);
+        both.is_some_and(|(home, program)| program.starts_with(home))
+    };
+    let mut family = vec![process];
+    let mut at = 0;
+    while let Some(&parent) = family.get(at) {
+        at += 1;
+        // Of one that is gone nobody can say whose children these are.
+        let Some((began, _)) = state_of(parent) else {
+            continue;
+        };
+        for &(child, _) in all.iter().filter(|(_, of)| *of == parent) {
+            // Numbers are given out again: what is older than its parent was
+            // started by another one that had the number before.
+            let younger = state_of(child).is_some_and(|(own, _)| own >= began);
+            let is_new = child != std::process::id() && !family.contains(&child);
+            if younger && is_new && belongs(child) {
+                family.push(child);
+            }
         }
+    }
+    for process in family {
+        // SAFETY: the handle is checked, and closed right after.
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, process);
+            if !handle.is_null() {
+                TerminateProcess(handle, 1);
+                CloseHandle(handle);
+            }
+        }
+    }
+}
+
+/// The folders that hold what belongs to other programs too, in small letters.
+fn everybodys() -> Vec<PathBuf> {
+    let names = [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+    ];
+    let set = names.iter().filter_map(std::env::var_os);
+    set.map(|path| PathBuf::from(path.to_string_lossy().to_lowercase()))
+        .collect()
+}
+
+/// The folder of the game a program belongs to: up to two above its own, but
+/// none that is or holds one of `everybodys`, and no whole drive.
+fn home_of(program: &Path, everybodys: &[PathBuf]) -> Option<PathBuf> {
+    let is_shared = |folder: &Path| {
+        folder.parent().is_none() || everybodys.iter().any(|one| one.starts_with(folder))
+    };
+    let above = program.parent()?.ancestors().take(3);
+    Some(above.take_while(|one| !is_shared(one)).last()?.to_owned())
+}
+
+/// The file a running program was started from.
+fn program_of(process: u32) -> Option<PathBuf> {
+    let mut text = [0u16; 1024];
+    let mut size = text.len() as u32;
+    // SAFETY: the handle is checked and closed, and `size` is that of `text`.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let told = QueryFullProcessImageNameW(handle, 0, text.as_mut_ptr(), &mut size) != 0;
+        CloseHandle(handle);
+        told.then(|| PathBuf::from(OsString::from_wide(&text[..size as usize])))
+    }
+}
+
+/// How long a program has kept the processor busy since it began.
+pub fn worked(process: u32) -> Option<Duration> {
+    // SAFETY: the handle is checked and closed, and every answer is ours.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let mut times = [std::mem::zeroed(); 4];
+        let [began, ended, kernel, user] = &mut times;
+        let told = GetProcessTimes(handle, began, ended, kernel, user) != 0;
+        CloseHandle(handle);
+        let of =
+            |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+        // In steps of 100 nanoseconds.
+        told.then(|| Duration::from_nanos((of(times[2]) + of(times[3])) * 100))
+    }
+}
+
+/// When a program began, and whether it still works. One that has ended stays
+/// in the list of Windows for as long as anything holds it, such as the driver
+/// of the graphics card.
+fn state_of(process: u32) -> Option<(u64, bool)> {
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: the handle is checked and closed, and every answer is ours.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let mut times = [std::mem::zeroed(); 4];
+        let [began, ended, kernel, user] = &mut times;
+        let mut code = STILL_ACTIVE;
+        let told = GetProcessTimes(handle, began, ended, kernel, user) != 0;
+        GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        let began = u64::from(times[0].dwHighDateTime) << 32 | u64::from(times[0].dwLowDateTime);
+        told.then_some((began, code == STILL_ACTIVE))
     }
 }
 
 /// A running program with this file name.
 pub fn process_of(name: &OsStr) -> Option<u32> {
     let wanted = name.to_string_lossy().to_lowercase();
+    let mut all = processes().into_iter();
+    let found = all.find(|(process, _, name)| {
+        // Of a program of somebody else Windows says nothing.
+        *name == wanted && state_of(*process).is_none_or(|(_, works)| works)
+    });
+    found.map(|(process, ..)| process)
+}
+
+/// All programs that run: number, who started it, and file name in small
+/// letters.
+fn processes() -> Vec<(u32, u32, String)> {
     // SAFETY: the list is closed below; `entry` has the size it says.
     unsafe {
         let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if list == INVALID_HANDLE_VALUE {
-            return None;
+            return Vec::new();
         }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = None;
+        let mut found = Vec::new();
         let mut more = Process32FirstW(list, &mut entry) != 0;
-        while more && found.is_none() {
+        while more {
             let length = entry.szExeFile.iter().position(|c| *c == 0);
             let length = length.unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase();
-            found = (name == wanted).then_some(entry.th32ProcessID);
+            found.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
             more = Process32NextW(list, &mut entry) != 0;
         }
         CloseHandle(list);
@@ -577,6 +771,22 @@ pub fn process_of(name: &OsStr) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_of_a_game_holds_nothing_of_others() {
+        let shared = [r"c:\program files (x86)", r"c:\users\me"].map(PathBuf::from);
+        let of = |program: &str| home_of(Path::new(program), &shared);
+        let is = |folder: &str| Some(PathBuf::from(folder));
+        let ut3 = r"c:\program files (x86)\unreal tournament 3\binaries\ut3.exe";
+        assert_eq!(of(ut3), is(r"c:\program files (x86)\unreal tournament 3"));
+        assert_eq!(
+            of(r"c:\users\me\ut2004\system\ut2004.exe"),
+            is(r"c:\users\me\ut2004")
+        );
+        assert_eq!(of(r"d:\ut\ut4\binaries\win64\ut4.exe"), is(r"d:\ut\ut4"));
+        assert_eq!(of(r"c:\program files (x86)\one.exe"), None);
+        assert_eq!(of(r"d:\one.exe"), None);
+    }
 
     #[test]
     fn what_runs_together_ends_together() {
@@ -595,6 +805,27 @@ mod tests {
             assert!(std::time::Instant::now() < until, "still runs");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+
+    #[test]
+    fn a_program_ends_with_what_it_started() {
+        let mut child = Command::new("cmd")
+            .args(["/c", "ping -n 61 127.0.0.1 & rem"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let of_it = || {
+            let mut all = processes().into_iter();
+            all.any(|(process, parent, name)| {
+                parent == child.id() && name == "ping.exe" && state_of(process).unwrap().1
+            })
+        };
+        assert!(of_it());
+        end(child.id());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!of_it());
+        assert_eq!(child.wait().unwrap().code(), Some(1));
     }
 
     #[test]

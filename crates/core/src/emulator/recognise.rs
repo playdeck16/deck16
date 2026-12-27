@@ -403,6 +403,82 @@ fn packed(file: &mut dyn Source, path: &Path) -> io::Result<Option<Found>> {
 
 // -------------------------------------------------------------------- Xbox
 
+/// Copies the files `wanted` names, by their path on the disc, from an Xbox
+/// disc image to below `to`. One that is there in full stays. `go_on` is asked
+/// before each.
+pub(crate) fn copy_from_xbox(
+    image: &Path,
+    wanted: &dyn Fn(&str) -> bool,
+    to: &Path,
+    go_on: &mut dyn FnMut() -> bool,
+) -> io::Result<()> {
+    let mut file = File::open(image)?;
+    let mut begins = None;
+    for place in [0, XBOX_GAME_PART] {
+        if read_at(&mut file, place + XBOX_HEADER, 20)? == XBOX_MARK {
+            begins = Some(place);
+            break;
+        }
+    }
+    let begins = begins.ok_or(io::ErrorKind::InvalidData)?;
+    let header = read_at(&mut file, begins + XBOX_HEADER, 28)?;
+    let (Some(sector), Some(size)) = (number(&header, 20), number(&header, 24)) else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    let mut folders = vec![(String::new(), sector, size)];
+    let mut seen = 0;
+    while let Some((above, sector, size)) = folders.pop() {
+        let folder = read_at(&mut file, begins + sector * SECTOR, size)?;
+        let mut open = vec![0];
+        while let Some(at) = open.pop() {
+            seen += 1;
+            if seen > 16 * MOST_ENTRIES {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let Some(entry) = folder.get(at..at + 14) else {
+                continue;
+            };
+            for link in [&entry[0..2], &entry[2..4]] {
+                let link = usize::from(u16::from_le_bytes([link[0], link[1]]));
+                if link != 0 && link != 0xffff {
+                    open.push(link * 4);
+                }
+            }
+            let length = usize::from(entry[13]);
+            let name = folder.get(at + 14..at + 14 + length).unwrap_or_default();
+            let name = String::from_utf8_lossy(name);
+            // Nothing on a disc leads out of the folder it goes to.
+            if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':']) {
+                continue;
+            }
+            let (Some(start), Some(size)) = (number(entry, 4), number(entry, 8)) else {
+                continue;
+            };
+            if entry[12] & 0x10 != 0 {
+                folders.push((format!("{above}{name}/"), start, size));
+                continue;
+            }
+            let path = format!("{above}{name}");
+            if !wanted(&path) {
+                continue;
+            }
+            if !go_on() {
+                return Ok(());
+            }
+            let target = to.join(&above).join(&*name);
+            if target.metadata().is_ok_and(|there| there.len() == size) {
+                continue;
+            }
+            if let Some(folder) = target.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            file.seek(io::SeekFrom::Start(begins + start * SECTOR))?;
+            io::copy(&mut (&mut file).take(size), &mut File::create(&target)?)?;
+        }
+    }
+    Ok(())
+}
+
 /// Entries looked at in the first folder of a disc. It has a few dozen.
 const MOST_ENTRIES: usize = 4096;
 

@@ -54,6 +54,18 @@ const preset = (change: Partial<Tuning>, now: Tuning): Tuning => ({
 export const levelChoices = (app: App): Choice<Preset>[] =>
   PRESETS.map(([value, label]) => ({ value, label: app.text(label) }));
 
+/** The games that draw by levels of their own, without the two styles. */
+export const LEVEL_GAMES: readonly string[] = ["ut3", "ut4"];
+
+/** The levels of such a game to choose from. */
+export const levelSwitch = (app: App, game: string): HTMLElement =>
+  segment<Preset | "original">(
+    app.text("style.label"),
+    [{ value: "original", label: app.text("style.original") }, ...levelChoices(app)],
+    app.state.levels[game] ?? "original",
+    (value) => void app.setLevel(game, value === "original" ? null : value),
+  );
+
 /** What a level sets, with the user's own choice for the sound kept. */
 export const levelTuning = (level: Preset, now: Tuning): Tuning =>
   preset(PRESETS.find(([id]) => id === level)![2], now);

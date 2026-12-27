@@ -205,7 +205,7 @@ pub fn save(
 }
 
 /// Puts back the version before the last save, and forgets what was noted
-/// as changed by hand.
+/// as changed by hand with it. What was saved before that stays noted.
 pub fn restore(catalog: &Catalog, data_dir: &Path, game: &str, path: &Path) -> io::Result<()> {
     listed(catalog, data_dir, game, path)?;
     let Some(last) = backups(data_dir, game, path).pop() else {
@@ -216,9 +216,23 @@ pub fn restore(catalog: &Catalog, data_dir: &Path, game: &str, path: &Path) -> i
     };
     let (_, encoding) = screen::read(path)?;
     let text = String::from_utf8_lossy(&fs::read(&last)?).into_owned();
-    let _ = fs::remove_file(hand_file(path));
     screen::write_as_is(path, &text, encoding)?;
+    noted_as_before(path, &last)?;
     fs::remove_file(last)
+}
+
+/// Puts back what was noted as changed by hand when `last` was laid aside.
+/// Beside one of an earlier Deck16 nothing says so: then nothing is noted.
+fn noted_as_before(path: &Path, last: &Path) -> io::Result<()> {
+    let beside = last.with_extension("hand");
+    if beside.is_file() {
+        fs::copy(&beside, hand_file(path))?;
+        return fs::remove_file(beside);
+    }
+    match fs::remove_file(hand_file(path)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Where the earlier versions of a file are kept.
@@ -254,10 +268,15 @@ fn keep_backup(data_dir: &Path, game: &str, path: &Path, text: &str) -> io::Resu
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
-    fs::write(folder.join(format!("{now:015}.txt")), text)?;
+    let kept = folder.join(format!("{now:015}.txt"));
+    fs::write(&kept, text)?;
+    if hand_file(path).is_file() {
+        fs::copy(hand_file(path), kept.with_extension("hand"))?;
+    }
     let all = backups(data_dir, game, path);
     for old in all.iter().take(all.len().saturating_sub(KEPT)) {
         let _ = fs::remove_file(old);
+        let _ = fs::remove_file(old.with_extension("hand"));
     }
     Ok(())
 }
@@ -377,6 +396,27 @@ mod tests {
             names(pair(&crate::style::marked(&settings))),
             ["UT2004-Remastered.ini", "User-Remastered.ini"]
         );
+    }
+
+    #[test]
+    fn what_was_noted_by_hand_comes_back_as_it_was_at_that_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.ini");
+        let keep = || keep_backup(dir.path(), "ut99", &file, "").unwrap();
+        let back = || {
+            let last = backups(dir.path(), "ut99", &file).pop().unwrap();
+            noted_as_before(&file, &last).unwrap();
+            fs::remove_file(last).unwrap();
+            hand_made(&file)
+        };
+        let own = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect();
+        keep();
+        write_hand_made(&file, &own(&["A/B"])).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        keep();
+        write_hand_made(&file, &own(&["A/B", "A/C"])).unwrap();
+        assert_eq!(back(), own(&["A/B"]));
+        assert_eq!(back(), own(&[]));
     }
 
     #[test]

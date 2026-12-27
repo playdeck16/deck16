@@ -1,0 +1,11 @@
+; SPDX-License-Identifier: GPL-3.0-only
+LIBRARY look.dll
+EXPORTS
+    window
+    page = page_
+    put
+    ready
+    last = last_
+    opened = opened_
+    files
+    busy = busy_

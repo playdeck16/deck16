@@ -702,7 +702,7 @@ impl ServerBook {
         let fresh = file.with_extension("new");
         fs::create_dir_all(&self.directory)
             .and_then(|()| fs::write(&fresh, bytes))
-            .and_then(|()| fs::rename(&fresh, file))
+            .and_then(|()| crate::patient::rename(&fresh, file))
             .map_err(|source| ServerError::Write {
                 path: file.to_owned(),
                 source,

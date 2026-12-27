@@ -103,7 +103,7 @@ pub fn put(file: &Path) -> io::Result<()> {
                 use std::io::Write;
                 let moved = made
                     .write_all(said.as_bytes())
-                    .and_then(|()| fs::rename(&file, files.join(&name)));
+                    .and_then(|()| deck16_core::patient::rename(&file, files.join(&name)));
                 if moved.is_err() {
                     let _ = fs::remove_file(&note);
                 }

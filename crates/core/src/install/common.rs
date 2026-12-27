@@ -29,16 +29,44 @@ pub fn in_the_way(path: &Path, folder: &Path) -> bool {
 /// was kept of an earlier installation, the new files go in beside the old
 /// ones, and every old one stays as it is.
 pub fn move_into(from: &Path, to: &Path) -> std::io::Result<()> {
+    let_write(from);
+    move_beside(from, to)
+}
+
+/// Takes the write protection off all files of a folder. Every file on a CD
+/// has it, and Windows keeps it on the copies: a game could not save its
+/// settings then, and Deck16 not enter the key. Macs do not keep it.
+#[cfg_attr(windows, allow(clippy::permissions_set_readonly_false))]
+fn let_write(folder: &Path) {
+    #[cfg(windows)]
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        // The kind and the protection come with the list, no file is opened.
+        let Ok(there) = entry.metadata() else {
+            continue;
+        };
+        if there.is_dir() {
+            let_write(&entry.path());
+        } else if there.is_file() && there.permissions().readonly() {
+            let mut open = there.permissions();
+            open.set_readonly(false);
+            let _ = fs::set_permissions(entry.path(), open);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = folder;
+}
+
+fn move_beside(from: &Path, to: &Path) -> std::io::Result<()> {
     if to.symlink_metadata().is_err() {
-        return fs::rename(from, to);
+        return crate::patient::rename(from, to);
     }
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
         if entry.file_type()?.is_dir() && !target.is_symlink() {
-            move_into(&entry.path(), &target)?;
+            move_beside(&entry.path(), &target)?;
         } else if target.symlink_metadata().is_err() {
-            fs::rename(entry.path(), target)?;
+            crate::patient::rename(entry.path(), target)?;
         }
     }
     let _ = fs::remove_file(to.join(KEPT));

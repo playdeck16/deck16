@@ -52,11 +52,9 @@ use deck16_core::style::{Profile, Style, Tuning};
 use deck16_core::vault::VaultError;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "macos")]
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::http::{Response, StatusCode};
 use tauri::ipc::Channel;
@@ -1003,10 +1001,21 @@ fn play(
                 });
             });
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             let (game, deck16) = (session.clone(), window.clone());
             std::thread::spawn(move || bring_when_open(&game, &deck16));
+        }
+        #[cfg(windows)]
+        {
+            let session = session.clone();
+            std::thread::spawn(move || {
+                while let Some(process) = session.process() {
+                    game_window::straighten(process);
+                    game_window::show_message(process);
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
         }
         // A game with Wine keeps its pointer itself, where nothing waits:
         // from outside it would only be put back once it has been away.
@@ -1076,11 +1085,17 @@ fn play(
 /// A game that runs with Wine opens behind Deck16: macOS lets no program
 /// push itself in front of the one in use. So Deck16 makes way for it as
 /// soon as it has a window, unless the user has gone elsewhere meanwhile.
-/// One that starts itself anew for every map gets that every time.
-#[cfg(target_os = "macos")]
+/// One that starts itself anew for every map gets that every time. Windows
+/// does the same to a program that takes long to open its window, as the
+/// emulators do.
+#[cfg(any(windows, target_os = "macos"))]
 fn bring_when_open(session: &crate::session::Session, deck16: &WebviewWindow) {
     let mut until = std::time::Instant::now() + Duration::from_secs(180);
     let mut settled = None;
+    // Windows usually lets a game come forward by itself, and one that is
+    // just taking the screen for itself must not be disturbed at it.
+    let patience = if cfg!(windows) { 10 } else { 0 };
+    let mut behind = 0;
     loop {
         let again = session.starts_anew();
         let Some(process) = session.process() else {
@@ -1110,6 +1125,11 @@ fn bring_when_open(session: &crate::session::Session, deck16: &WebviewWindow) {
                     }
                     return;
                 }
+                behind += 1;
+                if behind <= patience {
+                    continue;
+                }
+                behind = 0;
                 let _ = deck16.run_on_main_thread(move || {
                     game_window::bring_forward(process);
                 });
@@ -1633,6 +1653,9 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         // The colour of the interface, so that nothing flashes white.
         .background_color(Color(7, 9, 12, 255))
         .general_autofill_enabled(false)
+        // On Windows the page would otherwise answer the keys of a browser:
+        // Shift+Esc, the way out of a game, opened its task manager.
+        .browser_accelerator_keys(false)
         .devtools(cfg!(debug_assertions))
         .on_navigation(is_own_page)
         .on_new_window(|_, _| NewWindowResponse::Deny);

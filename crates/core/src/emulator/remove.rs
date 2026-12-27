@@ -299,13 +299,13 @@ mod tests {
 
         // The disk with the other game is pulled out.
         let away = dir.path().join("away");
-        fs::rename(&disk, &away).unwrap();
+        crate::patient::rename(&disk, &away).unwrap();
         let first = plan(&copied, &data).unwrap();
         assert_eq!(first.places, [data.join("emulators/games/pack")]);
         assert_eq!(first.frees_all, 1000);
 
         // A game the user threw away is gone: then this one is the last.
-        fs::rename(&away, &disk).unwrap();
+        crate::patient::rename(&away, &disk).unwrap();
         fs::remove_file(disk.join("games/own.iso")).unwrap();
         let last = plan(&copied, &data).unwrap();
         assert_eq!(last.frees_all, 1320);

@@ -166,7 +166,7 @@ fn lay_textures(from: &Path, folder: &Path) -> Result<Vec<String>, InstallError>
     for texture in textures {
         let name = texture.file_name().unwrap_or_default();
         let target = folder.join(name);
-        fs::rename(&texture, &target).map_err(write_error(&target))?;
+        crate::patient::rename(&texture, &target).map_err(write_error(&target))?;
         laid.push(name.to_string_lossy().into_owned());
     }
     Ok(laid)
@@ -200,7 +200,7 @@ pub fn fetch_and_bring(
     })?;
     // By its ending the archive is known for what it is.
     let archive = downloads.join(format!("{game}.zip"));
-    fs::rename(&loaded, &archive).map_err(write_error(&archive))?;
+    crate::patient::rename(&loaded, &archive).map_err(write_error(&archive))?;
     let brought = bring(game, std::slice::from_ref(&archive), cancel, &mut |now| {
         tell(Progress {
             overall: 500 + now.overall / 2,
@@ -212,7 +212,7 @@ pub fn fetch_and_bring(
     if brought.is_ok() {
         let _ = fs::remove_file(&archive);
     } else {
-        let _ = fs::rename(&archive, &loaded);
+        let _ = crate::patient::rename(&archive, &loaded);
     }
     brought
 }
@@ -249,7 +249,7 @@ pub fn bring(
     };
     if let [setup] = files {
         if has_ending(setup, &["exe"]) {
-            if wine::runs(game) && from_gog(game, setup, cancel, tell)? {
+            if from_gog(game, setup, cancel, tell)? {
                 return Ok(Brought::Game);
             }
             disc::start_setup(game, files)?;
@@ -260,8 +260,7 @@ pub fn bring(
     let brought = unpack(program, files, &target, cancel, tell)?;
     if let Unpacked::Discs { setup, unread, .. } = brought {
         let waiting = there && disc::setup_is_open(game);
-        if !cfg!(windows)
-            && !waiting
+        if !waiting
             && (from_discs(game, &target, cancel, tell)?
                 || from_package(game, program, &target, cancel)?)
         {
@@ -294,8 +293,12 @@ fn from_gog(
     else {
         return Ok(false);
     };
-    let drive = wine::drive(game, &play::environment).ok_or(InstallError::NoPlace)?;
-    let target = drive.join("GOG Games").join(folder);
+    let target = if wine::runs(game) {
+        let drive = wine::drive(game, &play::environment).ok_or(InstallError::NoPlace)?;
+        drive.join("GOG Games").join(folder)
+    } else {
+        play::own_place(game, &play::environment).ok_or(InstallError::NoPlace)?
+    };
     put_together(&target, found.size(), tell, &mut |into, tell| {
         found.unpack(into, cancel, tell)
     })?;
@@ -405,6 +408,7 @@ fn from_package(
         let _ = fs::remove_dir_all(&unpacked);
         return Ok(false);
     };
+    created_now(&folder);
     // Goes only if it is empty.
     let _ = fs::remove_dir(target);
     if in_the_way(target, target) {
@@ -414,6 +418,26 @@ fn from_package(
     let _ = fs::remove_dir_all(workshop(target));
     Ok(true)
 }
+
+/// The Windows Installer gives every file the time of creation it had when
+/// the disc was made. Removing the game goes by that time, and would take
+/// all of it for the user's own.
+#[cfg(windows)]
+fn created_now(folder: &Path) {
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+    /// Enough for the times, and given for files that are read-only too.
+    const WRITE_ATTRIBUTES: u32 = 0x0100;
+    let times = fs::FileTimes::new().set_created(std::time::SystemTime::now());
+    for file in crate::remove::files_in(folder) {
+        let _ = fs::OpenOptions::new()
+            .access_mode(WRITE_ATTRIBUTES)
+            .open(file)
+            .and_then(|file| file.set_times(times));
+    }
+}
+
+#[cfg(not(windows))]
+fn created_now(_: &Path) {}
 
 /// The package a setup of InstallShield installs, as its Setup.ini names it.
 fn package_of(disc: &Path) -> Option<PathBuf> {
@@ -640,7 +664,7 @@ fn unpack_into(
         if image.starts_with(work) {
             let name = image.file_name().unwrap_or_default().to_owned();
             let kept = workshop(target).join(name);
-            fs::rename(&*image, &kept).map_err(write_error(&kept))?;
+            crate::patient::rename(&*image, &kept).map_err(write_error(&kept))?;
             *image = kept;
         }
     }
@@ -768,7 +792,7 @@ fn merge(from: &Path, to: &Path, replace: bool) -> Result<(), InstallError> {
         if path.is_dir() {
             merge(&path, &target, replace)?;
         } else if replace || !target.exists() {
-            if let Err(error) = fs::rename(&path, &target) {
+            if let Err(error) = crate::patient::rename(&path, &target) {
                 // A running setup holds its files. They are the same ones.
                 if !target.exists() {
                     return Err(write_error(&target)(error));

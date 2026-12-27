@@ -175,7 +175,7 @@ impl Styles {
         let name = format!("styles.json.{}-{number}.tmp", std::process::id());
         let temporary = data_dir.join(name);
         let written = fs::write(&temporary, serde_json::to_vec_pretty(self)?)
-            .and_then(|()| fs::rename(&temporary, data_dir.join(FILE)));
+            .and_then(|()| crate::patient::rename(&temporary, data_dir.join(FILE)));
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
         }
@@ -330,7 +330,7 @@ fn hd_notes(data_dir: &Path) -> BTreeMap<String, BTreeSet<String>> {
 fn keep_hd_notes(data_dir: &Path, notes: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
     let half = data_dir.join(HD_NOTE).with_extension("half");
     fs::write(&half, serde_json::to_vec_pretty(notes)?)?;
-    fs::rename(half, data_dir.join(HD_NOTE))
+    crate::patient::rename(half, data_dir.join(HD_NOTE))
 }
 
 /// Remembers what was laid into the folder for better textures.

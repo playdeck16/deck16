@@ -463,6 +463,8 @@ fn each_game_is_judged_for_the_machine() {
     let windows = overview(&catalog, Os::Windows, Arch::X86_64);
     assert!(windows.games.iter().all(|game| game.available));
     assert!(windows.games[2].build.as_ref().unwrap().emulated);
+    // Run by hand since the catalogue was written, and not.
+    assert!(windows.games[0].build.as_ref().unwrap().tested);
     assert!(!windows.games[1].build.as_ref().unwrap().tested);
 
     // A system or processor Deck16 does not know.

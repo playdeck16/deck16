@@ -76,7 +76,7 @@ pub fn store_sequence(path: &Path, sequence: u64) -> Result<u64, StateError> {
     text.push('\n');
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, text).map_err(write_error)?;
-    fs::rename(&temporary, path).map_err(write_error)?;
+    crate::patient::rename(&temporary, path).map_err(write_error)?;
     Ok(next)
 }
 

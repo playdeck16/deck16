@@ -263,7 +263,7 @@ impl Vault {
         let folder = file.parent().unwrap_or(&self.folder);
         let _ = fs::create_dir_all(folder)
             .and_then(|()| fs::write(&half, &bytes))
-            .and_then(|()| fs::rename(&half, &file));
+            .and_then(|()| crate::patient::rename(&half, &file));
         if name.starts_with(MODS) {
             keep_newest(folder, MODS_KEPT);
         }
@@ -297,7 +297,7 @@ impl Vault {
         let half = file.with_extension("half");
         let _ = fs::create_dir_all(&folder)
             .and_then(|()| fs::write(&half, &bytes))
-            .and_then(|()| fs::rename(&half, &file));
+            .and_then(|()| crate::patient::rename(&half, &file));
         keep_newest(&folder, SMALL_KEPT);
         let media_type = if kept_as_is {
             original.media_type

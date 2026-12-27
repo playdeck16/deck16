@@ -98,8 +98,15 @@ fn fill(
     Some(if rest.is_empty() {
         start
     } else {
-        start.join(rest)
+        // One kind of slash in a path: it is shown to the user.
+        rest.split('/').fold(start, |path, part| path.join(part))
     })
+}
+
+/// The desktop of the user, for what they are to find at once.
+#[cfg(windows)]
+pub fn desktop() -> Option<PathBuf> {
+    crate::windows::desktop()
 }
 
 /// Every place the catalog allows for a game on this system, best first.
@@ -252,12 +259,12 @@ fn last_arguments(game: &str) -> &'static [&'static str] {
     }
 }
 
-/// Where Deck16 itself puts such a game, beside all others.
 /// Deck16's own folder for games on Windows.
 pub(crate) fn own_games_folder(env: Env) -> Option<PathBuf> {
     fill("{local_app_data}/Deck16/Games", None, None, env)
 }
 
+/// Where Deck16 itself puts such a game, beside all others.
 pub(crate) fn own_place(game: &str, env: Env) -> Option<PathBuf> {
     let games = if wine::runs(game) {
         wine::drive(game, env)?.join("Games")
@@ -330,6 +337,11 @@ fn folders_in_usual_places(env: Env) -> impl Iterator<Item = PathBuf> {
         .into_iter()
         .filter_map(|parent| fs::read_dir(parent).ok())
         .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
+        // GOG gives each half of Unreal II a folder of its own in there.
+        .flat_map(|folder| {
+            let halves = ["singleplayer", "multiplayer"].map(|half| folder.join(half));
+            std::iter::once(folder).chain(halves)
+        })
 }
 
 /// Something that belongs to a game and can be started by itself.
@@ -633,6 +645,7 @@ pub fn start(
     if cfg!(windows) || wine::needed(&place.executable) {
         forget_a_bad_end(place);
     }
+    wine::lay_beside(&place.executable);
     let mut command = wine::needed(&place.executable)
         .then(|| wine::command(&place.executable))
         .flatten()
@@ -972,6 +985,15 @@ mod tests {
         assert_eq!(find().unwrap().extras, [Extra::Xmp]);
         let place = xmp(&find().unwrap().place, Os::Windows, &env).unwrap();
         assert_eq!(place.install_dir, folder.join("XMP"));
+
+        // GOG puts both halves of the game beside each other.
+        fs::remove_dir_all(&folder).unwrap();
+        let folder = disk.path().join("GOG Games/Unreal 2 - The Awakening");
+        put(&folder.join("singleplayer/System/Unreal2.exe"), "program");
+        put(&folder.join("multiplayer/System/U2XMP.exe"), "program");
+        let found = find().unwrap();
+        assert_eq!(found.place.install_dir, folder.join("singleplayer"));
+        assert_eq!(found.extras, [Extra::Xmp]);
 
         // The one is not taken for the other.
         assert_eq!(look("ut2003"), None);

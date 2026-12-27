@@ -42,6 +42,37 @@
   System::Call 'kernel32::CloseHandle(p r1)'
 !macroend
 
+; Closes a Deck16 that is open, after asking. Tauri does the same, but gives
+; up if anybody else has the program open too, and on a Windows for ARM the
+; part that translates programs always has. It lets go once Deck16 has ended.
+!macro DECK16_CLOSE
+  nsis_tauri_utils::FindProcessCurrentUser "${MAINBINARYNAME}.exe"
+  Pop $0
+  ${If} $0 = 0
+    ${IfNot} ${Silent}
+    ${AndIf} $PassiveMode != 1
+      nsis_tauri_utils::StrReplace "$(appRunningOkKill)" "{{product_name}}" "${PRODUCTNAME}"
+      Pop $0
+      ${IfNot} ${Cmd} `MessageBox MB_OKCANCEL "$0" IDOK`
+        nsis_tauri_utils::StrReplace "$(appRunning)" "{{product_name}}" "${PRODUCTNAME}"
+        Pop $0
+        Abort "$0"
+      ${EndIf}
+    ${EndIf}
+    nsis_tauri_utils::KillProcessCurrentUser "${MAINBINARYNAME}.exe"
+    Pop $0
+    Sleep 1500
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro DECK16_CLOSE
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro DECK16_CLOSE
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   SetRegView 64
   ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Installed"

@@ -260,7 +260,7 @@ pub fn remember(data_dir: &Path, files: &[(String, PathBuf)]) -> io::Result<()> 
     known.extend(files.iter().cloned());
     let temporary = data_dir.join(format!("{FILE_NAME}.tmp"));
     fs::write(&temporary, serde_json::to_vec_pretty(&known)?)?;
-    fs::rename(&temporary, list)
+    crate::patient::rename(&temporary, list)
 }
 
 /// The user's own copy of a file, if one of that size is still where it was.

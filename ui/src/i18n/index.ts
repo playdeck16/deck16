@@ -4,8 +4,11 @@
 
 import type english from "./en.json";
 
-export type TextKey = keyof typeof english;
-export type Texts = Record<TextKey, string>;
+/** Every text there is. One whose key ends in "@windows" says there what the
+ * text of the key before it says elsewhere. */
+type AnyKey = keyof typeof english;
+export type TextKey = Exclude<AnyKey, `${string}@windows`>;
+export type Texts = Record<AnyKey, string>;
 
 const LOADERS = {
   en: () => import("./en.json", { with: { type: "json" } }),
@@ -40,14 +43,17 @@ export function pickLanguage(wishes: readonly (string | null | undefined)[]): La
 export class Translator {
   readonly language: Language;
   readonly #texts: Texts;
+  readonly #here: string;
 
-  constructor(language: Language, texts: Texts) {
+  constructor(language: Language, texts: Texts, os = "") {
     this.language = language;
     this.#texts = texts;
+    this.#here = `@${os}`;
   }
 
   text(key: TextKey, values: Record<string, string | number> = {}): string {
-    return this.#texts[key].replace(/\{(\w+)\}/g, (whole, name: string) =>
+    const here = this.#texts[(key + this.#here) as AnyKey] ?? this.#texts[key];
+    return here.replace(/\{(\w+)\}/g, (whole, name: string) =>
       Object.hasOwn(values, name) ? String(values[name]) : whole,
     );
   }
@@ -84,6 +90,6 @@ export class Translator {
   }
 }
 
-export async function loadLanguage(language: Language): Promise<Translator> {
-  return new Translator(language, (await LOADERS[language]()).default);
+export async function loadLanguage(language: Language, os?: string): Promise<Translator> {
+  return new Translator(language, (await LOADERS[language]()).default, os);
 }

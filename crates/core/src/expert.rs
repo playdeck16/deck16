@@ -186,7 +186,14 @@ pub fn save(
 ) -> io::Result<()> {
     listed(catalog, data_dir, game, path)?;
     let (before, encoding) = screen::read(path)?;
-    if before == text {
+    // The line ends stay those of the file, whatever the editor made of them.
+    let ends = if before.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let text = &text.replace("\r\n", "\n").replace('\n', ends);
+    if before == *text {
         return Ok(());
     }
     keep_backup(data_dir, game, path, &before)?;

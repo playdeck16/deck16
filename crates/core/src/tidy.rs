@@ -212,7 +212,7 @@ fn aside(path: &Path) -> Option<PathBuf> {
     }
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let to = path.with_file_name(format!("{SWEPT}{}-{number}", std::process::id()));
-    fs::rename(path, &to).ok()?;
+    crate::patient::rename(path, &to).ok()?;
     // The note that it was being filled has done its work.
     let _ = fs::remove_file(path.with_file_name(format!("{UNFINISHED}{name}")));
     Some(to)

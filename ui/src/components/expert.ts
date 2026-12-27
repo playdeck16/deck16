@@ -297,8 +297,9 @@ function openEditor(app: App, game: string, file: ExpertFile, saved: () => void)
   );
   commands.expertRead(game, file.path).then(
     (text) => {
-      original = text;
       area.value = text;
+      // A text field turns the line ends of Windows into plain ones.
+      original = area.value;
       repaint();
       // Without the file of a fresh game there is nothing to compare with.
       void commands.expertUsual(game, file.path).then(

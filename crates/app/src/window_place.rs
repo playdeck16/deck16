@@ -77,7 +77,7 @@ pub fn read(data_dir: &Path) -> Option<Place> {
 fn write(file: &Path, place: &Place) -> std::io::Result<()> {
     let fresh = file.with_extension("new");
     fs::write(&fresh, serde_json::to_vec(place)?)?;
-    fs::rename(fresh, file)
+    deck16_core::patient::rename(fresh, file)
 }
 
 fn screens<R: Runtime>(window: &WebviewWindow<R>) -> Vec<Area> {

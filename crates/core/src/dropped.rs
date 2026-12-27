@@ -1759,7 +1759,7 @@ fn keep_opened(files: &[PathBuf], context: &Context) -> Vec<PathBuf> {
                 if file_name(file).eq_ignore_ascii_case(recognise::PS3_DESCRIPTION) {
                     let folder = recognise::playstation3_folder(file)?;
                     let moved = fresh_folder(&into, folder);
-                    fs::rename(folder, &moved).ok()?;
+                    crate::patient::rename(folder, &moved).ok()?;
                     return Some(moved.join(file.strip_prefix(folder).ok()?));
                 }
                 let folder = fresh_folder(&into, file);
@@ -1767,10 +1767,10 @@ fn keep_opened(files: &[PathBuf], context: &Context) -> Vec<PathBuf> {
                 let mut beside = recognise::tracks(file).unwrap_or_default();
                 beside.retain(|track| track != file && track.starts_with(&room));
                 for track in beside {
-                    let _ = fs::rename(&track, folder.join(track.file_name()?));
+                    let _ = crate::patient::rename(&track, folder.join(track.file_name()?));
                 }
                 let moved = folder.join(file.file_name()?);
-                fs::rename(file, &moved).ok()?;
+                crate::patient::rename(file, &moved).ok()?;
                 Some(moved)
             };
             kept().unwrap_or_else(|| file.clone())
@@ -2552,7 +2552,7 @@ fn add_parts(
                 continue;
             }
             let target = folder.join(&name);
-            if !(moved && fs::rename(&file, &target).is_ok()) {
+            if !(moved && crate::patient::rename(&file, &target).is_ok()) {
                 fs::copy(&file, &target).map_err(write_error(&target))?;
                 if !moved {
                     done += fs::metadata(&target).map_or(0, |file| file.len());
@@ -2718,7 +2718,7 @@ mod tests {
                 "ustar" => dir.path().join("things.tar"),
                 _ => archive,
             };
-            let _ = fs::rename(dir.path().join(format!("things.{kind}")), &archive);
+            let _ = crate::patient::rename(dir.path().join(format!("things.{kind}")), &archive);
             let context = context(dir.path(), None, &[]);
             let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
             let mut whats: Vec<&What> = finds.iter().map(|find| &find.what).collect();
@@ -2808,7 +2808,7 @@ mod tests {
             &dir.path().join("x.7zip"),
             "7zip",
         );
-        fs::rename(dir.path().join("x.7zip"), &archive).unwrap();
+        crate::patient::rename(dir.path().join("x.7zip"), &archive).unwrap();
         let finds = look(std::slice::from_ref(&archive), &context, &mut || true);
         assert_eq!(finds.len(), 1, "{finds:?}");
         assert_eq!((&finds[0].what, finds[0].more), (&wanted, 3));
@@ -3955,7 +3955,7 @@ mod tests {
         let brought = bring(&finds, &[0, 1], true, &context, &cancel, &mut tell).unwrap();
         assert_eq!(brought.titles.len(), 2, "{brought:?}");
         assert_eq!(last, 1000);
-        fs::rename(&stick, dir.path().join("pulled out")).unwrap();
+        crate::patient::rename(&stick, dir.path().join("pulled out")).unwrap();
         let list = place("dc");
         assert_eq!(list, context.brought_dir().join("disc/disc.gdi"));
         assert!(list.with_file_name("track01.bin").is_file());
@@ -3967,7 +3967,7 @@ mod tests {
         assert_eq!(fs::read(there.join("UTGAME/CORE.XXX")).unwrap().len(), 5000);
 
         // The stick is back: the copy stays the one that is played, alone.
-        fs::rename(dir.path().join("pulled out"), &stick).unwrap();
+        crate::patient::rename(dir.path().join("pulled out"), &stick).unwrap();
         let before = files_below(&context.brought_dir());
         bring(&finds, &[0, 1], true, &context, &cancel, &mut |_| {}).unwrap();
         assert_eq!(place("dc"), list);

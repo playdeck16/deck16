@@ -21,13 +21,13 @@ cd "$(dirname "$0")/.."
 target="x86_64-pc-windows-gnu"
 mkdir -p target/windows
 
-art=()
+# Relative to crates/app. The files end up beside deck16.exe.
+resources='"../../target/windows/helpers/":""'
 suffix=""
 case "${1:-}" in
     "") ;;
     --with-local-art)
-        # Relative to crates/app. The files end up beside deck16.exe.
-        art=(--config '{"bundle":{"resources":{"../../assets/app-art/":"art/"}}}')
+        resources="$resources,\"../../assets/app-art/\":\"art/\""
         suffix="-PRIVATE"
         ;;
     *) echo "usage: scripts/build-windows.sh [--with-local-art]" >&2; exit 2 ;;
@@ -59,7 +59,34 @@ cat >target/windows/runtime.nsh <<END
 !define DECK16_RUNTIME_SHA256 "$(openssl dgst -sha256 -r "$runtime" | cut -d' ' -f1)"
 END
 
-(cd crates/app && ../../ui/node_modules/.bin/tauri build --target "$target" --bundles nsis ${art[@]+"${art[@]}"} -- --locked)
+# What the games need of ours beside them, see crates/core/src/wine.rs: the
+# library for the recordings and the servers of UT4, the program that lets a
+# controller into its menus, and the one that locks the key of UT3.
+helpers="target/windows/helpers"
+rm -rf "$helpers"
+mkdir -p "$helpers"
+strict=(-Os -s -Wall -Wextra -Werror -Wl,--no-insert-timestamp)
+x86_64-w64-mingw32-gcc "${strict[@]}" -shared -DDECK16_ON_WINDOWS -o "$helpers/near.dll" \
+    packaging/wine/near.c packaging/wine/near-windows.def
+x86_64-w64-mingw32-gcc "${strict[@]}" -mwindows -o "$helpers/hand.exe" packaging/wine/hand.c \
+    -lxinput1_4 -lwinmm
+i686-w64-mingw32-gcc "${strict[@]}" -o "$helpers/key.exe" packaging/wine/key.c -lcrypt32 -liphlpapi
+
+# What the program says of its own code names the folders it was built from,
+# and with them whoever built it. It is told other names for them.
+fold="${CARGO_HOME:-$HOME/.cargo}"
+sep="$(printf '\037')"
+# The C parts write their own path into what they say when they fail.
+export CFLAGS_x86_64_pc_windows_gnu="${CFLAGS_x86_64_pc_windows_gnu:-} -ffile-prefix-map=$PWD=/deck16 -ffile-prefix-map=$HOME=/home"
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$fold=/cargo$sep--remap-path-prefix=$PWD=/deck16$sep--remap-path-prefix=$HOME=/home"
+(cd crates/app && ../../ui/node_modules/.bin/tauri build --target "$target" --bundles nsis \
+    --config "{\"bundle\":{\"resources\":{$resources}}}" -- --locked)
+unset CARGO_ENCODED_RUSTFLAGS
+# Nothing that goes into the installer names the home of whoever built it.
+if LC_ALL=C grep -r -a -l -F "$HOME/" "target/$target/release/deck16.exe" "$helpers" >&2; then
+    echo "these files name the home folder of whoever built them" >&2
+    exit 1
+fi
 
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' ui/package.json)"
 name="target/windows/Deck16-$version-Windows-x64-Setup$suffix.exe"

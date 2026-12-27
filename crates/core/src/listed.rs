@@ -411,7 +411,7 @@ fn replace(file: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let fresh = file.with_extension("json.new");
     fs::write(&fresh, bytes)?;
-    fs::rename(fresh, file)
+    crate::patient::rename(fresh, file)
 }
 
 /// The list at hand on this machine, checked again as on the day it came.

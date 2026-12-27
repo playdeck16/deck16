@@ -40,7 +40,11 @@ const PROJECTS = [
   { link: "epic", mark: "EP", name: "Epic Games", gives: false },
 ] as const;
 
+/** What only a Mac needs: Windows plays its games by itself. */
+const FOR_THE_MAC: readonly string[] = ["wine", "codeweavers", "gcenx", "sikarugir", "mach9", "dxmt", "xenios"];
+
 export function openThanks(app: App): void {
+  const projects = PROJECTS.filter(({ link }) => app.start.build.os !== "windows" || !FOR_THE_MAC.includes(link));
   openDialog(
     app,
     app.text("thanks.title"),
@@ -48,7 +52,7 @@ export function openThanks(app: App): void {
     h(
       "ul",
       { class: "projects" },
-      ...PROJECTS.map(({ link, mark, name, gives }) =>
+      ...projects.map(({ link, mark, name, gives }) =>
         h(
           "li",
           {},

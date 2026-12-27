@@ -97,7 +97,7 @@ fn set_up_ut3(place: &Place, data_directory: &Path, cancel: &Cancel) -> Result<b
     let file = fetch(UT3_FILE, &downloads, Step::LoadPatch, cancel, &mut |_| ())?;
     let before = target.with_file_name(BEFORE);
     if target.is_file() && !before.exists() {
-        fs::rename(&target, &before).map_err(write_error(&before))?;
+        crate::patient::rename(&target, &before).map_err(write_error(&before))?;
     }
     fs::copy(&file, &target).map_err(write_error(&target))?;
     let _ = fs::remove_file(file);
@@ -260,7 +260,7 @@ fn mixed_by_wine(place: &Place) -> bool {
             return false;
         }
         let new = binaries.join("wrap_oal.dll.deck16");
-        if fs::write(&new, &bytes).is_err() || fs::rename(&new, &file).is_err() {
+        if fs::write(&new, &bytes).is_err() || crate::patient::rename(&new, &file).is_err() {
             let _ = fs::remove_file(new);
             return false;
         }
@@ -404,7 +404,7 @@ fn ut4_settings(place: &Place) -> Vec<PathBuf> {
 }
 
 /// The documents of everybody who may start the program at this place.
-pub(crate) fn documents(place: &Place) -> Vec<PathBuf> {
+pub fn documents(place: &Place) -> Vec<PathBuf> {
     if let Some(prefix) = wine::prefix(&place.executable) {
         // Wine names its one user after the one of the Mac.
         let users = fs::read_dir(prefix.join("drive_c/users"));

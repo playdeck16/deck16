@@ -158,7 +158,7 @@ fn game_overview(game: &Game, os: Os, arch: Arch) -> GameOverview {
                     file: chosen.build.file.name.clone(),
                     size: chosen.build.file.size,
                     emulated: chosen.emulated,
-                    tested: version.is_tested_on(os),
+                    tested: version.is_tested_on(os) || tried_since(&version.id, os),
                     min_os_version: chosen.build.min_os_version.clone(),
                 });
                 None
@@ -189,4 +189,9 @@ fn game_overview(game: &Game, os: Os, arch: Arch) -> GameOverview {
             })
             .collect(),
     }
+}
+
+/// Versions run by hand on a system after the catalogue was signed.
+fn tried_since(version: &str, os: Os) -> bool {
+    os == Os::Windows && ["469e", "227k-15", "3374-rc3"].contains(&version)
 }

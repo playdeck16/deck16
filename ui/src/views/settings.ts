@@ -27,21 +27,17 @@ const CONNECTIONS: Connection[] = [
   [{ text: "connections.gameServers" }, "connections.gameServersText"],
 ];
 
-/** Who comes on top while a game is being installed. */
+/** Who comes on top while a game or a mod is being installed. */
 const INSTALL_CONNECTIONS: Connection[] = [
   ["GitHub", "connections.github"],
   ["Internet Archive", "connections.archive"],
   ["OldUnreal", "connections.oldunreal"],
+  ["Unreal Archive", "connections.unrealArchive"],
+  ["UT Custom Content", "connections.utcc"],
 ];
 
 /** Who is asked once a day, unless that is turned off. */
 const DAILY_CONNECTIONS: Connection[] = [["Deck16", "connections.catalog"]];
-
-/** Who comes on top with the features that need them. */
-const LATER_CONNECTIONS: Connection[] = [
-  ["Unreal Archive", "connections.unrealArchive"],
-  ["UT Custom Content", "connections.utcc"],
-];
 
 const block = (title: string, ...content: (HTMLElement | null)[]) =>
   h("section", { class: "block" }, h("h3", {}, title), ...content);
@@ -328,10 +324,8 @@ function connections(app: App): HTMLElement {
     table(DAILY_CONNECTIONS),
     h("p", {}, h("b", {}, app.text("connections.now"))),
     table(CONNECTIONS),
-    app.start.installs && h("p", {}, h("b", {}, app.text("connections.install"))),
-    app.start.installs && table(INSTALL_CONNECTIONS),
-    h("p", {}, h("b", {}, app.text("connections.later"))),
-    table(app.start.installs ? LATER_CONNECTIONS : [...INSTALL_CONNECTIONS, ...LATER_CONNECTIONS]),
+    h("p", {}, h("b", {}, app.text(app.start.installs ? "connections.install" : "connections.later"))),
+    table(INSTALL_CONNECTIONS),
   );
 }
 

@@ -42,7 +42,7 @@ enum Home {
 /// The games whose key Deck16 asks for here.
 fn asks(game: &str) -> Option<Home> {
     match game {
-        _ if !wine::runs(game) => None,
+        _ if !(cfg!(windows) || wine::runs(game)) => None,
         "ut2003" => Some(Home::Registry(app_key("UT2003"))),
         "ut3" => wine::can_lock().then_some(Home::Settings),
         _ => None,

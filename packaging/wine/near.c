@@ -52,6 +52,11 @@
  *
  * And the colours of its films, see film.h.
  *
+ * On Windows itself only the way to a server and the recordings are wanted:
+ * built with DECK16_ON_WINDOWS this has nothing of the rest in it. There
+ * other parts of the system may ask for the real library by its name as
+ * well and be given this one, so what they want of it is passed on.
+ *
  * Nothing of the game and nothing of DXMT is changed on the disk.
  *
  * Built by scripts/build-dmg.sh, laid by crates/core/src/wine.rs. */
@@ -62,11 +67,14 @@
 #include <d3d11.h>
 #include <psapi.h>
 #include <string.h>
-#include <x86intrin.h>
-#include "film.h"
 
 /* The module of the game that draws with Direct3D 11, and that loads this. */
 #define RENDERER L"UE4-D3D11RHI-Win64-Shipping.dll"
+
+#ifndef DECK16_ON_WINDOWS
+#include <x86intrin.h>
+#include "film.h"
+
 /* Steps nearer for what also writes its depth: the picture pass. One step
  * is the smallest difference the depth buffer can hold at that distance.
  * With one step a few stripes of grain are left, with eight none. */
@@ -428,6 +436,8 @@ static void answers_may_be_older(void)
             &pictures_back);
 }
 
+#endif
+
 /* The address of a server, if the game was started with one: the first word
  * with a port, before the first switch. */
 static WCHAR server[256];
@@ -693,6 +703,7 @@ static DWORD WINAPI recordings(void *unused)
     return 0;
 }
 
+#ifndef DECK16_ON_WINDOWS
 static DWORD WINAPI films(void *unused)
 {
     (void)unused;
@@ -700,6 +711,7 @@ static DWORD WINAPI films(void *unused)
         mend_films();
     return 0;
 }
+#endif
 
 static void besides(LPTHREAD_START_ROUTINE what)
 {
@@ -707,6 +719,71 @@ static void besides(LPTHREAD_START_ROUTINE what)
     if (thread)
         CloseHandle(thread);
 }
+
+#ifdef DECK16_ON_WINDOWS
+
+static DWORD WINAPI start(void *unused)
+{
+    (void)unused;
+    /* Only in the game itself, not in the helpers it starts from its folder. */
+    if (GetModuleHandleW(RENDERER)) {
+        besides(to_server);
+        besides(recordings);
+    }
+    return 0;
+}
+
+/* A function of the library this one lies in front of. */
+static FARPROC of_windows(const char *name)
+{
+    static HMODULE real;
+    WCHAR path[MAX_PATH + 16];
+    UINT length;
+    if (!real) {
+        length = GetSystemDirectoryW(path, MAX_PATH);
+        if (!length || length > MAX_PATH)
+            return NULL;
+        lstrcpyW(path + length, L"\\d3d9.dll");
+        real = LoadLibraryW(path);
+    }
+    return real ? GetProcAddress(real, name) : NULL;
+}
+
+#define PASSED_ON(kind, otherwise, name, wanted, given) \
+    kind WINAPI name wanted \
+    { \
+        kind (WINAPI *real) wanted = (void *)of_windows(#name); \
+        return real ? real given : otherwise; \
+    }
+
+PASSED_ON(void *, NULL, Direct3DCreate9, (UINT version), (version))
+PASSED_ON(HRESULT, E_NOTIMPL, Direct3DCreate9Ex, (UINT version, void **made), (version, made))
+PASSED_ON(void *, NULL, Direct3DCreate9On12, (UINT version, void *list, UINT count),
+    (version, list, count))
+PASSED_ON(HRESULT, E_NOTIMPL, Direct3DCreate9On12Ex,
+    (UINT version, void *list, UINT count, void **made), (version, list, count, made))
+PASSED_ON(void *, NULL, Direct3DShaderValidatorCreate9, (void), ())
+PASSED_ON(DWORD, 0, D3DPERF_GetStatus, (void), ())
+PASSED_ON(BOOL, FALSE, D3DPERF_QueryRepeatFrame, (void), ())
+
+void WINAPI D3DPERF_SetMarker(DWORD colour, LPCWSTR name)
+{
+    (void)colour;
+    (void)name;
+}
+
+void WINAPI D3DPERF_SetRegion(DWORD colour, LPCWSTR name)
+{
+    (void)colour;
+    (void)name;
+}
+
+void WINAPI D3DPERF_SetOptions(DWORD options)
+{
+    (void)options;
+}
+
+#else
 
 /* All contexts of DXMT find their functions in one table. A device of our
  * own, made and let go at once, shows where that table is. */
@@ -756,6 +833,8 @@ static DWORD WINAPI start(void *unused)
     return 0;
 }
 
+#endif
+
 /* What the game asks this library for: the names of what it draws, for a
  * debugger that is not there. */
 int WINAPI D3DPERF_BeginEvent(DWORD colour, LPCWSTR name)
@@ -775,7 +854,9 @@ BOOL WINAPI DllMain(HINSTANCE library, DWORD reason, LPVOID unused)
     (void)unused;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(library);
+#ifndef DECK16_ON_WINDOWS
         InitializeCriticalSection(&one_at_a_time);
+#endif
         /* Not here: nothing else may be loaded while this is. */
         besides(start);
     }

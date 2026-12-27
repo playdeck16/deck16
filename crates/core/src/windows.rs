@@ -3,6 +3,7 @@
 //! The few questions only Windows itself can answer.
 
 use std::ffi::OsStr;
+use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -16,9 +17,15 @@ use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAI
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
 use windows_sys::Win32::System::Registry::{
-    RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
-    REG_SZ, RRF_RT_REG_QWORD, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
+    RegCloseKey, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RRF_RT_REG_QWORD, RRF_RT_REG_SZ,
+    RRF_SUBKEY_WOW6432KEY,
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -31,6 +38,13 @@ fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
 
 /// Where the setup of a game from Epic's discs noted that it put the game.
 pub fn noted_folder(game: &str) -> Option<PathBuf> {
+    let ours = noted(
+        &format!("Unreal Technology\\Installed Apps\\{game}"),
+        "Folder",
+    );
+    if let Some(folder) = ours {
+        return Some(folder.into());
+    }
     let key = wide(format!(
         "SOFTWARE\\Unreal Technology\\Installed Apps\\{game}"
     ));
@@ -57,6 +71,119 @@ pub fn noted_folder(game: &str) -> Option<PathBuf> {
             (result == 0 && length > 0)
                 .then(|| PathBuf::from(String::from_utf16_lossy(&folder[..length])))
         })
+}
+
+/// What the old setups wrote down for their games lies here, for 32-bit
+/// programs: below everybody's software, or in the copy of it Windows keeps
+/// for a user without the rights to write there.
+const FOR_ALL: &str = "SOFTWARE\\Wow6432Node\\";
+const FOR_ONE: &str = "Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\Wow6432Node\\";
+
+/// Writes values where the setup of an old game would, below the software of
+/// 32-bit programs. That takes the rights of an administrator, which Deck16
+/// does not ask for. Without them the values go where Windows itself puts
+/// what an old program writes there: in a copy for this user, which old
+/// programs read before the real place. They find there only what one of
+/// their kind has written, so `key.exe` does it, see packaging/wine/key.c.
+/// Answers whether all are written.
+pub fn note(key: &str, values: &[(&str, &OsStr)]) -> bool {
+    let set = |root: HKEY, above: &str| {
+        let key = wide(format!("{above}{key}"));
+        values.iter().all(|(name, value)| {
+            let (name, value) = (wide(name), wide(value));
+            // SAFETY: all texts end with a zero, and the size is in bytes.
+            let result = unsafe {
+                RegSetKeyValueW(
+                    root,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    REG_SZ,
+                    value.as_ptr().cast(),
+                    std::mem::size_of_val(value.as_slice()) as u32,
+                )
+            };
+            result == 0
+        })
+    };
+    // In one place only: an older copy would hide what is written for all.
+    let for_all = set(HKEY_LOCAL_MACHINE, FOR_ALL);
+    if for_all && first_text(HKEY_CURRENT_USER, FOR_ONE, key, values).is_none() {
+        return true;
+    }
+    written_as_old(key, values) || set(HKEY_CURRENT_USER, FOR_ONE)
+}
+
+/// Has the old kind of program write these values. They go through a pipe
+/// and are in no command line: one of them may be a key.
+fn written_as_old(key: &str, values: &[(&str, &OsStr)]) -> bool {
+    let Some(mut writer) = crate::wine::writer() else {
+        return false;
+    };
+    let mut said = wide(key);
+    for (name, value) in values {
+        said.extend(wide(name));
+        said.extend(wide(value));
+    }
+    let bytes: Vec<u8> = said.into_iter().flat_map(u16::to_le_bytes).collect();
+    let Ok(mut child) = writer
+        .arg("note")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let given = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(&bytes).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && given
+}
+
+/// Has the games find what an earlier Deck16 has written there with its own
+/// hand. Nothing if there is nothing.
+pub fn mend_noted() {
+    let place = wide(format!("{FOR_ONE}{MAKER}"));
+    let mut found: HKEY = std::ptr::null_mut();
+    // SAFETY: the key ends with a zero, and what was opened is closed.
+    let there = unsafe {
+        let there = RegOpenKeyExW(HKEY_CURRENT_USER, place.as_ptr(), 0, KEY_READ, &mut found) == 0;
+        if there {
+            RegCloseKey(found);
+        }
+        there
+    };
+    if there {
+        written_as_old(MAKER, &[]);
+    }
+}
+
+/// Below this the games have their places.
+const MAKER: &str = "Unreal Technology";
+
+/// Any of these values that is written down there already.
+fn first_text(root: HKEY, above: &str, key: &str, values: &[(&str, &OsStr)]) -> Option<String> {
+    let key = wide(format!("{above}{key}"));
+    values
+        .iter()
+        .find_map(|(name, _)| text_at(root, &key, name))
+}
+
+/// A value from there, as an old program finds it.
+pub fn noted(key: &str, name: &str) -> Option<String> {
+    [(HKEY_CURRENT_USER, FOR_ONE), (HKEY_LOCAL_MACHINE, FOR_ALL)]
+        .into_iter()
+        .find_map(|(root, above)| text_at(root, &wide(format!("{above}{key}")), name))
+}
+
+/// Takes the values of a game away that were written for this user.
+pub fn forget_noted(key: &str) {
+    let key = wide(format!("{FOR_ONE}{key}"));
+    // SAFETY: the key ends with a zero. It is the one of this game alone.
+    unsafe {
+        RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr());
+    }
 }
 
 /// The graphics cards Windows has a driver for: name, version of the driver
@@ -303,14 +430,22 @@ pub fn free_space(directory: &Path) -> Option<u64> {
 
 /// The folder with the documents of the user, wherever they keep them.
 pub fn documents() -> Option<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Documents)
+}
+
+/// The desktop of the user. With OneDrive it may lie in there.
+pub fn desktop() -> Option<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop)
+}
+
+fn known_folder(folder: &windows_sys::core::GUID) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
     let mut found: *mut u16 = std::ptr::null_mut();
     // SAFETY: the identifier is a constant, there is no flag and no other
     // user, and `found` is ours.
-    let result =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_Documents, 0, std::ptr::null_mut(), &mut found) };
+    let result = unsafe { SHGetKnownFolderPath(folder, 0, std::ptr::null_mut(), &mut found) };
     let path = (result == 0 && !found.is_null()).then(|| {
         // SAFETY: Windows wrote a text that ends with a zero.
         let length = unsafe { (0..).take_while(|&i| *found.add(i) != 0).count() };
@@ -321,6 +456,80 @@ pub fn documents() -> Option<PathBuf> {
     // SAFETY: the text is to be given back this way, also after a failure.
     unsafe { CoTaskMemFree(found.cast()) };
     path.filter(|path| path.is_absolute())
+}
+
+/// Has a drive, "E:", give out its disc.
+pub fn eject(drive: &str) {
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::Ioctl::IOCTL_STORAGE_EJECT_MEDIA;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    let name = wide(format!(r"\\.\{drive}"));
+    // SAFETY: the name ends with a zero, the handle is checked and closed,
+    // and nothing is handed over or awaited.
+    unsafe {
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+        let nobody = std::ptr::null_mut();
+        let file = CreateFileW(
+            name.as_ptr(),
+            FILE_GENERIC_READ,
+            share,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            nobody,
+        );
+        if file == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut length = 0;
+        DeviceIoControl(
+            file,
+            IOCTL_STORAGE_EJECT_MEDIA,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &raw mut length,
+            std::ptr::null_mut(),
+        );
+        CloseHandle(file);
+    }
+}
+
+/// A program and everything it starts, which all end when this goes, also when
+/// Deck16 itself is ended by force.
+pub struct Together(windows_sys::Win32::Foundation::HANDLE);
+
+impl Together {
+    /// `None`: Windows would not, and the program runs by itself.
+    pub fn with(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: every handle is checked, `limits` has the size that is
+        // said, and the handle of the child lives as long as the child.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let together = Self(job);
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = u32::try_from(std::mem::size_of_val(&limits)).ok()?;
+            let kind = JobObjectExtendedLimitInformation;
+            let told = SetInformationJobObject(job, kind, (&raw const limits).cast(), size);
+            let in_it = told != 0 && AssignProcessToJobObject(job, child.as_raw_handle()) != 0;
+            in_it.then_some(together)
+        }
+    }
+}
+
+impl Drop for Together {
+    fn drop(&mut self) {
+        // SAFETY: made above, and closed only here.
+        unsafe { CloseHandle(self.0) };
+    }
 }
 
 /// Whether a program with this file name is running.
@@ -370,6 +579,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_runs_together_ends_together() {
+        // One that starts another and waits for it.
+        let mut child = Command::new("cmd")
+            .args(["/c", "ping -n 60 127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let together = Together::with(&child).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(child.try_wait().unwrap().is_none());
+        drop(together);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < until, "still runs");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[test]
     fn this_test_is_running_and_has_a_disk() {
         let program = std::env::current_exe().unwrap();
         assert!(is_running(program.file_name().unwrap()));
@@ -384,6 +612,16 @@ mod tests {
         end(other.id());
         assert!(!other.wait().unwrap().success());
         assert_eq!(noted_folder("no such game"), None);
+        const KEY: &str = "Deck16 test\\Installed Apps\\Game";
+        assert_eq!(noted(KEY, "Folder"), None);
+        assert!(note(
+            KEY,
+            &[("Folder", "C:\\one".as_ref()), ("Version", "1".as_ref())]
+        ));
+        assert!(note(KEY, &[("Folder", "C:\\two".as_ref())]));
+        assert_eq!(noted(KEY, "Folder").as_deref(), Some("C:\\two"));
+        assert_eq!(noted(KEY, "Version").as_deref(), Some("1"));
+        forget_noted("Deck16 test");
         assert!(free_space(program.parent().unwrap()).unwrap() > 0);
     }
 }

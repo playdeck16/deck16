@@ -571,7 +571,7 @@ impl Mods {
         fs::create_dir_all(&self.folder).map_err(&failed)?;
         let half = file.with_extension("half");
         fs::write(&half, text)
-            .and_then(|()| fs::rename(&half, &file))
+            .and_then(|()| crate::patient::rename(&half, &file))
             .map_err(&failed)
     }
 
@@ -758,7 +758,7 @@ impl Mods {
             fs::create_dir_all(root.join(&within)).map_err(&failed)?;
             // Killed in between, the next start finds it there already.
             if from.is_file() {
-                fs::rename(&from, &to).map_err(&failed)?;
+                crate::patient::rename(&from, &to).map_err(&failed)?;
             }
             piece.folder = within;
         }
@@ -1189,7 +1189,7 @@ impl Mods {
             fs::create_dir_all(ready.join(&folder)).map_err(&failed)?;
             let sha256 = sum(&from).map_err(&failed)?;
             let size = fs::metadata(&from).map_err(&failed)?.len();
-            fs::rename(&from, &target).map_err(&failed)?;
+            crate::patient::rename(&from, &target).map_err(&failed)?;
             pieces.push(Piece {
                 folder,
                 name,
@@ -1212,7 +1212,7 @@ impl Mods {
             // Not in the list, so a killed run left it.
             fs::remove_dir_all(&place).map_err(&failed)?;
         }
-        fs::rename(&ready, &place).map_err(&failed)?;
+        crate::patient::rename(&ready, &place).map_err(&failed)?;
         let mut library = self.load();
         library.mods.push(Owned {
             id: download.sha1.clone(),
@@ -1925,7 +1925,7 @@ fn lay(from: &Path, to: &Path) -> Result<(), ModError> {
     fs::create_dir_all(folder).map_err(&failed)?;
     let half = folder.join(format!("{}mod", tidy::WORK));
     fs::copy(from, &half)
-        .and_then(|_| fs::rename(&half, to))
+        .and_then(|_| crate::patient::rename(&half, to))
         .map_err(|error| {
             let _ = fs::remove_file(&half);
             failed(error)

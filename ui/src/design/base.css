@@ -263,3 +263,10 @@ h3,
 h4 {
   text-wrap: balance;
 }
+
+/* A Mac shows its bars only while something moves, narrow and over the page.
+ * Windows would draw wide grey ones beside it. */
+:where(:root[data-os="windows"] *) {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.22) transparent;
+}

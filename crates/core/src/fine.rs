@@ -178,9 +178,12 @@ pub fn can(game: &str) -> Can {
         voice: matches!(game, "ut99" | "ut2003" | "ut2004" | "ut4"),
         sync: old || matches!(game, "ut3" | "ut4"),
         // The Mac shows them by itself over everything drawn with Metal.
-        show_fps: cfg!(target_os = "macos")
-            && (matches!(game, "ut4" | "ut99" | "unreal")
-                || (matches!(game, "ut3" | "ut2003" | "unreal2") && crate::wine::is_quick_mac())),
+        // On Windows the game does it when it is told to at its start.
+        show_fps: cfg!(windows) && (old || game == "ut3")
+            || cfg!(target_os = "macos")
+                && (matches!(game, "ut4" | "ut99" | "unreal")
+                    || (matches!(game, "ut3" | "ut2003" | "unreal2")
+                        && crate::wine::is_quick_mac())),
         size: sized(game),
         // For the others "Competitive" is one of the levels of the picture.
         clear: game == "ut4",
@@ -221,8 +224,12 @@ fn steady(game: &str) -> Option<u32> {
 /// Whether the size of the picture can be chosen. On a Mac, Unreal Tournament
 /// takes only that of the desktop without turning the other screens black,
 /// and the full screen of the games with Wine is a window that a smaller
-/// picture would not fill.
+/// picture would not fill. Unreal II has the one size its texts can be read
+/// in everywhere, see [`crate::screen::takes_full_screen`].
 fn sized(game: &str) -> bool {
+    if game == "unreal2" {
+        return false;
+    }
     !cfg!(target_os = "macos") || !matches!(game, "ut99" | "ut2003" | "unreal2")
 }
 
@@ -469,7 +476,7 @@ fn write_json(file: &Path, what: &impl Serialize) -> io::Result<()> {
     }
     let half = file.with_extension("half");
     fs::write(&half, serde_json::to_vec_pretty(what)?)?;
-    fs::rename(half, file)
+    crate::patient::rename(half, file)
 }
 
 /// How a game is about to start.
@@ -765,6 +772,31 @@ fn turn_of(game: &str, view: f64) -> Option<f64> {
         _ => return None,
     };
     Some(32.0 * count * view * 0.01111 * 360.0 / 65536.0)
+}
+
+/// How many counts of the mouse turn a game by one degree to the side and
+/// down, with what its file for the user says. Less than none where the game
+/// turns the mouse over.
+pub(crate) fn counts_in_a_degree(game: &str, user: &str) -> Option<(f64, f64)> {
+    let section = mouse_section(game);
+    let number = |key: &str, usual: f64| {
+        let said = value_of(user, section, key).and_then(|value| value.parse::<f64>().ok());
+        said.filter(|value| *value > 0.0).unwrap_or(usual)
+    };
+    let view = number("DesiredFOV", 90.0);
+    let one = turn_of(game, view)? * number("MouseSensitivity", 3.0);
+    let axis = |key: &str| {
+        let said = value_of(user, "Engine.Input", key)?;
+        let speed = said.split_once("Speed=")?.1.split_whitespace().next()?;
+        speed.parse::<f64>().ok().filter(|speed| *speed != 0.0)
+    };
+    let over = value_of(user, section, "bInvertMouse")
+        .is_some_and(|value| value.eq_ignore_ascii_case("True"));
+    let down = 1.0 / (one * axis("MouseY").unwrap_or(6.0));
+    Some((
+        1.0 / (one * axis("MouseX").unwrap_or(6.0)),
+        if over { -down } else { down },
+    ))
 }
 
 /// The mouse and the view of the two games that keep them in profiles. What

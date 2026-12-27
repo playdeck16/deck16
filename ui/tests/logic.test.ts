@@ -110,7 +110,7 @@ test("Linux starts with light effects, but a choice counts", () => {
 test("a Mac names only itself, and Linux is spoken of on Linux alone", () => {
   const all = ["macos", "windows", "linux"] as const;
   assert.deepEqual(named(all, "macos"), ["macos"]);
-  assert.deepEqual(named(all, "windows"), ["macos", "windows"]);
+  assert.deepEqual(named(all, "windows"), ["windows"]);
   assert.deepEqual(named(all, "linux"), [...all]);
   for (const language of ["de", "en", "es", "fr", "it", "pl"]) {
     const texts: Record<string, string> = JSON.parse(

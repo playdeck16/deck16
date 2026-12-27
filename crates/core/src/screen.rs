@@ -45,8 +45,8 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Makes the game open the way the user wants it. Not to be called while
 /// the game is running, because it writes its settings when it ends. `size`
 /// is that of the screen in its own pixels. The games that run with Wine need
-/// it, the others know best themselves, except for their very first start on
-/// Windows: there they would open as they did in their days.
+/// it, and every game on Windows: there they would open as they did in their
+/// days. The others know best themselves.
 pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::Result<()> {
     let Some(file) = &place.settings else {
         return Err(io::Error::new(
@@ -66,8 +66,9 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
         (defaults, true)
     };
     let first = cfg!(windows) && (fresh || not_set_up(&place.executable, &read(&source)?.0));
-    let told =
-        size.filter(|_| wine::needed(&place.executable) || counts_in_pixels(&place.executable));
+    let told = size.filter(|_| {
+        cfg!(windows) || wine::needed(&place.executable) || counts_in_pixels(&place.executable)
+    });
     set(
         &place.executable,
         &source,
@@ -265,7 +266,18 @@ fn set(
 /// On Windows the two oldest games open a window of 1999 before their first
 /// start that asks for the kind of graphics, and go by this number: that of
 /// their own version means it has been answered.
-const SET_UP: [(&str, u32); 2] = [("UnrealTournament", 469), ("Unreal", 227)];
+///
+/// Those of the second engine ask nobody. They look for the graphics card in
+/// a list of 2003, find none of today in it and take the least there is:
+/// 800 x 600 in 65536 colours, which Windows no longer has, and the coarsest
+/// pictures on everything. Without that they keep what they came with.
+const SET_UP: [(&str, u32); 5] = [
+    ("UnrealTournament", 469),
+    ("Unreal", 227),
+    ("UT2003", 2225),
+    ("Unreal2", 2001),
+    ("U2XMP", 2226),
+];
 
 fn not_set_up(program: &Path, text: &str) -> bool {
     already_set_up(program, text) != text
@@ -486,11 +498,30 @@ pub fn lay_window(game: &str, place: &Place, size: (u32, u32)) -> io::Result<()>
 /// size of its days, and Wine stretches the picture over the screen without
 /// setting any screen to it (see `wine::set_modes`).
 const OF_ITS_DAYS: (u32, u32) = (1280, 800);
+/// The same for a screen in the shape of 16 by 9.
+const WIDE_OF_ITS_DAYS: (u32, u32) = (1280, 720);
 
 /// The screen for that: `None` where the game opens like the others. A full
 /// screen of Wine is always on the main screen, so the launcher has to be
 /// there too.
 fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<Display> {
+    if cfg!(windows) {
+        // There every game counts the pixels of the screen, and most screens
+        // have many. The game opens on the one the launcher is on.
+        let here = screens.here;
+        let (width, height) = here.size;
+        let size = match width * 10 > height * 17 {
+            true => WIDE_OF_ITS_DAYS,
+            false => OF_ITS_DAYS,
+        };
+        let larger = width > 1500 && height > size.1;
+        let own = game == "unreal2" && screen == Some(Screen::Fullscreen) && larger;
+        return own.then_some(Display {
+            size,
+            origin: None,
+            ..here
+        });
+    }
     let main = screens.main;
     let points = (main.size.0 / 2, main.size.1 / 2);
     let larger = main.sharp && points.0 > OF_ITS_DAYS.0 && points.1 > OF_ITS_DAYS.1;
@@ -511,7 +542,7 @@ fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<
 
 /// Whether a game takes a full screen of its own in this size.
 pub fn takes_full_screen(game: &str, size: (u32, u32)) -> bool {
-    game == "unreal2" && size == OF_ITS_DAYS
+    game == "unreal2" && [OF_ITS_DAYS, WIDE_OF_ITS_DAYS].contains(&size)
 }
 
 /// Where the second engine keeps how it draws with Direct3D.
@@ -902,7 +933,7 @@ pub(crate) fn replace(target: &Path, bytes: &[u8]) -> io::Result<()> {
         if let Ok(old) = fs::metadata(target) {
             fs::set_permissions(&temporary, old.permissions())?;
         }
-        fs::rename(&temporary, target)
+        crate::patient::rename(&temporary, target)
     });
     if written.is_err() {
         let _ = fs::remove_file(&temporary);

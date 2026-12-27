@@ -44,7 +44,7 @@ pub fn ensure(file: &Path) -> io::Result<bool> {
     }
     let new = file.with_extension("ps2.deck16");
     fs::write(&new, formatted())?;
-    fs::rename(&new, file)?;
+    crate::patient::rename(&new, file)?;
     Ok(true)
 }
 

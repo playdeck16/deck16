@@ -272,7 +272,7 @@ impl Consoles {
         fs::create_dir_all(data_dir)?;
         let temporary = data_dir.join("consoles.json.tmp");
         fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(&temporary, data_dir.join(FILE_NAME))
+        crate::patient::rename(&temporary, data_dir.join(FILE_NAME))
     }
 
     /// Looks through files, and the files in folders, and remembers what can
@@ -827,6 +827,9 @@ impl Consoles {
                 pcsx2_second(&file, crate::controls::pcsx2_jump(profile))
             }
             "rpcs3" => {
+                if cfg!(windows) {
+                    lay_icons(program, &rpcs3_home(Os::current(), data))?;
+                }
                 // Asks nothing and looks for nothing new by itself. Without
                 // its own windows around the game it has little to ask anyway.
                 let home = rpcs3_home(Os::current(), data);
@@ -1961,6 +1964,34 @@ fn rpcs3_home(os: Os, data: &Path) -> PathBuf {
     }
 }
 
+/// Lays the icons RPCS3 comes with into its home. On Windows it looks for
+/// them only there, not beside itself, and ends before its first picture if
+/// they are missing. Seen on Windows on 2026-12-27.
+fn lay_icons(program: &Path, home: &Path) -> io::Result<()> {
+    let from = program.with_file_name("Icons");
+    if !from.is_dir() {
+        return Ok(());
+    }
+    let mut folders = vec![(from, home.join("Icons"))];
+    while let Some((from, to)) = folders.pop() {
+        fs::create_dir_all(&to)?;
+        for entry in fs::read_dir(&from)? {
+            let entry = entry?;
+            let target = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                folders.push((entry.path(), target));
+                continue;
+            }
+            // Those of a newer version take the place of the old ones.
+            let there = fs::metadata(&target).ok().map(|file| file.len());
+            if there != Some(entry.metadata()?.len()) {
+                fs::copy(entry.path(), &target)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// RPCS3's settings in its home. On Windows they have a folder of their own,
 /// and a file where the others have it is passed over.
 fn rpcs3_settings(os: Os, home: &Path) -> PathBuf {
@@ -2117,7 +2148,7 @@ fn run_firmware_setup(
 ) -> Result<bool, InstallError> {
     use std::time::{Duration, Instant};
     const LONGEST: Duration = Duration::from_secs(300);
-    let mut command = Command::new(program);
+    let mut command = crate::wine::quiet(program);
     command.args(["--headless", "--installfw"]).arg(file);
     command
         .stdin(Stdio::null())
@@ -2219,7 +2250,7 @@ fn fetch_emulator(
         let scratch = Scratch::beside(&target, &file.name)?;
         unpack(&archive, &scratch.0.join("content"), cancel)?;
         let from = scratch.0.join("content").join(&file.name);
-        fs::rename(&from, &target).map_err(write_error(&target))?;
+        crate::patient::rename(&from, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(archive);
     }
     let target = program_dir(emulator, data_dir);
@@ -2252,12 +2283,18 @@ fn fetch_emulator(
         if target.symlink_metadata().is_ok() {
             fs::remove_dir_all(&target).map_err(write_error(&target))?;
         }
-        fs::rename(&content, &target).map_err(write_error(&target))?;
+        crate::patient::rename(&content, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(file);
     }
     if let Some(folder) = target.join(&build.program).parent() {
-        // Without it Windows itself says what is missing.
-        let _ = crate::needs::complete(folder, data_dir, cancel);
+        if emulator.id == "rpcs3" {
+            if !crate::needs::put_into_windows(folder, data_dir, cancel)? {
+                return Err(InstallError::NoRuntime(emulator.name.clone()));
+            }
+        } else {
+            // Without it Windows itself says what is missing.
+            let _ = crate::needs::complete(folder, data_dir, cancel);
+        }
         cancel.check()?;
     }
     // From here on it is the one that runs, and the one before it stays.
@@ -2403,6 +2440,27 @@ pub(crate) fn with_folders_and_closed(files: &[PathBuf]) -> (Vec<PathBuf>, Vec<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rpcs3_gets_its_icons_where_it_looks_for_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("rpcs3").join("rpcs3.exe");
+        let home = dir.path().join("home");
+        // An emulator without any is left alone.
+        lay_icons(&program, &home).unwrap();
+        assert!(!home.exists());
+
+        let icons = program.with_file_name("Icons").join("ui");
+        fs::create_dir_all(&icons).unwrap();
+        fs::write(icons.join("cross.png"), b"one").unwrap();
+        lay_icons(&program, &home).unwrap();
+        let laid = home.join("Icons").join("ui").join("cross.png");
+        assert_eq!(fs::read(&laid).unwrap(), b"one");
+
+        fs::write(icons.join("cross.png"), b"newer").unwrap();
+        lay_icons(&program, &home).unwrap();
+        assert_eq!(fs::read(&laid).unwrap(), b"newer");
+    }
 
     #[test]
     fn pcsx2_keeps_one_line_of_each_and_our_keys_behind() {
@@ -2591,8 +2649,8 @@ mod tests {
         assert!(!consoles.find_moved());
         // The folder and the file have other names now.
         let folder = dir.path().join("discs/Consoles (clean)");
-        fs::rename(before.parent().unwrap(), &folder).unwrap();
-        fs::rename(folder.join("mcpx.bin"), folder.join("Boot ROM.bin")).unwrap();
+        crate::patient::rename(before.parent().unwrap(), &folder).unwrap();
+        crate::patient::rename(folder.join("mcpx.bin"), folder.join("Boot ROM.bin")).unwrap();
         fs::write(folder.join("Another.bin"), [1; 512]).unwrap();
         assert!(consoles.find_moved());
         assert_eq!(

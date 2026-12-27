@@ -150,7 +150,7 @@ impl Versions {
         fs::create_dir_all(data_dir)?;
         let fresh = file.with_extension("json.new");
         fs::write(&fresh, text)?;
-        fs::rename(fresh, file)
+        crate::patient::rename(fresh, file)
     }
 
     fn on_disk(&self, id: &str, data_dir: &Path) -> Vec<&Kept> {

@@ -5,8 +5,9 @@
 //! The patches for Unreal and Unreal Tournament 2004 and most emulators are
 //! made with Visual C++ and need its libraries; Unreal Tournament 2004 also
 //! needs one for Direct3D 9. The Unreal Tournament of 2014 asks for older ones
-//! of DirectX, for controllers and for its sound. Many machines have them from some other game, a
-//! fresh one has not, and then Windows says in a window of its own that a
+//! of DirectX, for controllers and for its sound, and Unreal Tournament 3, a
+//! 32-bit program, for others of its time. Many machines have them from some
+//! other game, a fresh one has not, and then Windows says in a window of its own that a
 //! file is missing. Their setups would do, with questions and the rights of
 //! an administrator. Microsoft allows to put the libraries beside a program
 //! as well, which takes neither; so Deck16 does that in what it installs.
@@ -37,6 +38,13 @@ const SOUND_CLASSES: [&str; 3] = [
     "{6A93130E-1D53-41D1-A9CF-E758800BB179}",
 ];
 
+/// The file with all of DirectX 9 to 11 that Windows does not bring.
+const DIRECTX: (u64, &str, &[&str]) = (
+    100_275_120,
+    "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+    &["https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe"],
+);
+
 /// How the libraries lie in what is fetched.
 enum Packed {
     /// In archives in an archive that is a part of a setup: where that
@@ -45,8 +53,19 @@ enum Packed {
     Archive,
 }
 
+/// What a program is made for, as its header says: 64 bits, or 32.
+const BITS_64: u16 = 0x8664;
+const BITS_32: u16 = 0x14C;
+
+/// Parts that lie elsewhere in a game, from the folder of its program, and
+/// without which it ends at its start: the Unreal Tournament of 2014 has one
+/// for the lights of a keyboard. What they ask for goes beside the program,
+/// where Windows looks first.
+const PARTS: [&str; 1] = ["../../../UnrealTournament/Plugins/CorsairRGB/Binaries/Win64"];
+
 struct Package {
     name: &'static str,
+    machine: u16,
     /// Size, checksum and the places, best first.
     file: (u64, &'static str, &'static [&'static str]),
     packed: Packed,
@@ -58,9 +77,10 @@ struct Package {
     libraries: &'static [(&'static str, &'static str, &'static str)],
 }
 
-static PACKAGES: [Package; 3] = [
+static PACKAGES: [Package; 5] = [
     Package {
         name: "Microsoft Visual C++",
+        machine: BITS_64,
         file: (
             25_635_768,
             "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
@@ -105,7 +125,34 @@ static PACKAGES: [Package; 3] = [
         ],
     },
     Package {
+        name: "Microsoft Visual C++ 2013",
+        machine: BITS_64,
+        file: (
+            7_200_744,
+            "a4bba7701e355ae29c403431f871a537897c363e215cafe706615e270984f17c",
+            &[
+                // What https://aka.ms/highdpimfc2013x64enu leads to.
+                "https://download.visualstudio.microsoft.com/download/pr/10912041/cee5d6bca2ddbcd039da727bf4acb48a/vcredist_x64.exe",
+            ],
+        ),
+        packed: Packed::Setup(0x71C48, 6_718_755, &["a2"]),
+        version: [12, 0, 0, 0],
+        libraries: &[
+            (
+                "msvcr120.dll",
+                "F_CENTRAL_msvcr120_x64",
+                "753ac30c30aae62415cc225e3d057b8b6254afe280696e0a43f1a7c3132632a6",
+            ),
+            (
+                "msvcp120.dll",
+                "F_CENTRAL_msvcp120_x64",
+                "3b92e964404e3f94531e7d7c4c7419561d9eca6accd98dc3979c9e3596db444c",
+            ),
+        ],
+    },
+    Package {
         name: "Microsoft Direct3D 9",
+        machine: BITS_64,
         file: (
             9_833_468,
             "ead0906ae8a26c18a7525da7490127a2110f7c58f18293738283e30e97c6ea4b",
@@ -122,11 +169,8 @@ static PACKAGES: [Package; 3] = [
     },
     Package {
         name: "Microsoft DirectX",
-        file: (
-            100_275_120,
-            "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
-            &["https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe"],
-        ),
+        machine: BITS_64,
+        file: DIRECTX,
         packed: Packed::Setup(
             0x25F98,
             100_094_202,
@@ -166,11 +210,50 @@ static PACKAGES: [Package; 3] = [
             ),
         ],
     },
+    Package {
+        name: "Microsoft DirectX (32-bit)",
+        machine: BITS_32,
+        file: DIRECTX,
+        packed: Packed::Setup(
+            0x25F98,
+            100_094_202,
+            &[
+                "APR2007_xinput_x86.cab",
+                "AUG2007_d3dx9_35_x86.cab",
+                "AUG2007_d3dx10_35_x86.cab",
+            ],
+        ),
+        version: [0; 4],
+        libraries: &[
+            (
+                "xinput1_3.dll",
+                "xinput1_3.dll",
+                "8d540d484ea41e374fd0107d55d253f87ded4ce780d515d8fd59bbe8c98970a7",
+            ),
+            (
+                "d3dx9_35.dll",
+                "d3dx9_35.dll",
+                "2198022938156b790e9cfb0f7997494b66a11a1ad49b395be58251d635b66b26",
+            ),
+            (
+                "d3dx10_35.dll",
+                "d3dx10_35.dll",
+                "db775655fd923e29509402556f86002dd9aea062cdcdba7073e1057a67b5ce50",
+            ),
+            (
+                "d3dcompiler_35.dll",
+                "d3dcompiler_35.dll",
+                "5a866cdf74f981e783624dafb0e72f133ad9f9b293856d7a18c7558fa357beb1",
+            ),
+        ],
+    },
 ];
 
 /// Every file that is fetched for this, with the name of what it is.
 pub(crate) fn files() -> impl Iterator<Item = (&'static str, (u64, &'static str, &'static str))> {
-    PACKAGES.iter().map(|package| {
+    // Those for 32 bits lie in a file that is there already.
+    let all = PACKAGES.iter().filter(|all| all.machine == BITS_64);
+    all.map(|package| {
         let (size, sha256, urls) = package.file;
         (package.name, (size, sha256, urls[0]))
     })
@@ -186,23 +269,26 @@ pub fn complete(folder: &Path, data_dir: &Path, cancel: &Cancel) -> Result<bool,
     let Some(windows) = std::env::var_os("SystemRoot") else {
         return Ok(false);
     };
-    complete_with(
-        folder,
-        &PathBuf::from(windows).join("System32"),
-        data_dir,
-        cancel,
-    )
+    complete_with(folder, &PathBuf::from(windows), data_dir, cancel)
 }
 
 fn complete_with(
     folder: &Path,
-    system: &Path,
+    windows: &Path,
     data_dir: &Path,
     cancel: &Cancel,
 ) -> Result<bool, InstallError> {
-    let asked = asked_in(folder);
     let mut changed = false;
     for package in &PACKAGES {
+        let mut asked = asked_in(folder, package.machine);
+        for part in PARTS {
+            asked.extend(asked_in(&folder.join(part), package.machine));
+        }
+        // The names say it the wrong way round.
+        let system = windows.join(match package.machine {
+            BITS_32 => "SysWOW64",
+            _ => "System32",
+        });
         let lacking = package.libraries.iter().any(|(name, ..)| {
             asked.contains(*name)
                 && !folder.join(name).is_file()
@@ -222,6 +308,47 @@ fn complete_with(
         changed = true;
     }
     Ok(changed)
+}
+
+/// Has Windows itself get the libraries of Visual C++, for a program that
+/// does not take them from anywhere else: RPCS3 looks where they lie and
+/// ends if that is its own folder. Their setup asks for the rights of an
+/// administrator. Answers whether they are there now.
+pub fn put_into_windows(
+    folder: &Path,
+    data_dir: &Path,
+    cancel: &Cancel,
+) -> Result<bool, InstallError> {
+    let package = &PACKAGES[0];
+    let Some(windows) = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) else {
+        return Ok(true);
+    };
+    // Whatever was laid beside it before.
+    for (name, ..) in package.libraries {
+        let _ = fs::remove_file(folder.join(name));
+    }
+    let system = PathBuf::from(windows).join("System32");
+    let there = || {
+        let mut names = package.libraries.iter().map(|(name, ..)| name);
+        names.all(|name| version_of(&system.join(name)) >= Some(package.version))
+    };
+    if there() {
+        return Ok(true);
+    }
+    let _turn = Turn::wait(package.name, cancel)?;
+    let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
+    let mut tell = |_: Progress| {};
+    let file = fetch_from(package.file, &downloads, Step::LoadPatch, cancel, &mut tell)?;
+    // Under its own name: Windows shows it when it asks.
+    let scratch = Scratch::beside(&data_dir.join(DIR_NAME), DIR_NAME)?;
+    let program = scratch.0.join("VC_redist.x64.exe");
+    crate::patient::rename(&file, &program).map_err(write_error(&program))?;
+    let _ = fs::remove_dir(&downloads);
+    std::process::Command::new(&program)
+        .args(["/install", "/passive", "/norestart"])
+        .status()
+        .map_err(write_error(&program))?;
+    Ok(there())
 }
 
 /// Lets a program in `folder` find the sound of DirectX if it got it from
@@ -263,7 +390,11 @@ pub fn take_sound_back(data_dir: &Path) {
 fn kept(package: &Package, data_dir: &Path, cancel: &Cancel) -> Result<PathBuf, InstallError> {
     // Two programs at once would fetch the same.
     let _turn = Turn::wait(package.name, cancel)?;
-    let folder = data_dir.join(DIR_NAME);
+    let mut folder = data_dir.join(DIR_NAME);
+    if package.machine == BITS_32 {
+        // Some are called like those for 64 bits.
+        folder.push("x86");
+    }
     if package.libraries.iter().all(|(name, _, sum)| {
         let file = folder.join(name);
         file.is_file() && is(&file, sum)
@@ -274,7 +405,7 @@ fn kept(package: &Package, data_dir: &Path, cancel: &Cancel) -> Result<PathBuf, 
     let downloads = data_dir.join(DOWNLOADS_DIR_NAME);
     let mut tell = |_: Progress| {};
     let file = fetch_from(package.file, &downloads, Step::LoadPatch, cancel, &mut tell)?;
-    let scratch = Scratch::beside(&folder, DIR_NAME)?;
+    let scratch = Scratch::beside(&data_dir.join(DIR_NAME), DIR_NAME)?;
     let archives = match package.packed {
         Packed::Archive => vec![file.clone()],
         Packed::Setup(begins, length, inner) => {
@@ -302,7 +433,7 @@ fn kept(package: &Package, data_dir: &Path, cancel: &Cancel) -> Result<PathBuf, 
             .ok_or_else(|| InstallError::WrongFile("microsoft.com".to_owned()))?;
         let target = folder.join(name);
         let _ = fs::remove_file(&target);
-        fs::rename(&from, &target).map_err(write_error(&target))?;
+        crate::patient::rename(&from, &target).map_err(write_error(&target))?;
     }
     let _ = fs::remove_file(file);
     let _ = fs::remove_dir(&downloads);
@@ -362,9 +493,9 @@ fn version_of(library: &Path) -> Option<[u16; 4]> {
     Some(version.unwrap_or_default())
 }
 
-/// Every library the 64-bit programs and libraries in a folder ask for, in
-/// small letters.
-fn asked_in(folder: &Path) -> BTreeSet<String> {
+/// Every library the programs and libraries in a folder that are made for this
+/// machine ask for, in small letters.
+fn asked_in(folder: &Path, machine: u16) -> BTreeSet<String> {
     let files = fs::read_dir(folder).into_iter().flatten().flatten();
     files
         .map(|entry| entry.path())
@@ -373,14 +504,14 @@ fn asked_in(folder: &Path) -> BTreeSet<String> {
                 ending.eq_ignore_ascii_case("exe") || ending.eq_ignore_ascii_case("dll")
             })
         })
-        .filter_map(|path| asked_by(&mut File::open(path).ok()?))
+        .filter_map(|path| asked_by(&mut File::open(path).ok()?, machine))
         .flatten()
         .collect()
 }
 
-/// The libraries a 64-bit program for Windows asks for when it is started.
-/// `None` for anything else, also for what is damaged.
-fn asked_by(file: &mut (impl Read + Seek)) -> Option<Vec<String>> {
+/// The libraries a program for Windows on this machine asks for when it is
+/// started. `None` for anything else, also for what is damaged.
+fn asked_by(file: &mut (impl Read + Seek), machine: u16) -> Option<Vec<String>> {
     /// A folder of old games holds no program that asks for more.
     const MOST: usize = 512;
     let mut at = |begins: u64, length: u64| {
@@ -403,12 +534,12 @@ fn asked_by(file: &mut (impl Read + Seek)) -> Option<Vec<String>> {
     }
     // The header, the optional header with the directories, the sections.
     let header = at(u64::from(word(&start, 60)?), 24 + 240 + 96 * 40)?;
-    if !header.starts_with(b"PE\0\0") || half(&header, 4)? != 0x8664 {
+    if !header.starts_with(b"PE\0\0") || half(&header, 4)? != machine {
         return None;
     }
     let sections = usize::from(half(&header, 6)?);
     let first_section = 24 + usize::from(half(&header, 20)?);
-    let imports = word(&header, 24 + 120)?;
+    let imports = word(&header, 24 + if machine == BITS_32 { 104 } else { 120 })?;
     let place = |address: u32| {
         (0..sections).find_map(|index| {
             let section = header.get(first_section + index * 40..)?;
@@ -451,7 +582,8 @@ mod tests {
         bytes[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
         bytes[0x86] = 1;
         bytes[0x94] = 240;
-        bytes[0x98 + 120..0x98 + 124].copy_from_slice(&ADDRESS.to_le_bytes());
+        let table = 0x98 + if machine == BITS_32 { 104 } else { 120 };
+        bytes[table..table + 4].copy_from_slice(&ADDRESS.to_le_bytes());
         let section = 0x98 + 240;
         bytes[section + 12..section + 16].copy_from_slice(&ADDRESS.to_le_bytes());
         bytes[section + 16..section + 20].copy_from_slice(&0x1000u32.to_le_bytes());
@@ -471,14 +603,19 @@ mod tests {
 
     #[test]
     fn a_program_says_which_libraries_it_asks_for() {
-        let asked = |bytes: Vec<u8>| asked_by(&mut Cursor::new(bytes));
+        let asked = |bytes: Vec<u8>| asked_by(&mut Cursor::new(bytes), BITS_64);
         assert_eq!(
             asked(program(0x8664, &["KERNEL32.dll", "VCRUNTIME140.dll"])).unwrap(),
             ["kernel32.dll", "vcruntime140.dll"]
         );
         assert_eq!(asked(program(0x8664, &[])).unwrap(), [""; 0]);
         // For a 32-bit program these libraries are the wrong ones.
-        assert_eq!(asked(program(0x14C, &["VCRUNTIME140.dll"])), None);
+        let old = program(BITS_32, &["XINPUT1_3.dll"]);
+        assert_eq!(asked(old.clone()), None);
+        assert_eq!(
+            asked_by(&mut Cursor::new(old), BITS_32).unwrap(),
+            ["xinput1_3.dll"]
+        );
         assert_eq!(asked(b"MZ and nothing behind it".to_vec()), None);
         let whole = program(0x8664, &["VCRUNTIME140.dll"]);
         for length in 0..whole.len() {
@@ -493,7 +630,10 @@ mod tests {
         for folder in [&folder, &system] {
             fs::create_dir_all(folder).unwrap();
         }
-        let complete = || complete_with(&folder, &system, &data, &Cancel::default());
+        let windows = system.clone();
+        let system = windows.join("System32");
+        fs::create_dir_all(&system).unwrap();
+        let complete = || complete_with(&folder, &windows, &data, &Cancel::default());
         fs::write(
             folder.join("Game.exe"),
             program(0x8664, &["VCRUNTIME140.dll"]),
@@ -550,7 +690,7 @@ mod tests {
         for (_, (_, sum, _)) in files() {
             fs::copy(from.join(sum), data.join(DOWNLOADS_DIR_NAME).join(sum)).unwrap();
         }
-        let folder = dir.path().join("game");
+        let folder = dir.path().join("game/Engine/Binaries/Win64");
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join("Game.exe"),
@@ -560,12 +700,29 @@ mod tests {
             ),
         )
         .unwrap();
+        // One of a part that lies elsewhere comes beside the program too.
+        let part = folder.join(PARTS[0]);
+        fs::create_dir_all(&part).unwrap();
+        fs::write(part.join("Part.dll"), program(0x8664, &["MSVCP120.dll"])).unwrap();
         let none = dir.path().join("none");
         assert!(complete_with(&folder, &none, &data, &Cancel::default()).unwrap());
-        for (name, _, sum) in PACKAGES.iter().flat_map(|package| package.libraries) {
-            assert!(is(&folder.join(name), sum), "{name}");
+        for package in PACKAGES.iter().filter(|all| all.machine == BITS_64) {
+            for (name, _, sum) in package.libraries {
+                assert!(is(&folder.join(name), sum), "{name}");
+            }
         }
         assert!(!complete_with(&folder, &none, &data, &Cancel::default()).unwrap());
+        let old = dir.path().join("old");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("Game.exe"), program(BITS_32, &["d3dx9_35.dll"])).unwrap();
+        let (_, sum, _) = DIRECTX;
+        let again = data.join(DOWNLOADS_DIR_NAME);
+        fs::create_dir_all(&again).unwrap();
+        fs::copy(from.join(sum), again.join(sum)).unwrap();
+        assert!(complete_with(&old, &none, &data, &Cancel::default()).unwrap());
+        for (name, _, sum) in PACKAGES[4].libraries {
+            assert!(is(&old.join(name), sum), "{name}");
+        }
         #[cfg(windows)]
         if lend_sound(&folder, &data) {
             assert!(crate::windows::class_is_known(SOUND_CLASSES[2]));

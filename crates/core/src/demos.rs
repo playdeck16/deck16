@@ -292,6 +292,8 @@ pub enum Told {
 /// again. So it is left as the game has it.
 pub fn shows(game: &str, place: &Place) -> Option<Told> {
     match game {
+        // On Windows the games start with a picture of their own at once.
+        "ut2004" | "unreal" if cfg!(windows) => Some(Told::AtStart),
         "ut2004" | "unreal" => early_pads::asks_later(game, place).then_some(Told::Later),
         "ut4" => has_tape().then_some(Told::AtStart),
         _ => Some(Told::AtStart),
@@ -663,7 +665,7 @@ fn whole_from_the_start(file: &Path) -> io::Result<()> {
     let written = fs::write(&beside, &bytes)
         .and_then(|()| fs::File::options().write(true).open(&beside))
         .and_then(|new| new.set_modified(recorded))
-        .and_then(|()| fs::rename(&beside, file));
+        .and_then(|()| crate::patient::rename(&beside, file));
     if written.is_err() {
         let _ = fs::remove_file(&beside);
     }
@@ -694,8 +696,9 @@ fn whole_from_the_start(file: &Path) -> io::Result<()> {
 ///
 /// Unreal has the same command and fills in no pattern either. Deck16
 /// starts it on the missions of its story, and records the one it starts
-/// on. It cannot be told at its start, see [`shows`]: the command comes
-/// back here, to be given to [`early_pads::program`], if it can be asked.
+/// on. On a Mac it cannot be told at its start, see [`shows`]: the command
+/// comes back here, to be given to [`early_pads::program`], if it can be
+/// asked.
 pub fn record(
     game: &str,
     place: &Place,
@@ -719,12 +722,28 @@ pub fn record(
         ("unreal", Some(map)) if early_pads::asks_later(game, place) => {
             return Ok(fresh(game, place, map).map(|name| format!("demorec {name}")));
         }
+        // On Windows it takes the command at its start: seen there on
+        // 2026-12-27, the recording ran from the first second.
+        ("unreal", Some(map)) if cfg!(windows) => match fresh(game, place, map) {
+            Some(name) => format!("demorec {name}"),
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
     if let Some(folder) = run_in(game, place) {
         run_at_start(folder, &line(game, &command), arguments)?;
     }
     Ok(None)
+}
+
+/// Has a game show how many pictures a second it draws, by the command each
+/// of these has for it. On Windows only: a Mac shows that by itself, see
+/// [`crate::wine::count_pictures`].
+pub fn count_pictures(game: &str, place: &Place, arguments: &mut Vec<String>) -> io::Result<()> {
+    if let Some(folder) = run_in(game, place).filter(|_| cfg!(windows)) {
+        run_at_start(folder, &line(game, "stat fps"), arguments)?;
+    }
+    Ok(())
 }
 
 /// A name none of the game's recordings has yet: the map, and the first
@@ -1046,7 +1065,7 @@ pub fn take(game: &str, place: &Place, file: &Path) -> io::Result<Taken> {
         if !target.exists() {
             // Under another name first: half a recording is none.
             let part = folder.join(format!(".deck16-{name}.part"));
-            let copied = fs::copy(file, &part).and_then(|_| fs::rename(&part, &target));
+            let copied = fs::copy(file, &part).and_then(|_| crate::patient::rename(&part, &target));
             if copied.is_err() {
                 let _ = fs::remove_file(&part);
             }
@@ -1104,12 +1123,12 @@ pub fn rename(game: &str, place: &Place, name: &str, to: &str) -> Result<String,
     if target.exists() && !one_file(&target, &demo.path) {
         return Err(DemoError::Taken);
     }
-    fs::rename(&demo.path, &target)?;
+    crate::patient::rename(&demo.path, &target)?;
     if in_folders(game) {
         // The game looks in the folder for files of the same name.
         if let Err(error) = named_anew(&target, name, to) {
             let _ = named_anew(&target, to, name);
-            let _ = fs::rename(&target, &demo.path);
+            let _ = crate::patient::rename(&target, &demo.path);
             return Err(error.into());
         }
     }
@@ -1124,7 +1143,7 @@ fn named_anew(folder: &Path, from: &str, to: &str) -> io::Result<()> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let rest = name.strip_prefix(from).filter(|rest| rest.starts_with('.'));
         if let Some(rest) = rest.filter(|_| entry.path().is_file()) {
-            fs::rename(entry.path(), folder.join(format!("{to}{rest}")))?;
+            crate::patient::rename(entry.path(), folder.join(format!("{to}{rest}")))?;
         }
     }
     Ok(())

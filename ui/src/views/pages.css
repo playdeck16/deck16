@@ -535,6 +535,10 @@
   margin: 0 0 26px;
 }
 
+.game-settings > div > .actions {
+  margin: 0 0 24px;
+}
+
 .box-strip {
   max-width: 1100px;
   margin: 0 0 30px;
@@ -564,6 +568,13 @@
 
 .app-settings .row {
   padding-block: 10px;
+}
+
+/* Several buttons beside a text leave it no room in a small window. */
+@media (max-width: 1100px) {
+  .app-settings .row:has(> .actions) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .more-about > summary {

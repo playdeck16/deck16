@@ -417,7 +417,7 @@ pub fn read_files(
             return Err(read_error(from)(nothing));
         }
         let _ = fs::remove_dir_all(&target);
-        fs::rename(&half, &target).map_err(write_error(&target))
+        crate::patient::rename(&half, &target).map_err(write_error(&target))
     };
     let done = read();
     if done.is_err() {
@@ -519,7 +519,7 @@ pub fn can_be(disc: &Mounted, size: u64) -> bool {
         .is_ok_and(|there| there.abs_diff(size) <= RUN_OUT)
 }
 
-/// Opens the drive, so that the next disc can go in. Not everywhere.
+/// Opens the drive, so that the next disc can go in.
 pub fn eject(disc: &Mounted) {
     #[cfg(target_os = "macos")]
     let command = ("/usr/sbin/diskutil", whole_disk(&disc.device).to_owned());
@@ -538,7 +538,7 @@ pub fn eject(disc: &Mounted) {
             .output();
     }
     #[cfg(windows)]
-    let _ = disc;
+    crate::windows::eject(&disc.device);
 }
 
 /// The files of a disc with their sizes, without what is there to get round

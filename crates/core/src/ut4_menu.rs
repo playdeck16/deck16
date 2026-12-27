@@ -106,7 +106,7 @@ pub fn lay(install: &Path) -> io::Result<()> {
     let new = target.with_extension("new");
     let done = File::create(&new)
         .and_then(|mut file| write(&mut file, &files))
-        .and_then(|()| fs::rename(&new, &target));
+        .and_then(|()| crate::patient::rename(&new, &target));
     if done.is_err() {
         let _ = fs::remove_file(&new);
     }

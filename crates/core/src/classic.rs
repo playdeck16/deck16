@@ -42,6 +42,8 @@ pub struct Wish<'a> {
 
 const USER: &str = "User.ini";
 const CLIENT: &str = "SDLDrv.SDLClient";
+/// The same on Windows.
+const WINDOWS_CLIENT: &str = "WinDrv.WindowsClient";
 const INPUT: &str = "Engine.Input";
 /// What writes the recording of a match, and the pace XMP comes with for
 /// it. It gets the one of [`fine::RECORDING_PACE`].
@@ -64,6 +66,18 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         return Ok(Vec::new());
     };
     if wish.game == "unreal2" {
+        if wish.os == Os::Windows && own.is_file() {
+            let mut game = File::open(own, None, false)?;
+            lay_picture(&mut game, wish);
+            game.save()?;
+            // XMP keeps there what it has decided at its first start.
+            let its = own.with_file_name("MyU2XMP.ini");
+            if own.file_stem().is_some_and(|stem| stem == "U2XMP") && its.is_file() {
+                let mut its = File::open(&its, None, false)?;
+                lay_picture(&mut its, wish);
+                its.save()?;
+            }
+        }
         let file = own.with_file_name(USER);
         let xmp = own.file_stem().is_some_and(|stem| stem == "U2XMP");
         // The view is of one style; the key XMP records with is of both.
@@ -110,7 +124,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let mac = wish.os == Os::Macos;
-    if mac {
+    if mac || (wish.os == Os::Windows && wish.game != "unreal2" && wish.game != "ut2003") {
         lay_pad(&mut game, &mut user, wish);
     }
     if wish.game == "ut99" {
@@ -120,6 +134,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         lay_size(&mut game, &mut user, wish);
     }
     if wish.game == "ut2004" {
+        lay_picture(&mut game, wish);
         let height = match (wish.large, wish.display, wish.screen) {
             (true, Some(display), Some(Screen::Window)) => display.size.1 / 4 * 3,
             (true, Some(display), _) => display.size.1,
@@ -623,6 +638,7 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
         game.force(MASTERS, "CurrentMasterServer", "0");
     }
     game.lay_favourites();
+    lay_picture(&mut game, wish);
     if let Some(package) = team_mod(place) {
         // Off in the mod itself. A choice made in its own menu is there as a
         // line of its own, and stays.
@@ -632,6 +648,25 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
         }
     }
     game.save()
+}
+
+/// What the games of the second engine have to be told on Windows of today.
+/// They come with a full screen of 65536 colours, and Windows has had none
+/// since its version 8: the game then says that there is no screen for it. And
+/// they ask for 60 pictures a second whatever the screen can show.
+fn lay_picture(game: &mut File, wish: &Wish) {
+    if wish.os != Os::Windows {
+        return;
+    }
+    for driver in ["D3DDrv.D3DRenderDevice", "D3D9Drv.D3D9RenderDevice"] {
+        if game.value(driver, "Use16bit").is_some() {
+            game.force(driver, "Use16bit", "False");
+        }
+        let hertz = wish.display.and_then(|display| display.hertz);
+        if let Some(hertz) = hertz.filter(|_| game.value(driver, "DesiredRefreshRate").is_some()) {
+            game.set(driver, "DesiredRefreshRate", &hertz.to_string(), Some("60"));
+        }
+    }
 }
 
 /// The switch of Tournament Team Mod for its glowing red and blue players.
@@ -1029,6 +1064,124 @@ fn axes(game: &str, profile: &Profile) -> [(&'static str, String); 6] {
     ]
 }
 
+/// The key a button of a controller is for the games on Windows. They see
+/// every controller the way Windows showed joysticks when they were made: ten
+/// buttons, a cross and five axes. Both triggers share one of the axes and
+/// are no buttons at all, so `hand.exe` presses a key for each of them that
+/// no keyboard has any more.
+fn windows_key(control: Control) -> &'static str {
+    match control {
+        Control::South => "Joy1",
+        Control::East => "Joy2",
+        Control::West => "Joy3",
+        Control::North => "Joy4",
+        Control::LeftShoulder => "Joy5",
+        Control::RightShoulder => "Joy6",
+        Control::Back => "Joy7",
+        Control::Start => "Joy8",
+        Control::LeftStick => "Joy9",
+        Control::RightStick => "Joy10",
+        Control::DpadUp => "JoyPovUp",
+        Control::DpadDown => "JoyPovDown",
+        Control::DpadLeft => "JoyPovLeft",
+        Control::DpadRight => "JoyPovRight",
+        Control::LeftTrigger => "F23",
+        Control::RightTrigger => "F24",
+    }
+}
+
+/// The keys and what they do on Windows. The right stick is turned with one
+/// axis more than on a Mac.
+fn windows_bindings(game: &str, profile: &Profile) -> Vec<(String, String)> {
+    let doings = if game == "ut99" { UT99 } else { UT2004 };
+    let mut keys: Vec<(String, String)> = (1..=16)
+        .map(|number| format!("Joy{number}"))
+        .chain(["Up", "Down", "Left", "Right"].map(|way| format!("JoyPov{way}")))
+        .chain(["F23", "F24"].map(str::to_owned))
+        .map(|key| (key, String::new()))
+        .collect();
+    for (wanted, command) in doings {
+        let key = windows_key(profile.pressed_for(wanted));
+        if let Some(entry) = keys.iter_mut().find(|(name, _)| *name == key) {
+            entry.1 = command.to_owned();
+        }
+    }
+    let speed = |full: f64| full * f64::from(profile.look_speed()) / 100.0;
+    let way = if profile.invert_look { 1.0 } else { -1.0 };
+    let axes = if game == "ut99" {
+        vec![
+            ("JoyX", "Axis aStrafe Speed=2.0".to_owned()),
+            ("JoyY", "Axis aBaseY Speed=2.0".to_owned()),
+            ("JoyZ", String::new()),
+            // For every picture it shows this game turns by the same, so the
+            // more of them the faster. See [`turning`].
+            ("JoyU", String::new()),
+            ("JoyR", String::new()),
+            ("JoyV", String::new()),
+        ]
+    } else {
+        // This one asks DirectInput, which has the axes in another order. An
+        // axis a controller has not got counts as pushed all the way, so none
+        // of those may do anything. Up is less than down.
+        vec![
+            (
+                "JoyX",
+                "Axis aStrafe SpeedBase=600.0 DeadZone=0.1".to_owned(),
+            ),
+            (
+                "JoyY",
+                "Axis aBaseY SpeedBase=600.0 DeadZone=0.1 Invert=-1".to_owned(),
+            ),
+            ("JoyZ", String::new()),
+            (
+                "JoyR",
+                format!("Axis aTurn SpeedBase={:.1} DeadZone=0.1", speed(60.0)),
+            ),
+            (
+                "JoyU",
+                format!(
+                    "Axis aLookUp SpeedBase={:.1} DeadZone=0.1 Invert={way}",
+                    speed(41.0)
+                ),
+            ),
+            ("JoyV", String::new()),
+            ("JoySlider1", String::new()),
+            ("JoySlider2", String::new()),
+        ]
+    };
+    keys.extend(
+        axes.into_iter()
+            .map(|(key, command)| (key.to_owned(), command)),
+    );
+    keys
+}
+
+/// How far the mouse would have to go in a second, to the side and down, for
+/// what the right stick does all the way: on Windows Unreal Tournament is
+/// turned by `hand.exe`, as evenly as by a mouse. Nothing for the other
+/// games, and nothing where somebody has set up the sticks in the game.
+pub fn turning(place: &Place, game: &str, profile: &Profile) -> Option<(i32, i32)> {
+    if game != "ut99" {
+        return None;
+    }
+    let own = place.settings.as_deref()?;
+    let (settings, _) = screen::read(own).ok()?;
+    let (user, _) = screen::read(&own.with_file_name(USER)).ok()?;
+    let on = value_of(&settings, WINDOWS_CLIENT, "UseJoystick")?;
+    let free = |key| value_of(&user, INPUT, key).is_none_or(str::is_empty);
+    if !on.eq_ignore_ascii_case("True") || !free("JoyU") || !free("JoyR") {
+        return None;
+    }
+    let (across, down) = fine::counts_in_a_degree(game, &user)?;
+    let speed = f64::from(profile.look_speed()) / 100.0;
+    let way = if profile.invert_look { -1.0 } else { 1.0 };
+    let whole = |counts: f64| counts.round().clamp(-60_000.0, 60_000.0) as i32;
+    Some((
+        whole(240.0 * speed * across),
+        whole(150.0 * speed * down * way),
+    ))
+}
+
 /// The keys and what they do, for the controller in the hand.
 fn bindings(game: &str, profile: &Profile, buttons: &[String]) -> Vec<(String, String)> {
     let doings = if game == "ut99" { UT99 } else { UT2004 };
@@ -1095,7 +1248,7 @@ pub(crate) fn own_defaults(copy: &Place, original: &Place) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
         return Err(io::Error::other("the defaults cannot be copied"));
     }
-    fs::rename(&temporary, &target)
+    crate::patient::rename(&temporary, &target)
 }
 
 /// The keys the game comes with, in the copy and in the game itself. Nothing
@@ -1111,22 +1264,35 @@ fn both_defaults(copy: &Place, original: &Place) -> Option<(PathBuf, PathBuf)> {
 /// The controller beside mouse and keyboard: the games read all three at any
 /// time.
 fn lay_pad(game: &mut File, user: &mut File, wish: &Wish) {
+    let windows = wish.os == Os::Windows;
+    let client = if windows { WINDOWS_CLIENT } else { CLIENT };
     let switch = "UseJoystick";
     let on = game
-        .value(CLIENT, switch)
+        .value(client, switch)
         .is_some_and(|value| value.eq_ignore_ascii_case("True"));
-    let ours = game.is_ours(CLIENT, switch);
+    let ours = game.is_ours(client, switch);
     if on && !ours {
         // Somebody has set it up in the game.
         return;
     }
     let Some(buttons) = wish.pad else {
         if ours {
-            game.force(CLIENT, switch, "False");
+            game.force(client, switch, "False");
         }
         return;
     };
-    game.set(CLIENT, switch, "True", Some("False"));
+    game.set(client, switch, "True", Some("False"));
+    if windows {
+        // Sticks do not come back to the very middle.
+        if wish.game == "ut99" {
+            game.set(client, "DeadZoneXYZ", "True", Some("True"));
+            game.set(client, "DeadZoneRUV", "True", Some("False"));
+        }
+        for (key, command) in windows_bindings(wish.game, wish.profile) {
+            user.set(INPUT, &key, &command, Some(""));
+        }
+        return;
+    }
     let buttons = crate::early_pads::seen(buttons);
     for (key, command) in bindings(wish.game, wish.profile, &buttons) {
         user.set(INPUT, &key, &command, Some(""));

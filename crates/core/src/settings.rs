@@ -211,7 +211,7 @@ pub fn save(data_directory: &Path, settings: &Settings) -> Result<(), SettingsEr
     fs::create_dir_all(data_directory).map_err(write_error)?;
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, text).map_err(write_error)?;
-    fs::rename(&temporary, &path).map_err(write_error)
+    crate::patient::rename(&temporary, &path).map_err(write_error)
 }
 
 /// Changes one setting and saves. `value` `None` puts the setting back to

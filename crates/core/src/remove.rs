@@ -133,6 +133,9 @@ struct Job {
     program: PathBuf,
     /// Holds the data and the settings.
     data: PathBuf,
+    /// What the game wrote into the documents of its user. Goes if nothing
+    /// is kept, and only for a game in a place of Deck16's own.
+    documents: Vec<PathBuf>,
     /// The Windows folder of the game, which is Deck16's own.
     prefix: Option<PathBuf>,
     /// What was created between these times came with the installation.
@@ -145,11 +148,10 @@ impl Job {
         let place = &installed.place;
         let program = program_of(place);
         let prefix = wine::prefix(&place.executable);
-        let own_folder = play::own_games_folder(env)
-            .is_some_and(|games| program.starts_with(&games) && program != games);
+        let own_folder = play::own_games_folder(env).and_then(|games| whole(&program, &games));
         let record = record(data_directory, &installed.game)
             .filter(|record| record.program == program && record.done >= record.started);
-        if !(prefix.is_some() || own_folder || record.is_some()) {
+        if !(prefix.is_some() || own_folder.is_some() || record.is_some()) {
             return Err(not_ours());
         }
         for path in [&program, &place.data_dir] {
@@ -160,9 +162,17 @@ impl Job {
         let window = record
             .map(|record| (record.started, record.done))
             .unwrap_or_else(|| first_burst(&place.data_dir));
+        let data = own_folder
+            .clone()
+            .filter(|own| place.data_dir.starts_with(own));
+        let documents = match own_folder {
+            Some(_) => in_documents(&installed.game, crate::online::documents(place)),
+            None => Vec::new(),
+        };
         Ok(Job {
-            program,
-            data: place.data_dir.clone(),
+            documents,
+            program: own_folder.unwrap_or(program),
+            data: data.unwrap_or_else(|| place.data_dir.clone()),
             prefix,
             // Whatever came after the end is the user's, to the second.
             window: (window.0.saturating_sub(SLACK), window.1),
@@ -197,8 +207,31 @@ impl Job {
         if !self.data.starts_with(&self.program) {
             places.push(self.data.clone());
         }
+        places.extend(self.documents.iter().cloned());
         places
     }
+}
+
+/// The folder the third and the fourth engine keep for a game in the
+/// documents of its user, with settings, profiles and recordings.
+pub fn in_documents(game: &str, documents: Vec<PathBuf>) -> Vec<PathBuf> {
+    let folder: PathBuf = match game {
+        "ut3" => ["My Games", "Unreal Tournament 3"].iter().collect(),
+        "ut4" => "UnrealTournament".into(),
+        _ => return Vec::new(),
+    };
+    documents
+        .into_iter()
+        .map(|documents| documents.join(&folder))
+        .filter(|folder| folder.is_dir())
+        .collect()
+}
+
+/// The folder of a game among those Deck16 keeps for itself. Unreal II from
+/// GOG has one with two halves in it, and the program is in one of them.
+fn whole(program: &Path, games: &Path) -> Option<PathBuf> {
+    let inside = program.strip_prefix(games).ok()?;
+    Some(games.join(inside.components().next()?))
 }
 
 /// Never the home directory, a drive, Deck16's own data or anything above
@@ -384,6 +417,17 @@ fn remove_with(
     crate::early_pads::forget(&installed.game, data_directory);
     if !(keep_settings && job.prefix.is_some()) {
         let _ = fs::remove_file(record_file(data_directory, &installed.game));
+    }
+    #[cfg(windows)]
+    if !keep_settings {
+        let names: &[&str] = match installed.game.as_str() {
+            "ut2003" => &["UT2003"],
+            "unreal2" => &["Unreal2", "U2XMP"],
+            _ => &[],
+        };
+        for name in names {
+            crate::windows::forget_noted(&crate::install::own::app_key(name));
+        }
     }
     if job.prefix.is_some() && !keep_settings {
         wine::tidy(env);
@@ -578,6 +622,29 @@ mod tests {
         assert!(!folder.join("home/Applications/Game.app").exists());
         assert!(folder.join("home/Applications").is_dir());
         assert!(record(&data, "game").is_none());
+    }
+
+    #[test]
+    fn what_a_game_keeps_in_the_documents_belongs_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let documents = dir.path().to_path_buf();
+        let of = |game: &str| in_documents(game, vec![documents.clone()]);
+        assert!(of("ut3").is_empty());
+        let own = documents.join("My Games").join("Unreal Tournament 3");
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(documents.join("My Games/Another Game")).unwrap();
+        assert_eq!(of("ut3"), Vec::from([own]));
+        assert!(of("ut4").is_empty() && of("ut99").is_empty());
+    }
+
+    #[test]
+    fn both_halves_of_a_game_belong_to_it() {
+        let games = Path::new("/Deck16/Games");
+        let of = |program: &str| whole(&games.join(program), games);
+        assert_eq!(of("Unreal2/singleplayer"), Some(games.join("Unreal2")));
+        assert_eq!(of("UT2003"), Some(games.join("UT2003")));
+        assert_eq!(whole(games, games), None);
+        assert_eq!(whole(Path::new("/Games/UT2003"), games), None);
     }
 
     #[test]

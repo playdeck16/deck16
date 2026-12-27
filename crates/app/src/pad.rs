@@ -319,7 +319,8 @@ mod system {
     }
 
     pub fn buttons() -> Option<Vec<String>> {
-        None
+        // Windows shows every one of them alike, see `classic::windows_key`.
+        (!states().is_empty()).then(Vec::new)
     }
 
     pub fn names() -> Vec<String> {

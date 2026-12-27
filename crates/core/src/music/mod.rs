@@ -590,7 +590,7 @@ fn fetch_theme_with(data_dir: &Path, fetch: Fetch) -> Result<PathBuf, ThemeError
     fs::create_dir_all(folder)?;
     let part = folder.join(format!("{THEME_FILE}.part"));
     fs::write(&part, &bytes)?;
-    fs::rename(&part, &copy)?;
+    crate::patient::rename(&part, &copy)?;
     Ok(copy)
 }
 

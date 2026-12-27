@@ -311,7 +311,7 @@ export class App {
   }
 
   async setLanguage(language: string | null): Promise<void> {
-    const i18n = await loadLanguage(pickLanguage([language, ...navigator.languages]));
+    const i18n = await loadLanguage(pickLanguage([language, ...navigator.languages]), this.start.build.os);
     this.store.set({ language, i18n });
     await this.#save(SETTING.language, language);
   }

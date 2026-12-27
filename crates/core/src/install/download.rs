@@ -71,7 +71,7 @@ pub fn download(
     // that was fetched, and theirs stays as it is.
     if let Some(own) = crate::known::own_copy(directory, wanted.sha256, wanted.size) {
         if fs::copy(&own, &part).is_ok() && is_right(&part, wanted, cancel, progress)? {
-            fs::rename(&part, &done).map_err(write_error(&done))?;
+            crate::patient::rename(&part, &done).map_err(write_error(&done))?;
             return Ok(done);
         }
         let _ = fs::remove_file(&part);
@@ -81,7 +81,7 @@ pub fn download(
         match load(url, &part, wanted.size, cancel, open, progress) {
             Ok(()) => {
                 if is_right(&part, wanted, cancel, progress)? {
-                    fs::rename(&part, &done).map_err(write_error(&done))?;
+                    crate::patient::rename(&part, &done).map_err(write_error(&done))?;
                     return Ok(done);
                 }
                 // Something else than announced. Start afresh elsewhere.

@@ -136,7 +136,7 @@ pub(crate) fn write(file: &Path, text: &str) -> io::Result<()> {
     let half = file.with_file_name(name);
     let written = fs::write(&half, new).and_then(|()| {
         fs::set_permissions(&half, fs::metadata(file)?.permissions())?;
-        fs::rename(&half, file)
+        crate::patient::rename(&half, file)
     });
     if written.is_err() {
         let _ = fs::remove_file(&half);

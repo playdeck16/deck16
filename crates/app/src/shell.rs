@@ -1300,7 +1300,7 @@ impl Shell {
                 Ok(sum) if sum == file.sha256 => {
                     // Where the installation looks for it first. It checks
                     // the file once more and removes it afterwards.
-                    let _ = std::fs::rename(&half, downloads.join(&file.sha256));
+                    let _ = deck16_core::patient::rename(&half, downloads.join(&file.sha256));
                     self.write(Level::Info, "disc-read", found.game);
                 }
                 Ok(_) => self.write(Level::Info, "disc-other-edition", found.game),
@@ -2030,6 +2030,15 @@ impl Shell {
                 }
             }
         }
+        let counts = Fine::load(&self.data_dir)
+            .games
+            .get(game)
+            .is_some_and(|choice| choice.show_fps);
+        if ready && counts && !measured {
+            if let Err(error) = demos::count_pictures(game, &place, &mut first) {
+                self.write(Level::Warning, "pictures-not-counted", &error.to_string());
+            }
+        }
         let frame = screen.and_then(|screen| screen::frame(screen, display));
         if ready && xmp_is_ours {
             online::xmp_list(&installed.place);
@@ -2108,9 +2117,14 @@ impl Shell {
         wine::show_at_most(most, each_beat);
         let mut started = installed.clone();
         if measured && !installed.running {
-            let ready = measure::prepare(game, &self.data_dir, remastered).and_then(|scene| {
-                first.insert(0, scene.to_owned());
-                early_pads::plain_copy(game, &installed.place, &self.data_dir)
+            let program = &installed.place.executable;
+            let ready = measure::prepare(game, program, &self.data_dir, remastered);
+            let ready = ready.and_then(|scene| {
+                first.insert(0, scene);
+                match cfg!(windows) {
+                    true => Ok(program.clone()),
+                    false => early_pads::plain_copy(game, &installed.place, &self.data_dir),
+                }
             });
             started.place.executable = ready.map_err(|error| {
                 self.logged(
@@ -2163,6 +2177,7 @@ impl Shell {
         if let Some(folder) = started.place.executable.parent() {
             needs::lend_sound(folder, &self.data_dir);
         }
+        wine::mend_noted(game);
         if follows {
             // The settings of the game are ready now, down to its window.
             start_mod()?;
@@ -2197,7 +2212,10 @@ impl Shell {
         let on = display
             .filter(|_| screen == Some(screen::Screen::Window) && cfg!(target_os = "macos"))
             .and_then(window_screen);
-        wine::look_after(&installed.place.executable, frame, on);
+        let turning = cfg!(windows)
+            .then(|| classic::turning(&installed.place, game, self.controls().for_game(game)))
+            .flatten();
+        wine::look_after(&installed.place.executable, frame, on, turning);
         #[cfg(target_os = "macos")]
         {
             // In the points of the system; some games count pixels.
@@ -2803,17 +2821,58 @@ impl Shell {
         &self,
         show: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<(), ErrorInfo> {
-        let file = self.data_dir.join("Deck16-Report.json");
         let report = self.diagnostics();
         serde_json::to_vec_pretty(&report)
             .map_err(std::io::Error::from)
-            .and_then(|text| std::fs::write(&file, text))
-            .and_then(|()| show(&file))
+            .and_then(|text| self.lay_report(&text))
+            .and_then(|file| show(&file))
             .map_err(|error| ErrorInfo {
                 code: "io-error",
                 message: format!("the report cannot be written: {error}"),
                 details: Vec::new(),
             })
+    }
+
+    #[cfg(not(windows))]
+    fn lay_report(&self, report: &[u8]) -> std::io::Result<PathBuf> {
+        let file = self.data_dir.join("Deck16-Report.json");
+        std::fs::write(&file, report).map(|()| file)
+    }
+
+    /// On Windows a folder on the desktop, with the notes of the games and
+    /// the emulators too.
+    #[cfg(windows)]
+    fn lay_report(&self, report: &[u8]) -> std::io::Result<PathBuf> {
+        let desktop = deck16_core::play::desktop()
+            .ok_or_else(|| std::io::Error::other("Windows names no desktop"))?;
+        let mut places = Vec::new();
+        for game in deck16_core::reports::GAMES {
+            let Some(found) = self.catalog().ok().and_then(|all| play::find(all, game)) else {
+                continue;
+            };
+            let place = found.place;
+            // The newer games write among the documents.
+            let mut folders =
+                deck16_core::remove::in_documents(game, deck16_core::online::documents(&place));
+            folders.extend([place.install_dir, place.data_dir]);
+            places.push(((*game).to_owned(), folders));
+        }
+        let own = std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("Deck16"));
+        for port in ["uc", "uc2"] {
+            let folder = self.data_dir.join("ports").join(port);
+            places.push((port.to_owned(), vec![folder]));
+        }
+        let emulators = [
+            Some(self.data_dir.join("emulators")),
+            own.map(|own| own.join("emulators")),
+        ];
+        places.push((
+            "emulator".to_owned(),
+            emulators.into_iter().flatten().collect(),
+        ));
+        let log = deck16_core::log::Log::in_data_dir(&self.data_dir);
+        let own = [log.file(), log.previous_file()];
+        deck16_core::reports::lay(&desktop, report, &own, &places)
     }
 
     pub fn art(&self, name: &str) -> Option<Art> {

@@ -285,5 +285,5 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), StateError> {
     }
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, bytes).map_err(write_error)?;
-    fs::rename(&temporary, path).map_err(write_error)
+    crate::patient::rename(&temporary, path).map_err(write_error)
 }

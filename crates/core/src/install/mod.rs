@@ -93,6 +93,8 @@ pub enum InstallError {
     NoRosetta(String),
     #[error("{0} could not put the system software of the console in place")]
     NotSetUp(PathBuf),
+    #[error("{0} needs Microsoft Visual C++ in Windows, and it was not put there")]
+    NoRuntime(String),
 }
 
 impl InstallError {
@@ -116,6 +118,7 @@ impl InstallError {
         "archive-without-textures",
         "rosetta-missing",
         "console-not-set-up",
+        "microsoft-runtime-missing",
     ];
 
     /// Stable identifier of the failure.
@@ -141,6 +144,7 @@ impl InstallError {
             InstallError::NoTextures(_) => "archive-without-textures",
             InstallError::NoRosetta(_) => "rosetta-missing",
             InstallError::NotSetUp(_) => "console-not-set-up",
+            InstallError::NoRuntime(_) => "microsoft-runtime-missing",
         }
     }
 }

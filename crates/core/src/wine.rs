@@ -595,6 +595,8 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
 /// under DXMT, and keeps the game from waiting for the graphics chip half of
 /// the time. Comes with the app for the Mac.
 static NEARER: OnceLock<PathBuf> = OnceLock::new();
+/// The program of that game.
+const UT4_PROGRAM: &str = "UE4-Win64-Shipping.exe";
 /// The name the game loads it by.
 const NEARER_NAME: &str = "d3d9.dll";
 /// What every build of it has in it: the part of the game it waits for.
@@ -610,6 +612,17 @@ pub fn set_nearer(library: PathBuf) {
 
 pub(crate) fn has_nearer() -> bool {
     NEARER.get().is_some()
+}
+
+/// The same on Windows, where the game needs it only for its way to a server
+/// and for its recordings: its walls are right there and its clock is quick.
+pub(crate) fn lay_beside(program: &Path) {
+    let is_it = program
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(UT4_PROGRAM));
+    if let Some(folder) = program.parent().filter(|_| is_it && cfg!(windows)) {
+        lay_nearer(folder);
+    }
 }
 
 /// Lays the library beside the game, a newer one over an older one. A file
@@ -675,6 +688,24 @@ pub(crate) fn can_lock() -> bool {
     LOCKER.get().is_some()
 }
 
+/// The same program on Windows itself, to write something down as a program of
+/// the days of the games would.
+#[cfg(windows)]
+pub(crate) fn writer() -> Option<Command> {
+    LOCKER.get().map(quiet)
+}
+
+/// Has the games on Windows find what an earlier Deck16 has written down for
+/// them. Called before one of them starts that looks there.
+pub fn mend_noted(game: &str) {
+    #[cfg(windows)]
+    if matches!(game, "ut2003" | "unreal2") {
+        crate::windows::mend_noted();
+    }
+    #[cfg(not(windows))]
+    let _ = game;
+}
+
 /// How long that may take. The first program in a Windows folder starts all
 /// of Windows.
 const LOCKS_WITHIN: Duration = Duration::from_secs(90);
@@ -683,12 +714,20 @@ const LOCKS_WITHIN: Duration = Duration::from_secs(90);
 /// pipe and is in no command line. Nothing else may run there.
 pub(crate) fn locked(game: &Path, key: &str) -> Option<String> {
     use std::io::{Read, Write};
-    let (prefix, locker) = (prefix_of(game)?, LOCKER.get()?);
-    fit(prefix);
-    let (folder, name) = place(prefix.parent().unwrap_or(prefix), build_of(prefix));
-    steady(&folder.join(name));
-    let mut child = wine(prefix)
-        .arg(locker)
+    let locker = LOCKER.get()?;
+    let prefix = prefix_of(game);
+    let mut command = if cfg!(windows) {
+        quiet(locker)
+    } else {
+        let prefix = prefix?;
+        fit(prefix);
+        let (folder, name) = place(prefix.parent().unwrap_or(prefix), build_of(prefix));
+        steady(&folder.join(name));
+        let mut command = wine(prefix);
+        command.arg(locker);
+        command
+    };
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -714,10 +753,25 @@ pub(crate) fn locked(game: &Path, key: &str) -> Option<String> {
     };
     // What Wine started beside it holds the pipe too: it has to go before
     // the pipe is read to its end.
-    end_in(prefix);
+    if let Some(prefix) = prefix {
+        end_in(prefix);
+    }
     let mut out = String::new();
     child.stdout.take()?.read_to_string(&mut out).ok()?;
     done.then(|| out.trim().to_owned())
+}
+
+/// A program of Windows that shows no black window of its own.
+pub(crate) fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 pub(crate) fn can_place() -> bool {
@@ -746,12 +800,32 @@ pub fn helpers() -> String {
 /// gets wrong on a Mac, see packaging/wine/place.c, and lets a controller
 /// into the menus of UT4. All of it goes on beside the game and ends by
 /// itself. `window_on` is the screen a game that opens in a window is moved
-/// to the middle of: Wine opens every window on the main screen.
+/// to the middle of: Wine opens every window on the main screen. `turning` is
+/// what [`crate::classic::turning`] says.
 pub fn look_after(
     game: &Path,
     frame: Option<(i32, i32, u32, u32)>,
     window_on: Option<(i32, i32, u32, u32)>,
+    turning: Option<(i32, i32)>,
 ) {
+    if cfg!(windows) {
+        // The menus of UT4 leave a controller to the mouse here too, and
+        // the two older games know nothing of triggers.
+        let (Some(hand), Some(name)) = (HAND.get(), game.file_name()) else {
+            return;
+        };
+        if name.eq_ignore_ascii_case(UT4_PROGRAM) {
+            beside(name, quiet(hand).arg(name));
+        } else if ["UnrealTournament.exe", "UT2004.exe"]
+            .iter()
+            .any(|program| name.eq_ignore_ascii_case(program))
+        {
+            let (across, down) = turning.unwrap_or_default();
+            let ways = [across.to_string(), down.to_string()];
+            beside(name, quiet(hand).arg(name).arg("keys").args(ways));
+        }
+        return;
+    }
     let (Some(prefix), Some(name)) = (prefix_of(game), game.file_name()) else {
         return;
     };
@@ -856,6 +930,10 @@ pub(crate) fn newest_of(name: &str) -> Option<u32> {
 
 /// Whether Wine has the program of this name running, not only on its way.
 pub(crate) fn running(game: &str) -> bool {
+    #[cfg(windows)]
+    if crate::windows::is_running(std::ffi::OsStr::new(game)) {
+        return true;
+    }
     programs(game).lines().any(|line| is_it(line, game))
 }
 
@@ -960,6 +1038,32 @@ pub(crate) fn note(
     key: &str,
     values: &[(&str, std::ffi::OsString)],
 ) -> Result<(), InstallError> {
+    // The real one, where Deck16 itself runs on Windows.
+    #[cfg(windows)]
+    {
+        let values: Vec<_> = values
+            .iter()
+            .map(|(name, value)| (*name, value.as_os_str()))
+            .collect();
+        if crate::windows::note(key, &values) {
+            Ok(())
+        } else {
+            Err(InstallError::Write {
+                path: format!("the registry entry of {game}").into(),
+                source: std::io::Error::other("Windows did not take it"),
+            })
+        }
+    }
+    #[cfg(not(windows))]
+    note_in_wine(game, key, values)
+}
+
+#[cfg(not(windows))]
+fn note_in_wine(
+    game: &str,
+    key: &str,
+    values: &[(&str, std::ffi::OsString)],
+) -> Result<(), InstallError> {
     let prefix = drive(game, &play::environment)
         .and_then(|drive| drive.parent().map(Path::to_path_buf))
         .ok_or(InstallError::NoPlace)?;
@@ -972,12 +1076,16 @@ pub(crate) fn note(
     // Whole or not at all: without it nothing starts any more.
     let new = file.with_extension("reg-new");
     fs::write(&new, text).map_err(write_error(&new))?;
-    fs::rename(&new, &file).map_err(write_error(&file))
+    crate::patient::rename(&new, &file).map_err(write_error(&file))
 }
 
 /// A value from there. Only what is written down already is found; a server
 /// that runs writes a little later.
 pub(crate) fn noted(game: &str, key: &str, name: &str, env: Env) -> Option<String> {
+    #[cfg(windows)]
+    if let Some(value) = crate::windows::noted(key, name) {
+        return Some(value);
+    }
     let file = drive(game, env)?.with_file_name(REGISTRY);
     let text = fs::read_to_string(file).ok()?;
     value_in(&text, &machine_key(key), name)
@@ -1006,6 +1114,7 @@ fn value_in(text: &str, head: &str, name: &str) -> Option<String> {
     Some(value.replace("\\\\", "\\").replace("\\\"", "\""))
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn with_value(text: &str, head: &str, name: &str, value: &str) -> String {
     let value = value.replace('\\', "\\\\").replace('"', "\\\"");
     let new = format!("\"{name}\"=\"{value}\"");
@@ -1185,7 +1294,7 @@ fn borrow(borrowed: &Borrowed, root: &Path, cancel: &Cancel) -> Result<PathBuf, 
     if !accepted(borrowed, &from) {
         return Err(InstallError::WrongFile("download.microsoft.com".to_owned()));
     }
-    fs::rename(&from, &kept).map_err(write_error(&kept))?;
+    crate::patient::rename(&from, &kept).map_err(write_error(&kept))?;
     let _ = fs::remove_file(file);
     Ok(kept)
 }
@@ -1238,18 +1347,35 @@ pub(crate) fn unpack_package(
     env: Env,
     cancel: &Cancel,
 ) -> Result<bool, InstallError> {
-    let Some(prefix) = drive(game, env).and_then(|drive| drive.parent().map(Path::to_owned)) else {
-        return Ok(false);
-    };
-    let mut target = std::ffi::OsString::from("TARGETDIR=");
-    target.push(windows_path(into));
-    let mut command = wine(&prefix);
-    command
-        .args(["msiexec", "/a"])
-        .arg(windows_path(package))
-        .arg(target)
-        .arg("/qn");
-    run(command, cancel)
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = (game, env);
+        let mut command = quiet("msiexec.exe");
+        // It reads its own way of quoting, and only that.
+        command
+            .raw_arg("/a")
+            .raw_arg(format!("\"{}\"", package.display()))
+            .raw_arg(format!("TARGETDIR=\"{}\"", into.display()))
+            .raw_arg("/qn");
+        run(command, cancel)
+    }
+    #[cfg(not(windows))]
+    {
+        let Some(prefix) = drive(game, env).and_then(|drive| drive.parent().map(Path::to_owned))
+        else {
+            return Ok(false);
+        };
+        let mut target = std::ffi::OsString::from("TARGETDIR=");
+        target.push(windows_path(into));
+        let mut command = wine(&prefix);
+        command
+            .args(["msiexec", "/a"])
+            .arg(windows_path(package))
+            .arg(target)
+            .arg("/qn");
+        run(command, cancel)
+    }
 }
 
 /// A path of this machine as Windows programs under Wine see it: everything
@@ -1258,6 +1384,9 @@ pub(crate) fn unpack_package(
 /// goes by its drive C: the Windows Installer refuses to unpack from and to
 /// Wine's drive Z:, the whole Mac.
 pub(crate) fn windows_path(path: &Path) -> std::ffi::OsString {
+    if cfg!(windows) {
+        return path.as_os_str().to_string_lossy().replace('/', "\\").into();
+    }
     let inside = path
         .ancestors()
         .find(|folder| folder.file_name().is_some_and(|name| name == DRIVE))
@@ -1397,7 +1526,7 @@ fn lay_holder(beside: &Path) -> bool {
     }
     // A new file in its place: a game that runs keeps the old one.
     let new = there.with_extension("new");
-    let done = fs::write(&new, ours).is_ok() && fs::rename(&new, &there).is_ok();
+    let done = fs::write(&new, ours).is_ok() && crate::patient::rename(&new, &there).is_ok();
     if !done {
         let _ = fs::remove_file(&new);
     }
@@ -1440,7 +1569,7 @@ fn mend_driver(wine: &Path) -> Option<()> {
             .status()
             .is_ok_and(|status| status.success())
         // A new file in its place: a game that runs keeps the old one.
-        && fs::rename(&new, &driver).is_ok();
+        && crate::patient::rename(&new, &driver).is_ok();
     if !done {
         let _ = fs::remove_file(&new);
     }
@@ -1565,7 +1694,7 @@ fn draw_in_windows(wine: &Path) -> Option<()> {
     let library = libraries_of(wine, QUICK.program)?.join("i386-windows/d3d8.dll");
     let changed = with_windows(fs::read(&library).ok()?)?;
     let new = library.with_extension("new");
-    let done = fs::write(&new, changed).is_ok() && fs::rename(&new, &library).is_ok();
+    let done = fs::write(&new, changed).is_ok() && crate::patient::rename(&new, &library).is_ok();
     if !done {
         let _ = fs::remove_file(&new);
     }
@@ -1820,9 +1949,9 @@ fn move_over(
         tell(at(Step::SetUpWine, 950));
         clear(&before)?;
         cancel.check()?;
-        fs::rename(prefix, &before).map_err(write_error(&before))?;
-        fs::rename(&coming, prefix).map_err(|error| {
-            let _ = fs::rename(&before, prefix);
+        crate::patient::rename(prefix, &before).map_err(write_error(&before))?;
+        crate::patient::rename(&coming, prefix).map_err(|error| {
+            let _ = crate::patient::rename(&before, prefix);
             write_error(prefix)(error)
         })
     })();
@@ -1882,7 +2011,7 @@ fn mend(root: &Path, game: &str) {
         if prefix.join(READY).is_file() {
             let _ = fs::remove_dir_all(&before);
         } else if !prefix.exists() {
-            let _ = fs::rename(&before, &prefix);
+            let _ = crate::patient::rename(&before, &prefix);
         }
     }
     if coming.is_dir() {
@@ -2015,7 +2144,7 @@ fn fetch_wine(
         if let Some((file, folder)) = &libraries {
             unpack(file, &scratch.0, Some(folder), cancel)?;
             let to = scratch.0.join(LIBRARIES);
-            fs::rename(scratch.0.join(folder), &to).map_err(write_error(&to))?;
+            crate::patient::rename(scratch.0.join(folder), &to).map_err(write_error(&to))?;
             // What was around the libraries, now empty.
             if let Some(around) = Path::new(folder).components().next() {
                 let _ = fs::remove_dir_all(scratch.0.join(around));
@@ -2024,7 +2153,7 @@ fn fetch_wine(
         if target.symlink_metadata().is_ok() {
             fs::remove_dir_all(target).map_err(write_error(target))?;
         }
-        fs::rename(&scratch.0, target).map_err(write_error(target))?;
+        crate::patient::rename(&scratch.0, target).map_err(write_error(target))?;
         let _ = fs::remove_file(file);
         if let Some((file, _)) = libraries {
             let _ = fs::remove_file(file);
@@ -2115,7 +2244,7 @@ fn steady(wine: &Path) {
         // Beside it first, so that a half written file is never the one used.
         let new = file.with_extension("deck16");
         if fs::write(&new, changed).is_ok() {
-            let _ = fs::rename(&new, &file);
+            let _ = crate::patient::rename(&new, &file);
         }
     }
 }

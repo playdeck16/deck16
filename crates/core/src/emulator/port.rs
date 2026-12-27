@@ -125,6 +125,9 @@ pub static PORTS: &[Port] = &[Port {
     only_for_building: &["runtime", "src", "tools", "scripts"],
     space: 5 * 1024 * 1024 * 1024,
     switches: &[
+        // The port's own search for the causes of slow pictures. It stops the
+        // game again and again to look, which makes a slow picture slower.
+        ("RECOMP_HITCH_SAMPLER", "0"),
         ("RECOMP_EXT_VMA", "1"),
         ("RECOMP_AC97_READY", "1"),
         ("RECOMP_PB_EXEC", "1"),
@@ -254,6 +257,9 @@ Port {
     space: 5 * 1024 * 1024 * 1024,
     // As its own Play.cmd, and the mouse and the keyboard as a pad.
     switches: &[
+        // The port's own search for the causes of slow pictures. It stops the
+        // game again and again to look, which makes a slow picture slower.
+        ("RECOMP_HITCH_SAMPLER", "0"),
         ("RECOMP_EXT_VMA", "1"),
         ("RECOMP_AC97_READY", "1"),
         ("RECOMP_PB_EXEC", "1"),
@@ -435,7 +441,7 @@ impl Port {
             // The build did come to its end: only the copy was left lying.
             let _ = fs::remove_file(&before);
         } else {
-            let _ = fs::rename(&before, &program);
+            let _ = crate::patient::rename(&before, &program);
         }
     }
 
@@ -518,7 +524,7 @@ impl Port {
                 let _ = fs::remove_file(&before);
             }
             Err(error) => {
-                let back = fs::rename(&before, &program).is_ok();
+                let back = crate::patient::rename(&before, &program).is_ok();
                 if back && !matches!(error, InstallError::Cancelled) {
                     let kept = self.folder(data_dir).join(KEPT);
                     let _ = fs::write(kept, self.made());
@@ -782,6 +788,9 @@ impl Port {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = command.spawn().map_err(write_error(python))?;
+        // On Windows what it starts would go on without it.
+        #[cfg(windows)]
+        let _together = crate::windows::Together::with(&child);
         let Some(out) = child.stdout.take() else {
             return Err(InstallError::NotSetUp(python.to_owned()));
         };
@@ -955,7 +964,7 @@ fn unpack(
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(write_error(parent))?;
         }
-        fs::rename(&content, to).map_err(write_error(to))?;
+        crate::patient::rename(&content, to).map_err(write_error(to))?;
     }
     let _ = fs::remove_file(archive);
     Ok(())
@@ -994,7 +1003,7 @@ fn lay_over(release: &Path, to: &Path, stays: &[&Path]) -> io::Result<()> {
         let target = to.join(entry.file_name());
         // What is still there stays, or was laid over further in.
         if target.symlink_metadata().is_err() {
-            fs::rename(entry.path(), target)?;
+            crate::patient::rename(entry.path(), target)?;
         }
     }
     Ok(())
@@ -1067,7 +1076,7 @@ fn host(title: &str, program: &Path) -> Option<Command> {
     if cfg!(target_os = "macos") {
         crate::wine::port_command(title, program)
     } else {
-        Some(Command::new(program))
+        Some(crate::wine::quiet(program))
     }
 }
 
@@ -1618,7 +1627,7 @@ mod tests {
         let data = dir.path().join("data");
         let folder = port.folder(&data);
         fs::create_dir_all(folder.parent().unwrap()).unwrap();
-        fs::rename(&to, &folder).unwrap();
+        crate::patient::rename(&to, &folder).unwrap();
         assert!(port.is_playable(&data) && port.is_older(&data));
         // It says which build it is, for the log of a start.
         assert_eq!(port.built(&data).as_deref(), Some("1.0.1 with 1 changes"));
@@ -1663,7 +1672,7 @@ mod tests {
         // As a build leaves it that nobody could end: the program of before
         // aside, and half a new one in its place, or none.
         for half in [Some("half a pro"), None] {
-            fs::rename(&program, &before).unwrap();
+            crate::patient::rename(&program, &before).unwrap();
             if let Some(half) = half {
                 fs::write(&program, half).unwrap();
             }
@@ -1676,7 +1685,7 @@ mod tests {
             assert!(!before.exists() && port.is_older(dir.path()));
         }
         // The next build keeps that one aside, not the half.
-        fs::rename(&program, &before).unwrap();
+        crate::patient::rename(&program, &before).unwrap();
         fs::write(&program, "half a pro").unwrap();
         let stopped = port.keeping(dir.path(), || Err(InstallError::Cancelled));
         assert!(matches!(stopped, Err(InstallError::Cancelled)));

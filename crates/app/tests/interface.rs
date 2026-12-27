@@ -128,7 +128,9 @@ fn every_text_is_used_somewhere() {
         if built_at_run_time.iter().any(|start| key.starts_with(start)) {
             continue;
         }
-        assert!(code.contains(&format!("\"{key}\"")), "{key} is never used");
+        // A text of its own for one system lies beside the usual one.
+        let name = key.split('@').next().unwrap_or(key);
+        assert!(code.contains(&format!("\"{name}\"")), "{key} is never used");
     }
 }
 

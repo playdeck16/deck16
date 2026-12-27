@@ -283,11 +283,140 @@ mod system {
 #[cfg(windows)]
 mod system {
     use windows_sys::core::BOOL;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
-        SetForegroundWindow, ShowWindow, SW_RESTORE, WM_CLOSE,
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowLongW,
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
+        SetForegroundWindow, SetWindowPos, ShowWindow, GWL_STYLE, HWND_TOP, HWND_TOPMOST,
+        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WM_CLOSE,
+        WS_CAPTION,
+    };
+
+    /// Where the window of a game is.
+    pub enum Place {
+        NotYet,
+        InFront,
+        Behind,
+    }
+
+    /// The program whose window is in use.
+    fn in_use() -> u32 {
+        let mut process = 0;
+        // SAFETY: plain questions; without such a window it stays 0.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+        process
+    }
+
+    pub fn deck16_in_use() -> bool {
+        in_use() == std::process::id()
+    }
+
+    pub fn place_of(process: u32) -> Place {
+        if in_use() == process {
+            Place::InFront
+        } else if windows(process).is_empty() {
+            Place::NotYet
+        } else {
+            Place::Behind
+        }
+    }
+
+    /// A game that asked for the full screen and did not get it, as without a
+    /// proper graphics card, leaves its frameless window where Windows first
+    /// put it, half outside the screen. That window belongs into the corner.
+    pub fn straighten(process: u32) {
+        for window in windows(process) {
+            let mut place = RECT::default();
+            let mut monitor = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: plain questions about a window; both answers are owned
+            // here, and a window gone meanwhile only makes them fail.
+            let known = unsafe {
+                GetWindowLongW(window, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION
+                    && GetWindowRect(window, &mut place) != 0
+                    && GetMonitorInfoW(
+                        MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                        &mut monitor,
+                    ) != 0
+            };
+            let screen = monitor.rcMonitor;
+            let size = |it: RECT| (it.right - it.left, it.bottom - it.top);
+            if known
+                && size(place) == size(screen)
+                && (place.left, place.top) != (screen.left, screen.top)
+            {
+                // SAFETY: moves that window, nothing else.
+                unsafe {
+                    SetWindowPos(
+                        window,
+                        HWND_TOP,
+                        screen.left,
+                        screen.top,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    )
+                };
+            }
+        }
+    }
+
+    /// Whether it is a message of Windows, as a game shows one before it ends.
+    /// The picture a game starts with is such a window too, but has no button.
+    fn is_message(window: HWND) -> bool {
+        let mut name = [0_u16; 16];
+        // SAFETY: the text has the room that is named.
+        let length = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+        let button: Vec<u16> = "Button\0".encode_utf16().collect();
+        String::from_utf16_lossy(&name[..length.max(0) as usize]) == "#32770"
+            // SAFETY: a plain question; the name ends with a zero.
+            && !unsafe {
+                FindWindowExW(
+                    window,
+                    std::ptr::null_mut(),
+                    button.as_ptr(),
+                    std::ptr::null(),
+                )
+            }
+            .is_null()
+    }
+
+    /// A game waits for the answer to its message, and with the full screen
+    /// in front of that nobody sees it: Unreal Tournament 2003 says so that
+    /// its key is wrong. Lifts the message above the game.
+    pub fn show_message(process: u32) {
+        // From the top down.
+        let windows = windows(process);
+        let Some(&message) = windows.iter().skip(1).find(|&&window| is_message(window)) else {
+            return;
+        };
+        if is_message(windows[0]) {
+            return;
+        }
+        // SAFETY: lifts that window; one that is gone by now is refused.
+        unsafe {
+            SetWindowPos(
+                message,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+            );
+            SetForegroundWindow(message);
+        }
+    }
+
+    /// The process that has the window. `None`: there is none just now.
+    pub fn number_of(process: u32) -> Option<u32> {
+        (!windows(process).is_empty()).then_some(process)
+    }
 
     struct Search {
         process: u32,
@@ -355,6 +484,10 @@ mod system {
     }
 }
 
-pub use system::{ask_to_close, bring_forward};
 #[cfg(target_os = "macos")]
-pub use system::{deck16_in_use, hide, number_of, place_of, Place};
+pub use system::hide;
+pub use system::{ask_to_close, bring_forward};
+#[cfg(any(windows, target_os = "macos"))]
+pub use system::{deck16_in_use, number_of, place_of, Place};
+#[cfg(windows)]
+pub use system::{show_message, straighten};

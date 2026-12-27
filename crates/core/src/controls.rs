@@ -189,7 +189,7 @@ impl Controls {
         fs::create_dir_all(data_dir)?;
         let temporary = data_dir.join(format!("{FILE}.{}.tmp", std::process::id()));
         let written = fs::write(&temporary, serde_json::to_vec_pretty(self)?)
-            .and_then(|()| fs::rename(&temporary, data_dir.join(FILE)));
+            .and_then(|()| crate::patient::rename(&temporary, data_dir.join(FILE)));
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
         }

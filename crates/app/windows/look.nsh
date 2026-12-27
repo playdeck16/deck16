@@ -23,15 +23,29 @@
 !define MUI_INSTFILESPAGE_PROGRESSBAR "colored smooth"
 !define MUI_CUSTOMFUNCTION_GUIINIT Deck16Window
 
-; Colours one page and everything on it. Ticks, dots and frames drop the look
+; Colours every page that is there and everything on it. The one before may
+; still be there when the next one is shown. Ticks, dots and frames drop the look
 ; of Windows, which would write black on the dark. Buttons take the dark one
 ; that Windows 10 and later has; older ones keep theirs.
 Function Deck16Page
+  ; Windows writes the text at the bottom twice, one of them in white.
+  Push $R9
+  GetDlgItem $R9 $HWNDPARENT 1028
+  ShowWindow $R9 ${SW_HIDE}
+  GetDlgItem $R9 $HWNDPARENT 1256
+  ShowWindow $R9 ${SW_HIDE}
+  Pop $R9
   Push $0
   Push $1
   Push $2
   Push $3
-  FindWindow $0 "#32770" "" $HWNDPARENT
+  Push $4
+  StrCpy $0 0
+  ${For} $4 1 8
+  FindWindow $0 "#32770" "" $HWNDPARENT $0
+  ${If} $0 P= 0
+    ${ExitFor}
+  ${EndIf}
   SetCtlColors $0 "${DECK16_TEXT}" "${DECK16_DARK}"
   StrCpy $1 0
   ${Do}
@@ -62,6 +76,8 @@ Function Deck16Page
     ${EndIf}
   ${Loop}
   System::Call 'user32::InvalidateRect(p r0, p 0, i 1)'
+  ${Next}
+  Pop $4
   Pop $3
   Pop $2
   Pop $1

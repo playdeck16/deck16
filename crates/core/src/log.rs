@@ -161,7 +161,7 @@ impl Log {
         fs::create_dir_all(&self.directory).map_err(write_error)?;
         let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if size > 0 && size + line.len() as u64 > self.max_bytes {
-            fs::rename(&path, self.previous_file()).map_err(write_error)?;
+            crate::patient::rename(&path, self.previous_file()).map_err(write_error)?;
         } else if size > 0 && !ends_with_line_break(&path) {
             // The last entry was cut short by a crash. Start on a line of
             // its own, or this entry would be lost with it.

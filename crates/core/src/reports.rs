@@ -28,7 +28,7 @@ const EACH: usize = 8;
 /// what tells.
 const MOST: usize = 2 * 1024 * 1024;
 /// What a line that stays out has in it, in small letters.
-const PRIVATE: [&str; 14] = [
+const PRIVATE: [&str; 20] = [
     "cdkey",
     "cd-key",
     "cd key",
@@ -43,6 +43,13 @@ const PRIVATE: [&str; 14] = [
     "username",
     "user: ",
     "computer: ",
+    // Unreal Engine 3 and 4 name the computer once more, with its address.
+    "winsock: i am ",
+    "loginid",
+    "accountid",
+    "userid",
+    "displayname",
+    "logged in",
 ];
 
 /// Lays the folder anew. `report` is Deck16's own, `places` are the names
@@ -161,7 +168,7 @@ mod tests {
         let home = home_directory().unwrap();
         fs::write(
             system.join("UT.log"),
-            format!("Log: Base {home}/x\nInit: Computer: PC\nInit: User: somebody\nCdKey=1\nCritical: bang\n"),
+            format!("Log: Base {home}/x\nInit: Computer: PC\nInit: User: somebody\nCdKey=1\nLogInit: WinSock: I am PC (10.0.0.1:0)\nCritical: bang\n"),
         )
         .unwrap();
         fs::write(system.join("UT.ini"), "no note").unwrap();

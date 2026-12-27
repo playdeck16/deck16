@@ -116,6 +116,9 @@ pub fn set_up<R: Runtime>(window: &WebviewWindow<R>) {
                 DragDropEvent::Enter { paths, .. } if !paths.is_empty() => Some(News::FilesOver),
                 DragDropEvent::Drop { paths, .. } if !paths.is_empty() => {
                     followed.state::<Shell>().note_dropped(paths.clone());
+                    // The Explorer stays in front of the list of what was found.
+                    #[cfg(windows)]
+                    let _ = followed.set_focus();
                     Some(News::FilesDropped)
                 }
                 DragDropEvent::Leave | DragDropEvent::Drop { .. } => Some(News::FilesGone),

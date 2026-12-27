@@ -69,6 +69,10 @@ function whatText(app: App, { what, note }: Find): string {
         : app.text("finds.recording", { game: app.nameOf(what.game) });
     case "system":
       return app.text(SYSTEM[what.file] ?? "finds.unknown");
+    case "newer-patch":
+      return app.text("finds.newerPatch", { game: app.nameOf(what.game), version: what.version });
+    case "trial":
+      return app.text("finds.trial", { game: app.nameOf(what.title), version: what.version });
     case "disc":
       return app.text("finds.disc");
     case "other-game":
@@ -86,6 +90,9 @@ function whatText(app: App, { what, note }: Find): string {
 function whereText(app: App, find: Find): string {
   const { what } = find;
   if (!find.usable) {
+    if (what.kind === "newer-patch") {
+      return what.installed ? app.text("error.remove-while-running") : app.text("finds.noGame", { game: app.nameOf(what.game) });
+    }
     if (what.kind === "game") {
       return app.text(app.state.installed[what.game] ? "error.already-installed" : "error.disc-not-possible");
     }
@@ -98,6 +105,8 @@ function whereText(app: App, find: Find): string {
     return "";
   }
   if (what.kind === "recording") return app.text("finds.toDemos", { game: app.nameOf(what.game) });
+  if (what.kind === "newer-patch") return app.text("finds.newerPatchWhere");
+  if (what.kind === "trial") return app.text("finds.trialWhere");
   if (what.kind === "disc") return app.text("finds.discLater");
   if (what.kind === "download") return app.text(what.installs ? "finds.installs" : "finds.own");
   if (what.kind === "additions" && (MOD_GAMES as readonly string[]).includes(what.game)) {
@@ -111,6 +120,8 @@ function whereText(app: App, find: Find): string {
 /** What is wrong with it, and what would be right, where Deck16 can tell. */
 function noteText(app: App, { note, copy, what }: Find): string {
   if (copy) return app.text("finds.copy");
+  if (what.kind === "newer-patch") return app.text("finds.newerPatchNote");
+  if (what.kind === "trial") return app.text("finds.trialNote");
   // Said also where the game is missing: then it is the least of it.
   if (what.kind === "recording" && what.installed && what.missing.length > 0) {
     return lacksText(app, what.missing, "finds.recordingLacks", "finds.recordingLacksMore");
@@ -165,13 +176,15 @@ interface Row {
   game: () => string | null;
 }
 
-function row(app: App, find: Find, changed: () => void): Row {
+function row(app: App, find: Find, alone: boolean, changed: () => void): Row {
   const box = h("input", {
     type: "checkbox",
     "aria-label": find.name,
     on: { change: changed },
   });
-  box.checked = find.usable && !find.copy;
+  // What nobody has tried is taken only if it was meant.
+  const untried = find.what.kind === "newer-patch" || find.what.kind === "trial";
+  box.checked = find.usable && !find.copy && (alone || !untried);
   box.disabled = !find.usable;
   const from = [
     find.more > 0 ? app.text("finds.more", { count: find.more }) : "",
@@ -330,7 +343,7 @@ export function showFinds(app: App, inView: string | null, onPage: boolean): Pro
       const plain = (find: Find) => find.what.kind === "unknown" && !find.note;
       const rest = finds.filter(plain);
       const shown = rest.length > 3 ? finds.filter((find) => !plain(find)) : finds;
-      const rows = shown.map((find) => ({ find, ...row(app, find, () => choose(find)) }));
+      const rows = shown.map((find) => ({ find, ...row(app, find, shown.length === 1, () => choose(find)) }));
       // Of several copies of a game only one is taken.
       const choose = ({ id, what }: Find) => {
         if (what.kind === "game" && rows.some(({ box, find }) => find.id === id && box.checked)) {
@@ -365,6 +378,8 @@ export function showFinds(app: App, inView: string | null, onPage: boolean): Pro
         copyRow.hidden = toCopy() === 0;
         copyText.textContent = app.text("finds.toComputerText", { size: size(toCopy()) });
         const needs = roomFor(taken(), copying());
+        // A patch for a game on another disk needs its room there.
+        room.hidden = needs === 0 && taken().some(({ what }) => what.kind === "newer-patch");
         const short = free !== null && needs > free;
         room.classList.toggle("problem", short);
         room.setAttribute("role", short ? "alert" : "status");

@@ -371,7 +371,9 @@ fn put_together(
         if in_the_way(target, target) {
             return Err(InstallError::InTheWay(target.to_owned()));
         }
-        move_into(&folder, target).map_err(write_error(target))
+        move_into(&folder, target).map_err(write_error(target))?;
+        crate::patch_trial::forget(target);
+        Ok(())
     };
     let done = fill();
     let _ = fs::remove_dir_all(&folder);
@@ -415,6 +417,7 @@ fn from_package(
         return Err(InstallError::InTheWay(target.to_owned()));
     }
     move_into(&folder, target).map_err(write_error(target))?;
+    crate::patch_trial::forget(target);
     let _ = fs::remove_dir_all(workshop(target));
     Ok(true)
 }
@@ -640,6 +643,7 @@ fn unpack_into(
                     return Err(InstallError::InTheWay(target.to_owned()));
                 }
                 move_into(&game, target).map_err(write_error(target))?;
+                crate::patch_trial::forget(target);
                 return Ok(Unpacked::Game);
             }
             let inner = found.images.len() + found.archives.len();

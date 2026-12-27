@@ -61,6 +61,8 @@ pub enum InstallError {
     InTheWay(PathBuf),
     #[error("{needed} bytes are needed on the disk, {free} are free")]
     NoSpace { needed: u64, free: u64 },
+    #[error("the game is still running")]
+    Running,
     #[error("none of the places for the game can be written to")]
     NoPlace,
     #[error("the installation was cancelled")]
@@ -136,6 +138,7 @@ impl InstallError {
             InstallError::BadImage(_) => "disk-image-unusable",
             InstallError::WrongSignature(_) => "wrong-program-signature",
             InstallError::BadMap(..) => "map-damaged",
+            InstallError::Running => "remove-while-running",
             InstallError::Write { .. } => "install-not-written",
             InstallError::Read { .. } => "source-not-read",
             InstallError::Extract(error) => error.code(),

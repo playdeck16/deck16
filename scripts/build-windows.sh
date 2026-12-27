@@ -11,6 +11,9 @@
 #   scripts/build-windows.sh
 #   scripts/build-windows.sh --with-local-art
 #
+# With DECK16_TEST=3 before it, the app says that this is the third build of
+# its version to be tried.
+#
 # The second form puts the pictures from assets/app-art into the installer.
 # Those belong to others: such an installer is for private use only, and its
 # name says so.

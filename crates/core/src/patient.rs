@@ -55,6 +55,28 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
+/// How often a folder is tried, about three seconds in all.
+const TRIES_FOLDER: u32 = 12;
+
+/// Removes a folder with all that is in it, like [`fs::remove_dir_all`]. What
+/// was unpacked only for a look stayed behind on Windows else, while it was
+/// being looked at there.
+pub fn remove_dir_all(folder: impl AsRef<Path>) -> io::Result<()> {
+    let folder = folder.as_ref();
+    // The folder of a file on its way out counts as not empty for a moment.
+    let still_full = |error: &io::Error| cfg!(windows) && error.raw_os_error() == Some(145);
+    let mut tried = 0;
+    loop {
+        match fs::remove_dir_all(folder) {
+            Err(error) if tried < TRIES_FOLDER && (is_looked_at(&error) || still_full(&error)) => {
+                tried += 1;
+                std::thread::sleep(WAIT * tried);
+            }
+            done => return done,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +103,30 @@ mod tests {
         looks.join().unwrap();
         assert_eq!(fs::read_to_string(&to).unwrap(), "text");
         assert!(rename(&from, &to).is_err());
+    }
+
+    #[test]
+    fn a_folder_somebody_looks_into_goes_once_it_is_free() {
+        let folder = tempfile::tempdir().unwrap();
+        let work = folder.path().join("work");
+        fs::create_dir_all(work.join("deep")).unwrap();
+        fs::write(work.join("deep/a.zip"), "text").unwrap();
+        #[cfg(windows)]
+        let looks = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = work.join("deep/a.zip");
+            let open = fs::OpenOptions::new().read(true).share_mode(1).open(file);
+            let open = open.unwrap();
+            assert!(fs::remove_dir_all(&work).is_err());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(open);
+            })
+        };
+        remove_dir_all(&work).unwrap();
+        #[cfg(windows)]
+        looks.join().unwrap();
+        assert!(!work.exists());
+        assert!(remove_dir_all(&work).is_err());
     }
 }

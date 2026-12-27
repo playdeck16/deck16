@@ -11,11 +11,13 @@
 //! them.
 
 mod finished;
+pub mod picture;
 pub mod port;
 pub mod ps2_card;
 pub mod recognise;
 pub mod remove;
 pub(crate) mod set_up;
+pub mod trial;
 pub mod xenia_profile;
 
 pub(crate) use set_up::{components, update};

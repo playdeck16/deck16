@@ -83,6 +83,8 @@ impl Job {
         let mut port_saves = Vec::new();
         if Port::known(title).is_some() {
             copies.push(super::port::folder(title, data_dir));
+            let tried = super::trial::dir_name(title);
+            copies.push(super::port::folder(&tried, data_dir));
             if cfg!(target_os = "macos") {
                 port_saves.push(crate::wine::folder_in(data_dir, title));
             }

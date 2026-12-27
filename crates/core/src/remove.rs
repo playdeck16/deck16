@@ -494,6 +494,7 @@ mod tests {
             running: false,
             needs_key: false,
             takes_key: false,
+            tried: None,
             extras: Vec::new(),
             place: Place {
                 install_dir: folder.join("home/Applications"),

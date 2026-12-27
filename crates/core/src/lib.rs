@@ -77,6 +77,7 @@ pub mod music;
 pub mod needs;
 pub mod online;
 pub mod patch;
+pub mod patch_trial;
 pub mod paths;
 pub mod patient;
 pub mod platform;
@@ -111,6 +112,10 @@ pub const APP_ID: &str = "io.github.playdeck16.Deck16";
 
 /// Version of this build of Deck16. Catalogs name the minimum version they need.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The number of a build that is only handed round to be tried. Several of
+/// them have the same version.
+pub const TEST_BUILD: Option<&str> = option_env!("DECK16_TEST");
 
 /// Parsed [`APP_VERSION`].
 pub fn app_version() -> semver::Version {

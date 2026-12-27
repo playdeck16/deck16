@@ -53,17 +53,21 @@ const brought = new Set(wishes.get("brought")?.split(",") ?? []);
  *  emulator now. */
 const ported = new Set(wishes.get("ported")?.split(",") ?? []);
 const emulated = new Set<string>();
-/** Console titles drawn as on the console. */
-const plain = new Set<string>();
+/** How finely the console titles are drawn. */
+const drawn: Record<string, ConsoleTitle["level"]> = {};
+/** ?tried: a release of the port that was brought. */
+let tried: ConsoleTitle["tried"] = wishes.has("tried")
+  ? { tested: "0.6.0", version: "0.7.0", ready: true, used: true }
+  : undefined;
 const consoles = (): ConsoleTitle[] => {
   const title = (title: string, emulator: string, files: ConsoleTitle["files"][number][0][]): ConsoleTitle => ({
     title, emulator, ...(MENU_KEYS[emulator] && { menu_key: MENU_KEYS[emulator] }), ready: added.includes(title) || wishes.has("ready"),
     ...(brought.has(title) && { game: `${title}.iso` }),
     files: files.map((file, i) => [file, brought.has(title) || i > 0]),
-    ...(["xemu", "PCSX2", "Flycast"].includes(emulator) && { sharp: !plain.has(title) }),
+    levels: true, level: drawn[title] ?? "balanced",
     ...(ported.has(title) && (emulated.has(title)
       ? { also: "Port" }
-      : { also: emulator, emulator: "Port", port: true, files: [], menu_key: "F1" })),
+      : { also: emulator, emulator: "Port", port: true, files: [], menu_key: "F1", ...(tried && { tried }) })),
   });
   const xbox = ["xbox-boot-rom", "xbox-bios"] as const;
   return [
@@ -116,7 +120,7 @@ let fine: Fine = { mouse: { turn: null, dpi: 800, straight: false }, player: nul
 const fineCan = (view: [number, number] | null, change = {}) => ({
   view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false,
   sensitivity: [0.25, 12] as [number, number], invert: true, music: true, effects: true, voice: true, sync: true,
-  show_fps: false, size: true, level: false, quick_maps: false, name: true, steady: null, ...change,
+  show_fps: false, fps_at_first: false, size: true, level: false, quick_maps: false, name: true, steady: null, ...change,
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),
@@ -312,9 +316,14 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
     }
     case "choose_own":
       return true as T;
-    case "choose_console_sharp":
-      if (args["sharp"]) plain.delete(args["title"] as string);
-      else plain.add(args["title"] as string);
+    case "choose_console_picture":
+      drawn[args["title"] as string] = args["picture"] as ConsoleTitle["level"];
+      return undefined as T;
+    case "choose_tried":
+      if (tried) tried = { ...tried, used: Boolean(args["tried"]) };
+      return undefined as T;
+    case "remove_tried":
+      tried = undefined;
       return undefined as T;
     case "choose_console_way":
       await wait(80);
@@ -367,8 +376,12 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         mode: "dm", bots: 4, most_bots: 16, fits_map: args["game"] === "ut2004", skill: 2,
         mutators: ["InstaGibDM", "LowGrav"], use_mutators: true,
       } as T;
+    // ?demos=300 for as many.
     case "demos":
       return [
+        ...Array.from({ length: Number(wishes.get("demos") ?? 0) }, (_, i) => ({
+          name: `DM-Turbine_${i}`, size: 3_000_000 + i * 90_000, time: 1_797_700_000 - i * 200_000, playable: true,
+        })),
         { name: "ctf-final", size: 4_812_000, time: 1_796_900_000, playable: true },
         { name: "duel morpheus", size: 1_204_000, time: 1_796_400_000, playable: false },
         { name: "DM-Deck16][_12-19_11-40-39", size: 2_190_000, time: 1_797_680_000, playable: true },
@@ -600,7 +613,7 @@ export async function callAndFollow<T, P>(
     const last = inDrive === 2;
     inDrive = 0;
     if (!last) nextDisc();
-    const all = { mods: [], games: [args["game"]], titles: [], added: [], kept: 0, nothing: [], remembered: 0, recordings: [] };
+    const all = { mods: [], games: [args["game"]], titles: [], added: [], kept: 0, nothing: [], remembered: 0, patches: [], recordings: [] };
     return (last ? { brought: all } : { next: 2 }) as T;
   }
   if (command === "look_dropped") {
@@ -621,7 +634,7 @@ export async function callAndFollow<T, P>(
       onProgress({ step: "unpack", total: 0, done: 0, overall: part * 50 } as P);
     }
     brought.add("ps2");
-    return { mods: [], games: wishes.has("setup") ? ["unreal2"] : [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [], remembered: 3, recordings: [["ut99", 1]] } as T;
+    return { mods: [], games: wishes.has("setup") ? ["unreal2"] : [], titles: ["ps2"], added: [["ut99", 29]], kept: 2, nothing: [], remembered: 3, patches: [], recordings: [["ut99", 1]] } as T;
   }
   const game = args["game"] as string;
   stopped.delete(game);

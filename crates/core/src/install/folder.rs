@@ -59,6 +59,7 @@ pub(super) fn put_in_place(
         return Err(InstallError::InTheWay(target.clone()));
     }
     move_into(&ready, target).map_err(write_error(target))?;
+    crate::patch_trial::forget(target);
     reporter.at(Step::Finish, 1, 1);
     Ok(())
 }

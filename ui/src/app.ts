@@ -10,7 +10,7 @@ import { type Preferences, readPreferences, SETTING } from "./core/preferences.t
 import { type Finished, type Install, type Installs, inLine, nextInLine, toFront, without } from "./core/queue.ts";
 import { Music } from "./core/music.ts";
 import { Store } from "./core/store.ts";
-import type { Brought, BroughtMod, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Screen, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
+import type { Brought, BroughtMod, ConsolePicture, ConsoleTitle, Extra, Installed, ModLibrary, ModProgress, Profile, Rated, Screen, Start, Style, Styles, Tuning, PackSearch } from "./core/types.ts";
 import { COMING, COMING_GAMES } from "./data/coming.ts";
 import { missedBy } from "./data/essentials.ts";
 import { EXTRAS, type Edition, type Game, listGames } from "./data/games.ts";
@@ -78,6 +78,10 @@ export interface State extends Preferences {
 }
 
 /** Nothing is left for the user to bring. */
+/** The release the user brought is chosen, but was never set up. */
+const waitsForTrial = (title: ConsoleTitle | undefined): boolean =>
+  Boolean(title?.tried?.used && !title.tried.ready) && isComplete(title);
+
 export const isComplete = (title: ConsoleTitle | undefined): boolean =>
   title?.game !== undefined && title.files.every(([, there]) => there);
 
@@ -649,6 +653,8 @@ export class App {
       const games = brought.recordings.map(([game, count]) => `${this.nameOf(game)} (${count})`);
       said.push(this.text("finds.recordingsOfMore", { games: list.format(games) }));
     }
+    for (const [game, version] of brought.patches) said.push(this.text("trial.laid", { game: this.nameOf(game), version }));
+    if (brought.patches.length > 0) await this.refreshInstalled();
     if (brought.recordings.length > 0) this.store.set({ demosBrought: this.state.demosBrought + 1 });
     if (brought.kept > 0) said.push(this.text("finds.kept", { count: brought.kept }));
     if (brought.remembered === 1) said.push(this.text("finds.rememberedOne"));
@@ -743,9 +749,43 @@ export class App {
     return this.state.turning[title] ?? this.state.consoles[title]?.port ?? false;
   }
 
-  /** Draws a title sharper than the console did, or just like it. */
-  async chooseConsoleSharp(title: string, sharp: boolean): Promise<void> {
-    await commands.chooseConsoleSharp(title, sharp);
+  /** The files of a game are being changed: one click after the other. */
+  #swapping = false;
+
+  /** Plays a title with the release of its port or its patch that the user
+   *  brought, or with the one Deck16 knows. One that was never set up is set up first. */
+  async chooseTried(title: string, tried: boolean): Promise<void> {
+    if (this.#swapping) return;
+    this.#swapping = true;
+    try {
+      await commands.chooseTried(title, tried);
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+    this.#swapping = false;
+    await this.refreshInstalled();
+    if (waitsForTrial(this.state.consoles[title])) this.install(title);
+  }
+
+  async removeTried(title: string): Promise<void> {
+    if (this.#swapping) return;
+    this.#swapping = true;
+    try {
+      await commands.removeTried(title);
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
+    this.#swapping = false;
+    await this.refreshInstalled();
+  }
+
+  /** How finely the game of a console is drawn from its next start on. */
+  async chooseConsolePicture(title: string, picture: ConsolePicture): Promise<void> {
+    try {
+      await commands.chooseConsolePicture(title, picture);
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+    }
     await this.#refreshConsoles();
   }
 
@@ -755,7 +795,7 @@ export class App {
     if (!state) return toast(this.text("error.install-not-possible"));
     if (show) this.choose(title, "play");
     if (!isComplete(state)) return toast(this.text("console.taken", { game: this.nameOf(title) }));
-    if (!state.ready) this.install(title);
+    if (!state.ready || waitsForTrial(state)) this.install(title);
   }
 
   /** Brings a pack of better textures. Its page opens in the browser, and as

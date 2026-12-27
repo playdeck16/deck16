@@ -84,6 +84,8 @@ const OWN_4: &str = "UnrealTournament/Saved";
 /// what Deck16 lays beside it, see `packaging/wine/near.c`.
 const RECORD_4: &str = "-Deck16Record";
 const SHOW_4: &str = "-Deck16Replay=";
+/// And to show its pictures a second.
+const COUNT_4: &str = "-Deck16Fps";
 
 /// Whether that is there to be laid beside the game: it comes with the app
 /// for the Mac. The tests go without the file.
@@ -740,7 +742,12 @@ pub fn record(
 /// of these has for it. On Windows only: a Mac shows that by itself, see
 /// [`crate::wine::count_pictures`].
 pub fn count_pictures(game: &str, place: &Place, arguments: &mut Vec<String>) -> io::Result<()> {
-    if let Some(folder) = run_in(game, place).filter(|_| cfg!(windows)) {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    if game == "ut4" {
+        arguments.push(COUNT_4.to_owned());
+    } else if let Some(folder) = run_in(game, place) {
         run_at_start(folder, &line(game, "stat fps"), arguments)?;
     }
     Ok(())

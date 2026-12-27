@@ -132,6 +132,20 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         lay_fonts_99(&mut user);
         if wish.os == Os::Windows {
             lay_steps_99(&mut user);
+            let height = wish.display.map_or(0, |display| match wish.screen {
+                Some(Screen::Window) => display.size.1 / 4 * 3,
+                _ => display.size.1,
+            });
+            // The pictures a second: letters of eight points otherwise, on
+            // every screen.
+            let times = (f64::from(height) / 360.0).round().clamp(1.0, 6.0);
+            let usual = Some("-1");
+            game.set(
+                "Render.Render",
+                "StatScaleFactor",
+                &format!("{times:.1}"),
+                usual,
+            );
         }
     }
     if matches!(wish.game, "ut99" | "ut2004") && wish.large {

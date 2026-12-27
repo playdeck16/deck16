@@ -465,3 +465,17 @@ test("a spin goes on over several swipes of a finger, a shake does not", () => {
   }
   assert.equal(upset, "dizzy");
 });
+
+test("many demos are found by their name and sorted into months", async () => {
+  const { byMonth } = await import("../src/data/by-month.ts");
+  const month = (time: number) => new Date(time * 1000).toISOString().slice(0, 7);
+  const demos = Array.from({ length: 300 }, (_, i) => ({
+    name: `${i % 3 ? "DM-Turbine" : "CTF-Face"}_${i}`, time: 1_797_700_000 - i * 86_400,
+  }));
+  const all = byMonth(demos, "", month);
+  assert.equal(all.flatMap(([, of]) => of).length, 300);
+  assert.deepEqual(all.map(([name]) => name), [...all.map(([name]) => name)].sort().reverse());
+  const found = byMonth(demos, " ctf 29", month).flatMap(([, of]) => of.map(({ name }) => name));
+  assert.deepEqual(found, ["CTF-Face_129", "CTF-Face_291", "CTF-Face_294", "CTF-Face_297"]);
+  assert.deepEqual(byMonth(demos, "nothing", month), []);
+});

@@ -17,6 +17,7 @@ use crate::emulator::port::Port;
 use crate::emulator::recognise::{self, Console, Found, SystemFile};
 use crate::emulator::set_up::GAMES_DIR_NAME;
 use crate::emulator::set_up::{with_folders, with_folders_and_closed};
+use crate::emulator::trial::{self, Release};
 use crate::emulator::{Consoles, Taken, DIR_NAME};
 use crate::extract::program::{self, Kinds};
 use crate::extract::{
@@ -29,6 +30,7 @@ use crate::install::{
 use crate::known::{self, Known, Near, Part};
 use crate::mods::told::{self, Told};
 use crate::mods::{self, stock, umod};
+use crate::patch_trial::{self, Patch};
 use crate::platform::Os;
 use crate::play::{self, Extra, Installed};
 use crate::wine;
@@ -132,6 +134,22 @@ pub enum What {
         installed: bool,
         /// It is among the recordings of the game already.
         there: bool,
+    },
+    /// A release of a port that Deck16 has not tried.
+    Trial {
+        title: String,
+        version: String,
+        #[serde(skip)]
+        release: Release,
+    },
+    /// A patch of a game that Deck16 has not tried.
+    NewerPatch {
+        game: String,
+        version: String,
+        /// The game is there to take it.
+        installed: bool,
+        #[serde(skip)]
+        patch: Patch,
     },
     /// A disc that can only be told once it is unpacked.
     Disc,
@@ -566,6 +584,8 @@ fn look_files(
             folders.push((description.clone(), folder.to_owned(), size, files));
         }
     }
+    // And so are those of a port that was unpacked before.
+    let brought = unpacked_releases(&all, files);
     let files_in_all = all.len().max(1) as u64;
     let marked = marked_for(all.iter().filter_map(|file| file.file_name()?.to_str()));
     for (index, file) in all.into_iter().enumerate() {
@@ -581,6 +601,19 @@ fn look_files(
         let track =
             |(start, tracks): &(PathBuf, Vec<PathBuf>)| *start != file && tracks.contains(&file);
         if is_later_volume(&file) || seen.contains(&file) || tracks.iter().any(track) {
+            continue;
+        }
+        let port = brought
+            .iter()
+            .find(|(folder, _)| file.starts_with(folder) && !trial::is_image(&file));
+        if let Some((folder, release)) = port {
+            let what = trial_of(release);
+            if !finds.iter().any(|find| find.what == what) {
+                let mut inside = files_below(folder);
+                inside.retain(|file| !trial::is_image(file));
+                let source = Source::Files(vec![folder.clone()]);
+                finds.push(find(file_name(folder), size_of(&inside), what, source));
+            }
             continue;
         }
         let folder = folders
@@ -626,6 +659,11 @@ fn look_files(
             .ok()
             .flatten();
             let known = sum.and_then(|sum| context.known.iter().find(|known| known.sha256 == sum));
+            // One that Deck16 does not install itself can be tried.
+            let known = known.filter(|known| {
+                !(patch_trial::POSSIBLE && known.preview)
+                    || patch_trial::in_archive(&file, &mut || watch(&now)).is_none()
+            });
             if let Some(known) = known {
                 let what = What::Download {
                     part: known.part,
@@ -636,6 +674,47 @@ fn look_files(
                 finds.push(find(name, size, what, Source::Files(vec![file])));
                 continue;
             }
+        }
+        let release = (trial::POSSIBLE && is_archive(&file))
+            .then(|| trial::in_archive(&file, &mut || watch(&now)))
+            .flatten();
+        if let Some(release) = release {
+            let source = Source::Packed {
+                archive: file,
+                entries: Vec::new(),
+            };
+            finds.push(find(name, size, trial_of(&release), source));
+            continue;
+        }
+        let patch = (patch_trial::POSSIBLE && is_archive(&file))
+            .then(|| patch_trial::in_archive(&file, &mut || watch(&now)))
+            .flatten()
+            .filter(|patch| {
+                // What comes before the one Deck16 lays is no step forward.
+                let ours = context.known.iter().find(|known| {
+                    known.part == Part::Patch
+                        && known.of == patch.game
+                        && known.is_for(Os::current())
+                        && !known.preview
+                });
+                !ours.is_some_and(|ours| {
+                    let ours = patch_trial::version_in(&ours.name);
+                    patch_trial::is_older(&patch.version, &ours)
+                })
+            });
+        if let Some(patch) = patch {
+            let what = What::NewerPatch {
+                game: patch.game.to_owned(),
+                version: patch.version.clone(),
+                installed: context.place(patch.game).is_some(),
+                patch,
+            };
+            let source = Source::Packed {
+                archive: file,
+                entries: Vec::new(),
+            };
+            finds.push(find(name, size, what, source));
+            continue;
         }
         let near = known::near(&context.known, &name, size, Os::current()).map(|near| match near {
             Near::Changed(known) => Note::Changed {
@@ -875,6 +954,34 @@ fn look_files(
         finds.push(found);
     }
     finds
+}
+
+fn trial_of(release: &Release) -> What {
+    What::Trial {
+        title: release.title.to_owned(),
+        version: release.version.clone(),
+        release: release.clone(),
+    }
+}
+
+/// The releases of ports among files that lie there unpacked, and their
+/// folders. Only a folder that was dropped, or is in one that was: beside a
+/// single file can lie anything.
+fn unpacked_releases(files: &[PathBuf], dropped: &[PathBuf]) -> Vec<(PathBuf, Release)> {
+    if !trial::POSSIBLE {
+        return Vec::new();
+    }
+    let names: Vec<String> = files
+        .iter()
+        .map(|file| file.to_string_lossy().into_owned())
+        .collect();
+    trial::recognise_all(names.iter().map(String::as_str), "")
+        .into_iter()
+        .map(|release| (PathBuf::from(release.top.trim_end_matches('/')), release))
+        .filter(|(folder, _)| {
+            folder.is_dir() && dropped.iter().any(|dropped| folder.starts_with(dropped))
+        })
+        .collect()
 }
 
 /// Looks into one archive, and unpacks it to look at it like a folder where
@@ -1712,7 +1819,7 @@ fn open(
     let ended = !watch(&told);
     filling.done();
     if done.is_err() || ended {
-        let _ = fs::remove_dir_all(&folder);
+        let _ = crate::patient::remove_dir_all(&folder);
         return None;
     }
     if archive.starts_with(&room) {
@@ -1737,7 +1844,7 @@ fn forget_opened(context: &Context) {
             .ok()
             .and_then(|at| at.elapsed().ok());
         if age.is_some_and(|age| age > young) {
-            let _ = fs::remove_dir_all(entry.path());
+            let _ = crate::patient::remove_dir_all(entry.path());
         }
     }
 }
@@ -1858,7 +1965,7 @@ fn packages_within(
             ));
         }
     }
-    let _ = fs::remove_dir_all(&work);
+    let _ = crate::patient::remove_dir_all(&work);
     found
 }
 
@@ -1939,6 +2046,22 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
                 let emulator = crate::emulator::set_up::to_fetch(title, &context.data_dir);
                 (if packed { content } else { 0 }, emulator)
             }
+            // The archive says neither; unpacked it is three times as large.
+            // On another disk than the one that is compared with. There it is
+            // looked for when it is laid.
+            What::NewerPatch { game, .. } => {
+                let disk = |path: &Path| {
+                    path.components()
+                        .next()
+                        .map(|part| part.as_os_str().to_owned())
+                };
+                let there = context
+                    .place(game)
+                    .map(|game| disk(&game.place.install_dir));
+                let elsewhere = there.is_some_and(|there| there != disk(&context.data_dir));
+                (if elsewhere { 0 } else { find.size * 4 }, None)
+            }
+            What::Trial { title, .. } => (Port::tried_space(title).max(find.size), None),
             What::Disc | What::System { .. } if packed => (content, None),
             What::Download {
                 installs: true,
@@ -2031,6 +2154,11 @@ fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
                     find.note = Some(Note::OtherSystem { systems });
                 }
                 (here, None)
+            }
+            What::Trial { .. } => (true, None),
+            What::NewerPatch { game, .. } => {
+                // The files of a game that is open cannot be changed.
+                (context.place(game).is_some_and(|game| !game.running), None)
             }
             What::OtherGame { .. } | What::Unknown => (false, None),
         };
@@ -2135,6 +2263,8 @@ pub struct Brought {
     pub kept: u32,
     /// Names of finds that turned out to be nothing Deck16 knows.
     pub nothing: Vec<String>,
+    /// Games with a newer patch now, and which.
+    pub patches: Vec<(String, String)>,
     /// Files Deck16 will use from where they are and not fetch.
     pub remembered: u32,
 }
@@ -2160,6 +2290,7 @@ pub fn bring(
         !matches!(find.what, What::Game { .. } | What::Textures { .. })
             && (find.target.is_some()
                 || matches!(find.source, Source::Packed { .. })
+                || matches!(find.what, What::Trial { .. })
                 || (copy && find.copies.is_some()))
     };
     let total: u64 = chosen.iter().filter(slow).map(|find| find.size).sum();
@@ -2209,7 +2340,7 @@ pub fn bring(
                 };
                 let work = context.data_dir.join("dropped");
                 let (added, kept) = add_parts(source, &place, &work, &mut watch);
-                let _ = fs::remove_dir_all(&work);
+                let _ = crate::patient::remove_dir_all(&work);
                 cancel.check()?;
                 let (added, kept) = (added?, kept);
                 *brought.added.entry(game.clone()).or_default() += added;
@@ -2243,6 +2374,21 @@ pub fn bring(
                 }
                 continue;
             }
+            (What::NewerPatch { game, patch, .. }, source) => {
+                let (Some(installed), Some(archive)) = (context.place(game), source.files().pop())
+                else {
+                    continue;
+                };
+                patch_trial::take(patch, &archive, &installed.place, cancel, &mut watch)?;
+                brought.patches.push((game.clone(), patch.version.clone()));
+            }
+            (What::Trial { title, release, .. }, source) => {
+                let from = source.files().pop().unwrap_or_default();
+                trial::take(release, &from, &context.data_dir, cancel, &mut watch)?;
+                Consoles::change(&context.data_dir, |now| now.choose_port(title, true))
+                    .map_err(write_error(&context.data_dir))?;
+                brought.titles.push(title.clone());
+            }
             (What::ConsoleGame { title, .. }, Source::Files(files))
                 if context.has_copy(&consoles, &find.what, files) =>
             {
@@ -2271,7 +2417,7 @@ pub fn bring(
                         _ => None,
                     };
                     if title.is_none() {
-                        let _ = fs::remove_dir_all(&folder);
+                        let _ = crate::patient::remove_dir_all(&folder);
                     }
                     filling.done();
                     copied?;
@@ -2303,7 +2449,7 @@ pub fn bring(
                 // Nothing in it, a failure, or stopped by the user: what is
                 // there so far goes again.
                 if cancel.check().is_err() || !matches!(taken, Ok(Some(_))) {
-                    let _ = fs::remove_dir_all(&folder);
+                    let _ = crate::patient::remove_dir_all(&folder);
                 }
                 filling.done();
                 cancel.check()?;
@@ -2505,7 +2651,7 @@ fn add_parts(
         let files = match source {
             Source::Files(files) => files.clone(),
             Source::Packed { archive, .. } => {
-                let _ = fs::remove_dir_all(work);
+                let _ = crate::patient::remove_dir_all(work);
                 enough_space(work, &volumes(archive))?;
                 let mut wanted =
                     |path: &str| is_part(path) || has(path, ARCHIVES) || has(path, &["exe"]);
@@ -2604,6 +2750,7 @@ mod tests {
                     running: false,
                     needs_key: false,
                     takes_key: false,
+                    tried: None,
                     extras: Vec::new(),
                     place: play::Place {
                         install_dir: dir.join(game),
@@ -2846,6 +2993,7 @@ mod tests {
             part: Part::Patch,
             of: "ut99".to_owned(),
             systems: vec![os],
+            preview: false,
         };
         let other = match Os::current() {
             Os::Windows => Os::Linux,
@@ -2917,6 +3065,7 @@ mod tests {
             part: Part::Disc,
             of: "ut99".to_owned(),
             systems: Vec::new(),
+            preview: false,
         }];
         context.discs = vec![Ready {
             game: "ut99".to_owned(),

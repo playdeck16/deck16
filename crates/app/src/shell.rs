@@ -17,6 +17,7 @@ use deck16_core::disc;
 use deck16_core::drive::{self, Inserted, Missing, Mounted, Way};
 use deck16_core::dropped::{self, Find};
 use deck16_core::early_pads;
+use deck16_core::emulator::picture::Picture;
 use deck16_core::emulator::{self, Consoles, Emulator, TitleState};
 use deck16_core::fine::{self, Fine};
 use deck16_core::install::own::{self, Brought};
@@ -29,6 +30,7 @@ use deck16_core::measure;
 use deck16_core::mods::{self, Mods};
 use deck16_core::needs;
 use deck16_core::online;
+use deck16_core::patch_trial;
 use deck16_core::platform::Os;
 use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
 use deck16_core::quick::{self, Beginning, QuickStart};
@@ -39,7 +41,7 @@ use deck16_core::servers::{
     ahead, listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
 };
 use deck16_core::settings::{self, Settings};
-use deck16_core::style::{self, Offer, Profile, Style, Styles, Tuning, Wish};
+use deck16_core::style::{self, Effects, Offer, Profile, Style, Styles, Tuning, Wish};
 use deck16_core::vault::{pick_picture, Vault, VaultError};
 use deck16_core::versions;
 use deck16_core::wine;
@@ -60,7 +62,8 @@ use crate::session::{GameEnd, Session};
 const LINKS: &str = include_str!("../links.json");
 
 /// Codes of the errors that come from this shell and not from the core.
-pub const ERROR_CODES: [&str; 10] = [
+pub const ERROR_CODES: [&str; 11] = [
+    "version-not-changed",
     "demo-gone",
     "demo-name",
     "demo-not-changed",
@@ -91,6 +94,10 @@ const AT_ITS_START: u64 = 20;
 
 /// How long a game may take to end by itself.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// For Unreal Tournament 4: on a slow computer 10 seconds were too short for
+/// it in several starts. After one that was cut off hard, its sign-in was
+/// refused at the next start, so it may be that it writes that as it ends.
+const PATIENCE_UT4: Duration = Duration::from_secs(40);
 /// The same for an emulator, which may have to write the saves of a console.
 const PATIENCE_EMULATOR: Duration = Duration::from_secs(20);
 /// For an emulator that does not end when asked: RPCS3 plays on behind
@@ -148,6 +155,8 @@ pub struct BroughtView {
     pub nothing: Vec<String>,
     /// Files Deck16 will use from where they are and not fetch.
     pub remembered: u32,
+    /// Games with a newer patch now, and which.
+    pub patches: Vec<(String, String)>,
     /// What went into the library of mods.
     pub mods: Vec<BroughtMod>,
     /// How many recorded matches went to which game.
@@ -538,6 +547,18 @@ impl Shell {
         self.logged("expert-file", error)
     }
 
+    fn swap_error(&self, error: std::io::Error) -> ErrorInfo {
+        let error = ErrorInfo {
+            code: match error.kind() {
+                std::io::ErrorKind::ResourceBusy => "remove-while-running",
+                _ => "version-not-changed",
+            },
+            message: error.to_string(),
+            details: Vec::new(),
+        };
+        self.logged("version-not-changed", error)
+    }
+
     pub fn expert_read(&self, game: &str, path: &Path) -> Result<String, ErrorInfo> {
         deck16_core::expert::read(self.catalog()?, &self.data_dir, game, path)
             .map_err(|error| self.expert_error(error))
@@ -747,7 +768,14 @@ impl Shell {
 
     /// The games found on this machine, however they got there.
     pub fn installed_games(&self) -> Result<Vec<Installed>, ErrorInfo> {
-        Ok(play::find_all(self.catalog()?))
+        for error in patch_trial::settle_all(self.catalog()?) {
+            self.write(Level::Warning, "patch-not-settled", &error.to_string());
+        }
+        let mut installed = play::find_all(self.catalog()?);
+        for one in &mut installed {
+            one.tried = patch_trial::state(&one.place);
+        }
+        Ok(installed)
     }
 
     /// What removing a game would take away, if Deck16 installed it.
@@ -782,7 +810,18 @@ impl Shell {
             self.mods
                 .all_off(&installed)
                 .map_err(|error| self.logged("mods-not-off", ErrorInfo::from(&error)))?;
-            remove::remove(&installed, &self.data_dir, keep_settings)
+            // So that the files go which the installation is known to have.
+            // Also one on its way back, which may not have got there yet, and
+            // one whose note cannot be read right now: that ends it here.
+            let newer = patch_trial::state(&installed.place).is_some_and(|patch| patch.used);
+            patch_trial::choose(&installed.place, false).map_err(|error| self.swap_error(error))?;
+            let removed = remove::remove(&installed, &self.data_dir, keep_settings);
+            if removed.is_ok() {
+                patch_trial::forget(&installed.place.install_dir);
+            } else if newer {
+                let _ = patch_trial::choose(&installed.place, true);
+            }
+            removed
         };
         let freed =
             freed.map_err(|error| self.logged("game-not-removed", ErrorInfo::from(&error)))?;
@@ -998,7 +1037,7 @@ impl Shell {
         self.write(
             Level::Info,
             "drop-taken",
-            &format!("{games:?} {:?}", brought.titles),
+            &format!("{games:?} {:?} {:?}", brought.titles, brought.patches),
         );
         Ok(BroughtView {
             games,
@@ -1006,6 +1045,7 @@ impl Shell {
             added: brought.added.into_iter().collect(),
             kept: brought.kept,
             nothing,
+            patches: brought.patches,
             remembered: brought.remembered,
             mods,
             recordings: brought.recordings.into_iter().collect(),
@@ -1101,17 +1141,53 @@ impl Shell {
         self.change_consoles(|consoles| consoles.choose_port(title, port))
     }
 
-    /// Draws a title sharper than the console did, or just like it.
-    pub fn choose_console_sharp(&self, title: &str, sharp: bool) -> Result<(), ErrorInfo> {
-        self.change_consoles(|consoles| consoles.choose_sharp(title, sharp))
+    /// An installed game that is not open: its files can be changed.
+    fn closed_game(&self, game: &str) -> Result<Installed, ErrorInfo> {
+        let installed = play::find(self.catalog()?, game)
+            .ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(game.to_owned())))?;
+        if installed.running {
+            return Err(ErrorInfo::from(&PlayError::AlreadyRunning(game.to_owned())));
+        }
+        Ok(installed)
+    }
+
+    /// Plays a title with the release of its port or its patch that the user
+    /// brought, or with the one Deck16 knows.
+    pub fn choose_tried(&self, title: &str, tried: bool) -> Result<(), ErrorInfo> {
+        if Emulator::for_title(title).is_some() {
+            return emulator::trial::choose(title, &self.data_dir, tried).map_err(not_kept);
+        }
+        let installed = self.closed_game(title)?;
+        self.write(
+            Level::Info,
+            "patch-chosen",
+            &format!("{title}: newer {tried}"),
+        );
+        patch_trial::choose(&installed.place, tried).map_err(|error| self.swap_error(error))
+    }
+
+    /// Takes the release away that the user brought.
+    pub fn remove_tried(&self, title: &str) -> Result<(), ErrorInfo> {
+        let removed = if Emulator::for_title(title).is_some() {
+            emulator::trial::remove(title, &self.data_dir)
+        } else {
+            patch_trial::remove(&self.closed_game(title)?.place)
+        };
+        removed.map_err(|error| self.swap_error(error))
+    }
+
+    /// How finely a title is drawn from its next start on.
+    pub fn choose_console_picture(&self, title: &str, picture: Picture) -> Result<(), ErrorInfo> {
+        match Consoles::load(&self.data_dir).port_of(title) {
+            Some(port) => port
+                .choose_picture(&self.data_dir, picture)
+                .map_err(not_kept),
+            None => self.change_consoles(|consoles| consoles.choose_picture(title, picture)),
+        }
     }
 
     fn change_consoles(&self, change: impl FnOnce(&mut Consoles)) -> Result<(), ErrorInfo> {
-        Consoles::change(&self.data_dir, change).map_err(|error| ErrorInfo {
-            code: "io-error",
-            message: format!("the choice cannot be kept: {error}"),
-            details: Vec::new(),
-        })
+        Consoles::change(&self.data_dir, change).map_err(not_kept)
     }
 
     /// Notes which discs are in the drives. Answers with whether that is news
@@ -1779,7 +1855,14 @@ impl Shell {
                     let built = built.as_deref().unwrap_or(port.version);
                     format!("{game} with {} {built}", port.name)
                 }
-                None => format!("{game} with {} {}", emulator.name, emulator.version_here()),
+                // Not always the newest: the user can go back to the one before.
+                None => {
+                    let newest = emulator.version_here();
+                    let versions = versions::Versions::load(&self.data_dir);
+                    let used = versions.in_use(&emulator.id, newest, &self.data_dir);
+                    let used = used.map_or(newest, |kept| kept.version.as_str());
+                    format!("{game} with {} {used}", emulator.name)
+                }
             };
             self.write(Level::Info, "game-started", &message);
             let patience = match emulator.id.as_str() {
@@ -1799,11 +1882,15 @@ impl Shell {
             }
             return Ok(Vec::new());
         }
+        // A game whose program was on its way when Deck16 ended is not found
+        // before. What fails here is told below.
+        let _ = patch_trial::settle_all(self.catalog()?);
         let mut installed = play::find(self.catalog()?, game)
             .ok_or_else(|| refused(PlayError::NotInstalled(game.to_owned())))?;
         // Still open where Deck16 was closed before the game was.
         if !installed.running {
             self.put_mutators_back(game);
+            patch_trial::settle(&installed.place).map_err(|error| self.swap_error(error))?;
         }
         // A start in the menu of the game, where a match can begin with
         // everything that was chosen there.
@@ -2005,6 +2092,16 @@ impl Shell {
             later = (told == demos::Told::Later).then(|| demos::asked_for(demo));
             shown = Some((told, demo.clone()));
         }
+        if ready && is_xmp {
+            // It is played as sharp or as plain as the game it belongs to.
+            let effects = match styles.last.get(game) {
+                Some(Style::Remastered) => styles.tuning(game).effects,
+                _ => Effects::Standard,
+            };
+            if let Err(error) = fine::prepare_xmp(&self.data_dir, &installed.place, effects) {
+                self.write(Level::Warning, "fine-not-set", &format!("xmp: {error}"));
+            }
+        }
         if ready && !apart {
             let wish = fine::Wish {
                 game,
@@ -2051,10 +2148,7 @@ impl Shell {
                 }
             }
         }
-        let counts = Fine::load(&self.data_dir)
-            .games
-            .get(game)
-            .is_some_and(|choice| choice.show_fps);
+        let counts = fine::shows_fps(&self.data_dir, game);
         if ready && counts && !measured {
             if let Err(error) = demos::count_pictures(game, &place, &mut first) {
                 self.write(Level::Warning, "pictures-not-counted", &error.to_string());
@@ -2121,12 +2215,7 @@ impl Shell {
             wine::screen_is_sharp(display.sharp);
         }
         let counted = Fine::load(&self.data_dir);
-        wine::show_pictures(
-            counted
-                .games
-                .get(game)
-                .is_some_and(|choice| choice.show_fps),
-        );
+        wine::show_pictures(fine::shows_fps(&self.data_dir, game));
         let hertz = display
             .filter(|_| !measured)
             .and_then(|display| display.hertz);
@@ -2271,7 +2360,12 @@ impl Shell {
             let _ = self.servers.joined(game, address);
         }
         let rescue = (!apart && !follows).then(|| (installed.place.clone(), remastered));
-        self.follow(game, child, PATIENCE, rescue, shown);
+        let patience = if game == "ut4" && cfg!(windows) {
+            PATIENCE_UT4
+        } else {
+            PATIENCE
+        };
+        self.follow(game, child, patience, rescue, shown);
         Ok(left_out)
     }
 
@@ -2461,7 +2555,10 @@ impl Shell {
             }
             fine::now(&self.data_dir, place, &wish)
         });
-        let can = fine::GAMES.into_iter().map(|game| (game, fine::can(game)));
+        let can = fine::GAMES
+            .into_iter()
+            .chain(fine::CONSOLES)
+            .map(|game| (game, fine::can(game)));
         FineView {
             fine,
             can: can.collect(),
@@ -3163,6 +3260,14 @@ impl Shell {
 
 pub fn links() -> BTreeMap<String, String> {
     serde_json::from_str(LINKS).expect("links.json is a list of names and addresses")
+}
+
+fn not_kept(error: std::io::Error) -> ErrorInfo {
+    ErrorInfo {
+        code: "io-error",
+        message: format!("the choice cannot be kept: {error}"),
+        details: Vec::new(),
+    }
 }
 
 #[cfg(test)]

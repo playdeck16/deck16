@@ -297,11 +297,75 @@
   display: grid;
 }
 
-/* All of them: leafed through inside the card. */
-.demo-list.all {
-  max-height: min(236px, 30vh);
-  padding-right: 8px;
+/* All of them, in a window of their own. */
+.archive {
+  display: grid;
+  gap: 12px;
+}
+
+.archive-search {
+  width: 100%;
+  padding: 10px 14px;
+  font: inherit;
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.05);
+  border: 1px solid var(--line);
+}
+
+.archive-search:focus {
+  background: rgb(255 255 255 / 0.12);
+  outline: none;
+}
+
+.archive-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  font-size: 14px;
+  color: #a9b5bd;
+}
+
+.archive-bar label,
+.archive-month {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.archive-bar .actions {
+  align-items: center;
+}
+
+/* Only the list moves; what is chosen stays in sight. */
+.archive-list {
+  height: calc(100vh - 340px);
+  padding-right: 10px;
   overflow-y: auto;
+}
+
+.archive-month {
+  padding: 16px 0 8px;
+}
+
+.archive-month span {
+  font-size: 13px;
+  color: #a9b5bd;
+}
+
+.archive-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+}
+
+.archive-row > .demo {
+  flex: 1;
+  min-width: 0;
+  border-top: 0;
 }
 
 .demo {

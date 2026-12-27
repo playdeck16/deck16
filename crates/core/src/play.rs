@@ -434,6 +434,9 @@ pub struct Installed {
     /// What else can be started here that belongs to the game.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extras: Vec<Extra>,
+    /// A newer patch that the user brought.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tried: Option<crate::patch_trial::TriedPatch>,
     #[serde(skip)]
     pub place: Place,
 }
@@ -460,15 +463,24 @@ pub fn find_all(catalog: &Catalog) -> Vec<Installed> {
         .collect()
 }
 
-fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Option<Installed> {
-    let mut candidates = catalog
+/// Where a game can be on this machine, whether it is there or not.
+pub(crate) fn every_place(catalog: &Catalog, game: &str) -> Vec<Place> {
+    candidates(catalog, game, Os::current(), Arch::current(), &environment)
+}
+
+fn candidates(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Vec<Place> {
+    let known = catalog
         .game(game)
         .map(|game| places(game, os, arch, env))
         .unwrap_or_default();
-    if candidates.is_empty() {
-        candidates = places_beyond_the_catalog(game, os, env);
+    match known.is_empty() {
+        true => places_beyond_the_catalog(game, os, env),
+        false => known,
     }
-    let mut there: Vec<Place> = candidates
+}
+
+fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Option<Installed> {
+    let mut there: Vec<Place> = candidates(catalog, game, os, arch, env)
         .into_iter()
         .filter(|place| place.executable.is_file())
         .collect();
@@ -500,6 +512,7 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
         running,
         needs_key: false,
         takes_key: false,
+        tried: None,
         extras,
         place,
     })
@@ -1124,6 +1137,7 @@ mod tests {
             running: false,
             needs_key: false,
             takes_key: false,
+            tried: None,
             extras: Vec::new(),
             place: Place {
                 install_dir: dir.path().into(),
@@ -1169,6 +1183,7 @@ mod tests {
             running: false,
             needs_key: false,
             takes_key: false,
+            tried: None,
             extras: Vec::new(),
             place: Place {
                 install_dir: dir.path().into(),

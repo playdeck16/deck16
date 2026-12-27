@@ -35,20 +35,22 @@ pub(super) fn set_up(
     let root = port.root(data_dir);
     let program = port.program(data_dir);
     let name = program.file_name().ok_or(InstallError::NoPlace)?;
-    unpack(
-        port.file,
-        &[(port.top, &root)],
-        &name.to_string_lossy(),
-        &[],
-        &data_dir.join(DOWNLOADS_DIR_NAME),
-        cancel,
-        &mut |now| {
-            tell(Progress {
-                overall: now.overall / 2,
-                ..now
-            });
-        },
-    )?;
+    if !port.is_tried() {
+        unpack(
+            port.file,
+            &[(port.top, &root)],
+            &name.to_string_lossy(),
+            &[],
+            &data_dir.join(DOWNLOADS_DIR_NAME),
+            cancel,
+            &mut |now| {
+                tell(Progress {
+                    overall: now.overall / 2,
+                    ..now
+                });
+            },
+        )?;
+    }
     tell(at(Step::Unpack, 550, 0, 0));
     let mut check = command(&program, disc);
     check.arg("--check-game");
@@ -101,15 +103,29 @@ pub(super) fn play(
     screen: Screen,
 ) -> Result<Child, PlayError> {
     if let Some(file) = settings(port.title) {
-        let before = fs::read_to_string(&file).unwrap_or_default();
-        if let Some(after) = shown_in(&before, screen == Screen::Window) {
+        let mut text = fs::read_to_string(&file).unwrap_or_default();
+        let before = text.clone();
+        if let Some(first) = super::picture::first(&text, crate::card::is_modest()) {
+            text = first;
+        }
+        if let Some(shown) = shown_in(&text, screen == Screen::Window) {
+            text = shown;
+        }
+        let counted = crate::fine::shows_fps(data_dir, port.title).to_string();
+        if super::picture::top_value(&text, COUNTER) != Some(counted.as_str()) {
+            text = super::picture::with_top_value(&text, COUNTER, &counted);
+        }
+        if text != before {
             // Where that cannot be written, it opens as it did last time.
             let folder = file.parent().unwrap_or(&file);
-            let _ = fs::create_dir_all(folder).and_then(|()| fs::write(&file, after));
+            let _ = fs::create_dir_all(folder).and_then(|()| fs::write(&file, text));
         }
     }
     launch(command(&port.program(data_dir), disc))
 }
+
+/// Its pictures a second in a corner.
+const COUNTER: &str = "fps_counter";
 
 /// Where it keeps what was chosen in its own menu.
 pub(super) fn settings(title: &str) -> Option<PathBuf> {
@@ -130,14 +146,8 @@ fn shown_in(before: &str, window: bool) -> Option<String> {
     if now.is_some_and(|line| line.contains("windowed")) == window {
         return None;
     }
-    let wanted = format!(
-        "{KEY} = '{}'",
-        if window { "windowed" } else { "borderless" }
-    );
-    // Before everything else: what comes later may belong to a table.
-    let others = before.lines().filter(|line| !is_key(line));
-    let lines: Vec<&str> = std::iter::once(wanted.as_str()).chain(others).collect();
-    Some(lines.join("\n") + "\n")
+    let wanted = if window { "'windowed'" } else { "'borderless'" };
+    Some(super::picture::with_top_value(before, KEY, wanted))
 }
 
 #[cfg(test)]

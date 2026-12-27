@@ -18,12 +18,20 @@ import { toast } from "./toast.ts";
 
 export const PLAIN: FineChoice = {
   view: null, pace: null, slowLine: false, record: false,
-  sensitivity: null, invert: null, music: null, effects: null, voice: null, sync: null, showFps: false,
+  sensitivity: null, invert: null, music: null, effects: null, voice: null, sync: null, fps: null,
   size: null, level: null, quickMaps: false,
 };
 
 /** Whether there is anything to choose for a game. */
 export const FINE_GAMES: readonly string[] = ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"];
+
+/** The games of consoles that can show their pictures a second, if nothing
+ *  else. The two Championships do as programs of their own. */
+export const countsPictures = (app: App, game: string): boolean => {
+  const title = app.state.consoles[game];
+  return app.start.build.os === "windows"
+    && (["ps2", "dc", "ut3ps3"].includes(game) || (["uc", "uc2"].includes(game) && title?.port === true));
+};
 
 const LOUD = { music: "fine.music", effects: "fine.effects", voice: "fine.voice" } as const;
 
@@ -234,7 +242,9 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
         ? row(
             app.text("fine.showFps"),
             app.text("fine.showFpsText"),
-            onOff(app.text("fine.showFps"), choice.showFps, (showFps) => change({ showFps })),
+            onOff(app.text("fine.showFps"), choice.fps ?? can.fps_at_first, (fps) =>
+              change({ fps: unlike(fps, can.fps_at_first) }),
+            ),
           )
         : null,
     ]);

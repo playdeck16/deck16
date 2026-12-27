@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// "HD" beside "Play": a game drawn sharper than it came, or not. For a PC
-// game that is better textures, which have to be fetched once; for a console
-// game it is how finely the emulator draws. It counts from the next start.
+// "HD" beside "Play": better textures, which have to be fetched once. It
+// counts from the next start.
 
 import type { App } from "../app.ts";
 import { h } from "../design/dom.ts";
@@ -73,11 +72,6 @@ export function askForTextures(app: App, game: string): void {
 
 /** The switch of a game that is there, or nothing if it has none. */
 export function hdSwitch(app: App, game: string): HTMLElement[] {
-  const sharp = app.state.consoles[game]?.sharp;
-  if (sharp !== undefined) {
-    const tip = app.text(sharp ? "hd.consoleOn" : "hd.consoleOff");
-    return [pill(app, sharp, tip, () => void app.chooseConsoleSharp(game, !sharp))];
-  }
   const offer = app.state.styles.games[game];
   if (!offer?.hd_textures) return [];
   const { tuning, hd_ready } = offer;

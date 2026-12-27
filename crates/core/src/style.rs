@@ -478,6 +478,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
 /// games keep sections they do not know.
 const NOTE: (&str, &str) = ("Deck16.Style", "Effects");
 
+#[derive(PartialEq, Eq)]
 enum File {
     Game,
     User,
@@ -528,8 +529,30 @@ impl Look {
 /// is forbidden on a server: all of it can be set in the games' own menus
 /// or files, and the servers' own rules still apply on top.
 fn looks(wish: &Wish) -> Vec<Look> {
+    looks_of(wish.game, wish.os, wish.tuning)
+}
+
+/// What a level sets that shows, for a game without a second pair of
+/// settings: whether it stands beside the user's keys, and where in the file.
+pub(crate) fn drawn(
+    game: &str,
+    os: Os,
+    effects: Effects,
+) -> impl Iterator<Item = (bool, &'static str, &'static str, &'static str)> {
+    looks_of(game, os, &Tuning::default())
+        .into_iter()
+        .filter_map(move |look| {
+            let value = match effects {
+                Effects::Full => look.full,
+                Effects::Clear => look.clear,
+                Effects::Standard => None,
+            }?;
+            Some((look.file == File::User, look.section, look.key, value))
+        })
+}
+
+fn looks_of(game: &str, os: Os, tuning: &Tuning) -> Vec<Look> {
     use File::{Game, User};
-    let Wish { game, tuning, .. } = *wish;
     let mut looks = Vec::new();
     let mut add = |file, section, key, usual, full, clear| {
         looks.push(Look {
@@ -541,7 +564,7 @@ fn looks(wish: &Wish) -> Vec<Look> {
             clear,
         });
     };
-    let device = choices(game, wish.os).map(|choices| {
+    let device = choices(game, os).map(|choices| {
         tuning
             .renderer
             .filter(|chosen| choices.renderers.contains(chosen))

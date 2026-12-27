@@ -9,9 +9,9 @@ import type { App } from "../app.ts";
 import { controllerRows, LOOK_SPEED_GAMES } from "../components/controller.ts";
 import { MEASURE_GAMES, measureRows } from "../components/measure.ts";
 import { expertRows } from "../components/expert.ts";
-import { FINE_GAMES, fineGroups } from "../components/fine.ts";
+import { countsPictures, FINE_GAMES, fineGroups } from "../components/fine.ts";
 import { button, segment } from "../components/controls.ts";
-import { LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset } from "../components/remastered.ts";
+import { consoleLevelText, consoleSwitch, LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset, triedSwitch } from "../components/remastered.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import type { Screen } from "../core/types.ts";
 import { systemOf } from "../data/titles.ts";
@@ -92,6 +92,17 @@ export function gameSettingsView(app: App): View {
       const level = app.state.levels[game.id] ?? "original";
       start.push(row(app.text("gameSettings.level"), app.text(`level.${level}`), levelSwitch(app, game.id)));
     }
+    const title = app.state.consoles[game.id];
+    if (installed && title?.levels) {
+      start.push(row(app.text("gameSettings.level"), consoleLevelText(app, title), consoleSwitch(app, title)));
+    }
+    const tried = installed && title?.port ? title.tried : undefined;
+    const patch = !title && installed?.tried;
+    if (patch) {
+      const known = game.availability.kind === "available" ? game.availability.build.version_name.replace(/^v/, "") : "";
+      start.push(row(app.text("game.patch"), app.text("trial.text"), triedSwitch(app, game.id, { ...patch, tested: known })));
+    }
+    if (tried) start.push(row(app.text("trial.title"), app.text("trial.text"), triedSwitch(app, game.id, tried)));
     const screen = app.state.gameScreens[game.id];
     start.push(
       row(
@@ -180,13 +191,13 @@ export function gameSettingsView(app: App): View {
         ? h("div", { class: "editions box-strip", role: "group", "aria-label": app.text("settings.boxArt") }, ...boxes)
         : null;
 
-    const fine = installed && FINE_GAMES.includes(game.id) ? fineGroups(app, game.id, { sound, exact }) : null;
+    const fine = installed && (FINE_GAMES.includes(game.id) || countsPictures(app, game.id)) ? fineGroups(app, game.id, { sound, exact }) : null;
     const playable = Boolean(installed || app.state.consoles[game.id]);
     const experts = h(
       "details",
       { class: "block more-about", open: exactOpen, on: { toggle: () => (exactOpen = experts.open) } },
       h("summary", {}, app.text("expert.title"), h("span", {}, app.text("expert.about"))),
-      fine && block(app.text("fine.title"), h("p", { class: "note" }, app.text("fine.lead")), fine.exact),
+      fine && FINE_GAMES.includes(game.id) && block(app.text("fine.title"), h("p", { class: "note" }, app.text("fine.lead")), fine.exact),
       installed && app.start.build.os !== "linux" && MEASURE_GAMES.includes(game.id)
         && block(app.text("measure.title"), h("p", { class: "note" }, app.text("measure.lead")), measureRows(app, game.id)),
     ) as HTMLDetailsElement;
@@ -218,7 +229,7 @@ export function gameSettingsView(app: App): View {
   return {
     element,
     update: (_, changed) => {
-      const watched = ["game", "boxes", "styles", "levels", "installed", "playing", "gameScreens", "rawInput", "voiceChat"] as const;
+      const watched = ["game", "boxes", "styles", "levels", "consoles", "installed", "playing", "gameScreens", "rawInput", "voiceChat"] as const;
       if (watched.some((key) => changed.has(key))) {
         const scrolled = element.scrollTop;
         draw();

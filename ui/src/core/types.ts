@@ -14,6 +14,8 @@ export interface ErrorInfo {
 export interface BuildInfo {
   app_id: string;
   app_version: string;
+  /** The number of a build that is only handed round to be tried. */
+  test_build?: string;
   os: Os;
   arch: string;
   profile: string;
@@ -264,6 +266,8 @@ export interface Installed {
   takes_key?: boolean;
   /** What else can be started that belongs to the game. */
   extras?: Extra[];
+  /** A newer patch that the user brought. */
+  tried?: { version: string; used: boolean };
 }
 
 // Defined in crates/core/src/emulator.
@@ -278,6 +282,8 @@ export type What =
   | { kind: "additions"; game: string; maps: number; files: number; installed: boolean }
   | { kind: "console-game"; title: string; console: Console }
   | { kind: "system"; file: SystemFile }
+  | { kind: "trial"; title: string; version: string }
+  | { kind: "newer-patch"; game: string; version: string; installed: boolean }
   | { kind: "recording"; game: string; sure: boolean; map: string | null; missing: string[]; installed: boolean; there: boolean }
   | { kind: "disc" }
   | { kind: "other-game"; console: Console; name: string }
@@ -351,6 +357,8 @@ export interface Brought {
   nothing: string[];
   /** Files Deck16 will use from where they are and not fetch. */
   remembered: number;
+  /** Games with a newer patch now, and which. */
+  patches: [string, string][];
   /** What went into the library of mods. */
   mods: BroughtMod[];
   /** How many recorded matches went to which game. */
@@ -416,11 +424,18 @@ export interface ConsoleTitle {
   port?: boolean;
   /** The other way to play it, which the user may try instead. */
   also?: string;
-  /** Drawn sharper than on the console, where that can be chosen. */
-  sharp?: boolean;
+  /** Another release of its port that the user brought. */
+  tried?: { tested: string; version: string; ready: boolean; used: boolean };
+  /** How finely it is drawn can be chosen. */
+  levels: boolean;
+  /** What is chosen; nothing where the player set it in the game itself. */
+  level?: ConsolePicture;
   /** The way it is played here takes a controller and nothing else. */
   needs_pad?: boolean;
 }
+
+/** The lines of the console, those of a computer, or those of a 4K screen. */
+export type ConsolePicture = "original" | "balanced" | "maximum";
 
 export type Extra = "napali" | "xmp";
 

@@ -275,6 +275,9 @@ pub struct BuildInfo {
     /// The app's identifier in reverse domain form ([`crate::APP_ID`]).
     pub app_id: &'static str,
     pub app_version: &'static str,
+    /// See [`crate::TEST_BUILD`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_build: Option<&'static str>,
     pub os: Os,
     pub arch: Arch,
     /// `debug` or `release`. Only debug builds accept the test key.
@@ -292,6 +295,7 @@ pub fn build_info() -> BuildInfo {
     BuildInfo {
         app_id: crate::APP_ID,
         app_version: crate::APP_VERSION,
+        test_build: crate::TEST_BUILD,
         os: Os::current(),
         arch: Arch::current(),
         profile: if cfg!(debug_assertions) {

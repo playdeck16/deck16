@@ -50,9 +50,13 @@
  * where it begins; started with -Deck16Replay= and a name it shows that
  * recording, with the bar the game has for it.
  *
+ * And its pictures a second: started with -Deck16Fps it is told once what
+ * somebody would type into its console for them.
+ *
  * And the colours of its films, see film.h.
  *
- * On Windows itself only the way to a server and the recordings are wanted:
+ * On Windows itself only the way to a server, the recordings and the
+ * pictures a second are wanted:
  * built with DECK16_ON_WINDOWS this has nothing of the rest in it. There
  * other parts of the system may ask for the real library by its name as
  * well and be given this one, so what they want of it is passed on.
@@ -703,6 +707,62 @@ static DWORD WINAPI recordings(void *unused)
     return 0;
 }
 
+/* For its pictures a second, see above. */
+static struct {
+    void **engine;
+    void **world;
+    void *(*player)(void *engine, void *world);
+    char (*begun)(void *world);
+    void *(*view)(void *world);
+    struct text *(*told)(void *view, struct text *answer, const struct text *command);
+} counter;
+
+static void CALLBACK count(HWND window, UINT message, UINT_PTR id, DWORD now)
+{
+    void *engine = *counter.engine, *world = *counter.world, *view;
+    struct text command = text_of(L"stat fps"), answer = { NULL, 0, 0 };
+    (void)message;
+    (void)now;
+    if (!engine || !world || !counter.player(engine, world) || !counter.begun(world))
+        return;
+    /* The player would not know this command, only what it is seen through. */
+    view = counter.view(world);
+    if (!view)
+        return;
+    KillTimer(window, id);
+    counter.told(view, &answer, &command);
+}
+
+static DWORD WINAPI pictures(void *unused)
+{
+    HMODULE engine = GetModuleHandleW(L"UE4-Engine-Win64-Shipping.dll");
+    const WCHAR *counted = after(L"-Deck16Fps");
+    HWND window = NULL;
+    int i;
+    (void)unused;
+    if (!engine || !counted || (*counted && *counted != ' '))
+        return 0;
+    for (i = 0; i < 600 && !window; i++) {
+        Sleep(500);
+        EnumWindows(largest_of_game, (LPARAM)&window);
+    }
+    if (!window)
+        return 0;
+    counter.engine = (void *)GetProcAddress(engine, "?GEngine@@3PEAVUEngine@@EA");
+    counter.world = (void *)GetProcAddress(engine, "?GWorld@@3VUWorldProxy@@A");
+    counter.player = (void *)GetProcAddress(engine,
+        "?GetFirstGamePlayer@UEngine@@QEAAPEAVULocalPlayer@@PEAVUWorld@@@Z");
+    counter.begun = (void *)GetProcAddress(engine, "?HasBegunPlay@UWorld@@QEBA_NXZ");
+    counter.view = (void *)GetProcAddress(engine,
+        "?GetGameViewport@UWorld@@QEBAPEAVUGameViewportClient@@XZ");
+    counter.told = (void *)GetProcAddress(engine,
+        "?ConsoleCommand@UGameViewportClient@@UEAA?AVFString@@AEBV2@@Z");
+    if (counter.engine && counter.world && counter.player && counter.begun && counter.view &&
+        counter.told)
+        SetTimer(window, (UINT_PTR)&counter, ASK_EVERY, count);
+    return 0;
+}
+
 #ifndef DECK16_ON_WINDOWS
 static DWORD WINAPI films(void *unused)
 {
@@ -729,6 +789,7 @@ static DWORD WINAPI start(void *unused)
     if (GetModuleHandleW(RENDERER)) {
         besides(to_server);
         besides(recordings);
+        besides(pictures);
     }
     return 0;
 }

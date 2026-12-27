@@ -124,7 +124,14 @@ fn every_code_of_the_core_has_a_text() {
 fn every_text_is_used_somewhere() {
     let code: String = all_sources().into_iter().map(|(_, text)| text).collect();
     let built_at_run_time = [
-        "error.", "reason.", "note.", "skip.", "thanks.", "rating.", "level.",
+        "error.",
+        "reason.",
+        "note.",
+        "skip.",
+        "thanks.",
+        "rating.",
+        "level.",
+        "console.level.",
     ];
     for key in texts("en").keys() {
         if built_at_run_time.iter().any(|start| key.starts_with(start)) {

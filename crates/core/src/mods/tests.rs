@@ -39,6 +39,7 @@ impl Game {
                 running: false,
                 needs_key: false,
                 takes_key: false,
+                tried: None,
                 extras: Vec::new(),
                 place: Place {
                     install_dir: dir.path().to_owned(),

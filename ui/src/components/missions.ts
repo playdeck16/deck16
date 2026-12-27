@@ -267,7 +267,9 @@ function askMap(app: App, game: string): void {
       goal.value = String(mode.goal ?? "");
       time.value = String(mode.time ?? "");
       for (const one of ends) one.hidden = !mode.ends;
-      if (!mode.maps.includes(chosen) && mode.maps[0]) pick(mode.maps[0]);
+      // The map of last time, unless another was chosen here since.
+      const last = !chosen && quick.map && mode.maps.includes(quick.map) ? quick.map : mode.maps[0];
+      if (!mode.maps.includes(chosen) && last) pick(last);
       draw();
     };
     modes.addEventListener("change", take);
@@ -324,5 +326,6 @@ function askMap(app: App, game: string): void {
       note(app.text(game === "ut3" || game === "ut4" ? "missions.keptNote" : "missions.mapsNote")),
     );
     take();
+    list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
   }
 }

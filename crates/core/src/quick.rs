@@ -204,6 +204,8 @@ pub struct QuickStart {
     pub modes: Vec<Mode>,
     /// The kind played last.
     pub mode: Option<String>,
+    /// The map played last, if it is still there.
+    pub map: Option<String>,
     pub bots: Option<u32>,
     pub most_bots: u32,
     /// Whether the game knows how many bots a map is made for.
@@ -219,6 +221,7 @@ pub struct QuickStart {
 #[serde(default)]
 struct Kept {
     mode: Option<String>,
+    map: Option<String>,
     without_mutators: bool,
     bots: Option<u32>,
     skill: Option<u32>,
@@ -641,6 +644,11 @@ pub fn look(installed: &Installed, folder: &Path, maps: &[String]) -> Option<Qui
             .map(|name| short_name(name))
             .collect(),
         use_mutators: !quick.kept.without_mutators,
+        map: quick
+            .kept
+            .map
+            .clone()
+            .filter(|last| modes.iter().any(|mode| mode.maps.contains(last))),
         modes,
         mode,
     })
@@ -663,6 +671,7 @@ pub fn begin(installed: &Installed, folder: &Path, beginning: &Beginning) -> Opt
         return Some(quick.options(kind, &quick.rules(kind)));
     };
     let options = quick.options(kind, rules);
+    quick.kept.map = Some(beginning.map.clone());
     // A match that cannot be remembered is still played.
     let _ = quick.keep(kind, rules);
     Some(options)
@@ -843,6 +852,7 @@ mod tests {
             running: false,
             needs_key: false,
             takes_key: false,
+            tried: None,
             extras: Vec::new(),
             place: Place {
                 install_dir: dir.into(),

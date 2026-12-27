@@ -22,17 +22,27 @@ import { h } from "../design/dom.ts";
 import { icon } from "../design/icons.ts";
 
 const LONGEST_NAME = 40;
+/** So many of a kind are shown at first; a click shows the rest. */
+const FIRST = 8;
+/** A list this long can be searched. */
+const LONG = 12;
 
 type Scope = "game" | "all";
 
 // Kept while the app runs, like the rest of the page.
 let scope: Scope = "game";
 let kind: BroughtKind | null = null;
+/** The kinds of which all are shown. */
+const whole = new Set<string>();
 
 export function modLibrary(app: App, game: string, toDiscover: () => void) {
   const element = h("div", { class: "mod-library" });
   const ticked = new Set<string>();
   const opened = new Set<string>();
+  const search = h("input", {
+    type: "search", class: "archive-search", placeholder: app.text("brought.search"), "aria-label": app.text("brought.search"),
+    spellcheck: "false", autocomplete: "off", on: { input: () => draw() },
+  });
 
   /** What the user should know about it, the worst first. */
   const notes = (mod: Mod, bringers: ModBringer[]): HTMLElement[] => {
@@ -302,32 +312,59 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
   let groups: { box: HTMLInputElement; of: Brought[] }[] = [];
 
   /** One kind of one game, with a tick for all of it. */
-  const group = (title: string, of: Brought[]): HTMLElement => {
+  const group = (title: string, of: Brought[], count: number, id: string): HTMLElement => {
     const box = tick(title, all(of), (on) => tickAll(of, on));
     groups.push({ box, of });
     return h(
       "section",
       { class: "brought-group" },
-      h("label", { class: "brought-head" }, box, h("b", {}, title), h("span", {}, String(of.length))),
+      h("label", { class: "brought-head" }, box, h("b", {}, title), h("span", {}, String(count))),
       h("ul", { class: "glass" }, ...of.map(row)),
+      count > of.length &&
+        h(
+          "button",
+          {
+            type: "button", class: "link",
+            on: {
+              click: () => {
+                whole.add(id);
+                draw();
+              },
+            },
+          },
+          app.text("brought.showAll", { count }),
+        ),
     );
   };
   const byKind = (some: Brought[]): HTMLElement[] =>
     BROUGHT_KINDS.flatMap((one) => {
       const of = some.filter((item) => item.kind === one);
-      return of.length > 0 ? [group(app.text(kindName(one)), of)] : [];
+      const seen = of.filter((item) => shown.includes(item));
+      return seen.length > 0 ? [group(app.text(kindName(one)), seen, of.length, `${of[0]!.game} ${one}`)] : [];
     });
 
   const draw = () => {
     // A name half typed is not taken away by something that changes.
     const typing = document.activeElement;
     if (element.contains(typing) && typing instanceof HTMLInputElement && typing.type === "text" && typing.value) return;
+    const searching = typing === search;
     const everywhere = broughtIn(app, MOD_GAMES);
     const here = everywhere.filter((one) => one.game === game);
     const inScope = scope === "all" ? everywhere : here;
     const there = BROUGHT_KINDS.filter((one) => inScope.some((item) => item.kind === one));
     if (kind && !there.includes(kind)) kind = null;
-    shown = inScope.filter((one) => kind === null || one.kind === kind);
+    const long = inScope.length >= LONG;
+    const words = long ? search.value.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    const wanted = inScope.filter(
+      (one) => (kind === null || one.kind === kind) && words.every((word) => one.name.toLowerCase().includes(word)),
+    );
+    const before = new Map<string, number>();
+    shown = wanted.filter((one) => {
+      const id = `${one.game} ${one.kind}`;
+      const count = (before.get(id) ?? 0) + 1;
+      before.set(id, count);
+      return count <= FIRST || whole.has(id) || words.length > 0;
+    });
     // Only what is seen is ticked: nothing goes that is out of sight.
     const seen = new Set(shown.map(({ key }) => key));
     for (const key of ticked) if (!seen.has(key)) ticked.delete(key);
@@ -385,20 +422,23 @@ export function modLibrary(app: App, game: string, toDiscover: () => void) {
     const lists =
       scope === "all"
         ? MOD_GAMES.flatMap((id) => {
-            const of = shown.filter((one) => one.game === id);
+            const of = wanted.filter((one) => one.game === id);
             return of.length > 0 ? [h("section", { class: "brought-game" }, h("h3", {}, app.nameOf(id)), waits(id), ...byKind(of))] : [];
           })
-        : byKind(shown);
+        : byKind(wanted);
     const mods = here.flatMap(({ mod }) => mod ?? []);
     element.replaceChildren(
       top,
+      ...(long ? [search] : []),
       ...(scope === "game" ? [waits(game)] : []).filter((one) => one !== null),
       bar,
       ...lists,
+      ...(wanted.length === 0 ? [h("p", { class: "note" }, app.text("brought.noMatch"))] : []),
       ...(scope === "game" && app.state.installed[game] && mods.length > 0 ? [sets(mods)] : []),
       h("p", { class: "note" }, app.text("mods.inGame")),
     );
     choose();
+    if (searching) search.focus();
   };
   draw();
   return { element, update: draw };

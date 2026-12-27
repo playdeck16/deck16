@@ -1338,6 +1338,24 @@ button.badge.newer:hover {
   margin: 0;
 }
 
+/* In a low window the button that starts stays in sight without scrolling. */
+@media (max-height: 720px) {
+  .where-list.where-grid {
+    max-height: max(96px, calc(100vh - 465px));
+  }
+
+  .where-chosen {
+    grid-template-columns: 120px minmax(0, 1fr) auto;
+    margin-top: 10px;
+    padding-block: 8px;
+  }
+
+  .where-chosen > .mod-frame,
+  .where-chosen > .mod-plate {
+    width: 120px;
+  }
+}
+
 .where-chosen b {
   display: block;
   font: 600 20px/1.2 var(--display);

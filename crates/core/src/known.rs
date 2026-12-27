@@ -46,6 +46,8 @@ pub struct Known {
     pub of: String,
     /// The systems it is for. None: every one.
     pub systems: Vec<Os>,
+    /// A version that Deck16 knows of and does not install.
+    pub preview: bool,
 }
 
 impl Known {
@@ -62,6 +64,22 @@ fn name_in(url: &str) -> String {
 /// first.
 pub fn all(catalog: &Catalog) -> Vec<Known> {
     let mut all: Vec<Known> = Vec::new();
+    let previews: Vec<&str> = catalog
+        .games
+        .iter()
+        .flat_map(|game| {
+            let others = game.versions.iter();
+            others.filter(|version| version.id != game.recommended_version)
+        })
+        .flat_map(|version| &version.builds)
+        .map(|build| build.file.sha256.as_str())
+        .filter(|sum| {
+            let ours = catalog.games.iter().filter_map(|game| game.recommended());
+            !ours
+                .flat_map(|version| &version.builds)
+                .any(|build| build.file.sha256 == *sum)
+        })
+        .collect();
     let mut add = |name: String, size, sha256: &str, part, of: &str, system: Option<Os>| {
         match all.iter_mut().find(|known| known.sha256 == sha256) {
             Some(known) => {
@@ -81,6 +99,7 @@ pub fn all(catalog: &Catalog) -> Vec<Known> {
                 part,
                 of: of.to_owned(),
                 systems: system.into_iter().collect(),
+                preview: previews.contains(&sha256),
             }),
         }
     };
@@ -284,6 +303,7 @@ mod tests {
             part,
             of: "x".to_owned(),
             systems: systems.to_vec(),
+            preview: false,
         }
     }
 

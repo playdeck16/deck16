@@ -11,6 +11,7 @@ import type { Demo } from "../core/commands.ts";
 import type { Extra } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import { button, segment } from "./controls.ts";
+import { type Archive, openDemoArchive } from "./demo-archive.ts";
 import { toast } from "./toast.ts";
 
 /** The games whose recordings Deck16 lists. */
@@ -34,9 +35,9 @@ const MADE_WITH: Readonly<Record<string, Extra>> = { unreal2: "xmp" };
  *  button for being ready is pressed: one that begins before the match. */
 const WAITS_FOR_READY: readonly string[] = ["ut3"];
 
-/** The list opens with this many, so that the card keeps its size; the rest
- *  comes after a click, and is leafed through inside the card. */
-const FIRST = 3;
+/** The card shows the newest, so that it keeps its size. All of them, however
+ *  many, are in a window of their own. */
+const FIRST = 5;
 /** As many missing files are called by their name; the rest is counted. */
 const NAMED = 3;
 
@@ -76,9 +77,9 @@ export function demoRows(app: App, game: string): HTMLElement {
   const { i18n } = app.state;
   const when = (time: number) =>
     new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(time * 1000);
-  /** All of them, and whether more than the first are shown. */
   let demos: Demo[] = [];
-  let all = false;
+  /** The window with all of them, while it is open. */
+  let archive: Archive | null = null;
   /** Where a part of the game records: whether it is here, and its key. */
   let here = true;
   let key: string | null = null;
@@ -118,7 +119,7 @@ export function demoRows(app: App, game: string): HTMLElement {
           toast(app.errorText(thrown));
         }
         // Whoever went to another page meanwhile does not wait for it.
-        const left = !status.isConnected;
+        const left = !card.isConnected;
         looking = null;
         // Stopped or not online, it is not known whether there is a place
         // that has them: it can be looked for again, or watched without.
@@ -130,6 +131,7 @@ export function demoRows(app: App, game: string): HTMLElement {
         if (after.names.length > 0 || again || left) return;
       }
     }
+    archive?.close();
     void app.play(game, null, false, MADE_WITH[game] ?? null, { demo: demo.name });
   };
   const stopLooking = () => {
@@ -144,6 +146,22 @@ export function demoRows(app: App, game: string): HTMLElement {
     } catch (thrown) {
       toast(app.errorText(thrown));
     }
+    await load();
+  };
+  /** Throws many away, one after the other, and says how many are gone. */
+  const trashMany = async (some: Demo[]) => {
+    let gone = 0;
+    let failed: unknown = null;
+    for (const { name } of some) {
+      try {
+        await commands.trashDemo(game, name);
+        gone += 1;
+      } catch (thrown) {
+        failed ??= thrown;
+      }
+    }
+    if (failed) toast(app.errorText(failed));
+    else toast(gone === 1 ? app.text("demos.trashed", { name: some[0]!.name }) : app.text("demos.trashedMany", { count: gone }));
     await load();
   };
   /** A small word to click, beside the others of its row. */
@@ -292,8 +310,21 @@ export function demoRows(app: App, game: string): HTMLElement {
     );
 
   const draw = () => {
-    const shown = all ? demos : demos.slice(0, FIRST);
-    const more = demos.length - shown.length;
+    drawCard();
+    // After the card: what says how far a search is stands in one place.
+    archive?.draw();
+  };
+  const openArchive = () => {
+    archive = openDemoArchive(app, game, { all: () => demos, row, trash: trashMany, closed: () => {
+      archive = null;
+      renaming = null;
+      drawCard();
+    } });
+  };
+  const drawCard = () => {
+    // The newest, and one further down that something is said about.
+    const shown = demos.filter(({ name }, i) => i < FIRST || name === looking?.name || name === lacking?.name);
+    const more = demos.length > FIRST;
     const elsewhere = SHOWN_IN_GAME[game];
     const keyed = game in MADE_WITH;
     if (keyed && !here) {
@@ -311,14 +342,9 @@ export function demoRows(app: App, game: string): HTMLElement {
       keyed ? byKey() : "",
       RECORDING_GAMES.includes(game) ? auto() : "",
       demos.length
-        ? h("div", { class: all ? "demo-list all" : "demo-list" }, ...shown.map(row))
+        ? h("div", { class: "demo-list" }, ...shown.map(row))
         : h("p", { class: "note none" }, app.text("demos.none")),
-      more > 0
-        ? word(app.text("demos.more", { count: String(more) }), () => {
-            all = true;
-            draw();
-          })
-        : "",
+      more ? word(app.text("demos.showAll", { count: demos.length }), openArchive) : "",
       elsewhere && demos.length > 0 && !demos.some((demo) => demo.playable)
         ? h("p", { class: "note" }, app.text(elsewhere))
         : "",

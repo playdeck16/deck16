@@ -20,7 +20,7 @@ use crate::platform::Os;
 use crate::play::Place;
 use crate::profile;
 use crate::screen::{self, value_of};
-use crate::style::{marked, with_added};
+use crate::style::{self, marked, with_added, Effects};
 
 const FILE: &str = "fine.json";
 /// What stood in the files before, beside the choices.
@@ -91,7 +91,11 @@ pub struct Choice {
     pub voice: Option<u8>,
     /// Pictures only whole, at the beat of the screen.
     pub sync: Option<bool>,
-    /// The pictures a second in a corner of the game.
+    /// The pictures a second in a corner of the game. `None`: as
+    /// [`SHOWN_AT_FIRST`] says.
+    pub fps: Option<bool>,
+    /// The same before there was more than yes to say.
+    #[serde(skip_serializing)]
     pub show_fps: bool,
     /// The size of the picture on the full screen, in pixels. `None`: that of
     /// the screen.
@@ -105,7 +109,15 @@ pub struct Choice {
     pub quick_maps: bool,
 }
 
+/// Whether the games show their pictures a second until somebody says
+/// otherwise.
+pub const SHOWN_AT_FIRST: bool = cfg!(windows);
+
 impl Choice {
+    fn fps(&self) -> Option<bool> {
+        self.fps.or_else(|| self.show_fps.then_some(true))
+    }
+
     fn level(&self) -> Option<Level> {
         self.level
             .or_else(|| self.clear.then_some(Level::Competitive))
@@ -143,6 +155,8 @@ pub struct Can {
     pub voice: bool,
     pub sync: bool,
     pub show_fps: bool,
+    /// They are shown without a choice.
+    pub fps_at_first: bool,
     pub size: bool,
     pub level: bool,
     pub quick_maps: bool,
@@ -168,6 +182,17 @@ pub struct Now {
 pub const GAMES: [&str; 7] = [
     "unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4",
 ];
+
+/// The games of consoles that can show their pictures a second. The two
+/// Championships only do as programs of their own, not in an emulator.
+pub const CONSOLES: [&str; 5] = ["ps2", "dc", "ut3ps3", "uc", "uc2"];
+
+/// Whether a game shows its pictures a second.
+pub fn shows_fps(data_dir: &Path, game: &str) -> bool {
+    let fine = Fine::load(data_dir);
+    let chosen = fine.games.get(game).and_then(Choice::fps);
+    can(game).show_fps && chosen.unwrap_or(SHOWN_AT_FIRST)
+}
 
 pub fn can(game: &str) -> Can {
     let old = matches!(game, "ut99" | "unreal" | "ut2003" | "ut2004" | "unreal2");
@@ -199,7 +224,8 @@ pub fn can(game: &str) -> Can {
         sync: old || matches!(game, "ut3" | "ut4"),
         // The Mac shows them by itself over everything drawn with Metal.
         // On Windows the game does it when it is told to at its start.
-        show_fps: cfg!(windows) && (old || game == "ut3")
+        fps_at_first: SHOWN_AT_FIRST,
+        show_fps: cfg!(windows) && (GAMES.contains(&game) || CONSOLES.contains(&game))
             || cfg!(target_os = "macos")
                 && (matches!(game, "ut4" | "ut99" | "unreal")
                     || (matches!(game, "ut3" | "ut2003" | "unreal2")
@@ -433,6 +459,8 @@ impl Fine {
         for choice in fine.games.values_mut() {
             choice.level = choice.level();
             choice.clear = false;
+            choice.fps = choice.fps();
+            choice.show_fps = false;
         }
         fine
     }
@@ -471,7 +499,8 @@ impl Fine {
             };
             choice.invert = choice.invert.filter(|_| can.invert);
             choice.sync = choice.sync.filter(|_| can.sync);
-            choice.show_fps &= can.show_fps;
+            choice.fps = choice.fps().filter(|_| can.show_fps);
+            choice.show_fps = false;
             choice.level = choice.level().filter(|_| can.level);
             choice.clear = false;
             choice.quick_maps &= can.quick_maps;
@@ -560,11 +589,69 @@ impl Set {
 /// is no longer chosen. Not to be called while the game is running. Answers
 /// whether anything had to be changed.
 pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::Result<bool> {
-    let note = data_dir.join(BEFORE);
-    let mut all = noted(data_dir);
-    let noted = all.remove(wish.game).unwrap_or_default();
     let files = Files::of(place, wish);
     let wanted = wanted(place, fine, wish, &files);
+    lay(data_dir, wish.game, &files, wanted, &[])
+}
+
+/// Gives XMP what a level of Unreal II sets that shows. It has no second pair
+/// of settings, so its own values are noted and come back.
+pub fn prepare_xmp(data_dir: &Path, place: &Place, effects: Effects) -> io::Result<bool> {
+    let wish = Wish {
+        game: "unreal2",
+        os: Os::current(),
+        remastered: false,
+        size: None,
+        chosen: None,
+        hertz: None,
+        held: false,
+        sharp: false,
+    };
+    let files = Files::of(place, &wish);
+    let (mut wanted, mut moved) = (Vec::new(), Vec::new());
+    let noted = noted(data_dir).remove("xmp").unwrap_or_default();
+    for (user, section, key, value) in style::drawn(wish.game, wish.os, effects) {
+        let Some(file) = (if user { &files.user } else { &files.game }) else {
+            continue;
+        };
+        // What it decides at its first start it keeps in a file beside, and
+        // that one counts.
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let own = file.with_file_name(format!("My{name}"));
+        let is_there = files
+            .read(&own)
+            .is_some_and(|(text, _)| value_of(&text, section, key).is_some());
+        // Its first start took over what Deck16 had set, and not what was there
+        // before that.
+        let old = noted
+            .iter()
+            .find(|old| is_there && old.file == *file && old.section == section && old.key == key);
+        moved.extend(old.map(|old| Set {
+            file: own.clone(),
+            ..old.clone()
+        }));
+        wanted.push(Set {
+            before: None,
+            file: if is_there { own } else { file.clone() },
+            section: section.to_owned(),
+            key: key.to_owned(),
+            value: value.to_owned(),
+        });
+    }
+    lay(data_dir, "xmp", &files, wanted, &moved)
+}
+
+/// `moved`: what is noted for another file, and holds for one of these now.
+fn lay(
+    data_dir: &Path,
+    game: &str,
+    files: &Files,
+    wanted: Vec<Set>,
+    moved: &[Set],
+) -> io::Result<bool> {
+    let note = data_dir.join(BEFORE);
+    let mut all = noted(data_dir);
+    let noted = all.remove(game).unwrap_or_default();
     if wanted.is_empty() && noted.is_empty() {
         return Ok(false);
     }
@@ -601,7 +688,8 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
         let Some((_, text, _)) = texts.get_mut(&set.file) else {
             continue;
         };
-        let old = noted.iter().find(|old| old.is_for(&set));
+        let mut known = noted.iter().chain(moved);
+        let old = known.find(|old| old.is_for(&set));
         let there = value_of(text, &set.section, &set.key);
         if let Some(old) = old.filter(|old| set.key == "Name" && old.value == set.value) {
             if there.is_some_and(|there| !is_same(there, &old.value)) {
@@ -620,7 +708,7 @@ pub fn prepare(data_dir: &Path, place: &Place, fine: &Fine, wish: &Wish) -> io::
     // Noted first: if Deck16 ends in between, it still knows the way back.
     if sets != noted {
         if !sets.is_empty() {
-            all.insert(wish.game.to_owned(), sets);
+            all.insert(game.to_owned(), sets);
         }
         write_json(&note, &all)?;
     }
@@ -1460,8 +1548,10 @@ fn wanted(place: &Place, fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
         for (file, steps) in crate::online::ut3_steps(place) {
             // Measured on such a one at 1920 x 1080, in a fight: 60 pictures a
             // second instead of 50, and 52 instead of 37 in the slowest one.
-            // Texts and signs stay sharp.
-            let less = level == Level::Balanced && crate::card::is_modest();
+            // Texts and signs stay sharp. And Competitive with all of them was
+            // slower there than Balanced, 49 against 59.
+            let less =
+                matches!(level, Level::Balanced | Level::Competitive) && crate::card::is_modest();
             if less && wish.chosen.is_none() {
                 let percent = "67.000000".to_owned();
                 add(

@@ -14,7 +14,7 @@ import { askWhere, choiceOf } from "../components/missions.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import { button, segment } from "../components/controls.ts";
 import {
-  LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset, tuningLines,
+  consoleLevelText, consoleSwitch, LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset, tuningLines,
 } from "../components/remastered.ts";
 import { createPad, light } from "../components/pad.ts";
 import { extraRating, ratingLine, ratingOf, ratingSign, ratingText } from "../components/rating.ts";
@@ -392,7 +392,8 @@ export function gameView(app: App): View {
     // The level can be chosen before the game is there: it is then started
     // that way the first time.
     const levels = !installing && !running && app.state.styles.games[game.id] ? styleChoice()
-      : !installing && !running && installed && LEVEL_GAMES.includes(game.id) ? levelChoice() : null;
+      : !installing && !running && installed && LEVEL_GAMES.includes(game.id) ? levelChoice()
+      : !installing && !running && installed && title?.levels ? consoleChoice(title) : null;
     if (installing) {
       actions.push(progress.element);
       progress.update();
@@ -814,6 +815,7 @@ export function gameView(app: App): View {
         "p",
         { class: "level-text" },
         app.text(level ? texts[level] : "style.customText"),
+        app.state.installed[game.id]?.extras?.includes("xmp") ? ` ${app.text("style.alsoXmp")}` : "",
         h("span", { class: "level-info", role: "img", tabindex: "0", "aria-label": app.text("style.info"), tip: exactly }, "i"),
       ),
     );
@@ -832,6 +834,15 @@ export function gameView(app: App): View {
         app.start.modest_graphics && id !== "ut2004" && (level === "original" || level === "maximum") ? ` ${app.text("level.advice")}` : ""),
     );
   };
+
+  /** The same for a game of a console: how finely it is drawn. */
+  const consoleChoice = (title: ConsoleTitle): HTMLElement =>
+    h(
+      "div",
+      { class: "levels" },
+      h("div", { class: "levels-row" }, consoleSwitch(app, title)),
+      h("p", { class: "level-text" }, consoleLevelText(app, title)),
+    );
 
   /** How much is going on online, from the list that is there anyway. */
   const putOnline = async () => {

@@ -6,7 +6,7 @@
 // starting points for its second pair of settings files.
 
 import type { App } from "../app.ts";
-import type { Effects, Offer, Renderer, Tuning } from "../core/types.ts";
+import type { ConsolePicture, ConsoleTitle, Effects, Offer, Renderer, Tuning } from "../core/types.ts";
 import { h } from "../design/dom.ts";
 import type { Game } from "../data/games.ts";
 import type { TextKey } from "../i18n/index.ts";
@@ -65,6 +65,41 @@ export const levelSwitch = (app: App, game: string): HTMLElement =>
     app.state.levels[game] ?? "original",
     (value) => void app.setLevel(game, value === "original" ? null : value),
   );
+
+const CONSOLE: readonly ConsolePicture[] = ["original", "balanced", "maximum"];
+
+/** How finely the game of a console is drawn. */
+export const consoleSwitch = (app: App, title: ConsoleTitle): HTMLElement =>
+  segment<ConsolePicture | "">(
+    app.text("style.label"),
+    CONSOLE.map((value) => ({ value, label: app.text(`style.${value}`) })),
+    title.level ?? "",
+    (value) => value && void app.chooseConsolePicture(title.title, value),
+  );
+
+/** The release of the port or the patch Deck16 knows, or the one the user brought. */
+export const triedSwitch = (app: App, title: string, tried: { tested: string; version: string; used: boolean }): HTMLElement =>
+  h(
+    "div",
+    { class: "actions" },
+    segment<"tested" | "new">(
+      app.text("trial.title"),
+      [
+        { value: "tested", label: app.text("trial.tested", { version: tried.tested }) },
+        { value: "new", label: app.text("trial.new", { version: tried.version }) },
+      ],
+      tried.used ? "new" : "tested",
+      (value) => void app.chooseTried(title, value === "new"),
+    ),
+    button({
+      label: app.text("trial.remove"), icon: "trash", small: true,
+      onClick: () => void app.removeTried(title),
+    }),
+  );
+
+/** The line below: what the chosen one is. */
+export const consoleLevelText = (app: App, { level }: ConsoleTitle): string =>
+  app.text(level ? `console.level.${level}` : "console.levelOwn");
 
 /** What a level sets, with the user's own choice for the sound kept. */
 export const levelTuning = (level: Preset, now: Tuning): Tuning =>

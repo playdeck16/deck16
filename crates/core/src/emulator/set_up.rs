@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 
+use super::picture::Picture;
 use super::port::Port;
 use super::recognise::{identify, playstation2_region, Found, SystemFile};
 use super::{emulators, Build, Emulator};
@@ -62,6 +63,9 @@ pub struct Consoles {
     /// [`COSTLY`].
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     sharper: BTreeSet<String>,
+    /// Titles drawn as sharp as can be, among those drawn sharper.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    finest: BTreeSet<String>,
 }
 
 /// The endings of discs and system files that are looked for when they moved.
@@ -96,8 +100,10 @@ struct Wishes<'a> {
     player: &'a str,
     /// What the controller calls itself, if there is one.
     pad: Option<&'a str>,
-    /// Drawn sharper than on the console, see [`SHARPER`].
-    sharp: bool,
+    /// How finely it is drawn, see [`SHARPER`].
+    picture: Picture,
+    /// The pictures a second in a corner. `None`: that is not up to Deck16.
+    fps: Option<bool>,
 }
 
 /// The emulators that can draw more than the console did, at the pace the
@@ -203,10 +209,14 @@ pub struct TitleState {
     /// The other way to play it, which the user may try instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub also: Option<&'static str>,
-    /// Whether it is drawn sharper than on the console, where that can be
-    /// chosen.
+    /// Another release of its port that the user brought.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sharp: Option<bool>,
+    pub tried: Option<super::trial::TriedState>,
+    /// How finely it is drawn can be chosen.
+    pub levels: bool,
+    /// What is chosen, unless the player set it in the game itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<Picture>,
     /// The way it is played here takes a controller and nothing else.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_pad: bool,
@@ -436,8 +446,28 @@ impl Consoles {
             || (!self.plain.contains(title) && (!costly(title) || strong_graphics()))
     }
 
+    /// How finely the emulator draws a title.
+    fn picture(&self, title: &str) -> Picture {
+        match self.sharp(title) {
+            false => Picture::Original,
+            true if self.finest.contains(title) => Picture::Maximum,
+            true => Picture::Balanced,
+        }
+    }
+
+    pub fn choose_picture(&mut self, title: &str, picture: Picture) {
+        self.choose_sharp(title, picture != Picture::Original);
+        if picture == Picture::Maximum {
+            self.finest.insert(title.to_owned());
+            // Also where the graphics chip is not known as a strong one.
+            self.sharper.insert(title.to_owned());
+        } else {
+            self.finest.remove(title);
+        }
+    }
+
     /// Draws a title sharper than the console did, or just like it.
-    pub fn choose_sharp(&mut self, title: &str, sharp: bool) {
+    fn choose_sharp(&mut self, title: &str, sharp: bool) {
         self.plain.remove(title);
         self.sharper.remove(title);
         if self.sharp(title) != sharp {
@@ -496,11 +526,9 @@ impl Consoles {
                         kept: false,
                         finished: false,
                         also: port.map(|port| port.name),
-                        sharp: SHARPER
-                            .iter()
-                            .chain(&COSTLY)
-                            .any(|id| *id == emulator.id)
-                            .then(|| self.sharp(title)),
+                        tried: None,
+                        levels: SHARPER.iter().chain(&COSTLY).any(|id| *id == emulator.id),
+                        level: Some(self.picture(title)),
                         needs_pad: ONLY_PADS.contains(&emulator.id.as_str())
                             && !keyboard_stands_in(),
                     };
@@ -519,7 +547,9 @@ impl Consoles {
                                 .then_some("F1"),
                             port: true,
                             also: Some(&emulator.name),
-                            sharp: None,
+                            levels: true,
+                            level: port.picture(data_dir),
+                            tried: super::trial::state(title, data_dir),
                             // The ports take mouse and keyboard as well.
                             needs_pad: false,
                             ..state
@@ -594,7 +624,8 @@ impl Consoles {
                 profile,
                 player: &player,
                 pad,
-                sharp: self.sharp(title),
+                picture: self.picture(title),
+                fps: cfg!(windows).then(|| crate::fine::shows_fps(data_dir, title)),
             },
         )
         .and_then(|()| place_window(emulator, &data, &program, on))
@@ -704,19 +735,26 @@ impl Consoles {
             profile,
             player,
             pad,
-            sharp,
+            picture,
+            fps,
         }: Wishes,
     ) -> io::Result<()> {
         fs::create_dir_all(data)?;
-        let times = if sharp { "3" } else { "1" };
+        let of = |original, balanced, maximum| match picture {
+            Picture::Original => original,
+            Picture::Balanced => balanced,
+            Picture::Maximum => maximum,
+        };
+        // Of the console's 480 lines, or a few less.
+        let times = of("1", "3", "5");
         match emulator.id.as_str() {
             "xemu" => {
                 let path = |file: PathBuf| quoted(&file);
                 let known = |file| self.file(file).map(Path::to_owned).unwrap_or_default();
                 let mut values = vec![
                     ("general", "show_welcome", "false".to_owned()),
-                    // Three times the console's picture. The games are held
-                    // up by its processor, so this costs them nothing.
+                    // The games are held up by its processor, so three times
+                    // the console's picture costs them nothing.
                     ("display.quality", "surface_scale", times.to_owned()),
                     // No bar of menus over the game whenever the mouse
                     // moves. F1 still opens xemu's menu with everything.
@@ -769,11 +807,13 @@ impl Consoles {
                     ("UI", "ConfirmShutdown", "false".to_owned()),
                     ("AutoUpdater", "CheckAtStartup", "false".to_owned()),
                     ("EmuCore", "WarnAboutUnsafeSettings", "false".to_owned()),
-                    // Three times the console's picture: about 1080 lines.
                     ("EmuCore/GS", "upscale_multiplier", times.to_owned()),
                     ("Folders", "Bios", folder.to_string_lossy().into_owned()),
                     ("Filenames", "BIOS", name.to_string_lossy().into_owned()),
                 ];
+                if let Some(fps) = fps {
+                    values.push(("EmuCore/GS", "OsdShowFPS", fps.to_string()));
+                }
                 // The controller as its profile lays it out.
                 values.extend(
                     crate::controls::pcsx2_pad(profile)
@@ -861,6 +901,9 @@ impl Consoles {
                     let mode = "Async Recompiler (multi-threaded)";
                     Self::rpcs3_config(&settings, &[("Video", "Shader Mode", mode)])?;
                 }
+                if let Some(fps) = fps {
+                    rpcs3_counter(&settings, fps)?;
+                }
                 Self::rpcs3_config(
                     &settings,
                     &[
@@ -875,11 +918,7 @@ impl Consoles {
                         // the clock, so it plays no faster.
                         ("Video", "Vblank Rate", "120"),
                         // In percent of the 720 lines of the console.
-                        (
-                            "Video",
-                            "Resolution Scale",
-                            if sharp { "200" } else { "100" },
-                        ),
+                        ("Video", "Resolution Scale", of("100", "200", "300")),
                     ],
                 )
             }
@@ -901,7 +940,7 @@ impl Consoles {
                         format!("\"{profile}\""),
                     ),
                 ];
-                let scale = if sharp { "2" } else { "1" };
+                let scale = of("1", "2", "3");
                 for key in ["draw_resolution_scale_x", "draw_resolution_scale_y"] {
                     values.push(("GPU", key, scale.to_owned()));
                 }
@@ -953,13 +992,16 @@ impl Consoles {
                     // own pace, matches fall to 40 pictures a second, as
                     // they did back then.
                     ("config", "Sh4Clock", "300".to_owned()),
-                    // Three times the console's 480 lines.
                     (
                         "config",
                         "rend.Resolution",
-                        if sharp { "1440" } else { "480" }.to_owned(),
+                        of("480", "1440", "2400").to_owned(),
                     ),
                 ];
+                if let Some(fps) = fps {
+                    let shown = if fps { "yes" } else { "no" };
+                    values.push(("config", "rend.ShowFPS", shown.to_owned()));
+                }
                 if cfg!(windows) {
                     // Its settings lie beside it there and come anew with
                     // every version. What the player saved does not.
@@ -1290,8 +1332,10 @@ const RPCS3_OURS: &str = "# Written by Deck16 at every start.";
 /// keyboard press all its buttons, beside being the keyboard of the console:
 /// a key then does two things at once. Unreal Tournament III knows a
 /// keyboard and a mouse, but wants to see a controller, asks some questions
-/// only of that one, and starts a match only with its Start button. So the
-/// keyboard presses just what the game takes from nothing else.
+/// only of that one, and starts a match only with its Start button. And with
+/// a single key on the controller RPCS3 takes the whole keyboard away from
+/// the console (`emulated_mouse_only`), so walking and jumping have to come
+/// from here too. The mouse stays the console's own.
 /// `beside`: the folder with RPCS3's settings.
 fn rpcs3_controller(beside: &Path, pad: Option<&str>) -> io::Result<()> {
     let file = beside
@@ -1318,34 +1362,35 @@ fn rpcs3_controller(beside: &Path, pad: Option<&str>) -> io::Result<()> {
             format!("{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: {handler}\n  Device: \"{device}\"\n")
         }
         None => {
-            const PRESSED: [(&str, &str); 7] = [
+            // What the game does with the same keys on its own keyboard.
+            const PRESSED: [(&str, &str); 18] = [
                 ("Start", "Tab"),
-                ("Cross", "Return"),
+                ("Cross", "Return,Space"),
                 ("Circle", "Esc"),
+                ("Square", "E"),
+                ("Triangle", "M"),
+                ("Select", "F1"),
                 ("Left", "Left"),
                 ("Down", "Down"),
                 ("Right", "Right"),
                 ("Up", "Up"),
+                ("Left Stick Left", "A"),
+                ("Left Stick Down", "S"),
+                ("Left Stick Right", "D"),
+                ("Left Stick Up", "W"),
+                ("L2", "Q"),
+                ("L3", "C"),
+                ("R2", "R"),
+                ("R3", "F"),
             ];
-            const LEFT_ALONE: [&str; 18] = [
-                "Left Stick Left",
-                "Left Stick Down",
-                "Left Stick Right",
-                "Left Stick Up",
+            const LEFT_ALONE: [&str; 7] = [
                 "Right Stick Left",
                 "Right Stick Down",
                 "Right Stick Right",
                 "Right Stick Up",
-                "Select",
                 "PS Button",
-                "Square",
-                "Triangle",
                 "R1",
-                "R2",
-                "R3",
                 "L1",
-                "L2",
-                "L3",
             ];
             let mut text = format!(
                 "{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n"
@@ -2005,6 +2050,55 @@ fn lay_icons(program: &Path, home: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The pictures a second in a corner of RPCS3's window, and nothing else of
+/// all it could show there. They stand in a part of a part of its settings,
+/// which it writes with everything in it. What somebody chose for them there
+/// stays.
+fn rpcs3_counter(file: &Path, shown: bool) -> io::Result<()> {
+    const HEAD: &str = "  Performance Overlay:";
+    let text = fs::read_to_string(file)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let start = match lines.iter().position(|line| line == HEAD) {
+        Some(at) => at + 1,
+        None if !shown => return Ok(()),
+        None => {
+            let Some(video) = lines.iter().position(|line| line == "Video:") else {
+                return Ok(());
+            };
+            lines.insert(video + 1, HEAD.to_owned());
+            video + 2
+        }
+    };
+    // The key, what it is to be, and what it is before anybody chose.
+    let enabled = shown.to_string();
+    for (key, wanted, usual) in [
+        ("Font size (px)", "16", Some("10")),
+        ("Detail level", "Minimal", Some("Medium")),
+        ("Enabled", enabled.as_str(), None),
+    ] {
+        let prefix = format!("    {key}: ");
+        let line = format!("{prefix}{wanted}");
+        let there = lines[start..]
+            .iter()
+            .take_while(|line| line.starts_with("    "))
+            .position(|line| line.starts_with(&prefix));
+        match there {
+            None => lines.insert(start, line),
+            Some(at) => {
+                let now = &mut lines[start + at];
+                if usual.is_none_or(|usual| now[prefix.len()..] == *usual) {
+                    *now = line;
+                }
+            }
+        }
+    }
+    let new = lines.join("\n") + "\n";
+    if new != text {
+        fs::write(file, new)?;
+    }
+    Ok(())
+}
+
 /// RPCS3's settings in its home. On Windows they have a folder of their own,
 /// and a file where the others have it is passed over.
 fn rpcs3_settings(os: Os, home: &Path) -> PathBuf {
@@ -2340,7 +2434,8 @@ fn fetch_emulator(
                         profile: &Profile::default(),
                         player: "",
                         pad: Some("DualSense Wireless Controller"),
-                        sharp: true,
+                        picture: Picture::Balanced,
+                        fps: Some(true),
                     },
                 )
                 .map_err(write_error(&saves))?;
@@ -2549,7 +2644,8 @@ mod tests {
                     profile: &Profile::default(),
                     player: "Player",
                     pad: None,
-                    sharp: true,
+                    picture: Picture::Balanced,
+                    fps: Some(true),
                 },
             )
             .unwrap();
@@ -2566,8 +2662,9 @@ mod tests {
         let file = dir.path().join("input_configs/global/Default.yml");
         let text = || fs::read_to_string(&file).unwrap();
         rpcs3_controller(dir.path(), None).unwrap();
-        assert!(text().contains("    Cross: Return\n"));
-        assert!(text().contains("    Left Stick Up: \"\"\n"));
+        assert!(text().contains("    Cross: Return,Space\n"));
+        assert!(text().contains("    Left Stick Up: W\n"));
+        assert!(text().contains("    Right Stick Up: \"\"\n"));
         assert!(!text().contains(": X\n"));
         rpcs3_controller(dir.path(), Some("DualSense Wireless Controller")).unwrap();
         assert!(text().ends_with("Handler: DualSense\n  Device: \"DualSense Pad #1\"\n"));
@@ -3026,13 +3123,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let emulator = Emulator::for_title("dc").unwrap();
         let mut consoles = Consoles::default();
-        let mut resolution = |sharp: bool| {
-            consoles.choose_sharp("dc", sharp);
+        let mut resolution = |picture: Picture| {
+            consoles.choose_picture("dc", picture);
             let wishes = Wishes {
                 profile: &Profile::default(),
                 player: "",
                 pad: None,
-                sharp: consoles.sharp("dc"),
+                picture: consoles.picture("dc"),
+                fps: None,
             };
             let program = dir.path().join("flycast");
             consoles
@@ -3041,9 +3139,42 @@ mod tests {
             let home = flycast_home(Os::current(), dir.path(), &program);
             fs::read_to_string(home.join("emu.cfg")).unwrap()
         };
-        assert!(resolution(true).contains("rend.Resolution=1440"));
-        assert!(resolution(false).contains("rend.Resolution=480"));
-        assert!(resolution(true).contains("rend.Resolution=1440"));
+        assert!(resolution(Picture::Balanced).contains("rend.Resolution=1440"));
+        assert!(resolution(Picture::Original).contains("rend.Resolution=480"));
+        assert!(resolution(Picture::Maximum).contains("rend.Resolution=2400"));
+        assert!(resolution(Picture::Balanced).contains("rend.Resolution=1440"));
+    }
+
+    #[test]
+    fn rpcs3_shows_its_pictures_a_second_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.yml");
+        fs::write(&file, "Core:\n  A: 1\nVideo:\n  Vblank Rate: 120\nAudio:\n").unwrap();
+        rpcs3_counter(&file, false).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("Overlay"));
+        rpcs3_counter(&file, true).unwrap();
+        let first = fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            first,
+            "Core:\n  A: 1\nVideo:\n  Performance Overlay:\n    Enabled: true\n    \
+             Detail level: Minimal\n    Font size (px): 16\n  Vblank Rate: 120\nAudio:\n"
+        );
+        // As RPCS3 writes it, with something somebody chose there.
+        let whole = first
+            .replace("true", "false\n    Enable Framerate Graph: false")
+            .replace("Minimal", "High")
+            .replace("(px): 16", "(px): 10");
+        fs::write(&file, &whole).unwrap();
+        rpcs3_counter(&file, true).unwrap();
+        let after = fs::read_to_string(&file).unwrap();
+        let wanted = whole
+            .replace("Enabled: false", "Enabled: true")
+            .replace("(px): 10", "(px): 16");
+        assert_eq!(after, wanted);
+        rpcs3_counter(&file, false).unwrap();
+        assert!(fs::read_to_string(&file)
+            .unwrap()
+            .contains("Enabled: false"));
     }
 
     #[test]
@@ -3082,7 +3213,8 @@ mod tests {
                         profile: &Profile::default(),
                         player: "",
                         pad: Some("DualSense Wireless Controller"),
-                        sharp: true,
+                        picture: Picture::Balanced,
+                        fps: Some(true),
                     },
                 )
                 .unwrap();

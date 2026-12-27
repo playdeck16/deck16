@@ -37,6 +37,7 @@ use deck16_core::art::{Art, ART_DIR_NAME};
 use deck16_core::catalog::{bundled_catalog, test_key_trusted};
 use deck16_core::diagnostics::Diagnostics;
 use deck16_core::dropped::Find;
+use deck16_core::emulator::picture::Picture;
 use deck16_core::emulator::TitleState;
 use deck16_core::fine::Fine;
 use deck16_core::install::{Plan, Progress};
@@ -460,13 +461,25 @@ fn choose_console_way(shell: State<'_, Shell>, title: String, port: bool) -> Res
     shell.choose_console_way(&title, port)
 }
 
+/// Plays a title with the release of its port that the user brought, or with
+/// the one Deck16 knows.
 #[tauri::command(async)]
-fn choose_console_sharp(
+fn choose_tried(shell: State<'_, Shell>, title: String, tried: bool) -> Result<(), ErrorInfo> {
+    shell.choose_tried(&title, tried)
+}
+
+#[tauri::command(async)]
+fn remove_tried(shell: State<'_, Shell>, title: String) -> Result<(), ErrorInfo> {
+    shell.remove_tried(&title)
+}
+
+#[tauri::command(async)]
+fn choose_console_picture(
     shell: State<'_, Shell>,
     title: String,
-    sharp: bool,
+    picture: Picture,
 ) -> Result<(), ErrorInfo> {
-    shell.choose_console_sharp(&title, sharp)
+    shell.choose_console_picture(&title, picture)
 }
 
 /// Lets the user choose a game or system files for a console. They count as
@@ -1598,11 +1611,13 @@ fn answer(found: Result<Art, StatusCode>) -> Response<Vec<u8>> {
         .expect("the parts of this response are valid")
 }
 
-fn window_title() -> &'static str {
+fn window_title() -> String {
     if test_key_trusted() {
-        "Deck16 (unofficial) – TEST BUILD"
+        "Deck16 (unofficial) – TEST BUILD".to_owned()
+    } else if let Some(number) = deck16_core::TEST_BUILD {
+        format!("Deck16 (unofficial) – Test {number}")
     } else {
-        "Deck16 (unofficial)"
+        "Deck16 (unofficial)".to_owned()
     }
 }
 
@@ -1884,7 +1899,9 @@ pub fn run() {
             consoles,
             choose_console,
             choose_console_way,
-            choose_console_sharp,
+            choose_tried,
+            remove_tried,
+            choose_console_picture,
             show_game,
             free_space,
             storage,

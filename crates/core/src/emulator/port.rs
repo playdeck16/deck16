@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::picture::Picture;
 use crate::extract::{extract_archive_watched, ExtractLimits};
 use crate::install::common::{fetch, write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
@@ -41,7 +42,7 @@ const OWN_PATCHES_LAID: &str = "deck16-patches-laid";
 const DRIVER: &str = "deck16_setup.py";
 
 /// A port, as one of its releases has it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Port {
     /// The page of the title.
     pub title: &'static str,
@@ -73,10 +74,12 @@ pub struct Port {
     /// Changes to its code before it is built, as unified diffs, with the
     /// file in the root each is for.
     patches: &'static [(&'static str, &'static str)],
+    /// Brought by the user and not tried by Deck16, see [`super::trial`].
+    tried: bool,
 }
 
 /// How a port is built.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Build {
     /// The release brings a Python, a compiler and a setup of its own: in
     /// the root, the module with `run_setup`.
@@ -127,6 +130,7 @@ static FINISHED_UC2: Port = Port {
     switches: &[],
     in_wine: &[],
     patches: &[],
+    tried: false,
 };
 
 /// A game is being played, and gets the whole computer: a build that runs
@@ -253,6 +257,7 @@ pub static PORTS: &[Port] = &[Port {
             include_str!("patches/sound-registers-without-a-fault.patch"),
         ),
     ],
+    tried: false,
 },
 Port {
     title: "uc2",
@@ -361,6 +366,7 @@ Port {
             include_str!("patches/sound-registers-without-a-fault.patch"),
         ),
     ],
+    tried: false,
 }];
 
 impl Port {
@@ -373,6 +379,71 @@ impl Port {
     pub(crate) fn known(title: &str) -> Option<&'static Port> {
         let newest = std::iter::once(Self::newest_of_uc2()).filter(|_| cfg!(windows));
         newest.chain(PORTS).find(|port| port.title == title)
+    }
+
+    /// The release of a title that Deck16 knows and has tried on Windows.
+    pub(super) fn tested(title: &str) -> &'static Port {
+        let mut built = PORTS
+            .iter()
+            .filter(|port| title != "uc2" && port.title == title);
+        built.next().unwrap_or(&FINISHED_UC2)
+    }
+
+    /// The files by which a release of it is known, from its top folder.
+    pub(super) fn marks(&self) -> Vec<String> {
+        match self.build {
+            Build::OwnSetup { setup } => vec![
+                format!("{}/{}", self.root, self.python),
+                format!("{}/{setup}/uc_launcher.py", self.root),
+            ],
+            _ => vec![self.program.to_owned()],
+        }
+    }
+
+    /// What a brought release of it takes on the disk.
+    pub(crate) fn tried_space(title: &str) -> u64 {
+        Self::tested(title).space
+    }
+
+    /// Another release of the same port, as its makers made it.
+    pub(super) fn as_tried(&self, version: &'static str) -> Port {
+        Port {
+            version,
+            root: if self.is_finished() {
+                "game"
+            } else {
+                self.root
+            },
+            patches: &[],
+            tried: true,
+            ..*self
+        }
+    }
+
+    /// Puts an unpacked release where this port has its own.
+    pub(super) fn lay_tried(&self, content: &Path, data_dir: &Path) -> io::Result<()> {
+        if self.is_finished() {
+            return crate::patient::rename(content, self.root(data_dir));
+        }
+        for entry in fs::read_dir(content)? {
+            let entry = entry?;
+            let to = self.folder(data_dir).join(entry.file_name());
+            crate::patient::rename(entry.path(), to)?;
+        }
+        fs::write(self.root(data_dir).join(CODE_OF), self.made())
+    }
+
+    /// The release the user brought, where that is set up and wanted.
+    fn brought(&self, data_dir: &Path) -> Option<&'static Port> {
+        if self.tried {
+            return None;
+        }
+        super::trial::wanted(self.title, data_dir).filter(|port| port.is_ready(data_dir))
+    }
+
+    /// Whether it was brought by the user.
+    pub(super) fn is_tried(&self) -> bool {
+        self.tried
     }
 
     /// The one that is built on this computer.
@@ -392,7 +463,7 @@ impl Port {
 
     /// The build of an older release, where that is what there is to play.
     fn older(&self, data_dir: &Path) -> Option<&'static Port> {
-        if !self.is_finished() || self.is_ready(data_dir) {
+        if self.tried || !self.is_finished() || self.is_ready(data_dir) {
             return None;
         }
         let mut built = PORTS.iter().filter(|port| port.title == self.title);
@@ -431,6 +502,9 @@ impl Port {
 
     /// Everything of the port.
     pub fn folder(&self, data_dir: &Path) -> PathBuf {
+        if self.tried {
+            return folder(&super::trial::dir_name(self.title), data_dir);
+        }
         folder(self.title, data_dir)
     }
 
@@ -460,6 +534,9 @@ impl Port {
     /// There is a build of it, made before Deck16 changed more of its code:
     /// setting it up builds it once more.
     pub fn is_older(&self, data_dir: &Path) -> bool {
+        if self.brought(data_dir).is_some() {
+            return false;
+        }
         if self.is_finished() {
             return self.older(data_dir).is_some();
         }
@@ -472,8 +549,8 @@ impl Port {
     /// from and how many of Deck16's changes are in it. The one of this
     /// Deck16, or an older one that is still played.
     pub fn built(&self, data_dir: &Path) -> Option<String> {
-        if let Some(older) = self.older(data_dir) {
-            return older.built(data_dir);
+        if let Some(other) = self.brought(data_dir).or_else(|| self.older(data_dir)) {
+            return other.built(data_dir);
         }
         let mark = if self.is_finished() {
             self.root(data_dir)
@@ -489,6 +566,9 @@ impl Port {
     /// it changed more of the port's code. A game that ran yesterday runs
     /// today, and nobody has to wait for a build to play it.
     pub fn is_playable(&self, data_dir: &Path) -> bool {
+        if self.brought(data_dir).is_some() {
+            return true;
+        }
         if self.is_finished() {
             return self.is_ready(data_dir) || self.older(data_dir).is_some();
         }
@@ -499,6 +579,9 @@ impl Port {
 
     /// What only one does at a time: building it.
     fn turn(&self) -> String {
+        if self.tried {
+            return super::trial::dir_name(self.title);
+        }
         format!("port-{}", self.title)
     }
 
@@ -540,15 +623,16 @@ impl Port {
     /// made here.
     pub fn is_kept(&self, data_dir: &Path) -> bool {
         let folder = self.folder(data_dir);
-        fs::read_to_string(folder.join(KEPT)).is_ok_and(|made| made == self.made())
+        self.brought(data_dir).is_none()
+            && fs::read_to_string(folder.join(KEPT)).is_ok_and(|made| made == self.made())
             && !fs::read_to_string(folder.join(READY)).is_ok_and(|made| made == self.made())
     }
 
     /// Where the game is once it was built, with what came off the disc: for
     /// its music, which a build of an older version has too.
     pub fn place(&self, data_dir: &Path) -> Option<Place> {
-        if let Some(older) = self.older(data_dir) {
-            return older.place(data_dir);
+        if let Some(other) = self.brought(data_dir).or_else(|| self.older(data_dir)) {
+            return other.place(data_dir);
         }
         let root = self.root(data_dir);
         let assets = self.assets(data_dir);
@@ -591,7 +675,24 @@ impl Port {
         if !here() {
             return Err(InstallError::NotPossible(self.title.to_owned()));
         }
-        if self.is_ready(data_dir) {
+        if let Some(tried) = super::trial::wanted(self.title, data_dir)
+            .filter(|tried| !self.tried && !tried.is_ready(data_dir))
+        {
+            let made = tried.set_up(disc, data_dir, cancel, tell);
+            // What Deck16 knows is played as before. One that does not work
+            // here is of no use either.
+            let _ = match &made {
+                Ok(()) => Ok(()),
+                Err(
+                    InstallError::Cancelled
+                    | InstallError::NoSpace { .. }
+                    | InstallError::WrongDisc(_),
+                ) => super::trial::choose(self.title, data_dir, false),
+                Err(_) => super::trial::remove(self.title, data_dir),
+            };
+            return made;
+        }
+        if self.brought(data_dir).is_some() || self.is_ready(data_dir) {
             return Ok(());
         }
         let _turn = Turn::wait(&self.turn(), cancel)?;
@@ -875,7 +976,7 @@ impl Port {
         crate::wine::end_all(self.title);
         let driver = root.join(DRIVER);
         let text = match self.build {
-            Build::OwnSetup { setup } => driver_text(setup),
+            Build::OwnSetup { setup } => driver_text(setup, self.tried),
             Build::FromCode { builder, .. } => builder.to_owned(),
             Build::Finished => String::new(),
         };
@@ -952,6 +1053,28 @@ impl Port {
         }
     }
 
+    /// Its settings with the picture, and whether they are those of the port
+    /// that comes finished.
+    fn picture_file(&self, data_dir: &Path) -> Option<(PathBuf, bool)> {
+        if self.is_finished() && !self.is_older(data_dir) {
+            return Some((super::finished::settings(self.title)?, true));
+        }
+        Some((settings_folder(self.title)?.join(video(self.title)), false))
+    }
+
+    /// How finely it draws. `None`: as the player set it in the game itself.
+    pub fn picture(&self, data_dir: &Path) -> Option<Picture> {
+        let (file, finished) = self.picture_file(data_dir)?;
+        super::picture::read(&file, finished, crate::card::is_modest())
+    }
+
+    /// Writes how finely it is to draw into its own settings.
+    pub fn choose_picture(&self, data_dir: &Path, picture: Picture) -> io::Result<()> {
+        let missing = || io::Error::from(io::ErrorKind::NotFound);
+        let (file, finished) = self.picture_file(data_dir).ok_or_else(missing)?;
+        super::picture::write(&file, finished, picture, crate::card::is_modest())
+    }
+
     /// Whether what is played ends and starts itself again for every map.
     pub fn starts_itself_again(&self, data_dir: &Path) -> bool {
         !self.is_finished() || self.is_older(data_dir)
@@ -972,8 +1095,8 @@ impl Port {
     /// Starts the game. It starts itself again for every map; what Deck16
     /// follows lasts until the last of them is over.
     pub fn play(&self, data_dir: &Path, disc: &Path, screen: Screen) -> Result<Child, PlayError> {
-        if let Some(older) = self.older(data_dir) {
-            return older.play(data_dir, disc, screen);
+        if let Some(other) = self.brought(data_dir).or_else(|| self.older(data_dir)) {
+            return other.play(data_dir, disc, screen);
         }
         if self.is_finished() && self.is_ready(data_dir) {
             return super::finished::play(self, data_dir, disc, screen);
@@ -1007,6 +1130,10 @@ impl Port {
         if let Some(settings) = settings_folder(self.title) {
             // Where that cannot be written, the game draws as on the Xbox.
             let _ = lay_picture(self.title, &settings, modest);
+            if cfg!(windows) {
+                let shown = crate::fine::shows_fps(data_dir, self.title);
+                let _ = lay_counter(&settings.join(video(self.title)), shown);
+            }
         }
         let fullscreen = if screen == Screen::Window { "0" } else { "1" };
         command
@@ -1205,7 +1332,15 @@ fn game_command(title: &str, program: &Path) -> Option<Command> {
     if cfg!(target_os = "macos") {
         crate::wine::port_game_command(title, program)
     } else {
-        host(title, program)
+        let mut command = host(title, program)?;
+        // The port does not tell Windows that it knows of enlarged screens,
+        // so with 125 percent it was handed 1536 x 864 of a screen with
+        // 1920 x 1080 and stretched over it. It hands this on when it starts
+        // itself again for the next map.
+        if cfg!(windows) {
+            command.env("__COMPAT_LAYER", "HighDpiAware");
+        }
+        Some(command)
     }
 }
 
@@ -1234,6 +1369,10 @@ fn limit(beats: Option<u32>, modest: bool) -> u32 {
 /// Where the ports built from the disc keep what was played, on Windows. They
 /// share a folder, and each has its own by the number of its game.
 pub(super) fn saves_of_built(title: &str) -> Vec<PathBuf> {
+    // A test never touches what was really played on the machine it runs on.
+    if cfg!(test) {
+        return Vec::new();
+    }
     let number = match title {
         "uc" => "49470024",
         "uc2" => "4d570021",
@@ -1255,6 +1394,17 @@ fn settings_folder(title: &str) -> Option<PathBuf> {
     Some(local?.join("xboxrecomp"))
 }
 
+/// The file in it with the choices for the picture.
+fn video(title: &str) -> &'static str {
+    match title {
+        "uc" => "uc_video.ini",
+        _ => "ucc2_video.ini",
+    }
+}
+
+/// Beside those choices: that Deck16 has looked for lines too many.
+const LINES_SEEN: &str = "deck16-lines-seen";
+
 /// The picture a port starts with, until the player chooses another in its
 /// panel (F1): 16:9 with more to see at the sides, where the Xbox had 4:3,
 /// and for the first Championship 1080 lines, which the second one has in its
@@ -1272,20 +1422,30 @@ fn settings_folder(title: &str) -> Option<PathBuf> {
 /// was there when something was.
 fn lay_picture(title: &str, settings: &Path, modest: bool) -> io::Result<()> {
     const SECTION: &str = "video";
-    let file = settings.join(match title {
-        "uc" => "uc_video.ini",
-        _ => "ucc2_video.ini",
-    });
+    let file = settings.join(video(title));
     let before = match fs::read_to_string(&file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         read => read?,
     };
     let mut lay = Vec::new();
+    if title == "uc" && modest {
+        // The first Deck16 for Windows laid 1080 lines on every computer, and
+        // the port writes them down again as if they had been chosen. They
+        // are taken back once; whoever wants them there chooses them again.
+        let seen = settings.join(LINES_SEEN);
+        if !seen.is_file() {
+            if value_of(&before, SECTION, "height") == Some("1080") {
+                lay.push(("height", super::picture::lines(Picture::Balanced, modest)));
+            }
+            fs::create_dir_all(settings)?;
+            fs::write(seen, "")?;
+        }
+    }
     if value_of(&before, SECTION, "widescreen").is_none() {
         lay.extend([("widescreen", "1"), ("wide_view", "1")]);
     }
     if title == "uc" && value_of(&before, SECTION, "height").is_none() {
-        lay.push(("height", if modest { "720" } else { "1080" }));
+        lay.push(("height", super::picture::lines(Picture::Balanced, modest)));
     }
     if lay.is_empty() {
         return Ok(());
@@ -1306,6 +1466,17 @@ fn lay_picture(title: &str, settings: &Path, modest: bool) -> io::Result<()> {
     }
     fs::create_dir_all(settings)?;
     fs::write(&file, text)
+}
+
+/// The pictures a second in a corner of the game, or not.
+fn lay_counter(file: &Path, shown: bool) -> io::Result<()> {
+    let text = fs::read_to_string(file)?;
+    let shown = if shown { "1" } else { "0" };
+    let after = crate::style::with_added(&text, "video", "fps_counter", shown);
+    if after != text {
+        fs::write(file, after)?;
+    }
+    Ok(())
 }
 
 /// How a Windows program in Wine sees a path of the Mac: on its drive Z:.
@@ -1350,13 +1521,17 @@ fn sound_part() -> &'static str {
     let (start, end) = ("# --- sound registers\n", "# --- sound registers end");
     match (builder.find(start), builder.find(end)) {
         (Some(start), Some(end)) if start < end => &builder[start..end],
-        _ => "def sound_without_faults():\n    pass\n",
+        _ => WITHOUT_SOUND_PART,
     }
 }
 
+/// For a release without Deck16's changes, which has nothing to hand the
+/// registers to.
+const WITHOUT_SOUND_PART: &str = "def sound_without_faults():\n    pass\n";
+
 /// The driver: it runs the setup of the port's own launcher, without its
 /// window, and says how far it is in lines of its own.
-fn driver_text(setup: &str) -> String {
+fn driver_text(setup: &str, plain: bool) -> String {
     format!(
         r#"# Written by Deck16. Runs the setup of the port's own launcher.
 import json, os, re, sys
@@ -1407,7 +1582,11 @@ except port.SetupError as error:
     print("deck16-refused", str(error).replace("\n", " "), flush=True)
     sys.exit(3)
 "#,
-        sound = sound_part()
+        sound = if plain {
+            WITHOUT_SOUND_PART
+        } else {
+            sound_part()
+        }
     )
 }
 
@@ -1572,6 +1751,31 @@ mod tests {
         lay_picture("uc", &settings, true).unwrap();
         let after = read("uc_video.ini");
         assert_eq!(value_of(&after, "video", "height"), Some("720"));
+    }
+
+    #[test]
+    fn lines_too_many_for_a_weak_card_are_taken_back_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("uc_video.ini");
+        let height = || {
+            let text = fs::read_to_string(&file).unwrap();
+            value_of(&text, "video", "height").unwrap().to_owned()
+        };
+        let old = "[video]\r\nheight=1080\r\nwidescreen=1\r\nwide_view=1\r\n";
+        fs::write(&file, old).unwrap();
+        lay_picture("uc", folder.path(), false).unwrap();
+        assert_eq!(height(), "1080");
+        lay_picture("uc", folder.path(), true).unwrap();
+        assert_eq!(height(), "720");
+        // Chosen after that, they stay.
+        fs::write(&file, old).unwrap();
+        lay_picture("uc", folder.path(), true).unwrap();
+        assert_eq!(height(), "1080");
+        // And what else was chosen is never touched.
+        fs::remove_file(folder.path().join(LINES_SEEN)).unwrap();
+        fs::write(&file, old.replace("1080", "2160")).unwrap();
+        lay_picture("uc", folder.path(), true).unwrap();
+        assert_eq!(height(), "2160");
     }
 
     /// A port as an older Deck16 built it: the mark of then, the program.
@@ -1959,7 +2163,7 @@ mod tests {
     /// code the launcher would compile nothing and the build would fail.
     #[test]
     fn a_port_that_is_built_again_is_translated_again() {
-        let driver = driver_text("tools/launcher");
+        let driver = driver_text("tools/launcher", false);
         let (gone, setup) = (
             driver.find("translated.unlink()").unwrap(),
             driver.find("port.run_setup(").unwrap(),
@@ -2068,7 +2272,7 @@ mod tests {
     fn the_first_ports_driver_hands_the_sound_registers_over_too() {
         let part = sound_part();
         assert!(part.contains("def sound_without_faults():") && part.contains("deck16_apu.h"));
-        let driver = driver_text("tools/launcher");
+        let driver = driver_text("tools/launcher", false);
         assert!(driver.contains(part) && driver.contains("build_clang.build = sound_first"));
         // What the part uses is there before it.
         let before = &driver[..driver.find(part).unwrap()];
@@ -2171,7 +2375,9 @@ mod tests {
             let (size, sha256, url) = port.file;
             assert!(size > 0 && sha256.len() == 64 && url.starts_with("https://github.com/"));
             match port.build {
-                Build::OwnSetup { setup } => assert!(driver_text(setup).contains("run_setup")),
+                Build::OwnSetup { setup } => {
+                    assert!(driver_text(setup, false).contains("run_setup"))
+                }
                 Build::FromCode {
                     toolkit, builder, ..
                 } => {

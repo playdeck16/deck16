@@ -47,7 +47,6 @@ const row = (title: string, text: string, control?: HTMLElement) =>
 
 /** Deck16's own settings, for all games: small, below those of a game. */
 export function appSettings(app: App): HTMLElement {
-  const { build } = app.start;
   return h(
     "div",
     { class: "app-settings" },
@@ -59,7 +58,7 @@ export function appSettings(app: App): HTMLElement {
     h(
       "details",
       { class: "block more-about" },
-      h("summary", {}, app.text("about.title"), h("span", {}, app.text("about.version", { version: build.app_version }))),
+      h("summary", {}, app.text("about.title"), h("span", {}, versionText(app))),
       about(app),
       block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
       block(app.text("connections.title"), connections(app)),
@@ -68,6 +67,12 @@ export function appSettings(app: App): HTMLElement {
 }
 
 /** How much room Deck16 takes, and a way to clear what is not in use. */
+/** The version, and which build of it where it is only being tried. */
+const versionText = (app: App): string => {
+  const { app_version: version, test_build: number } = app.start.build;
+  return number ? app.text("about.testVersion", { version, number }) : app.text("about.version", { version });
+};
+
 function storageRows(app: App): HTMLElement {
   const rows = h("div", { class: "glass rows" }, h("p", { class: "note" }, "…"));
   const { i18n } = app.state;
@@ -234,7 +239,7 @@ function about(app: App): HTMLElement {
       h(
         "div",
         { class: "about-version" },
-        h("b", {}, app.text("about.version", { version: build.app_version })),
+        h("b", {}, versionText(app)),
         newerBadge(app),
         build.accepts_test_key && testBadge(app),
         h(

@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
-  Answer, Brought, ComponentState, ConsoleTitle, DiscRead, ErrorInfo, GameEnd, InsertedDisc, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerFiles, ServerFilesProgress, ServerList, Storage,
+  Answer, Brought, ComponentState, ConsolePicture, ConsoleTitle, DiscRead, ErrorInfo, GameEnd, InsertedDisc, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerFiles, ServerFilesProgress, ServerList, Storage,
   Extra, Find, Looking, ForServer, ModBringer, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
   Settings, Soundtrack, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
@@ -141,8 +141,11 @@ export const consoles = () => call<ConsoleTitle[]>("consoles");
 /** Plays a title that has a port with the port, or with its emulator. */
 export const chooseConsoleWay = (title: string, port: boolean) =>
   call<void>("choose_console_way", { title, port });
-export const chooseConsoleSharp = (title: string, sharp: boolean) =>
-  call<void>("choose_console_sharp", { title, sharp });
+export const chooseTried = (title: string, tried: boolean) =>
+  call<void>("choose_tried", { title, tried });
+export const removeTried = (title: string) => call<void>("remove_tried", { title });
+export const chooseConsolePicture = (title: string, picture: ConsolePicture) =>
+  call<void>("choose_console_picture", { title, picture });
 
 /** Lets the user choose files for a console. They count as dropped then. */
 export const chooseConsole = (prompt: string) => call<boolean>("choose_console", { prompt });
@@ -214,6 +217,8 @@ export interface QuickStart {
     time: number | null;
   }[];
   mode: string | null;
+  /** The map played last, if it is still there. */
+  map: string | null;
   bots: number | null;
   most_bots: number;
   fits_map: boolean;
@@ -408,7 +413,7 @@ export interface FineChoice {
   effects: number | null;
   voice: number | null;
   sync: boolean | null;
-  showFps: boolean;
+  fps: boolean | null;
   /** The size of the picture on the full screen, null for that of the screen. */
   size: [number, number] | null;
   /** How much is drawn, in the games without the two styles. */
@@ -431,7 +436,7 @@ export interface FineView extends Fine {
   can: Record<string, {
     view: [number, number] | null; pace: boolean; line: boolean; straight: boolean; turn: boolean; record: boolean;
     sensitivity: [number, number] | null; invert: boolean; music: boolean; effects: boolean; voice: boolean;
-    sync: boolean; show_fps: boolean; size: boolean; level: boolean; quick_maps: boolean; name: boolean; steady: number | null;
+    sync: boolean; show_fps: boolean; fps_at_first: boolean; size: boolean; level: boolean; quick_maps: boolean; name: boolean; steady: number | null;
   }>;
   /** What the game is set to by itself, where it says so. */
   now: {

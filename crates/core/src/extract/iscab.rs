@@ -471,23 +471,18 @@ fn path_for_c(path: &Path) -> Result<CString, ExtractError> {
     })
 }
 
-/// On Windows `fopen` interprets the name in the system code page, so only
-/// ASCII paths are safe to pass. Paths with other characters are refused here
-/// instead of being unpacked to a wrong name. (Lifting this limit needs
-/// unshield's I/O callbacks and is part of the UT2004 installer work.)
+/// On Windows our own `fopen` for unshield takes names in UTF-8, see
+/// `closed_to_children.c` in `deck16-archive-sys`.
 #[cfg(windows)]
 fn path_for_c(path: &Path) -> Result<CString, ExtractError> {
-    let text =
-        path.to_str()
-            .filter(|s| s.is_ascii())
-            .ok_or_else(|| ExtractError::UnsupportedPath {
-                path: path.to_owned(),
-                reason: "unshield only handles ASCII paths on Windows",
-            })?;
-    CString::new(text).map_err(|_| ExtractError::UnsupportedPath {
+    let refused = |reason| ExtractError::UnsupportedPath {
         path: path.to_owned(),
-        reason: "it contains a NUL character",
-    })
+        reason,
+    };
+    let text = path
+        .to_str()
+        .ok_or_else(|| refused("it is no valid Unicode"))?;
+    CString::new(text).map_err(|_| refused("it contains a NUL character"))
 }
 
 #[cfg(test)]

@@ -394,7 +394,7 @@ mod tests {
         }
         let folder = std::env::temp_dir().join(format!("deck16-open-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let written = folder.join("map.ut2");
+        let written = folder.join("Jörg Łódź 地図.ut2");
         let read = folder.join("read.tar");
         std::fs::write(&read, [0; 10240]).unwrap();
         let name = std::ffi::CString::new(written.to_str().unwrap()).unwrap();

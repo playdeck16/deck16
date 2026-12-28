@@ -379,6 +379,19 @@ fn installshield_cabinet_is_unpacked() {
     assert!(!dest.join("System/Removed.dll").exists());
 }
 
+/// The name of a user is in every path on Windows.
+#[test]
+fn a_cabinet_is_unpacked_in_a_folder_of_any_name() {
+    let (temp, directory) = copied_cabinet_set();
+    let user = temp.path().join("Jörg Łódź 地図");
+    fs::rename(directory, &user).unwrap();
+    let dest = user.join("Übung");
+    let verified = VerifiedCabinetSet::verify(&user, &cabinet_checksums("iscab")).unwrap();
+    let limits = ExtractLimits::default();
+    let report = extract_installshield_cab(&verified, &dest, &limits).unwrap();
+    assert_unpacked_correctly(&report, &dest);
+}
+
 #[test]
 fn skip_reasons_leave_the_core_as_stable_codes() {
     for (reason, code) in [

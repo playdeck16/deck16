@@ -112,6 +112,8 @@ const styles: Styles = {
   last: { ut99: "remastered" },
   games: {
     ut2004: offer({}),
+    ut2003: offer({}),
+    unreal2: offer({}),
     ut99: offer({ hd_textures: true, hd_packs: hdPacks("ut99", 7_587_379_561, 3_221_743_042), hd_fetched: 584_417_280, hd_ready: wishes.has("hd"), hd_removable: wishes.has("hd") }),
     unreal: offer({ hd_textures: true, hd_packs: hdPacks("unreal", 4_865_801_000, 2_054_195_540) }),
   },
@@ -122,7 +124,7 @@ let fine: Fine = { mouse: { turn: null, dpi: 800, straight: false }, player: nul
 const fineCan = (view: [number, number] | null, change = {}) => ({
   view, pace: true, line: true, straight: view !== null, turn: view !== null, record: false,
   sensitivity: [0.25, 12] as [number, number], invert: true, music: true, effects: true, voice: true, sync: true,
-  show_fps: false, fps_at_first: false, size: true, level: false, quick_maps: false, name: true, steady: null, ...change,
+  show_fps: true, fps_at_first: true, size: true, level: false, quick_maps: false, name: true, steady: null, ...change,
 });
 const FINE_CAN: FineView["can"] = {
   unreal: fineCan([80, 130]), ut99: fineCan([80, 130], { record: true }), ut2004: fineCan([80, 130], { record: true }),

@@ -1269,16 +1269,24 @@ impl Port {
         launch(command)
     }
 
+    /// The program of the release that is played.
+    fn played(&self, data_dir: &Path) -> PathBuf {
+        match self.brought(data_dir).or_else(|| self.older(data_dir)) {
+            Some(other) => other.played(data_dir),
+            None => self.program(data_dir),
+        }
+    }
+
     /// Lays its full screen over another screen than the main one, where it
     /// always goes by itself: left, top, width and height.
     pub fn lay_over(&self, data_dir: &Path, frame: (i32, i32, u32, u32)) {
-        crate::wine::look_after_port(self.title, &self.program(data_dir), frame, false);
+        crate::wine::look_after_port(self.title, &self.played(data_dir), frame, false);
     }
 
     /// Puts its window into the middle of another screen than the main one:
     /// that screen's left, top, width and height.
     pub fn move_to(&self, data_dir: &Path, screen: (i32, i32, u32, u32)) {
-        crate::wine::look_after_port(self.title, &self.program(data_dir), screen, true);
+        crate::wine::look_after_port(self.title, &self.played(data_dir), screen, true);
     }
 }
 

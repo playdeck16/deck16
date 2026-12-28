@@ -1885,7 +1885,9 @@ impl Shell {
             };
             self.write(Level::Info, "game-started", &message);
             let patience = match emulator.id.as_str() {
-                "rpcs3" if port.is_none() => PATIENCE_DEAF,
+                // A port is a game like those of the PC.
+                _ if port.is_some() => PATIENCE,
+                "rpcs3" => PATIENCE_DEAF,
                 _ => PATIENCE_EMULATOR,
             };
             self.follow(game, child, patience, None, None);

@@ -800,6 +800,10 @@ impl Shell {
         let mut installed = play::find_all(self.catalog()?);
         for one in &mut installed {
             one.tried = patch_trial::state(&one.place);
+            // What a brought patch says of itself is not always up to date.
+            if let Some(patch) = one.tried.as_ref().filter(|patch| patch.used) {
+                one.version = Some(patch.version.clone());
+            }
         }
         Ok(installed)
     }
@@ -1861,6 +1865,15 @@ impl Shell {
             });
             let port = consoles.port_of(game);
             let display = screens.map(|screens| screen::display_for(game, Some(screen), &screens));
+            // The finished port does all its light and shadow for each pixel:
+            // with both of every point 34 to 43 pictures a second on an M1 Pro
+            // in a match, and 120 with one.
+            let coarse = cfg!(target_os = "macos")
+                && port.is_some_and(|port| port.plays_finished(&self.data_dir));
+            let display = display.map(|display| match coarse {
+                true => display.coarse(),
+                false => display,
+            });
             if let Some(display) = display.filter(|_| port.is_some()) {
                 wine::screen_is_sharp(display.sharp);
                 // A port of a console game shows as many as the screen.
@@ -2394,12 +2407,14 @@ impl Shell {
         if !apart && !follows && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }
+        let patch = patch_trial::state(&installed.place).filter(|patch| patch.used);
+        let version = patch.map(|patch| patch.version).or(installed.version);
         self.write(
             Level::Info,
             "game-started",
             &format!(
                 "{game} {}{}{}",
-                installed.version.as_deref().unwrap_or("?"),
+                version.as_deref().unwrap_or("?"),
                 if remastered { " remastered" } else { "" },
                 server.map_or(String::new(), |address| format!(
                     " at {}",

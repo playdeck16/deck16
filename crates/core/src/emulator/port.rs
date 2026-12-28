@@ -1116,7 +1116,7 @@ impl Port {
             Build::Finished => String::new(),
         };
         fs::write(&driver, text).map_err(write_error(&driver))?;
-        let mut command = host(self.title, python, true).ok_or(InstallError::NoPlace)?;
+        let mut command = host(self.title, python).ok_or(InstallError::NoPlace)?;
         command
             .arg("-u")
             .arg(windows_path(&driver))
@@ -1475,9 +1475,9 @@ pub(super) fn at(step: Step, overall: u32, done: u64, total: u64) -> Progress {
 }
 
 /// A Windows program, on Windows as it is, on a Mac in Wine.
-pub(super) fn host(title: &str, program: &Path, every_pixel: bool) -> Option<Command> {
+pub(super) fn host(title: &str, program: &Path) -> Option<Command> {
     if cfg!(target_os = "macos") {
-        crate::wine::port_command(title, program, every_pixel)
+        crate::wine::port_command(title, program)
     } else {
         Some(crate::wine::quiet(program))
     }
@@ -1488,7 +1488,7 @@ fn game_command(title: &str, program: &Path) -> Option<Command> {
     if cfg!(target_os = "macos") {
         crate::wine::port_game_command(title, program)
     } else {
-        let mut command = host(title, program, true)?;
+        let mut command = host(title, program)?;
         // The port does not tell Windows that it knows of enlarged screens,
         // so with 125 percent it was handed 1536 x 864 of a screen with
         // 1920 x 1080 and stretched over it. It hands this on when it starts

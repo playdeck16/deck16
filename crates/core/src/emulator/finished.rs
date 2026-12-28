@@ -103,7 +103,7 @@ pub(super) fn set_up(
 }
 
 fn command(title: &str, program: &Path, disc: &Path) -> Option<Command> {
-    let mut command = super::port::host(title, program, false)?;
+    let mut command = super::port::host(title, program)?;
     if let Some(folder) = program.parent() {
         command.current_dir(folder);
     }

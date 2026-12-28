@@ -139,8 +139,11 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
                 _ => display.size.1,
             });
             // The pictures a second: letters of eight points otherwise, on
-            // every screen.
-            let times = (f64::from(height) / 360.0).round().clamp(1.0, 6.0);
+            // every screen. On a Mac's sharp one half of that is read as well,
+            // and does not go from one side of the picture to the other.
+            let sharp = mac && wish.display.is_some_and(|display| display.sharp);
+            let lines = if sharp { 720.0 } else { 360.0 };
+            let times = (f64::from(height) / lines).round().clamp(1.0, 6.0);
             let usual = Some("-1");
             game.set(
                 "Render.Render",

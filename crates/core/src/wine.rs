@@ -1291,12 +1291,7 @@ fn end_with(build: &Build, prefix: &Path) {
 
 /// A program of a port, in the Windows folder of its title. Wine prefers its
 /// own compiler for shaders to the one beside the program.
-///
-/// `every_pixel`: on a sharp screen it gets both pixels of every point. The
-/// finished port of Unreal Championship 2 does all its light and shadow for
-/// each of them: 34 to 43 pictures a second on an M1 Pro in a match, and 120
-/// with one for every point.
-pub(crate) fn port_command(game: &str, program: &Path, every_pixel: bool) -> Option<Command> {
+pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
     let prefix = root(&play::environment)?.join(game);
     if !prefix.join(READY).is_file() {
         return None;
@@ -1306,7 +1301,7 @@ pub(crate) fn port_command(game: &str, program: &Path, every_pixel: bool) -> Opt
     steady(&folder.join(name));
     set_pads(&prefix);
     set_modes(&prefix);
-    set_sharp(&prefix, every_pixel && !COARSE.load(Ordering::Relaxed));
+    set_sharp(&prefix, !COARSE.load(Ordering::Relaxed));
     let _ = mend_driver(&folder);
     let mut command = wine(&prefix);
     command
@@ -1331,7 +1326,7 @@ pub(crate) fn port_settings(game: &str) -> Option<PathBuf> {
 /// what Deck16 follows waits afterwards until nothing is left in its
 /// Windows folder.
 pub(crate) fn port_game_command(game: &str, program: &Path) -> Option<Command> {
-    let wine = port_command(game, program, true)?;
+    let wine = port_command(game, program)?;
     let server = Path::new(wine.get_program()).parent()?.join("wineserver");
     // The system's shell is protected, and the Mac takes the places of
     // libraries out of what it is given; so they go in as words.

@@ -785,8 +785,8 @@ pub fn start(
     launch(command)
 }
 
-/// The older games lay an empty file beside their settings while they run. If
-/// one ended badly, or was closed from outside, the file is still there, and
+/// The older games lay a file beside their settings while they run, empty or,
+/// since patch 469f, with the number of their process in it. If one ended badly, or was closed from outside, the file is still there, and
 /// the next start opens a window "Recovery Mode" instead of the game. Only
 /// for a game that does not run.
 fn forget_a_bad_end(place: &Place) {
@@ -796,7 +796,9 @@ fn forget_a_bad_end(place: &Place) {
         .as_ref()
         .map(|file| file.with_file_name(FILE))
     {
-        if fs::metadata(&file).is_ok_and(|file| file.is_file() && file.len() == 0) {
+        let of_the_game = |text: String| text.trim().bytes().all(|b| b.is_ascii_digit());
+        let short = fs::metadata(&file).is_ok_and(|file| file.is_file() && file.len() <= 16);
+        if short && fs::read_to_string(&file).is_ok_and(of_the_game) {
             let _ = fs::remove_file(file);
         }
     }
@@ -895,6 +897,9 @@ mod tests {
         let left = dir.path().join("Running.ini");
         forget_a_bad_end(&place);
         fs::write(&left, "").unwrap();
+        forget_a_bad_end(&place);
+        assert!(!left.exists());
+        fs::write(&left, "23185").unwrap();
         forget_a_bad_end(&place);
         assert!(!left.exists());
         // Not what the game left there.

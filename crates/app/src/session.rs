@@ -295,8 +295,8 @@ impl Session {
     }
 
     /// Ends the game: first with `ask`, which gives it time to save its
-    /// settings, then, if it does not react, without asking. What was given
-    /// [`DEAF`] is not asked at all.
+    /// settings, then, if it does not react, without asking. On a Mac what was
+    /// given [`DEAF`] is not asked at all.
     pub fn end(&self, ask: impl FnOnce(u32) -> bool) {
         let Some(process) = self.process() else {
             return;
@@ -308,7 +308,9 @@ impl Session {
             inner.told_to_end = true;
             inner.patience
         };
-        let asked = patience == DEAF || ask(process);
+        // Windows only closes its window, which it takes well.
+        let unasked = cfg!(target_os = "macos") && patience == DEAF;
+        let asked = unasked || ask(process);
         let until = Instant::now() + if asked { patience } else { Duration::ZERO };
         loop {
             let mut inner = self.lock();

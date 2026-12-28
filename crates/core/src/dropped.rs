@@ -2827,7 +2827,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let from = dir.path().join("from");
         put(&from.join("ucc2_recomp.exe"), b"port");
-        let archive = dir.path().join("UC2Recomp-v0.6.0-Windows-x64.tar");
+        let archive = dir.path().join("UC2Recomp-v9.9.9-Windows-x64.tar");
         pack(&from, &archive, "ustar");
         let seen = |systems: &[Os]| {
             let mut context = context(dir.path(), None, &[]);
@@ -4230,7 +4230,15 @@ mod tests {
                 b"program",
             );
             for name in names {
-                pack(inside.path(), &folder.path().join(name), "zip");
+                // As the makers pack it, without a folder "." before all.
+                let done = std::process::Command::new("tar")
+                    .args(["--format", "zip", "-cf"])
+                    .arg(folder.path().join(name))
+                    .arg("-C")
+                    .arg(inside.path())
+                    .arg("System")
+                    .status();
+                assert!(done.is_ok_and(|status| status.success()));
             }
             let finds = look_at(folder.path(), &context).into_iter();
             let mut names: Vec<String> = finds.map(|find| find.name).collect();

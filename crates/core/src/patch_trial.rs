@@ -165,7 +165,9 @@ pub(crate) fn version_in(called: &str) -> String {
     let stem = stem.to_string_lossy();
     let at = stem.to_ascii_lowercase().rfind(NAMED);
     let rest = at.map_or(&*stem, |at| &stem[at + NAMED.len()..]);
-    let system = ["windows", "x86", "amd64", "x64", "win64", "win32", "macos"];
+    let system = [
+        "windows", "x86", "amd64", "x64", "win64", "win32", "arm64", "macos",
+    ];
     let words: Vec<&str> = rest
         .split(['-', '_', ' '])
         .filter(|word| !word.is_empty() && !system.contains(&word.to_ascii_lowercase().as_str()))

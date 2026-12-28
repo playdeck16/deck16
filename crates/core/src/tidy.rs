@@ -215,7 +215,7 @@ fn aside(path: &Path) -> Option<PathBuf> {
     // No window opens before that is done.
     let renamed = crate::patient::rename_briefly(path, &to).or_else(|error| {
         // A run that was killed may have left an image inserted in it.
-        if !old(path) {
+        if !cfg!(target_os = "macos") || !old(path) {
             return Err(error);
         }
         eject_in(path);

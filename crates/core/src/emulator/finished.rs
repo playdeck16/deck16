@@ -54,7 +54,10 @@ pub(super) fn set_up(
             cancel,
             &mut |now| {
                 tell(Progress {
-                    overall: 400 + now.overall / 10,
+                    overall: match cfg!(target_os = "macos") {
+                        true => 400 + now.overall / 10,
+                        false => now.overall / 2,
+                    },
                     ..now
                 });
             },

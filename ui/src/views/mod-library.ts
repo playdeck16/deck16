@@ -23,7 +23,7 @@ import { icon } from "../design/icons.ts";
 
 const LONGEST_NAME = 40;
 /** So many of a kind are shown at first; a click shows the rest. */
-const FIRST = 8;
+const FIRST = 5;
 /** A list this long can be searched. */
 const LONG = 12;
 

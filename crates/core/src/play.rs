@@ -694,10 +694,15 @@ pub fn start(
         // Straight to the menu instead of the window that asks for a
         // password. That window came also for somebody who had asked it to
         // keep them signed in. Its "Sign In" in the menu goes online.
-        // On Windows whoever asked for that is signed in at once without
-        // this, and never with it. A map of one's own needs nobody.
+        // Whoever asked for that is signed in at once without this, and
+        // never with it. On a Mac what was refused once is not tried again.
+        // A map of one's own needs nobody.
         let to_map = more.iter().any(|one| !one.starts_with('-'));
-        let signs_in = cfg!(windows) && !to_map && is_remembered(game, place);
+        let signs_in = if cfg!(target_os = "macos") {
+            crate::ut4_sign_in::tries(place, to_map)
+        } else {
+            cfg!(windows) && !to_map && crate::ut4_sign_in::is_remembered(place)
+        };
         if !signs_in {
             command.arg("-playoffline");
         }
@@ -776,20 +781,6 @@ pub(crate) fn is_map_name(name: &str) -> bool {
         && !name
             .chars()
             .any(|c| c.is_control() || "?#=/\\\":,".contains(c))
-}
-
-/// Whether Unreal Tournament 4 was asked to remember who signed in. What it
-/// notes for that opens the account: it is only looked at, and goes nowhere.
-fn is_remembered(game: &str, place: &Place) -> bool {
-    let folders = crate::online::settings_folders(game, place);
-    folders.iter().any(|folder| {
-        let text = crate::screen::read(&folder.join("Engine.ini"));
-        text.is_ok_and(|(text, _)| {
-            let section = "/Script/UnrealTournament.UTLocalPlayer";
-            crate::screen::value_of(&text, section, "LastEpicRememberMeToken")
-                .is_some_and(|noted| !noted.trim().trim_matches('"').is_empty())
-        })
-    })
 }
 
 /// Starts a program that goes on when Deck16 is closed.

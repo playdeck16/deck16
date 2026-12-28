@@ -65,6 +65,9 @@ x86_64-w64-mingw32-gcc "${strict[@]}" -shared -DDECK16_ON_WINDOWS -o "$helpers/n
 x86_64-w64-mingw32-gcc "${strict[@]}" -mwindows -o "$helpers/hand.exe" packaging/wine/hand.c \
     -lxinput1_4 -lwinmm
 i686-w64-mingw32-gcc "${strict[@]}" -o "$helpers/key.exe" packaging/wine/key.c -lcrypt32 -liphlpapi
+# What lets Unreal read the commands it is started with.
+"${CC_x86_64_unknown_linux_gnu:-cc}" -Os -s -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden \
+    -o "$helpers/line.so" packaging/linux/line.c -ldl
 if LC_ALL=C grep -a -q -F "$HOME/" "$root/usr/bin/deck16"; then
     echo "the program names the home folder of whoever built it" >&2
     exit 1

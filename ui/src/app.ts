@@ -431,7 +431,10 @@ export class App {
       if (this.state.installed[game]?.needs_key && !(await askKey(this, game))) return;
       // What UT4's says is about playing online; a map of one's own is not,
       // nor is a demo.
-      const apart = game === "ut4" && (first.map !== undefined || first.demo !== undefined);
+      // UT3's is about its key, which Deck16 has already where it asks for it.
+      const apart =
+        (game === "ut4" && (first.map !== undefined || first.demo !== undefined)) ||
+        (game === "ut3" && this.state.installed[game]?.takes_key === true);
       if (hasHint(game) && !apart && !this.#hinted.has(game) && !this.start.settings.interface[`hint-${game}`]) {
         if (!(await tellBefore(this, game))) return;
         this.#hinted.add(game);

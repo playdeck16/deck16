@@ -728,23 +728,29 @@ mod system {
 
     /// A program and all it has started.
     fn family(process: u32) -> BTreeSet<u32> {
-        let parent = |number: u32| {
+        let above = |number: u32| {
             let line = std::fs::read_to_string(format!("/proc/{number}/stat")).ok()?;
             // Its name stands in brackets and may have some of its own.
             let rest = line.rsplit_once(") ")?.1;
-            rest.split(' ').nth(1)?.parse::<u32>().ok()
+            let mut rest = rest.split(' ').skip(1).map(str::parse::<u32>);
+            Some((rest.next()?.ok()?, rest.next()?.ok()?))
         };
-        let all: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+        // Each with its parent and its group.
+        let all: Vec<(u32, u32, u32)> = std::fs::read_dir("/proc")
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-            .filter_map(|number| Some((number, parent(number)?)))
+            .filter_map(|number| above(number).map(|(parent, group)| (number, parent, group)))
             .collect();
         let mut family = BTreeSet::from([process]);
+        // Wine lets go of a game it starts, which then has no parent of ours.
+        // It stays in the group of what Deck16 started.
+        let group = all.iter().filter(|(_, _, group)| *group == process);
+        family.extend(group.map(|(number, ..)| *number));
         loop {
             let before = family.len();
-            for (number, parent) in &all {
+            for (number, parent, _) in &all {
                 if family.contains(parent) {
                     family.insert(*number);
                 }
@@ -773,8 +779,33 @@ mod system {
         })
     }
 
+    /// How long a window that was small gets until it is asked to the front.
+    const TO_GROW: std::time::Duration = std::time::Duration::from_millis(200);
+
+    /// Shows the ones of these windows again that made themselves small, as
+    /// most games do when they leave the front. Asked to the front at once,
+    /// one of Wine hears of that before it hears that it is not small any
+    /// more, and makes itself small again.
+    fn show(of: &BTreeSet<u32>) {
+        let mut grows = false;
+        with_windows(of, |desk, window| {
+            let small = desk.atom("_NET_WM_STATE_HIDDEN")?;
+            let states = desk.numbers(window, "_NET_WM_STATE", AtomEnum::ATOM)?;
+            if states.contains(&small) {
+                desk.connection.map_window(window)?.check()?;
+                grows = true;
+            }
+            Ok(())
+        });
+        if grows {
+            std::thread::sleep(TO_GROW);
+        }
+    }
+
     pub fn bring_forward(process: u32) -> bool {
-        activate(&family(process))
+        let family = family(process);
+        show(&family);
+        activate(&family)
     }
 
     /// Closes its windows as their own button would, so that a game writes
@@ -850,6 +881,28 @@ mod system {
             assert!(family.contains(&std::process::id()) && family.contains(&child.id()));
             let _ = child.kill();
             let _ = child.wait();
+        }
+
+        #[test]
+        fn a_family_has_what_a_program_let_go_of() {
+            use std::io::Read;
+            use std::os::unix::process::CommandExt;
+            // The shell starts one that a second shell leaves alone at once.
+            let mut shell = std::process::Command::new("sh")
+                .args(["-c", "(sleep 5 & echo $!); sleep 5"])
+                .stdout(std::process::Stdio::piped())
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let mut said = [0; 32];
+            let length = shell.stdout.as_mut().unwrap().read(&mut said).unwrap();
+            let left = String::from_utf8_lossy(&said[..length]);
+            let family = family(shell.id());
+            assert!(family.contains(&left.trim().parse().unwrap()));
+            let _ = std::process::Command::new("kill")
+                .args(["--", &format!("-{}", shell.id())])
+                .status();
+            let _ = shell.wait();
         }
     }
 }

@@ -1721,6 +1721,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         deck16_core::early_pads::set_catch(resources.join("catch.dylib"));
         deck16_core::early_pads::set_centre(resources.join("centre.dylib"));
         deck16_core::measure::set_library(resources.join("meter.dylib"));
+        deck16_core::play::set_line(resources.join("line.so"));
     }
     let missing = missing_helpers(resources.as_deref());
     deck16_core::mods::index::open_in(&art_folders);

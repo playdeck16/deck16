@@ -60,6 +60,29 @@ pub fn environment(name: &str) -> Option<OsString> {
     std::env::var_os(name)
 }
 
+/// What lets Unreal on Linux read its commands, see `packaging/linux/line.c`.
+static LINE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Tells where that is. Left out, the game starts as it is, without them.
+pub fn set_line(library: PathBuf) {
+    // The list it goes into is parted by spaces and colons.
+    let plain = !library.to_string_lossy().contains([' ', ':']);
+    if plain && library.is_file() {
+        let _ = LINE.set(library);
+    }
+}
+
+/// One more library to load first, before those the user has there.
+#[cfg(target_os = "linux")]
+fn with_preloaded(library: &Path, others: Option<std::ffi::OsString>) -> std::ffi::OsString {
+    let mut all = library.as_os_str().to_owned();
+    if let Some(others) = others.filter(|others| !others.is_empty()) {
+        all.push(":");
+        all.push(others);
+    }
+    all
+}
+
 /// Where a game would be or is, worked out for this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
@@ -736,6 +759,13 @@ pub fn start(
     }
     command.envs(crate::classic::environment(game));
     command.envs(crate::early_pads::environment(&place.executable));
+    #[cfg(target_os = "linux")]
+    if let Some(line) = LINE.get().filter(|_| game == "unreal") {
+        command.env(
+            "LD_PRELOAD",
+            with_preloaded(line, environment("LD_PRELOAD")),
+        );
+    }
     command.args(first_arguments(game));
     let to_server = visitor.is_some();
     if let Some(visitor) = visitor {

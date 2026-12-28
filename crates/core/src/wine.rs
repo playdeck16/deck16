@@ -226,18 +226,25 @@ const SHADER_COMPILER: Borrowed = Borrowed {
 /// In the folder for Wine, where borrowed files stay.
 const BORROWED: &str = "borrowed";
 
-/// Every file that is fetched for Wine, with the name of what it is.
-pub(crate) fn files() -> Vec<(&'static str, (u64, &'static str, &'static str))> {
+/// Every file that is fetched for Wine, with the name of what it is and the
+/// system it is for. Those for the other systems too, so that they are known
+/// when they come along.
+pub(crate) fn files() -> Vec<(&'static str, Os, (u64, &'static str, &'static str))> {
     let (size, sha256, urls) = SHADER_COMPILER.archive;
-    let mut files = vec![("Microsoft", (size, sha256, urls[0]))];
-    match cfg!(target_os = "linux") {
-        true => files.push(("DXVK", DXVK)),
-        false => files.extend([("DXMT", DXMT), ("mtld3d", MTLD3D)]),
-    }
-    for build in BUILDS {
-        let quick = std::ptr::eq(*build, &QUICK);
-        files.push((if quick { "Mach9" } else { "Wine" }, build.file));
-        files.extend(build.libraries.map(|(file, _)| ("Wine", file)));
+    let (mac, linux) = (Os::Macos, Os::Linux);
+    // Windows has one of its own.
+    let either = if HERE { Os::current() } else { mac };
+    let mut files = vec![
+        ("Microsoft", either, (size, sha256, urls[0])),
+        ("DXMT", mac, DXMT),
+        ("mtld3d", mac, MTLD3D),
+        ("DXVK", linux, DXVK),
+        ("Mach9", mac, QUICK.file),
+        ("Wine", linux, LINUX.file),
+    ];
+    for build in [PLAIN, METAL] {
+        files.push(("Wine", mac, build.file));
+        files.extend(build.libraries.map(|(file, _)| ("Wine", mac, file)));
     }
     files
 }

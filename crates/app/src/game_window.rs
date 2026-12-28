@@ -755,10 +755,7 @@ mod system {
         }
     }
 
-    fn with_windows(
-        of: &BTreeSet<u32>,
-        mut each: impl FnMut(&Desk, Window) -> Answer<()>,
-    ) -> bool {
+    fn with_windows(of: &BTreeSet<u32>, mut each: impl FnMut(&Desk, Window) -> Answer<()>) -> bool {
         let mut all = || -> Answer<bool> {
             let desk = Desk::open()?;
             let windows = desk.windows(of)?;

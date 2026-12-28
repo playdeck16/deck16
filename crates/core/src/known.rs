@@ -170,15 +170,8 @@ pub fn all(catalog: &Catalog) -> Vec<Known> {
     }
     let (size, sha256, url) = crate::install::own::SHARP_DISC;
     add(name_in(url), size, sha256, Part::Disc, "ut99", None);
-    for (name, (size, sha256, url)) in crate::wine::files() {
-        add(
-            name_in(url),
-            size,
-            sha256,
-            Part::Wine,
-            name,
-            Some(Os::Macos),
-        );
+    for (name, system, (size, sha256, url)) in crate::wine::files() {
+        add(name_in(url), size, sha256, Part::Wine, name, Some(system));
     }
     for (name, (size, sha256, url)) in crate::needs::files() {
         add(
@@ -420,11 +413,16 @@ mod tests {
             (Part::Patch, &[Os::Macos][..])
         );
         assert_eq!(named("xbox_hdd.qcow2.zip").systems, []);
-        if cfg!(target_os = "macos") {
-            assert_eq!(named("dxmt-v0.81.tar.gz").part, Part::Wine);
-        }
-        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            assert_eq!(named("dxvk-3.2.1.tar.gz").part, Part::Wine);
+        // Whatever system this is: they may lie in a folder for all of them.
+        for (name, system) in [
+            ("dxmt-v0.81.tar.gz", Os::Macos),
+            ("dxvk-3.2.1.tar.gz", Os::Linux),
+        ] {
+            let known = named(name);
+            assert_eq!(
+                (known.part, &known.systems[..]),
+                (Part::Wine, &[system][..])
+            );
         }
         assert_eq!(named("dinput8.dll").of, "ut3");
     }

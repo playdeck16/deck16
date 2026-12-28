@@ -46,10 +46,11 @@ test("the titles to come are in the order they came out too", () => {
   assert.deepEqual(years, [...years].sort());
 });
 
-test("Unreal II is for Windows, and a Mac runs it with Wine", () => {
-  const of = (os: "macos" | "linux") =>
+test("Unreal II is for Windows, and a Mac and Linux run it with Wine", () => {
+  const of = (os: "macos" | "linux" | "unknown") =>
     listGames({ os, arch: "x64", games: [] }).find(({ id }) => id === "unreal2")!.availability;
-  assert.deepEqual(of("linux"), { kind: "unavailable", reason: "windows-only" });
+  assert.deepEqual(of("unknown"), { kind: "unavailable", reason: "windows-only" });
+  assert.deepEqual(of("linux"), { kind: "not-in-catalog" });
   assert.deepEqual(of("macos"), { kind: "not-in-catalog" });
 });
 
@@ -107,11 +108,12 @@ test("Linux starts with light effects, but a choice counts", () => {
   assert.deepEqual(read.boxes, { ut99: "goty" });
 });
 
-test("a Mac names only itself, and Linux is spoken of on Linux alone", () => {
+test("every system names only itself, and Linux is spoken of on Linux alone", () => {
   const all = ["macos", "windows", "linux"] as const;
   assert.deepEqual(named(all, "macos"), ["macos"]);
   assert.deepEqual(named(all, "windows"), ["windows"]);
-  assert.deepEqual(named(all, "linux"), [...all]);
+  assert.deepEqual(named(all, "linux"), ["linux"]);
+  assert.deepEqual(named(all, "unknown"), [...all]);
   for (const language of ["de", "en", "es", "fr", "it", "pl"]) {
     const texts: Record<string, string> = JSON.parse(
       readFileSync(new URL(`../src/i18n/${language}.json`, import.meta.url), "utf8"),

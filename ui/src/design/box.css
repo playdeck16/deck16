@@ -42,6 +42,12 @@
   transform: rotateY(180deg) translateZ(calc(var(--d) / 2 - 0.6px));
 }
 
+/* Drawn without the graphics card there is no space, and no side is hidden
+   for facing away. */
+[data-flat] :is(.back, .edge, .lid) {
+  visibility: hidden;
+}
+
 .back.whole {
   background-size: contain;
   background-position: center;

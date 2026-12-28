@@ -111,7 +111,7 @@ pub struct Choice {
 
 /// Whether the games show their pictures a second until somebody says
 /// otherwise.
-pub const SHOWN_AT_FIRST: bool = cfg!(any(windows, target_os = "macos"));
+pub const SHOWN_AT_FIRST: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 
 impl Choice {
     fn fps(&self) -> Option<bool> {
@@ -226,7 +226,7 @@ pub fn can(game: &str) -> Can {
         // The Mac shows them by itself over everything drawn with Metal.
         // On Windows the game does it when it is told to at its start.
         fps_at_first: SHOWN_AT_FIRST,
-        show_fps: cfg!(windows)
+        show_fps: cfg!(any(windows, target_os = "linux"))
             && game != "ut3x360"
             && (GAMES.contains(&game) || CONSOLES.contains(&game))
             || cfg!(target_os = "macos")
@@ -1074,7 +1074,9 @@ fn mouse_section(game: &str) -> &'static str {
 /// strong card would draw many hundreds, and nobody has tried how they play
 /// then. A weak one would only fall to half the beat.
 fn is_endless(game: &str) -> bool {
-    cfg!(windows) && matches!(game, "ut2003" | "unreal2") && !crate::card::is_modest()
+    cfg!(any(windows, target_os = "linux"))
+        && matches!(game, "ut2003" | "unreal2")
+        && !crate::card::is_modest()
 }
 
 /// Where a game says whether it waits for the beat of the screen, and how

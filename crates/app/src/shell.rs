@@ -132,6 +132,9 @@ pub struct Start {
     pub installs: bool,
     /// The pictures are drawn by what is built into the processor.
     pub modest_graphics: bool,
+    /// The interface is drawn without the graphics card, and then knows no
+    /// space: the back of a box would shine through its front.
+    pub flat: bool,
     /// How well the versions run on this system.
     pub ratings: Vec<&'static Rated>,
 }
@@ -436,6 +439,7 @@ impl Shell {
             newer_version: listed::newer_app(),
             installs: install::POSSIBLE,
             modest_graphics: deck16_core::card::is_modest(),
+            flat: graphics::is_flat(),
             ratings: ratings(Os::current()),
         };
         self.write(Level::Info, graphics::READY, deck16_core::APP_VERSION);
@@ -1955,7 +1959,7 @@ impl Shell {
             self.follow(game, child, patience, None, None);
             self.session.may_pause();
             let anew = |port: &&emulator::port::Port| {
-                cfg!(target_os = "macos") && port.starts_itself_again(&self.data_dir)
+                !cfg!(windows) && port.starts_itself_again(&self.data_dir)
             };
             if let Some(port) = consoles.port_of(game).filter(anew) {
                 self.session.goes_on_anew(|| port.process());

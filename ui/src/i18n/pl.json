@@ -252,7 +252,7 @@
   "install.loadPort": "Pobieranie wersji na PC",
   "install.buildPort": "Twoja gra jest budowana na ten komputer, tylko raz, od 20 do 40 minut",
   "install.held": "Ruszy dalej, gdy skończysz grać",
-  "wine.text": "Na Macu działa dzięki Wine, które Deck16 samo pobiera i przygotowuje.",
+  "wine.text": "Działa dzięki Wine, które Deck16 samo pobiera i przygotowuje.",
   "wine.thanks": "Możliwe dzięki Wine, wolnemu projektowi wielu ochotników.",
   "install.check": "Sprawdzanie pliku",
   "install.unpack": "Rozpakowywanie",

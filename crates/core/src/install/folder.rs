@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The last steps on Windows: a game is one folder, made of the original
-//! disc with the maintainers' patch on top. This follows the maintainers'
-//! own installer for Windows. The patch has no signature of its own; its
+//! The last steps on Windows and Linux: a game is one folder, made of the
+//! original disc with the maintainers' patch on top. This follows the
+//! maintainers' own installers. The patch has no signature of its own; its
 //! checksum comes from the signed catalog.
 
 use std::fs;
@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::common::{in_the_way, move_into, unpack_disc, unpack_maps, write_error, Scratch};
 use super::{take, Cancel, Data, InstallError, Job, Reporter, Step};
-use crate::extract::{extract_archive, ExtractLimits};
+use crate::extract::{extract_archive, ExtractLimits, ExtractReport};
 
 pub(super) fn put_in_place(
     job: &Job,
@@ -43,9 +43,11 @@ pub(super) fn put_in_place(
     reporter.next_placing(0.2);
     reporter.at(Step::Unpack, 0, 0);
     let program = scratch.0.join("program");
-    extract_archive(patch, &program, &ExtractLimits::default())?;
+    let unpacked = extract_archive(patch, &program, &ExtractLimits::default())?;
     cancel.check()?;
     lay_over(&program, &ready)?;
+    lay_links(&unpacked, &ready)?;
+    may_run(&job.place, &ready)?;
     if package.installer.is_none() {
         take::take_missing(&content, &ready)?;
     }
@@ -83,6 +85,72 @@ fn lay_over(from: &Path, to: &Path) -> Result<(), InstallError> {
             crate::patient::rename_unpacked(&source, &target).map_err(write_error(&target))?;
         }
     }
+    Ok(())
+}
+
+/// Lays the links of a patch for Linux: its libraries have a second name each,
+/// and that is the one the program asks for. Only a link to a file beside it
+/// is taken; nothing here may lead out of the folder.
+#[cfg(target_os = "linux")]
+fn lay_links(unpacked: &ExtractReport, ready: &Path) -> Result<(), InstallError> {
+    for link in &unpacked.skipped {
+        let Some(name) = link.leads_to.as_deref() else {
+            continue;
+        };
+        let (folder, own) = link.path.rsplit_once('/').unwrap_or(("", &link.path));
+        let folder = folder.trim_start_matches("./");
+        let strange = |part: &str| part.is_empty() || part == ".." || part == ".";
+        if name.contains('/')
+            || strange(name)
+            || strange(own)
+            || (!folder.is_empty() && folder.split('/').any(strange))
+        {
+            continue;
+        }
+        let folder = ready.join(folder);
+        let at = folder.join(own);
+        if folder.join(name).is_file() && at.symlink_metadata().is_err() {
+            std::os::unix::fs::symlink(name, &at).map_err(write_error(&at))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps)]
+fn lay_links(_: &ExtractReport, _: &Path) -> Result<(), InstallError> {
+    Ok(())
+}
+
+/// Lets the programs of the patch be started. What is unpacked here gets no
+/// such right from the archive.
+#[cfg(target_os = "linux")]
+fn may_run(place: &crate::play::Place, ready: &Path) -> Result<(), InstallError> {
+    use std::os::unix::fs::PermissionsExt;
+    let inside = place.executable.strip_prefix(&place.install_dir);
+    let Some(folder) = inside.ok().and_then(Path::parent) else {
+        return Ok(());
+    };
+    let folder = ready.join(folder);
+    for entry in fs::read_dir(&folder).map_err(write_error(&folder))? {
+        let path = entry.map_err(write_error(&folder))?.path();
+        let is_program = || {
+            use std::io::Read;
+            let mut start = [0; 4];
+            let read = fs::File::open(&path).and_then(|mut file| file.read_exact(&mut start));
+            read.is_ok() && start == *b"\x7fELF"
+        };
+        if path.is_file() && !path.is_symlink() && is_program() {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .map_err(write_error(&path))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps)]
+fn may_run(_: &crate::play::Place, _: &Path) -> Result<(), InstallError> {
     Ok(())
 }
 
@@ -133,5 +201,36 @@ mod tests {
         );
         // The program for Windows does not start without this picture.
         assert!(ready.join("Help/Logo.bmp").is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_links_of_a_patch_stay_beside_their_files() {
+        use crate::extract::{SkipReason, SkippedEntry};
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        put(&ready.join("System/libSDL3.so.0.4.2"), "library");
+        put(&dir.path().join("outside"), "x");
+        let link = |path: &str, to: &str| SkippedEntry {
+            path: path.to_owned(),
+            reason: SkipReason::SymbolicLink,
+            leads_to: Some(to.to_owned()),
+        };
+        let report = ExtractReport {
+            format: String::new(),
+            files: Vec::new(),
+            skipped: vec![
+                link("System/libSDL3.so.0", "libSDL3.so.0.4.2"),
+                link("System/out", "../../outside"),
+                link("System/all", "/etc/passwd"),
+                link("../up", "outside"),
+                link("System/none", "missing"),
+            ],
+        };
+        lay_links(&report, &ready).unwrap();
+        let there = ready.join("System/libSDL3.so.0");
+        assert_eq!(fs::read_to_string(there).unwrap(), "library");
+        assert_eq!(fs::read_dir(ready.join("System")).unwrap().count(), 2);
+        assert!(!dir.path().join("up").exists());
     }
 }

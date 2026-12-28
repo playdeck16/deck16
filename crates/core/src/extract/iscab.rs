@@ -322,6 +322,7 @@ fn extract(
             report.skipped.push(SkippedEntry {
                 path: name,
                 reason: SkipReason::MarkedInvalid,
+                leads_to: None,
             });
             continue;
         }

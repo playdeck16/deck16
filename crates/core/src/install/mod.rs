@@ -10,15 +10,15 @@
 //! or cancelled installation leaves the machine as it was, except for the
 //! downloads, which are used again next time.
 //!
-//! So far this works on macOS and Windows. Linux gets its own last steps.
+//! The last steps are different on a Mac, where a game is an application and
+//! a folder beside it. On Windows and Linux it is one folder.
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) mod common;
 pub mod download;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod epic;
 // Compiled on every system, so that its tests run everywhere.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod folder;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod gog;
@@ -27,7 +27,6 @@ pub(crate) mod macos;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod own;
 pub mod packs;
-#[cfg_attr(not(windows), allow(dead_code))]
 mod take;
 pub mod uz;
 
@@ -46,7 +45,7 @@ use crate::web::{self, WebError};
 use download::{Stage, Wanted};
 
 /// Whether Deck16 can install games on this system.
-pub const POSSIBLE: bool = cfg!(any(target_os = "macos", windows));
+pub const POSSIBLE: bool = cfg!(any(target_os = "macos", windows, target_os = "linux"));
 
 /// Directory of the downloads inside the Deck16 data directory.
 pub const DOWNLOADS_DIR_NAME: &str = "downloads";
@@ -260,7 +259,6 @@ struct Job<'a> {
 
 /// The original disc.
 struct Data<'a> {
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     package: &'a DataPackage,
     /// Without addresses if the user has to bring it along.
     wanted: Wanted<'a>,
@@ -337,11 +335,11 @@ fn free(place: &Place) -> bool {
     !place.executable.exists() && can_write_in(around(place))
 }
 
-/// The directory a game is put into. On Windows `install_dir` is the game's
-/// own folder, which must not be there before.
+/// The directory a game is put into. Everywhere but on a Mac `install_dir` is
+/// the game's own folder, which must not be there before.
 fn around(place: &Place) -> &Path {
     match place.install_dir.parent() {
-        Some(parent) if cfg!(windows) => parent,
+        Some(parent) if !cfg!(target_os = "macos") => parent,
         _ => &place.install_dir,
     }
 }
@@ -462,7 +460,6 @@ impl Reporter<'_> {
     }
 
     /// The same for a part of putting everything in place.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     fn next_placing(&mut self, share: f64) {
         self.next(share * self.placing);
     }
@@ -505,7 +502,12 @@ pub fn install(
     if plan.own_disc.is_some() && own_disc.is_none() {
         return Err(InstallError::NoSource);
     }
-    if let Some(free) = free_space(&job.place.data_dir) {
+    let on = match cfg!(target_os = "macos") {
+        true => &job.place.data_dir,
+        // The games for Linux keep only the settings there.
+        false => around(&job.place),
+    };
+    if let Some(free) = free_space(on) {
         if free < plan.space {
             return Err(InstallError::NoSpace {
                 needed: plan.space,
@@ -584,19 +586,8 @@ pub fn install(
 #[cfg(target_os = "macos")]
 use macos::put_in_place;
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use folder::put_in_place;
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn put_in_place(
-    job: &Job,
-    _patch: &Path,
-    _data: Option<&Path>,
-    _cancel: &Cancel,
-    _reporter: &mut Reporter,
-) -> Result<(), InstallError> {
-    Err(InstallError::NotPossible(job.game.id.clone()))
-}
 
 /// Free bytes on the disk of a path, which need not exist yet. `None` if
 /// that cannot be found out; a full disk is then noticed while writing.

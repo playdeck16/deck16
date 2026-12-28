@@ -67,7 +67,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         return Ok(Vec::new());
     };
     if wish.game == "unreal2" {
-        if wish.os == Os::Windows && own.is_file() {
+        if wish.os != Os::Macos && own.is_file() {
             let mut game = File::open(own, None, false)?;
             lay_picture(&mut game, wish);
             game.save()?;
@@ -130,28 +130,26 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
     }
     if wish.game == "ut99" {
         lay_fonts_99(&mut user);
-        if wish.os == Os::Windows {
+        if !mac {
             lay_steps_99(&mut user);
         }
-        if matches!(wish.os, Os::Windows | Os::Macos) {
-            let height = wish.display.map_or(0, |display| match wish.screen {
-                Some(Screen::Window) => display.size.1 / 4 * 3,
-                _ => display.size.1,
-            });
-            // The pictures a second: letters of eight points otherwise, on
-            // every screen. On a Mac's sharp one half of that is read as well,
-            // and does not go from one side of the picture to the other.
-            let sharp = mac && wish.display.is_some_and(|display| display.sharp);
-            let lines = if sharp { 720.0 } else { 360.0 };
-            let times = (f64::from(height) / lines).round().clamp(1.0, 6.0);
-            let usual = Some("-1");
-            game.set(
-                "Render.Render",
-                "StatScaleFactor",
-                &format!("{times:.1}"),
-                usual,
-            );
-        }
+        let height = wish.display.map_or(0, |display| match wish.screen {
+            Some(Screen::Window) => display.size.1 / 4 * 3,
+            _ => display.size.1,
+        });
+        // The pictures a second: letters of eight points otherwise, on
+        // every screen. On a Mac's sharp one half of that is read as well,
+        // and does not go from one side of the picture to the other.
+        let sharp = mac && wish.display.is_some_and(|display| display.sharp);
+        let lines = if sharp { 720.0 } else { 360.0 };
+        let times = (f64::from(height) / lines).round().clamp(1.0, 6.0);
+        let usual = Some("-1");
+        game.set(
+            "Render.Render",
+            "StatScaleFactor",
+            &format!("{times:.1}"),
+            usual,
+        );
     }
     if matches!(wish.game, "ut99" | "ut2004") && wish.large {
         lay_size(&mut game, &mut user, wish);
@@ -694,12 +692,13 @@ fn prepare_2003(place: &Place, own: &Path, wish: &Wish) -> io::Result<()> {
     game.save()
 }
 
-/// What the games of the second engine have to be told on Windows of today.
+/// What the games of the second engine have to be told on Windows of today,
+/// and with Wine on Linux.
 /// They come with a full screen of 65536 colours, and Windows has had none
 /// since its version 8: the game then says that there is no screen for it. And
 /// they ask for 60 pictures a second whatever the screen can show.
 fn lay_picture(game: &mut File, wish: &Wish) {
-    if wish.os != Os::Windows {
+    if wish.os == Os::Macos {
         return;
     }
     for driver in ["D3DDrv.D3DRenderDevice", "D3D9Drv.D3D9RenderDevice"] {

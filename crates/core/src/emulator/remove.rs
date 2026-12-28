@@ -85,7 +85,7 @@ impl Job {
             copies.push(super::port::folder(title, data_dir));
             let tried = super::trial::dir_name(title);
             copies.push(super::port::folder(&tried, data_dir));
-            if cfg!(target_os = "macos") {
+            if crate::wine::HERE {
                 port_saves.push(crate::wine::folder_in(data_dir, title));
             }
             if cfg!(windows) {
@@ -227,7 +227,7 @@ pub fn remove(title: &str, data_dir: &Path, keep_saves: bool) -> Result<u64, Rem
     if job.programs.iter().all(|folder| !folder.exists()) && !job.programs.is_empty() {
         versions::forget(data_dir, &job.emulator.id);
     }
-    if !job.port_saves.is_empty() && !keep_saves && cfg!(target_os = "macos") {
+    if !job.port_saves.is_empty() && !keep_saves && crate::wine::HERE {
         crate::wine::tidy(&play::environment);
     }
     Ok(freed)

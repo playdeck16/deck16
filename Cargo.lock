@@ -822,6 +822,7 @@ dependencies = [
  "block2",
  "deck16-core",
  "global-hotkey",
+ "gtk",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -835,6 +836,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

@@ -215,7 +215,7 @@ pub fn choices(game: &str, os: Os) -> Option<Choices> {
         ("unreal", Os::Windows) => &[Direct3d9, Opengl],
         ("ut2004", Os::Windows) => &[Direct3d11, Direct3d9, Opengl],
         ("ut99" | "unreal" | "ut2004", Os::Linux) => &[Opengl],
-        ("unreal2" | "ut2003", Os::Windows | Os::Macos) => &[],
+        ("unreal2" | "ut2003", _) => &[],
         _ => return None,
     };
     let patched = matches!(game, "ut99" | "unreal" | "ut2004");
@@ -434,7 +434,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
             .unwrap_or_else(|| Err(missing("the game's defaults are missing")))
     };
     let (mut text, encoding) = read(&game, own, defaults.as_deref())?;
-    if cfg!(windows) {
+    if screen::goes_by_first_run(&place.executable) {
         text = screen::already_set_up(&place.executable, &text);
     }
     text = with_hd_folder(&text, hd);

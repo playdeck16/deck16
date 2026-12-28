@@ -399,7 +399,8 @@ impl Port {
 
     /// The port of a title, wherever it runs.
     pub(crate) fn known(title: &str) -> Option<&'static Port> {
-        let newest = std::iter::once(Self::newest_of_uc2()).filter(|_| cfg!(windows));
+        let newest = std::iter::once(Self::newest_of_uc2())
+            .filter(|_| cfg!(any(windows, target_os = "linux")));
         newest.chain(PORTS).find(|port| port.title == title)
     }
 
@@ -444,11 +445,7 @@ impl Port {
             } else {
                 self.root
             },
-            patches: if cfg!(target_os = "macos") {
-                self.patches
-            } else {
-                &[]
-            },
+            patches: if crate::wine::HERE { self.patches } else { &[] },
             tried: true,
             ..*self
         }
@@ -818,7 +815,7 @@ impl Port {
         }
         let _turn = Turn::wait(&self.turn(), cancel)?;
         // The other release may be played, in the same Windows.
-        if cfg!(target_os = "macos") && self.process().is_some() {
+        if crate::wine::HERE && self.process().is_some() {
             return Err(InstallError::Running);
         }
         if self.is_finished() {
@@ -908,7 +905,7 @@ impl Port {
         cancel: &Cancel,
         tell: &mut dyn FnMut(Progress),
     ) -> Result<(), InstallError> {
-        if cfg!(target_os = "macos") {
+        if crate::wine::HERE {
             crate::wine::set_up(self.title, cancel, &mut |now| {
                 tell(Progress {
                     overall: now.overall / 10,
@@ -1068,7 +1065,7 @@ impl Port {
             }
         }
         let program = self.program(data_dir);
-        if let Some(beside) = program.parent().filter(|_| cfg!(target_os = "macos")) {
+        if let Some(beside) = program.parent().filter(|_| crate::wine::HERE) {
             tell(at(Step::LoadPort, 230, 0, 0));
             crate::wine::add_shader_compiler(beside, cancel)?;
         }
@@ -1220,15 +1217,13 @@ impl Port {
     }
 
     /// The process the game runs in now. It starts itself again for every
-    /// map. On Windows nothing waits until the last of them is over; on a
-    /// Mac what [`Port::play`] starts does, but the next one is none of it.
+    /// map. On Windows nothing waits until the last of them is over; under
+    /// Wine what [`Port::play`] starts does, but the next one is none of it.
     pub fn process(&self) -> Option<u32> {
         #[cfg(windows)]
         return crate::windows::process_of(Path::new(self.program).file_name()?);
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         return crate::wine::newest_of(Path::new(self.program).file_name()?.to_str()?);
-        #[cfg(not(any(windows, target_os = "macos")))]
-        None
     }
 
     /// Starts the game. It starts itself again for every map; what Deck16
@@ -1236,7 +1231,7 @@ impl Port {
     pub fn play(&self, data_dir: &Path, disc: &Path, screen: Screen) -> Result<Child, PlayError> {
         // On a Mac both releases of a game run in one Windows, and what ends
         // a build there would end the game with it.
-        if cfg!(target_os = "macos") && !self.tried && self.is_any_building() {
+        if crate::wine::HERE && !self.tried && self.is_any_building() {
             return Err(PlayError::BeingBuilt(self.title.to_owned()));
         }
         if let Some(other) = self.brought(data_dir).or_else(|| self.older(data_dir)) {
@@ -1263,7 +1258,7 @@ impl Port {
         for (name, value) in self.switches {
             command.env(name, value);
         }
-        if cfg!(target_os = "macos") {
+        if crate::wine::HERE {
             for (name, value) in self.in_wine {
                 command.env(name, value);
             }
@@ -1456,7 +1451,7 @@ pub(crate) fn folder(title: &str, data_dir: &Path) -> PathBuf {
 
 /// Ports run on Windows, and with Wine on a Mac.
 fn here() -> bool {
-    cfg!(any(target_os = "macos", windows))
+    crate::wine::HERE || cfg!(windows)
 }
 
 pub(super) fn in_folder(root: &Path, relative: &str) -> PathBuf {
@@ -1476,7 +1471,7 @@ pub(super) fn at(step: Step, overall: u32, done: u64, total: u64) -> Progress {
 
 /// A Windows program, on Windows as it is, on a Mac in Wine.
 pub(super) fn host(title: &str, program: &Path) -> Option<Command> {
-    if cfg!(target_os = "macos") {
+    if crate::wine::HERE {
         crate::wine::port_command(title, program)
     } else {
         Some(crate::wine::quiet(program))
@@ -1485,7 +1480,7 @@ pub(super) fn host(title: &str, program: &Path) -> Option<Command> {
 
 /// The game, and on a Mac after it a wait for whatever it started of itself.
 fn game_command(title: &str, program: &Path) -> Option<Command> {
-    if cfg!(target_os = "macos") {
+    if crate::wine::HERE {
         crate::wine::port_game_command(title, program)
     } else {
         let mut command = host(title, program)?;
@@ -1542,7 +1537,7 @@ pub(super) fn saves_of_built(title: &str) -> Vec<PathBuf> {
 
 /// Where a port keeps the choices of its panel.
 fn settings_folder(title: &str) -> Option<PathBuf> {
-    let local = if cfg!(target_os = "macos") {
+    let local = if crate::wine::HERE {
         crate::wine::port_settings(title)
     } else {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
@@ -2195,7 +2190,7 @@ mod tests {
         let turn = Turn::wait(&port.turn(), &Cancel::default()).unwrap();
         assert!(port.is_building());
         let refused = port.play(dir.path(), dir.path(), Screen::Window);
-        assert!(if cfg!(target_os = "macos") {
+        assert!(if crate::wine::HERE {
             matches!(refused, Err(PlayError::BeingBuilt(_)))
         } else {
             matches!(refused, Err(PlayError::NotInstalled(_)))

@@ -103,6 +103,7 @@ export const COMING: Record<string, Coming> = {
       ...emulated("xemu", "partly", "open", "open"),
       macos: { level: "good", how: "coming.port" },
       windows: { level: "good", how: "coming.port" },
+      linux: { level: "good", how: "coming.port" },
     },
     look: {
       name: "Unreal Championship", year: "2002", logo: "logo/uc.webp", backdrop: "uc",
@@ -154,6 +155,7 @@ export const COMING: Record<string, Coming> = {
       ...emulated("xemu", "partly", "open", "open"),
       macos: { level: "good", how: "coming.port" },
       windows: { level: "good", how: "coming.port" },
+      linux: { level: "good", how: "coming.port" },
     },
     look: {
       name: "Unreal Championship 2", year: "2005", logo: "logo/uc2.webp", backdrop: "uc2",

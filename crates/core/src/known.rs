@@ -420,7 +420,12 @@ mod tests {
             (Part::Patch, &[Os::Macos][..])
         );
         assert_eq!(named("xbox_hdd.qcow2.zip").systems, []);
-        assert_eq!(named("dxmt-v0.81.tar.gz").part, Part::Wine);
+        if cfg!(target_os = "macos") {
+            assert_eq!(named("dxmt-v0.81.tar.gz").part, Part::Wine);
+        }
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            assert_eq!(named("dxvk-3.2.1.tar.gz").part, Part::Wine);
+        }
         assert_eq!(named("dinput8.dll").of, "ut3");
     }
 

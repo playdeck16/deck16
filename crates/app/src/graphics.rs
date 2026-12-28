@@ -80,10 +80,23 @@ pub fn webkit_variables(mode: Mode, nvidia: bool) -> &'static [&'static str] {
     }
 }
 
+/// Whether the interface is drawn without the graphics card: after a start
+/// that never came to its end, or where somebody has told WebKit so.
+pub fn is_flat() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some()
+}
+
 /// Sets the variables for this process. Must run before the window system is
 /// touched. What the user has set themselves is left alone.
 #[cfg(target_os = "linux")]
 pub fn prepare(mode: Mode) {
+    // By way of X11 also on a Wayland desktop: only there may a program come
+    // to the front by itself, to ask whether the game is to be left, and may
+    // bring the game back.
+    let is = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    if is("DISPLAY") && !is("GDK_BACKEND") {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
     let nvidia = std::path::Path::new("/proc/driver/nvidia/version").exists();
     for variable in webkit_variables(mode, nvidia) {
         if std::env::var_os(variable).is_none() {

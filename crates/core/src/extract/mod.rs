@@ -90,6 +90,10 @@ pub struct ExtractedFile {
 pub struct SkippedEntry {
     pub path: String,
     pub reason: SkipReason,
+    /// Where a symbolic link leads, as the archive has it. Nobody has looked
+    /// at that yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leads_to: Option<String>,
 }
 
 /// Why an entry was not written. Written to JSON as the stable code that

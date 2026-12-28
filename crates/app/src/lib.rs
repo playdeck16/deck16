@@ -976,8 +976,9 @@ fn hertz_of(monitor: &tauri::Monitor) -> Option<u32> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn hertz_of(_: &tauri::Monitor) -> Option<u32> {
-    None
+fn hertz_of(monitor: &tauri::Monitor) -> Option<u32> {
+    let at = monitor.position();
+    game_window::beat_at(at.x, at.y)
 }
 
 /// Where `here` stands among the screens the way SDL on a Mac counts them:
@@ -1283,6 +1284,9 @@ fn ask_to_leave(window: &WebviewWindow) {
     session.pause();
     let _ = window.unminimize();
     let _ = window.set_focus();
+    // A desktop on Linux may only let the window blink for that.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    game_window::come_forward();
     window.state::<Mode>().send(News::AskToLeave);
 }
 

@@ -174,7 +174,7 @@ fn places_beyond_the_catalog(game: &str, os: Os, env: Env) -> Vec<Place> {
                 })
             })
             .collect(),
-        (_, Os::Windows | Os::Macos) => {
+        (_, Os::Windows | Os::Macos | Os::Linux) => {
             own_program(game).map_or_else(Vec::new, |name| {
                 let mut copies = own_copies(name, os, env);
                 // The one Deck16 set up itself comes before any other.
@@ -281,7 +281,7 @@ pub(crate) fn own_place(game: &str, env: Env) -> Option<PathBuf> {
 }
 
 /// Where a game is that nobody may offer for download: on Windows, or on one
-/// of the drives Deck16 keeps for such games on a Mac, see [`wine`].
+/// of the drives Deck16 keeps for such games elsewhere, see [`wine`].
 /// Every copy is the user's own, from a disc, GOG or Steam, and each of them
 /// names its folder differently. The program tells them apart.
 fn own_copies(program: &str, os: Os, env: Env) -> Vec<Place> {
@@ -296,7 +296,7 @@ fn own_copies(program: &str, os: Os, env: Env) -> Vec<Place> {
     let noted = crate::windows::noted_folder(program);
     #[cfg(not(windows))]
     let noted = None;
-    let folders = if os == Os::Macos {
+    let folders = if os == Os::Macos || os == Os::Linux && wine::HERE {
         wine::folders(env)
     } else {
         folders_in_usual_places(env).collect()
@@ -665,6 +665,11 @@ pub(crate) fn is_running(executable: &Path) -> bool {
     if wine::needed(executable) {
         return wine::running(&name.to_string_lossy());
     }
+    // Linux keeps only the first letters of a name, and finds nothing by more.
+    let name = match (cfg!(target_os = "linux"), name.to_str()) {
+        (true, Some(name)) => std::ffi::OsStr::new(name.get(..15).unwrap_or(name)),
+        _ => name,
+    };
     Command::new("/usr/bin/pgrep")
         // Windows does not care how a name is written, and so does Wine.
         .args(["-i", "-x"])
@@ -720,6 +725,15 @@ pub fn start(
     if let Some(directory) = place.executable.parent() {
         command.current_dir(directory);
     }
+    #[cfg(target_os = "linux")]
+    if environment("DISPLAY").is_some_and(|display| !display.is_empty()) {
+        // By way of X11 also on a Wayland desktop: there a game counts in the
+        // pixels of the screen, and Deck16 hears the keys that leave it. Both
+        // names, for the second and the third version of the library.
+        for name in ["SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER"] {
+            command.env(name, "x11");
+        }
+    }
     command.envs(crate::classic::environment(game));
     command.envs(crate::early_pads::environment(&place.executable));
     command.args(first_arguments(game));
@@ -751,7 +765,7 @@ pub fn start(
         let signs_in = if cfg!(target_os = "macos") {
             crate::ut4_sign_in::tries(place, to_map)
         } else {
-            cfg!(windows) && !to_map && crate::ut4_sign_in::is_remembered(place)
+            !to_map && crate::ut4_sign_in::is_remembered(place)
         };
         if !signs_in {
             command.arg("-playoffline");

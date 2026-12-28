@@ -3279,11 +3279,14 @@ mod tests {
             })
             .collect();
         assert_eq!(games, ["ut2003", "unreal2"]);
-        let last = finds.last().unwrap();
-        assert_eq!((&last.what, last.usable), (&What::Unknown, false));
-        assert_eq!(last.name, "holiday.jpg");
+        let unknown = finds
+            .iter()
+            .find(|find| matches!(find.what, What::Unknown))
+            .unwrap();
+        assert!(!unknown.usable);
+        assert_eq!(unknown.name, "holiday.jpg");
         // Where the game cannot be brought, the find says so.
-        let possible = cfg!(windows) || cfg!(target_os = "macos");
+        let possible = cfg!(windows) || crate::wine::HERE;
         assert_eq!(finds[0].usable, possible);
     }
 

@@ -145,6 +145,9 @@ export interface Start {
   installs: boolean;
   /** The pictures are drawn by what is built into the processor. */
   modest_graphics: boolean;
+  /** The interface is drawn without the graphics card, and nothing in it
+   *  has a back. */
+  flat: boolean;
   /** How well the versions run on this system, as far as they were tried. */
   ratings: Rated[];
 }

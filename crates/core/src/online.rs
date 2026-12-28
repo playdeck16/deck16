@@ -121,7 +121,10 @@ fn unsmoothed(place: &Place) -> bool {
 fn is_strong() -> bool {
     #[cfg(windows)]
     return crate::windows::graphics_memory().is_some_and(|bytes| bytes >= 1 << 30);
-    #[cfg(not(windows))]
+    // Nothing older than what draws there with Vulkan 1.4 gets this far.
+    #[cfg(target_os = "linux")]
+    return true;
+    #[cfg(target_os = "macos")]
     return wine::is_quick_mac();
 }
 
@@ -255,7 +258,7 @@ const WRAP_OAL_DEVICES: [(usize, u8, u8); 2] = [(0x308C9, 0xA9, 0x98), (0x30977,
 /// the game is told to use that device. Reverb is lost; where sounds come
 /// from is kept. Only in a Windows folder of Deck16's own.
 fn mixed_by_wine(place: &Place) -> bool {
-    if wine::prefix(&place.executable).is_none() {
+    if !cfg!(target_os = "macos") || wine::prefix(&place.executable).is_none() {
         return false;
     }
     let Some(binaries) = place.executable.parent() else {

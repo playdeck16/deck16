@@ -835,6 +835,12 @@
   transform: rotateY(180deg);
 }
 
+/* Drawn without the graphics card no side is hidden for facing away. */
+[data-flat] .leaf:not(.over) .verso,
+[data-flat] .leaf.over .paper:not(.verso) {
+  visibility: hidden;
+}
+
 /* The fold in the middle. */
 .leaf .paper::after {
   content: "";

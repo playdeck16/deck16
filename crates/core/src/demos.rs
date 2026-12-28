@@ -295,7 +295,7 @@ pub enum Told {
 pub fn shows(game: &str, place: &Place) -> Option<Told> {
     match game {
         // On Windows the games start with a picture of their own at once.
-        "ut2004" | "unreal" if cfg!(windows) => Some(Told::AtStart),
+        "ut2004" | "unreal" if cfg!(not(target_os = "macos")) => Some(Told::AtStart),
         "ut2004" | "unreal" => early_pads::asks_later(game, place).then_some(Told::Later),
         "ut4" => has_tape().then_some(Told::AtStart),
         _ => Some(Told::AtStart),
@@ -726,7 +726,7 @@ pub fn record(
         }
         // On Windows it takes the command at its start: seen there on
         // 2026-12-27, the recording ran from the first second.
-        ("unreal", Some(map)) if cfg!(windows) => match fresh(game, place, map) {
+        ("unreal", Some(map)) if cfg!(not(target_os = "macos")) => match fresh(game, place, map) {
             Some(name) => format!("demorec {name}"),
             None => return Ok(None),
         },
@@ -760,7 +760,11 @@ fn counted_by_the_mac(game: &str, place: &Place) -> bool {
 /// Has a game show how many pictures a second it draws, by the command each
 /// of these has for it, where the system does not.
 pub fn count_pictures(game: &str, place: &Place, arguments: &mut Vec<String>) -> io::Result<()> {
-    let asked = cfg!(windows) || cfg!(target_os = "macos") && !counted_by_the_mac(game, place);
+    let asked = match cfg!(target_os = "linux") {
+        // What Wine draws there is counted by what draws it.
+        true => crate::wine::prefix(&place.executable).is_none(),
+        false => cfg!(windows) || cfg!(target_os = "macos") && !counted_by_the_mac(game, place),
+    };
     if !asked {
         return Ok(());
     }
@@ -1305,7 +1309,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("Demos")).unwrap();
         fs::write(dir.path().join("Demos/final.demo4"), "x").unwrap();
         let theirs = list("ut2004", &place).unwrap();
-        let shown = cfg!(windows);
+        let shown = !cfg!(target_os = "macos");
         assert_eq!((theirs.len(), theirs[0].playable), (1, shown));
         assert_eq!(
             prepare("ut2004", &place, "final", &mut Vec::new()).is_ok(),
@@ -1615,7 +1619,7 @@ mod tests {
         // into it on a Mac, it is not started with a recording, and is
         // given no file for one.
         let there = list("unreal", &place).unwrap()[0].playable;
-        assert_eq!(there, cfg!(windows));
+        assert_eq!(there, !cfg!(target_os = "macos"));
         if !there {
             let mut arguments = Vec::new();
             assert!(prepare("unreal", &place, "Nali_Castle", &mut arguments).is_err());

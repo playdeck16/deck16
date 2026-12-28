@@ -201,6 +201,25 @@ fn key(folder: &str, name: &str) -> Key {
     (folder.to_lowercase(), name.to_lowercase())
 }
 
+/// Where a file of a game lies, as its folders and itself are written there.
+/// The engines find it however that is, but the disks of Linux tell large and
+/// small letters apart: a second file, or a second folder, would come of it.
+fn lying(root: &Path, path: &Path) -> PathBuf {
+    if !cfg!(target_os = "linux") {
+        return root.join(path);
+    }
+    path.iter().fold(root.to_owned(), |at, name| {
+        let exact = at.join(name);
+        if exact.symlink_metadata().is_ok() {
+            return exact;
+        }
+        let mut there = fs::read_dir(&at).into_iter().flatten().flatten();
+        there
+            .find(|entry| entry.file_name().eq_ignore_ascii_case(name))
+            .map_or(exact, |entry| entry.path())
+    })
+}
+
 /// A mod in the library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Owned {
@@ -1427,7 +1446,7 @@ impl Mods {
         let game = library.mods[at].game.clone();
         let target = |piece: &Piece| {
             let own = plugin::root(&game, place, &piece.folder);
-            own.as_ref().unwrap_or(&root).join(piece.path())
+            lying(own.as_ref().unwrap_or(&root), &piece.path())
         };
         let is_plugin = plugin::is(&game, &library.mods[at].entry.page);
         for piece in &mut library.mods[at].pieces {
@@ -1490,7 +1509,7 @@ impl Mods {
         for piece in &mut pieces {
             if piece.standing == Standing::Placed && !hand_over(library, &game, id, piece) {
                 let own = plugin::root(&game, place, &piece.folder);
-                let target = own.as_ref().unwrap_or(&root).join(piece.path());
+                let target = lying(own.as_ref().unwrap_or(&root), &piece.path());
                 let failed = write_error(&target);
                 if piece.is_settings() && target.is_file() {
                     let kept = self.folder.join(id).join(piece.path());

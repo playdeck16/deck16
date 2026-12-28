@@ -187,7 +187,11 @@ impl Job {
     fn without_settings(&self) -> Vec<PathBuf> {
         let mut files = Vec::new();
         if self.program != self.data && !self.data.starts_with(&self.program) {
-            files.extend(files_in(&self.program));
+            // An application is one thing. In a folder there can also be what
+            // the user has laid there since.
+            let whole = self.program.extension().is_some_and(|end| end == "app");
+            let going = files_in(&self.program).into_iter();
+            files.extend(going.filter(|file| whole || self.came_with_it(file)));
         }
         for file in files_in(&self.data) {
             let inside = file.strip_prefix(&self.data).unwrap_or(&file);

@@ -341,6 +341,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// The profile a game would have, with these numbers.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn sample(third: bool, numbers: &[(&str, f32)]) -> Vec<u8> {
         if third {
             let numbers: Vec<_> = numbers

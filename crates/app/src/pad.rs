@@ -385,26 +385,255 @@ mod system {
     }
 }
 
-/// Elsewhere the keys are the way out for now.
+/// Linux gives every controller a file, `/dev/input/js0` and so on. Read from
+/// its beginning, it tells first how everything on it stands. Which number is
+/// which button follows from the list of its buttons in `/sys`, so no list of
+/// makers is needed.
 #[cfg(not(any(target_os = "macos", windows)))]
 mod system {
     use super::{Control, Held};
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::io::Read;
+    use std::sync::{Mutex, PoisonError};
+
+    /// The kernel's own numbers for the buttons, `linux/input-event-codes.h`.
+    const BUTTONS: [(u16, Control); 12] = [
+        (0x130, Control::South),
+        (0x131, Control::East),
+        (0x133, Control::North),
+        (0x134, Control::West),
+        (0x136, Control::LeftShoulder),
+        (0x137, Control::RightShoulder),
+        (0x138, Control::LeftTrigger),
+        (0x139, Control::RightTrigger),
+        (0x13a, Control::Back),
+        (0x13b, Control::Start),
+        (0x13d, Control::LeftStick),
+        (0x13e, Control::RightStick),
+    ];
+    const HOME: u16 = 0x13c;
+    /// The controllers of Microsoft, and all that behave like one, call the
+    /// left button X, and the kernel has given that the number of the upper
+    /// one, and the other way round.
+    const MICROSOFT: &str = "045e";
+    const LIKE_MICROSOFT: &str = "xpad";
+    const DPAD: [(u16, Control); 4] = [
+        (0x220, Control::DpadUp),
+        (0x221, Control::DpadDown),
+        (0x222, Control::DpadLeft),
+        (0x223, Control::DpadRight),
+    ];
+    const STICK: [u16; 2] = [0, 1];
+    const TRIGGERS: [(u16, Control); 2] = [(2, Control::LeftTrigger), (5, Control::RightTrigger)];
+    const HAT: [u16; 2] = [16, 17];
+    /// Of 32767 to each side.
+    const FAR: i16 = 20_000;
+
+    struct Pad {
+        file: fs::File,
+        name: String,
+        swapped: bool,
+        buttons: Vec<u16>,
+        axes: Vec<u16>,
+        down: BTreeMap<u16, bool>,
+        at: BTreeMap<u16, i16>,
+    }
+
+    static PADS: Mutex<BTreeMap<u32, Pad>> = Mutex::new(BTreeMap::new());
+
+    /// The numbers that are set in a list of bits as `/sys` writes it: words
+    /// of 64 bits, the highest first.
+    pub(super) fn bits(text: &str) -> Vec<u16> {
+        let words = text.split_whitespace().rev().enumerate();
+        words
+            .flat_map(|(at, word)| {
+                let word = u64::from_str_radix(word, 16).unwrap_or(0);
+                (0..64)
+                    .filter(move |bit| word & (1 << bit) != 0)
+                    .map(move |bit| (at * 64 + bit) as u16)
+            })
+            .collect()
+    }
+
+    /// In the order the kernel counts the buttons of such a file: from the
+    /// first one of a joystick on, and those before it after that.
+    pub(super) fn counted(all: &[u16]) -> Vec<u16> {
+        const FIRST: u16 = 0x120;
+        const BEFORE: u16 = 0x100;
+        let from = all.iter().filter(|code| **code >= FIRST);
+        let before = all.iter().filter(|code| (BEFORE..FIRST).contains(*code));
+        from.chain(before).copied().collect()
+    }
+
+    fn open(number: u32) -> Option<Pad> {
+        use std::os::unix::fs::OpenOptionsExt;
+        const NONBLOCK: i32 = 0o4000;
+        let about = |what: &str| {
+            fs::read_to_string(format!("/sys/class/input/js{number}/device/{what}")).ok()
+        };
+        let buttons = counted(&bits(&about("capabilities/key")?));
+        // Motion sensors and touchpads have such a file too, and no A.
+        if !buttons.contains(&BUTTONS[0].0) {
+            return None;
+        }
+        Some(Pad {
+            file: fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(NONBLOCK)
+                .open(format!("/dev/input/js{number}"))
+                .ok()?,
+            name: about("name")?.trim().to_owned(),
+            swapped: about("id/vendor")?.trim() == MICROSOFT
+                || fs::read_link(format!("/sys/class/input/js{number}/device/device/driver"))
+                    .is_ok_and(|driver| driver.ends_with(LIKE_MICROSOFT)),
+            axes: bits(&about("capabilities/abs")?),
+            buttons,
+            down: BTreeMap::new(),
+            at: BTreeMap::new(),
+        })
+    }
+
+    impl Pad {
+        /// Takes in what happened since. False once it is gone.
+        fn read(&mut self) -> bool {
+            // Time, value, kind and number.
+            let mut event = [0u8; 8];
+            loop {
+                match self.file.read(&mut event) {
+                    Ok(8) => {}
+                    Ok(_) => return false,
+                    Err(error) => return error.kind() == std::io::ErrorKind::WouldBlock,
+                }
+                let value = i16::from_le_bytes([event[4], event[5]]);
+                let number = usize::from(event[7]);
+                // The highest bit says that it only tells how things stand.
+                match event[6] & 0x7f {
+                    1 => {
+                        if let Some(code) = self.buttons.get(number) {
+                            self.down.insert(*code, value != 0);
+                        }
+                    }
+                    2 => {
+                        if let Some(code) = self.axes.get(number) {
+                            self.at.insert(*code, value);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        fn is(&self, code: u16) -> bool {
+            self.down.get(&code).copied().unwrap_or(false)
+        }
+
+        fn axis(&self, code: u16) -> i16 {
+            self.at.get(&code).copied().unwrap_or(0)
+        }
+
+        fn pressed(&self) -> Vec<Control> {
+            let mut pressed = Vec::new();
+            let mut add = |on: bool, control: Control| {
+                if on && !pressed.contains(&control) {
+                    pressed.push(control);
+                }
+            };
+            for (code, control) in BUTTONS {
+                let control = match control {
+                    Control::North if self.swapped => Control::West,
+                    Control::West if self.swapped => Control::North,
+                    other => other,
+                };
+                add(self.is(code), control);
+            }
+            for (code, control) in DPAD {
+                add(self.is(code), control);
+            }
+            for (code, control) in TRIGGERS {
+                add(self.axis(code) > 0 && self.at.contains_key(&code), control);
+            }
+            let [across, down] = HAT.map(|code| self.axis(code));
+            add(down < 0, Control::DpadUp);
+            add(down > 0, Control::DpadDown);
+            add(across < 0, Control::DpadLeft);
+            add(across > 0, Control::DpadRight);
+            pressed
+        }
+    }
+
+    /// Looks at every controller, also at one that has just been connected.
+    fn with_all<T>(look: impl Fn(&Pad) -> T) -> Vec<T> {
+        let mut pads = PADS.lock().unwrap_or_else(PoisonError::into_inner);
+        for number in 0..8 {
+            if let std::collections::btree_map::Entry::Vacant(free) = pads.entry(number) {
+                if let Some(pad) = open(number) {
+                    free.insert(pad);
+                }
+            }
+        }
+        pads.retain(|_, pad| pad.read());
+        pads.values().map(look).collect()
+    }
 
     pub fn prepare() {}
 
+    /// The games ask SDL, which knows each controller by itself.
     pub fn buttons() -> Option<Vec<String>> {
         None
     }
 
     pub fn names() -> Vec<String> {
-        Vec::new()
+        with_all(|pad| pad.name.clone())
     }
 
     pub fn pressed() -> Vec<Control> {
-        Vec::new()
+        let mut all: Vec<Control> = Vec::new();
+        for control in with_all(Pad::pressed).into_iter().flatten() {
+            if !all.contains(&control) {
+                all.push(control);
+            }
+        }
+        all
     }
 
     pub fn held() -> Held {
-        Held::default()
+        let mut held = Held::default();
+        let looked = with_all(|pad| {
+            let [across, down] = STICK.map(|code| pad.axis(code));
+            (pad.pressed(), pad.is(HOME), across, down)
+        });
+        for (pressed, home, across, down) in looked {
+            let is = |control| pressed.contains(&control);
+            held.start |= is(Control::Start);
+            held.select |= is(Control::Back);
+            held.home |= home;
+            held.up |= is(Control::DpadUp) || down < -FAR;
+            held.down |= is(Control::DpadDown) || down > FAR;
+            held.left |= is(Control::DpadLeft) || across < -FAR;
+            held.right |= is(Control::DpadRight) || across > FAR;
+            held.confirm |= is(Control::South);
+            held.back |= is(Control::East);
+        }
+        held
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::system::{bits, counted};
+
+    #[test]
+    fn the_buttons_are_counted_as_the_kernel_does() {
+        // An Xbox controller: the word for 0x100 to 0x13f, and four empty.
+        let all = bits("7cdb000000000000 0 0 0 0");
+        assert_eq!(all.first(), Some(&0x130));
+        let counted_all = counted(&all);
+        let expected = [
+            0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e,
+        ];
+        assert_eq!(counted_all, expected);
+        assert_eq!(counted(&[0x100, 0x130]), [0x130, 0x100]);
+        assert_eq!(bits("3003f"), [0, 1, 2, 3, 4, 5, 16, 17]);
     }
 }

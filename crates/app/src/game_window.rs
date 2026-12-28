@@ -635,22 +635,198 @@ mod system {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod system {
-    /// Only the window manager could do that here.
-    pub fn bring_forward(_: u32) -> bool {
-        false
+    //! By way of X11, which also a Wayland desktop has for the games: they
+    //! open their windows there, and Deck16 its own, see [`crate::graphics`].
+
+    use std::collections::BTreeSet;
+    use std::error::Error;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::randr::ConnectionExt as _;
+    use x11rb::protocol::xproto::{
+        Atom, AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window,
+    };
+    use x11rb::rust_connection::RustConnection;
+
+    type Answer<T> = Result<T, Box<dyn Error>>;
+
+    struct Desk {
+        connection: RustConnection,
+        root: Window,
     }
 
+    impl Desk {
+        fn open() -> Answer<Desk> {
+            let (connection, screen) = x11rb::connect(None)?;
+            let root = connection.setup().roots[screen].root;
+            Ok(Desk { connection, root })
+        }
+
+        fn atom(&self, name: &str) -> Answer<Atom> {
+            let asked = self.connection.intern_atom(false, name.as_bytes())?;
+            Ok(asked.reply()?.atom)
+        }
+
+        fn numbers(&self, of: Window, name: &str, kind: AtomEnum) -> Answer<Vec<u32>> {
+            let name = self.atom(name)?;
+            let asked = self
+                .connection
+                .get_property(false, of, name, kind, 0, 4096)?;
+            Ok(asked.reply()?.value32().into_iter().flatten().collect())
+        }
+
+        /// The windows of these programs, the one on top last.
+        fn windows(&self, of: &BTreeSet<u32>) -> Answer<Vec<Window>> {
+            let all = self.numbers(self.root, "_NET_CLIENT_LIST_STACKING", AtomEnum::WINDOW)?;
+            let theirs = |window: &Window| {
+                self.numbers(*window, "_NET_WM_PID", AtomEnum::CARDINAL)
+                    .is_ok_and(|number| number.first().is_some_and(|one| of.contains(one)))
+            };
+            Ok(all.into_iter().filter(theirs).collect())
+        }
+
+        /// Asks the window manager to do something with a window.
+        fn ask(&self, window: Window, what: &str, data: [u32; 5]) -> Answer<()> {
+            let event = ClientMessageEvent::new(32, window, self.atom(what)?, data);
+            let whom = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            self.connection.send_event(false, self.root, whom, event)?;
+            // Heard only once it is on its way.
+            self.connection.get_input_focus()?.reply()?;
+            Ok(())
+        }
+    }
+
+    /// Said by a program that stands in for the user, as a list of windows
+    /// does. The window manager then does it without asking back.
+    const FOR_THE_USER: u32 = 2;
+
+    /// A program and all it has started.
+    fn family(process: u32) -> BTreeSet<u32> {
+        let parent = |number: u32| {
+            let line = std::fs::read_to_string(format!("/proc/{number}/stat")).ok()?;
+            // Its name stands in brackets and may have some of its own.
+            let rest = line.rsplit_once(") ")?.1;
+            rest.split(' ').nth(1)?.parse::<u32>().ok()
+        };
+        let all: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .filter_map(|number| Some((number, parent(number)?)))
+            .collect();
+        let mut family = BTreeSet::from([process]);
+        loop {
+            let before = family.len();
+            for (number, parent) in &all {
+                if family.contains(parent) {
+                    family.insert(*number);
+                }
+            }
+            if family.len() == before {
+                return family;
+            }
+        }
+    }
+
+    fn with_windows(process: u32, mut each: impl FnMut(&Desk, Window) -> Answer<()>) -> bool {
+        let mut all = || -> Answer<bool> {
+            let desk = Desk::open()?;
+            let windows = desk.windows(&family(process))?;
+            for window in &windows {
+                each(&desk, *window)?;
+            }
+            Ok(!windows.is_empty())
+        };
+        all().unwrap_or(false)
+    }
+
+    pub fn bring_forward(process: u32) -> bool {
+        with_windows(process, |desk, window| {
+            desk.ask(window, "_NET_ACTIVE_WINDOW", [FOR_THE_USER, 0, 0, 0, 0])
+        })
+    }
+
+    /// Closes its windows as their own button would, so that a game writes
+    /// its settings first. One without a window is asked as a program.
     pub fn ask_to_close(process: u32) -> bool {
-        std::process::Command::new("/bin/kill")
+        with_windows(process, |desk, window| {
+            desk.ask(window, "_NET_CLOSE_WINDOW", [0, FOR_THE_USER, 0, 0, 0])
+        }) || std::process::Command::new("/bin/kill")
             .args(["-TERM", &process.to_string()])
             .status()
             .is_ok_and(|status| status.success())
+    }
+
+    /// Brings a window of Deck16's own to the front, over a game that covers
+    /// the screen.
+    pub fn come_forward() -> bool {
+        bring_forward(std::process::id())
+    }
+
+    /// How often the screen at this place shows a picture in a second.
+    pub fn beat_at(x: i32, y: i32) -> Option<u32> {
+        let find = || -> Answer<Option<u32>> {
+            let desk = Desk::open()?;
+            let asked = desk
+                .connection
+                .randr_get_screen_resources_current(desk.root)?;
+            let all = asked.reply()?;
+            for crtc in all.crtcs {
+                let asked = desk
+                    .connection
+                    .randr_get_crtc_info(crtc, all.config_timestamp)?;
+                let screen = asked.reply()?;
+                if screen.mode == 0 || (i32::from(screen.x), i32::from(screen.y)) != (x, y) {
+                    continue;
+                }
+                let mode = all.modes.iter().find(|mode| mode.id == screen.mode);
+                return Ok(mode.and_then(|mode| {
+                    beats(mode.dot_clock, mode.htotal.into(), mode.vtotal.into())
+                }));
+            }
+            Ok(None)
+        };
+        find().ok().flatten()
+    }
+
+    /// Points drawn in a second, by those of a whole picture.
+    fn beats(points: u32, across: u32, down: u32) -> Option<u32> {
+        let picture = f64::from(across) * f64::from(down);
+        let beats = (f64::from(points) / picture).round();
+        (picture > 0.0 && (24.0..=1000.0).contains(&beats)).then_some(beats as u32)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_screen_is_counted_by_its_points() {
+            // 1920 x 1080 as nearly every laptop has it.
+            assert_eq!(beats(141_000_000, 2104, 1116), Some(60));
+            assert_eq!(beats(0, 2104, 1116), None);
+            assert_eq!(beats(141_000_000, 0, 0), None);
+        }
+
+        #[test]
+        fn a_family_has_what_a_program_started() {
+            let mut child = std::process::Command::new("sleep")
+                .arg("5")
+                .spawn()
+                .unwrap();
+            let family = family(std::process::id());
+            assert!(family.contains(&std::process::id()) && family.contains(&child.id()));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 pub use system::hide;
 pub use system::{ask_to_close, bring_forward};
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use system::{beat_at, come_forward};
 #[cfg(windows)]
 pub use system::{cover_again, covered_screen, in_front, is_open, show_message, straighten};
 #[cfg(any(windows, target_os = "macos"))]

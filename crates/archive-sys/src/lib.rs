@@ -128,6 +128,7 @@ extern "C" {
     pub fn archive_entry_size_is_set(entry: *mut archive_entry) -> c_int;
     pub fn archive_entry_filetype(entry: *mut archive_entry) -> la_mode_t;
     pub fn archive_entry_hardlink(entry: *mut archive_entry) -> *const c_char;
+    pub fn archive_entry_symlink(entry: *mut archive_entry) -> *const c_char;
 }
 
 // ---------------------------------------------------------------------------

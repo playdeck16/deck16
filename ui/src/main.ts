@@ -341,6 +341,7 @@ async function main(): Promise<void> {
   const i18n = await loadLanguage(pickLanguage([start.settings.language, ...navigator.languages]), start.build.os);
   document.documentElement.lang = i18n.language;
   document.documentElement.dataset["os"] = start.build.os;
+  document.documentElement.toggleAttribute("data-flat", start.flat);
   const app = new App(start, i18n);
   // Pictures that patterns in the style sheets need.
   for (const name of ["mist", "grain"]) {

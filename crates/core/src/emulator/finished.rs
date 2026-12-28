@@ -36,7 +36,7 @@ pub(super) fn set_up(
     let program = port.program(data_dir);
     let name = program.file_name().ok_or(InstallError::NoPlace)?;
     // On a Mac its Windows first, for which the most is to be fetched.
-    if cfg!(target_os = "macos") {
+    if crate::wine::HERE {
         crate::wine::set_up(port.title, cancel, &mut |now| {
             tell(Progress {
                 overall: now.overall * 2 / 5,
@@ -54,7 +54,7 @@ pub(super) fn set_up(
             cancel,
             &mut |now| {
                 tell(Progress {
-                    overall: match cfg!(target_os = "macos") {
+                    overall: match crate::wine::HERE {
                         true => 400 + now.overall / 10,
                         false => now.overall / 2,
                     },
@@ -64,7 +64,7 @@ pub(super) fn set_up(
         )?;
     }
     // The compiler for shaders that comes with Wine takes none of its own.
-    if let Some(beside) = program.parent().filter(|_| cfg!(target_os = "macos")) {
+    if let Some(beside) = program.parent().filter(|_| crate::wine::HERE) {
         tell(at(Step::LoadPort, 500, 0, 0));
         crate::wine::add_shader_compiler(beside, cancel)?;
     }
@@ -152,7 +152,7 @@ const COUNTER: &str = "fps_counter";
 
 /// Where it keeps what was chosen in its own menu.
 pub(super) fn settings(title: &str) -> Option<PathBuf> {
-    let local = match cfg!(target_os = "macos") {
+    let local = match crate::wine::HERE {
         true => crate::wine::port_settings(title)?,
         false => PathBuf::from(std::env::var_os("LOCALAPPDATA")?),
     };

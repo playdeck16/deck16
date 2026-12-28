@@ -387,8 +387,8 @@ export function gameView(app: App): View {
     const program = { name: title?.emulator ?? "" };
     /** What goes into the card between the status and the buttons. */
     const parts: HTMLElement[] = [];
-    /** A Windows game on a Mac: Wine runs it. */
-    const wine = app.start.build.os === "macos" && look.windowsOnly === true;
+    /** A Windows game elsewhere: Wine runs it. */
+    const wine = app.start.build.os !== "windows" && look.windowsOnly === true;
     // The level can be chosen before the game is there: it is then started
     // that way the first time.
     const levels = !installing && !running && app.state.styles.games[game.id] ? styleChoice()
@@ -452,6 +452,7 @@ export function gameView(app: App): View {
         );
       }
       const onWindows = app.start.build.os === "windows";
+      const onMac = app.start.build.os === "macos";
       // While a build of before is played, what is said of that one holds.
       const finished = title?.finished === true && !title.again && !title.former?.used;
       notes.push(
@@ -479,7 +480,7 @@ export function gameView(app: App): View {
       }
       const other = !running && app.state.playing;
       if (other) notes.push(app.text("game.otherRuns", { game: app.nameOf(other) }));
-      if (installed.complete && !running && onWindows) notes.push(app.wayOut);
+      if (installed.complete && !running && !onMac) notes.push(app.wayOut);
       if (title?.menu_key && !running) {
         const key = title.port ? "console.portMenuKey" : "console.menuKey";
         notes.push(app.text(key, { name: title.emulator, key: title.menu_key }));

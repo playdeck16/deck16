@@ -65,9 +65,12 @@ pub fn prepare(place: &Place, screen: Screen, size: Option<(u32, u32)>) -> io::R
         })?;
         (defaults, true)
     };
-    let first = cfg!(windows) && (fresh || not_set_up(&place.executable, &read(&source)?.0));
+    let first = goes_by_first_run(&place.executable)
+        && (fresh || not_set_up(&place.executable, &read(&source)?.0));
     let told = size.filter(|_| {
-        cfg!(windows) || wine::needed(&place.executable) || counts_in_pixels(&place.executable)
+        cfg!(not(target_os = "macos"))
+            || wine::needed(&place.executable)
+            || counts_in_pixels(&place.executable)
     });
     set(
         &place.executable,
@@ -240,7 +243,7 @@ fn set(
 ) -> io::Result<()> {
     let (text, encoding) = read(source)?;
     let mut after = text.clone();
-    if cfg!(windows) {
+    if goes_by_first_run(program) {
         after = already_set_up(program, &after);
     }
     for section in SECTIONS {
@@ -278,6 +281,12 @@ const SET_UP: [(&str, u32); 5] = [
     ("Unreal2", 2001),
     ("U2XMP", 2226),
 ];
+
+/// Whether that is so here: on Windows, and with the drivers for Wine on
+/// Linux. On a Mac it is settled game by game.
+pub(crate) fn goes_by_first_run(program: &Path) -> bool {
+    cfg!(windows) || cfg!(target_os = "linux") && wine::needed(program)
+}
 
 fn not_set_up(program: &Path, text: &str) -> bool {
     already_set_up(program, text) != text
@@ -505,7 +514,7 @@ const WIDE_OF_ITS_DAYS: (u32, u32) = (1280, 720);
 /// screen of Wine is always on the main screen, so the launcher has to be
 /// there too.
 fn of_its_days(game: &str, screen: Option<Screen>, screens: &Screens) -> Option<Display> {
-    if cfg!(windows) {
+    if cfg!(not(target_os = "macos")) {
         // There every game counts the pixels of the screen, and most screens
         // have many. The game opens on the main one.
         let main = screens.main;
@@ -945,7 +954,12 @@ pub(crate) fn replace(target: &Path, bytes: &[u8]) -> io::Result<()> {
 /// The defaults the game makes its settings file from: `Default.ini` next
 /// to `UT2004.ini`, `DefaultOSX.ini` next to `UnrealOSX.ini`.
 pub(crate) fn defaults(place: &Place, file: &Path) -> Option<PathBuf> {
-    let program = place.executable.file_stem()?.to_str()?;
+    let program = match place.executable.file_stem()?.to_str()? {
+        // The programs for Linux are not called what their settings are.
+        name if name.starts_with("ut-bin") => "UnrealTournament",
+        name if name.starts_with("unreal-bin") => "Unreal",
+        name => name,
+    };
     let rest = file.file_name()?.to_str()?.strip_prefix(program)?;
     let name = format!("Default{rest}");
     let beside = place.executable.parent()?;

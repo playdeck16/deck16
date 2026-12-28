@@ -419,8 +419,8 @@ mod mac {
 }
 
 #[cfg(target_os = "linux")]
-pub fn any(_: &WebviewWindow, _: &str) -> io::Result<Vec<PathBuf>> {
-    Err(io::ErrorKind::Unsupported.into())
+pub fn any(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
+    choose(window, prompt, &[])
 }
 
 #[cfg(windows)]
@@ -429,8 +429,50 @@ pub fn any(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn discs(_: &WebviewWindow, _: &str) -> io::Result<Vec<PathBuf>> {
-    Err(io::ErrorKind::Unsupported.into())
+pub fn discs(window: &WebviewWindow, prompt: &str) -> io::Result<Vec<PathBuf>> {
+    choose(window, prompt, &["*.iso", "*.ISO", "*.img", "*.IMG"])
+}
+
+/// The window the desktop itself has for this. Files alone, several at once;
+/// a whole folder is dropped onto the window of Deck16 instead, for no such
+/// window lets one choose both.
+#[cfg(target_os = "linux")]
+fn choose(
+    window: &WebviewWindow,
+    prompt: &str,
+    kinds: &'static [&'static str],
+) -> io::Result<Vec<PathBuf>> {
+    use gtk::prelude::*;
+    let (tell, told) = std::sync::mpsc::channel();
+    let (above, title) = (window.clone(), prompt.to_owned());
+    window
+        .run_on_main_thread(move || {
+            let above = above.gtk_window().ok();
+            let panel = gtk::FileChooserNative::new(
+                Some(&title),
+                above.as_ref(),
+                gtk::FileChooserAction::Open,
+                None,
+                None,
+            );
+            panel.set_select_multiple(true);
+            if !kinds.is_empty() {
+                let filter = gtk::FileFilter::new();
+                filter.set_name(Some("ISO, IMG"));
+                for kind in kinds {
+                    filter.add_pattern(kind);
+                }
+                panel.add_filter(filter);
+            }
+            let chosen = match panel.run() {
+                gtk::ResponseType::Accept => panel.filenames(),
+                _ => Vec::new(),
+            };
+            panel.destroy();
+            let _ = tell.send(chosen);
+        })
+        .map_err(io::Error::other)?;
+    told.recv().map_err(io::Error::other)
 }
 
 /// The same for a game nobody may offer: discs, a setup or an archive.

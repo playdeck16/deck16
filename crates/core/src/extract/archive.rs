@@ -696,6 +696,7 @@ fn extract_with_library(
                 } else {
                     SkipReason::NotARegularFile
                 },
+                leads_to: link_target(entry),
             });
             continue;
         }
@@ -736,6 +737,19 @@ fn extract_with_library(
         report.format = reader.format_name();
     }
     Ok(report)
+}
+
+/// Where a symbolic link leads, if the entry is one and says so in UTF-8.
+fn link_target(entry: *mut sys::archive_entry) -> Option<String> {
+    // SAFETY: `entry` is valid; the call returns NULL or a NUL-terminated
+    // string owned by the entry.
+    let target = unsafe { sys::archive_entry_symlink(entry) };
+    if target.is_null() {
+        return None;
+    }
+    // SAFETY: as above, and it is not null.
+    let target = unsafe { CStr::from_ptr(target) };
+    target.to_str().ok().map(str::to_owned)
 }
 
 fn entry_name(entry: *mut sys::archive_entry) -> Result<String, ExtractError> {

@@ -21,7 +21,7 @@ use crate::install::common::{write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError};
 
 /// Wherever the ports run.
-pub(crate) const POSSIBLE: bool = cfg!(any(windows, target_os = "macos"));
+pub(crate) const POSSIBLE: bool = cfg!(windows) || crate::wine::HERE;
 /// Beside what was brought: which release it is.
 const FILE_NAME: &str = "deck16-tried.json";
 const TITLES: [&str; 2] = ["uc", "uc2"];

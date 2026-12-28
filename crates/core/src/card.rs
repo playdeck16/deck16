@@ -44,10 +44,48 @@ pub fn cards() -> Vec<Card> {
 /// and by nothing stronger. Known by the names: a measurement would take
 /// longer and say less.
 pub fn is_modest() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *IS.get_or_init(|| only_built_in(&on_the_bus()))
+    }
+    #[cfg(not(target_os = "linux"))]
     let names: Vec<String> = cards().into_iter().map(|card| card.name).collect();
+    #[cfg(not(target_os = "linux"))]
     are_modest(&names)
 }
 
+/// The graphics cards as Linux lists them: where each sits, and the number of
+/// who made it.
+#[cfg(target_os = "linux")]
+fn on_the_bus() -> Vec<(String, String)> {
+    let all = std::fs::read_dir("/sys/class/drm").into_iter().flatten();
+    all.flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.strip_prefix("card")
+                .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+        .filter_map(|entry| {
+            let device = std::fs::canonicalize(entry.path().join("device")).ok()?;
+            let maker = std::fs::read_to_string(device.join("vendor")).ok()?;
+            let place = device.file_name()?.to_string_lossy().into_owned();
+            Some((place, maker.trim().to_owned()))
+        })
+        .collect()
+}
+
+/// Intel's chips in its processors always sit at the same place, and its
+/// cards never do.
+#[cfg(target_os = "linux")]
+fn only_built_in(cards: &[(String, String)]) -> bool {
+    !cards.is_empty()
+        && cards
+            .iter()
+            .all(|(place, maker)| maker == "0x8086" && place == "0000:00:02.0")
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn are_modest(names: &[String]) -> bool {
     let built_in = |name: &String| {
         let own = ["HD Graphics", "Iris"];
@@ -89,6 +127,17 @@ fn card(name: String, driver: String, date: &str, today: i64) -> Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn intel_beside_another_card_is_not_modest() {
+        let card = |place: &str, maker: &str| (place.to_owned(), maker.to_owned());
+        let own = card("0000:00:02.0", "0x8086");
+        assert!(only_built_in(std::slice::from_ref(&own)));
+        assert!(!only_built_in(&[own, card("0000:01:00.0", "0x10de")]));
+        assert!(!only_built_in(&[card("0000:03:00.0", "0x8086")]));
+        assert!(!only_built_in(&[]));
+    }
 
     #[test]
     fn what_is_built_into_a_processor_is_modest() {

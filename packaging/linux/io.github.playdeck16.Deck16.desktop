@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Deck16
+Comment=An unofficial launcher for the classic Unreal games
+Exec=deck16
+Icon=io.github.playdeck16.Deck16
+Categories=Game;
+Terminal=false
+StartupWMClass=deck16

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Windows games on a Mac, with Wine.
+//! Windows games on a Mac or on Linux, with Wine.
 //!
 //! For the games that only ever came out for Windows. Wine is fetched from
-//! the place WineHQ itself names for macOS, and what that file must be is
-//! fixed here. It is ours alone: a copy of Wine or CrossOver the user has is
+//! the place WineHQ itself names for macOS, or for Linux from the one most
+//! launchers take it from, and what that file must be is fixed here. It is ours alone: a copy of Wine or CrossOver the user has is
 //! neither used nor touched. Every game gets a Windows folder of its own, so
 //! that one cannot spoil another, and its program does not see the user's
 //! home directory as its own.
@@ -29,6 +29,12 @@ use crate::play::{self, Env};
 use crate::versions;
 
 const VERSION: &str = "11.0";
+
+/// Whether games for Windows are played with Wine on this system.
+pub(crate) const HERE: bool = cfg!(any(
+    target_os = "macos",
+    all(target_os = "linux", target_arch = "x86_64")
+));
 
 /// A Wine that is fetched, and what that file must be.
 struct Build {
@@ -122,6 +128,35 @@ const MTLD3D_VERSION: &str = "v0.19.1";
 /// Written into a Mach9 that has it.
 const MTLD3D_READY: &str = "deck16-mtld3d";
 
+/// For all of them on Linux: Wine as it is, with Direct3D 8 to 11 on Vulkan
+/// by DXVK. It needs nothing of the 32-bit parts a system may not have.
+const LINUX: Build = Build {
+    id: "wine-linux",
+    name: "Wine + DXVK",
+    version: "11.0 + DXVK 3.2.1",
+    folder: "wine-linux-11.0",
+    file: (
+        73_144_724,
+        "39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314",
+        "https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz",
+    ),
+    program: "wine-11.0-amd64-wow64/bin/wine",
+    libraries: None,
+};
+
+/// Direct3D 8 to 11 on Vulkan.
+const DXVK: (u64, &str, &str) = (
+    18_671_440,
+    "18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c",
+    "https://github.com/doitsujin/dxvk/releases/download/v3.2.1/dxvk-3.2.1.tar.gz",
+);
+const DXVK_VERSION: &str = "3.2.1";
+/// Written into a Wine and a Windows folder that have DXVK.
+const DXVK_READY: &str = "deck16-dxvk";
+/// Where it lies in that Wine.
+const DXVK_FOLDER: &str = "dxvk";
+const DXVK_PARTS: [&str; 5] = ["d3d8", "d3d9", "d3d10core", "d3d11", "dxgi"];
+
 /// Copies of fetched files that Deck16's own project keeps, by checksum, for
 /// the day their makers take them down. Asked after the place of the maker.
 const KEPT_COPIES: &[(&str, &str)] = &[];
@@ -134,7 +169,11 @@ fn places<'a>(file: &(u64, &'a str, &'a str)) -> Vec<&'a str> {
         .collect()
 }
 
-const BUILDS: [&Build; 3] = [&PLAIN, &METAL, &QUICK];
+const BUILDS: &[&Build] = if cfg!(target_os = "linux") {
+    &[&LINUX]
+} else {
+    &[&PLAIN, &METAL, &QUICK]
+};
 
 /// Where the libraries of a Wine lie that come apart from it.
 const LIBRARIES: &str = "Frameworks";
@@ -190,13 +229,13 @@ const BORROWED: &str = "borrowed";
 /// Every file that is fetched for Wine, with the name of what it is.
 pub(crate) fn files() -> Vec<(&'static str, (u64, &'static str, &'static str))> {
     let (size, sha256, urls) = SHADER_COMPILER.archive;
-    let mut files = vec![
-        ("DXMT", DXMT),
-        ("mtld3d", MTLD3D),
-        ("Microsoft", (size, sha256, urls[0])),
-    ];
+    let mut files = vec![("Microsoft", (size, sha256, urls[0]))];
+    match cfg!(target_os = "linux") {
+        true => files.push(("DXVK", DXVK)),
+        false => files.extend([("DXMT", DXMT), ("mtld3d", MTLD3D)]),
+    }
     for build in BUILDS {
-        let quick = std::ptr::eq(build, &QUICK);
+        let quick = std::ptr::eq(*build, &QUICK);
         files.push((if quick { "Mach9" } else { "Wine" }, build.file));
         files.extend(build.libraries.map(|(file, _)| ("Wine", file)));
     }
@@ -240,6 +279,9 @@ fn wanted(root: &Path, game: &str) -> &'static Build {
 
 /// The Wine of a game that runs through Apple's translator.
 fn translated(game: &str) -> &'static Build {
+    if cfg!(target_os = "linux") {
+        return &LINUX;
+    }
     match game == "ut4" || Port::known(game).is_some() {
         true => &METAL,
         false => &PLAIN,
@@ -287,11 +329,11 @@ const QUIET: &str = "winemenubuilder.exe,mscoree,mshtml=";
 
 /// Whether a game is played this way here.
 pub fn runs(game: &str) -> bool {
-    cfg!(target_os = "macos") && (play::own_program(game).is_some() || Port::known(game).is_some())
+    HERE && (play::own_program(game).is_some() || Port::known(game).is_some())
 }
 
 fn root(env: Env) -> Option<PathBuf> {
-    Some(data_dir_for(Os::Macos, env).ok()?.path.join(DIR_NAME))
+    Some(data_dir_for(Os::current(), env).ok()?.path.join(DIR_NAME))
 }
 
 /// The Windows folder of a game, in a data directory of Deck16.
@@ -369,9 +411,9 @@ pub(crate) fn tidy(env: Env) {
     for wine in BUILDS {
         let in_use = |game: &PathBuf| {
             let name = game.file_name().unwrap_or_default().to_string_lossy();
-            std::ptr::eq(build_of(game), wine)
+            std::ptr::eq(build_of(game), *wine)
                 // The choice against it is remembered with it.
-                || (std::ptr::eq(wine, &QUICK) && QUICK_GAMES.contains(&&*name))
+                || (std::ptr::eq(*wine, &QUICK) && QUICK_GAMES.contains(&&*name))
         };
         if !games.iter().any(in_use) {
             let _ = fs::remove_dir_all(root.join(wine.folder));
@@ -415,6 +457,7 @@ fn is_whole(folder: &Path, build: &Build) -> bool {
         && match build.id {
             id if id == METAL.id => folder.join(DXMT_READY).is_file(),
             id if id == QUICK.id => folder.join(MTLD3D_READY).is_file(),
+            id if id == LINUX.id => folder.join(DXVK_READY).is_file(),
             _ => true,
         }
 }
@@ -440,6 +483,8 @@ fn bring_wine(
         Ok(())
     } else if build.id == METAL.id {
         add_metal(target, downloads, cancel)
+    } else if build.id == LINUX.id {
+        add_dxvk(target, downloads, cancel)
     } else {
         add_mtld3d(target, downloads, cancel)
     }
@@ -447,7 +492,7 @@ fn bring_wine(
 
 /// The Wines games on this Mac run with, as this Deck16 wants them.
 pub(crate) fn components(data_dir: &Path) -> Vec<versions::Component> {
-    if !cfg!(target_os = "macos") {
+    if !HERE {
         return Vec::new();
     }
     let root = data_dir.join(DIR_NAME);
@@ -460,7 +505,7 @@ pub(crate) fn components(data_dir: &Path) -> Vec<versions::Component> {
         // The Wine of the other games runs these as well, only slower.
         reserve: (build.id == QUICK.id).then(|| format!("{} {}", PLAIN.name, PLAIN.version)),
     };
-    BUILDS.into_iter().map(component).collect()
+    BUILDS.iter().copied().map(component).collect()
 }
 
 /// The name under which the versions of the Wine are kept that a game has.
@@ -471,7 +516,7 @@ pub(crate) fn component_of(data_dir: &Path, game: &str) -> Option<String> {
 /// Fetches the Wine this Deck16 wants, for games that have an older one.
 pub(crate) fn update(id: &str, cancel: &Cancel) -> Result<(), InstallError> {
     let not_possible = || InstallError::NotPossible(id.to_owned());
-    let build = BUILDS.into_iter().find(|build| build.id == id);
+    let build = BUILDS.iter().copied().find(|build| build.id == id);
     let build = build.ok_or_else(not_possible)?;
     let root = root(&play::environment).ok_or(InstallError::NoPlace)?;
     let downloads = root.with_file_name(DOWNLOADS_DIR_NAME);
@@ -485,7 +530,7 @@ pub(crate) fn update(id: &str, cancel: &Cancel) -> Result<(), InstallError> {
 
 /// Whether a program needs Wine: it is in one of our Windows folders.
 pub(crate) fn needed(program: &Path) -> bool {
-    cfg!(target_os = "macos") && prefix_of(program).is_some()
+    HERE && prefix_of(program).is_some()
 }
 
 /// The screen the next game opens on has one pixel for every point.
@@ -516,9 +561,15 @@ pub fn show_pictures(shown: bool) {
 
 /// Passes that on to a game, whether Wine runs it or the Mac itself.
 pub fn count_pictures(command: &mut Command) {
-    if cfg!(target_os = "macos") && COUNTED.load(Ordering::Relaxed) {
+    if !COUNTED.load(Ordering::Relaxed) {
+        return;
+    }
+    if cfg!(target_os = "macos") {
         command.env("MTL_HUD_ENABLED", "1");
         command.env("MTL_HUD_ELEMENTS", "fps");
+    } else if cfg!(target_os = "linux") {
+        // Heard by what draws the games with Wine, and by nothing else.
+        command.env("DXVK_HUD", "fps");
     }
 }
 
@@ -583,8 +634,7 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
             beside.push("d3d9");
         }
         if !beside.is_empty() {
-            let ours = format!("{QUIET};{}=n,b", beside.join(","));
-            command.env("WINEDLLOVERRIDES", ours);
+            command.env("WINEDLLOVERRIDES", ours_first(&beside));
         }
     }
     Some(command)
@@ -921,7 +971,7 @@ fn beside(game: &std::ffi::OsStr, command: &mut Command) {
 }
 
 /// The process of the newest program of this name in Wine.
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 pub(crate) fn newest_of(name: &str) -> Option<u32> {
     let found = programs(name);
     let newest = found.lines().rfind(|line| is_it(line, name))?;
@@ -949,8 +999,14 @@ fn programs(game: &str) -> String {
             }
         })
         .collect();
+    // With all its words: Linux shows them for another letter.
+    let words = if cfg!(target_os = "linux") {
+        "-a"
+    } else {
+        "-l"
+    };
     Command::new("/usr/bin/pgrep")
-        .args(["-f", "-l", "-i", &pattern])
+        .args(["-f", words, "-i", &pattern])
         .output()
         .map(|found| String::from_utf8_lossy(&found.stdout).into_owned())
         .unwrap_or_default()
@@ -1089,7 +1145,7 @@ fn is_it(line: &str, game: &str) -> bool {
 /// Whether any program runs in the Windows folder of a game: a setup with
 /// all it starts, or the game. Names are no help there, some builds of Wine
 /// call every program `wine`; its server is there as long as one of them is.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn is_busy(game: &str, env: Env) -> bool {
     let Some(prefix) = drive(game, env).and_then(|d| d.parent().map(Path::to_path_buf)) else {
         return false;
@@ -1305,7 +1361,7 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
     let _ = mend_driver(&folder);
     let mut command = wine(&prefix);
     command
-        .env("WINEDLLOVERRIDES", format!("{QUIET};d3dcompiler_47=n,b"))
+        .env("WINEDLLOVERRIDES", ours_first(&["d3dcompiler_47"]))
         .arg(program);
     if game == PORT_WITHOUT_POINTER {
         command.env(NO_POINTER, "1");
@@ -1398,7 +1454,17 @@ fn borrow(borrowed: &Borrowed, root: &Path, cancel: &Cancel) -> Result<PathBuf, 
         &mut |_| {},
     )?;
     let scratch = Scratch::beside(&kept, "borrowed")?;
-    unpack(&file, &scratch.0, Some(borrowed.inside), cancel)?;
+    if cfg!(target_os = "linux") {
+        // The system's own tool there opens no archive of Microsoft's.
+        let mut only = |name: &str| name == borrowed.inside;
+        let mut go_on = |_| cancel.check().is_ok();
+        let limits = crate::extract::ExtractLimits::default();
+        crate::extract::extract_some(&file, &scratch.0, &limits, &mut only, &mut go_on)
+            .map_err(InstallError::from)?;
+        cancel.check()?;
+    } else {
+        unpack(&file, &scratch.0, Some(borrowed.inside), cancel)?;
+    }
     let from = scratch.0.join(borrowed.inside);
     if !accepted(borrowed, &from) {
         return Err(InstallError::WrongFile("download.microsoft.com".to_owned()));
@@ -1522,9 +1588,12 @@ fn wine_by(build: &Build, prefix: &Path) -> Command {
         .env("WINEPREFIX", prefix)
         .env("HOME", &home)
         .env("CFFIXED_USER_HOME", &home)
-        .env("WINEDLLOVERRIDES", QUIET)
+        .env("WINEDLLOVERRIDES", ours_first(&[]))
         .env("WINEDEBUG", "-all")
         .env("MVK_CONFIG_LOG_LEVEL", "0");
+    if build.id == LINUX.id {
+        on_linux(&mut command);
+    }
     if build.libraries.is_some() {
         let mut places = folder.join(LIBRARIES).into_os_string();
         places.push(":/usr/lib");
@@ -1551,6 +1620,34 @@ fn wine_by(build: &Build, prefix: &Path) -> Command {
         }
     }
     command
+}
+
+/// What is not to come from Wine itself: these, and on Linux what draws.
+fn ours_first(beside: &[&str]) -> String {
+    let mut all = beside.to_vec();
+    if cfg!(target_os = "linux") {
+        all.extend(DXVK_PARTS.iter().filter(|part| !beside.contains(part)));
+    }
+    match all.is_empty() {
+        true => QUIET.to_owned(),
+        false => format!("{QUIET};{}=n,b", all.join(",")),
+    }
+}
+
+/// What DXVK is told, and what a program needs that is given another home.
+fn on_linux(command: &mut Command) {
+    command
+        .env("DXVK_LOG_LEVEL", "none")
+        .env("DXVK_LOG_PATH", "none");
+    if let most @ 1.. = AT_MOST.load(Ordering::Relaxed) {
+        command.env("DXVK_FRAME_RATE", most.to_string());
+    }
+    // Without a note of where it is, what opens the screen lies in the home.
+    let told = std::env::var_os("XAUTHORITY").is_some_and(|place| !place.is_empty());
+    let own = std::env::var_os("HOME").map(|home| Path::new(&home).join(".Xauthority"));
+    if let Some(own) = own.filter(|own| !told && own.is_file()) {
+        command.env("XAUTHORITY", own);
+    }
 }
 
 /// As bright as the makers of the games meant them to be, and no logs beside
@@ -1824,7 +1921,7 @@ fn with_windows(mut library: Vec<u8>) -> Option<Vec<u8>> {
 /// would be half as large then, and Wine knows no such choice per program.
 fn set_sharp(prefix: &Path, sharp: bool) {
     let mark = prefix.join(SHARP);
-    if mark.exists() == sharp || !prefix.join(READY).is_file() {
+    if !cfg!(target_os = "macos") || mark.exists() == sharp || !prefix.join(READY).is_file() {
         return;
     }
     let mut change = wine(prefix);
@@ -1951,11 +2048,14 @@ pub fn set_up(
     let target = root.join(build.folder);
     let prefix = root.join(game);
     let is_made = || prefix.join(READY).is_file() && build_of(&prefix).id == build.id;
-    let fits = || !metal || prefix.join(DXMT_READY).is_file();
+    let fits = || match build.id {
+        id if id == LINUX.id => prefix.join(DXVK_READY).is_file(),
+        _ => !metal || prefix.join(DXMT_READY).is_file(),
+    };
     if is_made() && is_whole(&target, build) && fits() {
         return Ok(());
     }
-    if build.id != QUICK.id && !can_translate() {
+    if cfg!(target_os = "macos") && build.id != QUICK.id && !can_translate() {
         return Err(InstallError::NoRosetta("Wine".to_owned()));
     }
     // Two games at once would fetch the same Wine into the same folder.
@@ -1981,7 +2081,7 @@ pub fn set_up(
     } else if !is_made() {
         move_over(build, &prefix, cancel, tell)?;
     }
-    if metal && !fit(&prefix) {
+    if (metal || build.id == LINUX.id) && !fit(&prefix) {
         return Err(InstallError::WrongFile("github.com".to_owned()));
     }
     tell(at(Step::SetUpWine, 1000));
@@ -2136,6 +2236,14 @@ pub fn mend_all(data_dir: &Path) {
     }
 }
 
+/// Everything as it is, and as a clone where the disk can do that. The tool
+/// of Linux does so by itself.
+const CLONE: &str = if cfg!(target_os = "macos") {
+    "-Rcp"
+} else {
+    "-Rp"
+};
+
 /// Brings what one folder has and another lacks, and nothing over anything.
 /// On the disks of a Mac a copy takes neither time nor room. `outer`: the
 /// folder Windows is in, which every Wine has of its own.
@@ -2155,7 +2263,7 @@ fn add_missing(from: &Path, to: &Path, outer: bool, cancel: &Cancel) -> Result<(
             }
             Err(_) => {
                 let mut copy = Command::new("/bin/cp");
-                copy.arg("-Rcp").arg(&from).arg(&to);
+                copy.arg(CLONE).arg(&from).arg(&to);
                 if !run(copy, cancel)? {
                     return Err(InstallError::Write {
                         path: to,
@@ -2285,6 +2393,9 @@ fn libraries_of(wine: &Path, program: &str) -> Option<PathBuf> {
 /// to be found.
 fn fit(prefix: &Path) -> bool {
     let build = build_of(prefix);
+    if std::ptr::eq(build, &LINUX) && prefix.join(READY).is_file() {
+        return fit_dxvk(prefix);
+    }
     if !std::ptr::eq(build, &METAL) || !prefix.join(READY).is_file() {
         return true;
     }
@@ -2305,6 +2416,32 @@ fn fit(prefix: &Path) -> bool {
     // Not over the old file: it may be a link.
     let _ = fs::remove_file(&to);
     fs::copy(&from, &to).is_ok() && fs::write(mark, wanted).is_ok()
+}
+
+/// The same for DXVK, of which all has to lie in the Windows folder: in its
+/// two folders for the system, one for programs of 32 bits.
+fn fit_dxvk(prefix: &Path) -> bool {
+    let (wine, _) = place(prefix.parent().unwrap_or(prefix), &LINUX);
+    let wanted = fs::read(wine.join(DXVK_READY)).unwrap_or_default();
+    let mark = prefix.join(DXVK_READY);
+    if wanted.is_empty() {
+        return false;
+    }
+    if fs::read(&mark).is_ok_and(|there| there == wanted) {
+        return true;
+    }
+    let windows = prefix.join(DRIVE).join("windows");
+    let all = [("x64", "system32"), ("x32", "syswow64")];
+    let laid = all.iter().all(|(from, into)| {
+        DXVK_PARTS.iter().all(|part| {
+            let name = format!("{part}.dll");
+            let to = windows.join(into).join(&name);
+            // Not over the old file: it may be a link.
+            let _ = fs::remove_file(&to);
+            fs::copy(wine.join(DXVK_FOLDER).join(from).join(name), &to).is_ok()
+        })
+    });
+    laid && fs::write(mark, wanted).is_ok()
 }
 
 /// The part of Wine that switches a 32-bit Windows program to 64-bit code
@@ -2512,6 +2649,27 @@ fn add_metal(wine: &Path, downloads: &Path, cancel: &Cancel) -> Result<(), Insta
     }
     let ready = wine.join(DXMT_READY);
     fs::write(&ready, DXMT_VERSION).map_err(write_error(&ready))?;
+    let _ = fs::remove_file(file);
+    Ok(())
+}
+
+/// Unpacks DXVK into this Wine, from where [`fit`] lays it into the Windows
+/// folders.
+fn add_dxvk(wine: &Path, downloads: &Path, cancel: &Cancel) -> Result<(), InstallError> {
+    let (size, sha256, _) = DXVK;
+    let from = (size, sha256, &*places(&DXVK));
+    let file = fetch_from(from, downloads, Step::LoadWine, cancel, &mut |_| {})?;
+    let to = wine.join(DXVK_FOLDER);
+    let scratch = Scratch::beside(&to, "dxvk")?;
+    unpack(&file, &scratch.0, None, cancel)?;
+    let from = scratch.0.join(format!("dxvk-{DXVK_VERSION}"));
+    if !from.join("x64/d3d11.dll").is_file() || !from.join("x32/d3d8.dll").is_file() {
+        return Err(InstallError::WrongFile("github.com".to_owned()));
+    }
+    let _ = fs::remove_dir_all(&to);
+    crate::patient::rename(&from, &to).map_err(write_error(&to))?;
+    let ready = wine.join(DXVK_READY);
+    fs::write(&ready, DXVK_VERSION).map_err(write_error(&ready))?;
     let _ = fs::remove_file(file);
     Ok(())
 }
@@ -2896,6 +3054,32 @@ mod tests {
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
 
+    /// There is one Wine for all of them there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_runs_with_the_one_wine_of_linux() {
+        let ours = Path::new("/data/windows/ut2003/drive_c/Games/UT2003/System/UT2003.exe");
+        let command = command(ours).unwrap();
+        assert_eq!(
+            Path::new(command.get_program()),
+            Path::new("/data/windows")
+                .join(LINUX.folder)
+                .join(LINUX.program)
+        );
+        let given = |wanted: &str| {
+            let mut all = command.get_envs();
+            let found = all.find(|(name, _)| *name == wanted);
+            found.and_then(|(_, value)| Some(value?.to_str()?.to_owned()))
+        };
+        assert_eq!(given("HOME").unwrap(), "/data/windows/ut2003/home");
+        let libraries = given("WINEDLLOVERRIDES").unwrap();
+        assert!(libraries.contains("d3d9"), "{libraries}");
+        for other in ["/usr/bin/true", "/home/x/.wine/drive_c/UT2003/UT2003.exe"] {
+            assert!(super::command(Path::new(other)).is_none());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_folder_runs_with_the_wine_that_made_it() {
         let root = tempfile::tempdir().unwrap();
@@ -2913,6 +3097,7 @@ mod tests {
         assert!(numbers("27") > Some(QUICK_FROM) && numbers("26.3") < Some(QUICK_FROM));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn only_our_windows_folders_are_for_wine() {
         let ours = Path::new("/data/windows/another/drive_c/Games/Unreal2/System/Unreal2.exe");

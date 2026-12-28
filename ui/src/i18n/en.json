@@ -252,7 +252,7 @@
   "install.loadPort": "Loading the PC version",
   "install.buildPort": "Building your game for this computer, once, 20 to 40 minutes",
   "install.held": "Goes on as soon as you have finished playing",
-  "wine.text": "On a Mac it runs with Wine, which Deck16 fetches and sets up for it.",
+  "wine.text": "It runs with Wine, which Deck16 fetches and sets up for it.",
   "wine.thanks": "Made possible by Wine, a free project of many volunteers.",
   "install.check": "Checking the file",
   "install.unpack": "Unpacking everything",

@@ -707,6 +707,7 @@ static DWORD WINAPI recordings(void *unused)
     return 0;
 }
 
+#ifdef DECK16_ON_WINDOWS
 /* For its pictures a second, see above. */
 static struct {
     void **engine;
@@ -762,6 +763,7 @@ static DWORD WINAPI pictures(void *unused)
         SetTimer(window, (UINT_PTR)&counter, ASK_EVERY, count);
     return 0;
 }
+#endif
 
 #ifndef DECK16_ON_WINDOWS
 static DWORD WINAPI films(void *unused)

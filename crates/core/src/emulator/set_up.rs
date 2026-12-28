@@ -923,9 +923,6 @@ impl Consoles {
                     let mode = "Async Recompiler (multi-threaded)";
                     Self::rpcs3_config(&settings, &[("Video", "Shader Mode", mode)])?;
                 }
-                if let Some(fps) = fps {
-                    rpcs3_counter(&settings, fps)?;
-                }
                 Self::rpcs3_config(
                     &settings,
                     &[
@@ -946,7 +943,12 @@ impl Consoles {
                             of("100", &(twice * 100).to_string(), "300"),
                         ),
                     ],
-                )
+                )?;
+                // Last: the first time there is no file before that.
+                if let Some(fps) = fps {
+                    rpcs3_counter(&settings, fps)?;
+                }
+                Ok(())
             }
             "xenia" => {
                 let home = xenia_home(Os::current(), data);
@@ -3176,6 +3178,24 @@ mod tests {
         assert!(resolution(Picture::Original).contains("rend.Resolution=480"));
         assert!(resolution(Picture::Maximum).contains("rend.Resolution=2400"));
         assert!(resolution(Picture::Balanced).contains("rend.Resolution=1440"));
+    }
+
+    #[test]
+    fn every_emulator_is_set_up_with_its_counter_the_first_time() {
+        for emulator in emulators() {
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join("program");
+            let wishes = Wishes {
+                profile: &Profile::default(),
+                player: "",
+                pad: None,
+                picture: Picture::Balanced,
+                fps: Some(true),
+            };
+            let laid =
+                Consoles::default().write_settings(emulator, dir.path(), &program, wishes);
+            assert!(laid.is_ok(), "{}: {laid:?}", emulator.id);
+        }
     }
 
     #[test]

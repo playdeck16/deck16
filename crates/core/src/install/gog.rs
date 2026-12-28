@@ -14,6 +14,7 @@
 //! Only the version of these lists is read that was tried, 5.5.7. With
 //! anything else Deck16 opens the setup as before.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -302,6 +303,7 @@ impl Setup {
         };
         let mut setup = File::open(&self.file).map_err(|_| damaged())?;
         let mut done = 0;
+        let mut spelling = Spelling::default();
         for file in &self.files {
             // The settings that a player changes, such as the keys, come from
             // a folder beside the game. XMP hears no key without them.
@@ -314,7 +316,7 @@ impl Setup {
                 continue;
             }
             let (path, _) = safe_relative_path(path).map_err(|_| damaged())?;
-            let target = into.join(path);
+            let target = into.join(spelling.of(&path));
             if let Some(folder) = target.parent() {
                 fs::create_dir_all(folder).map_err(write_error(folder))?;
             }
@@ -349,6 +351,34 @@ impl Setup {
     }
 }
 
+/// Every folder and file by one name. The setup writes `SYSTEM` and `system`
+/// for the same folder, which Windows and macOS take for one and Linux for
+/// two: the keys of XMP lay beside the game then, and the game was not found.
+#[derive(Default)]
+struct Spelling(BTreeMap<String, String>);
+
+impl Spelling {
+    /// A path the way its parts were first written.
+    fn of(&mut self, path: &Path) -> PathBuf {
+        let mut below = String::new();
+        let mut spelled = PathBuf::new();
+        for part in path {
+            let part = part.to_string_lossy();
+            let lower = part.to_lowercase();
+            below += "/";
+            below += &lower;
+            spelled.push(self.0.entry(below.clone()).or_insert_with(|| {
+                // As the rest of Deck16 and all these games call it.
+                match lower.as_str() {
+                    "system" => "System".to_owned(),
+                    _ => part.into_owned(),
+                }
+            }));
+        }
+        spelled
+    }
+}
+
 /// Unpacks one stream that has to come out at exactly `size` bytes.
 pub(super) fn unpack_zlib(from: impl Read, size: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(size.min(PART) as usize);
@@ -379,6 +409,27 @@ mod tests {
             None
         );
         assert_eq!(call("after_install('x", "after_install"), None);
+    }
+
+    #[test]
+    fn a_folder_written_in_two_ways_is_one() {
+        let mut spelling = Spelling::default();
+        let mut of = |path: &str| spelling.of(Path::new(path)).to_string_lossy().into_owned();
+        assert_eq!(
+            of("multiplayer/system/User.ini"),
+            "multiplayer/System/User.ini"
+        );
+        assert_eq!(
+            of("multiplayer/SYSTEM/U2XMP.exe"),
+            "multiplayer/System/U2XMP.exe"
+        );
+        assert_eq!(
+            of("multiplayer/SYSTEM/user.INI"),
+            "multiplayer/System/User.ini"
+        );
+        assert_eq!(of("multiplayer/PARTICLES/a"), "multiplayer/PARTICLES/a");
+        assert_eq!(of("multiplayer/Particles/b"), "multiplayer/PARTICLES/b");
+        assert_eq!(of("singleplayer/Particles/b"), "singleplayer/Particles/b");
     }
 
     #[test]

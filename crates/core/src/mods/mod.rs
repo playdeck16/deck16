@@ -955,16 +955,22 @@ impl Mods {
                 .map(str::to_owned)
                 .collect(),
             game => {
-                let folder = match game {
-                    "ut3" => &place.install_dir,
-                    _ => &place.data_dir.join("Maps"),
+                // On Linux the maps of the game lie with its program, and only
+                // what came later with the user's own files.
+                let folders = match game {
+                    "ut3" => vec![place.install_dir.clone()],
+                    _ => [&place.data_dir, &place.install_dir]
+                        .map(|root| root.join("Maps"))
+                        .to_vec(),
                 };
                 let mut names = Vec::new();
-                sort::walk(folder, &mut |path| {
-                    if let Some(name) = path.file_name() {
-                        names.push(name.to_string_lossy().into_owned());
-                    }
-                });
+                for folder in &folders {
+                    sort::walk(folder, &mut |path| {
+                        if let Some(name) = path.file_name() {
+                            names.push(name.to_string_lossy().into_owned());
+                        }
+                    });
+                }
                 if game == "ut3" {
                     later::maps_in_ut3(names.iter().map(String::as_str))
                 } else {

@@ -1454,9 +1454,12 @@ fn here() -> bool {
     crate::wine::HERE || cfg!(windows)
 }
 
+/// `.` is the folder itself: left at the end of a path, everything but
+/// Windows refuses to give it another name.
 pub(super) fn in_folder(root: &Path, relative: &str) -> PathBuf {
     relative
         .split('/')
+        .filter(|part| *part != ".")
         .fold(root.to_owned(), |at, part| at.join(part))
 }
 
@@ -2068,6 +2071,17 @@ mod tests {
         fs::write(&kept, "x").unwrap();
         first.clear_code_of_before(&root);
         assert!(kept.is_file());
+    }
+
+    #[test]
+    fn a_release_without_a_folder_of_its_own_can_be_moved() {
+        let folder = tempfile::tempdir().unwrap();
+        let (unpacked, port) = (folder.path().join("port-1"), folder.path().join("0.6.0"));
+        fs::create_dir(&unpacked).unwrap();
+        fs::write(unpacked.join("game.exe"), "").unwrap();
+        fs::rename(in_folder(&unpacked, FINISHED_UC2.top), &port).unwrap();
+        assert!(port.join("game.exe").is_file());
+        assert!(in_folder(&port, "a/b").ends_with("0.6.0/a/b"));
     }
 
     #[test]

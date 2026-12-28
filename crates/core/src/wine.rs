@@ -2114,6 +2114,10 @@ fn make(build: &Build, prefix: &Path, cancel: &Cancel) -> Result<(), InstallErro
     fs::create_dir_all(&home).map_err(write_error(&home))?;
     let mut boot = wine_by(build, prefix);
     boot.args(["wineboot", "-u"]);
+    if cfg!(target_os = "linux") {
+        // Without a screen it shows no window of its own while it works.
+        boot.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+    }
     if !run(boot, cancel)? {
         return Err(InstallError::Write {
             path: prefix.to_owned(),

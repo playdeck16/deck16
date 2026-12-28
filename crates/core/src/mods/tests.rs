@@ -1354,3 +1354,28 @@ fn what_a_mod_for_ut4_lacks_is_said() {
     assert!(game.shown(&id).needs.is_empty());
     assert!(lacks(Some(&on)).is_empty());
 }
+
+#[test]
+fn the_maps_of_a_game_are_found_beside_its_program_too() {
+    // As on Linux: the game in one folder, what is the user's in another.
+    let bench = Game::new();
+    let mut installed = bench.installed.clone();
+    let program = bench.dir.path().join("game");
+    for (root, file) in [
+        (&program, "Maps/DM-Deck16][.unr"),
+        (&program, "Maps/CTF-Face.unr"),
+        (&program, "System/MonsterHunt.u"),
+        (&installed.place.data_dir, "Maps/DM-Mine.unr"),
+        (&installed.place.data_dir, "Maps/MH-Mine.unr"),
+    ] {
+        let file = root.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+    installed.place.install_dir = program;
+    let found = bench.mods.quick_start(&installed).unwrap();
+    let maps = |id: &str| found.modes.iter().find(|mode| mode.id == id).unwrap();
+    assert_eq!(maps("dm").maps, ["DM-Deck16][", "DM-Mine", "DM-Stock"]);
+    assert_eq!(maps("ctf").maps, ["CTF-Face"]);
+    assert_eq!(maps("mh").maps, ["MH-Mine"]);
+}

@@ -337,13 +337,15 @@ impl<'a> Quick<'a> {
     /// The kinds of match that are there: a mod has to be put in first.
     fn kinds(&self) -> impl Iterator<Item = &'static Kind> + '_ {
         let place = &self.installed.place;
-        let system = place.data_dir.join("System");
+        let systems = [&place.data_dir, &place.install_dir].map(|root| root.join("System"));
         KINDS.iter().filter(move |kind| {
             let package = kind.class.split('.').next().unwrap_or_default();
             kind.game == self.game()
                 && (matches!(kind.game, "ut2004" | "ut3" | "ut4")
                     || matches!(package, "Botpack" | "XGame")
-                    || system.join(format!("{package}.u")).is_file())
+                    || systems
+                        .iter()
+                        .any(|system| system.join(format!("{package}.u")).is_file()))
         })
     }
 

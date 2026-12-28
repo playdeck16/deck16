@@ -187,6 +187,10 @@ export function friendsOnline(
   );
 }
 
+/** Whether the games can be told a password with these signs. The core has the
+ *  last word on it (`Password::fits` in play.rs). */
+export const passwordFits = (password: string) => /^[!-~]{0,60}$/.test(password) && !/[?#/:\\"=-]/.test(password);
+
 /** A colour from a server name, light enough to read on a dark ground. */
 export function readable(colour: string): string {
   const parts = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(colour)?.slice(1);

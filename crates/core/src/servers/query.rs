@@ -561,6 +561,7 @@ fn may_go_on(error: &io::Error) -> bool {
             | io::ErrorKind::Interrupted
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::HostUnreachable
     )
 }
 
@@ -656,11 +657,19 @@ pub fn ask_in_turn(
     Ok(answers)
 }
 
-/// Asks one server for everything. `None` if it does not answer.
+/// Asks one server for everything. `None` if it does not answer, also
+/// where the system knows at once that no machine is there.
 pub fn ask_details(
     protocol: Protocol,
     server: SocketAddrV4,
 ) -> io::Result<Option<(Duration, Details)>> {
+    match details_of(protocol, server) {
+        Err(error) if error.kind() == io::ErrorKind::HostUnreachable => Ok(None),
+        answer => answer,
+    }
+}
+
+fn details_of(protocol: Protocol, server: SocketAddrV4) -> io::Result<Option<(Duration, Details)>> {
     let socket = socket()?;
     let started = Instant::now();
     match protocol {

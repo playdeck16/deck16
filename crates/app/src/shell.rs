@@ -32,13 +32,13 @@ use deck16_core::needs;
 use deck16_core::online;
 use deck16_core::patch_trial;
 use deck16_core::platform::Os;
-use deck16_core::play::{self, Extra, Installed, PlayError, Visitor};
+use deck16_core::play::{self, Extra, Installed, Password, PlayError, Visitor};
 use deck16_core::quick::{self, Beginning, QuickStart};
 use deck16_core::ratings::{ratings, Rated};
 use deck16_core::remove;
 use deck16_core::screen::{self, Screen, Screens};
 use deck16_core::servers::{
-    ahead, listed_games, Answer, SavedServers, ServerBook, ServerError, ServerList, Visit,
+    ahead, listed_games, Answer, Entered, SavedServers, ServerBook, ServerError, ServerList, Visit,
 };
 use deck16_core::settings::{self, Settings};
 use deck16_core::style::{self, Effects, Offer, Profile, Style, Styles, Tuning, Wish};
@@ -242,6 +242,9 @@ pub enum SetWork {
 pub struct How {
     /// Only look on at a server.
     pub watch: bool,
+    /// For a server that asks for one. Goes to the game and nowhere else.
+    #[serde(default)]
+    pub password: Option<Password>,
     pub screen: Option<Screen>,
     pub style: Option<Style>,
     pub extra: Option<Extra>,
@@ -642,7 +645,9 @@ impl Shell {
             let info = ErrorInfo::from(&error);
             match error {
                 // Happens all the time and says nothing about the app.
-                ServerError::Silent(_) | ServerError::NoneSuitable => info,
+                ServerError::Silent(_) | ServerError::NoneSuitable | ServerError::NoSuchHost(_) => {
+                    info
+                }
                 _ => self.logged("servers", info),
             }
         })
@@ -686,6 +691,31 @@ impl Shell {
         favourite: bool,
     ) -> Result<SavedServers, ErrorInfo> {
         self.server_result(self.servers.set_favourite(game, address, favourite))
+    }
+
+    /// Takes the address of a server the user typed in.
+    pub fn enter_server(&self, game: &str, typed: &str) -> Result<Entered, ErrorInfo> {
+        self.servers.enter(game, typed).map_err(|error| {
+            let info = ErrorInfo::from(&error);
+            match error {
+                // A slip of the hand says nothing about the app.
+                ServerError::BadAddress | ServerError::NoSuchHost(_) => info,
+                _ => self.logged("servers", info),
+            }
+        })
+    }
+
+    /// A server as the log calls it.
+    fn told<'a>(&self, game: &str, address: &'a str) -> &'a str {
+        if self.servers.is_private(game, address) {
+            "an address typed in"
+        } else {
+            address
+        }
+    }
+
+    pub fn forget_server(&self, game: &str, address: &str) -> Result<SavedServers, ErrorInfo> {
+        self.server_result(self.servers.forget(game, address))
     }
 
     // ------------------------------------------------------- installed games
@@ -1802,6 +1832,7 @@ impl Shell {
     ) -> Result<Vec<String>, ErrorInfo> {
         let How {
             watch,
+            password,
             screen,
             style,
             extra,
@@ -1814,6 +1845,10 @@ impl Shell {
         } = how;
         let screens = screens.map(|screens| screens.for_game(game));
         let refused = |error: PlayError| self.logged("game-not-started", ErrorInfo::from(&error));
+        // Before anything is laid for the start.
+        if password.as_ref().is_some_and(|password| !password.fits()) {
+            return Err(refused(PlayError::BadPassword));
+        }
         if let Some(emulator) = Emulator::for_title(game) {
             let screen = screen
                 .or_else(|| settings::load_at_start(&self.data_dir).settings.screen)
@@ -1953,7 +1988,11 @@ impl Shell {
         let visitor = server
             .map(|address| self.server_result(self.servers.check(game, address)))
             .transpose()?
-            .map(|server| Visitor { server, watch });
+            .map(|server| Visitor {
+                server,
+                watch,
+                password,
+            });
         let screen = screen.or_else(|| settings::load_at_start(&self.data_dir).settings.screen);
         let display = screens.map(|screens| match is_xmp {
             true => screen::laid_display(game, screen, &screens),
@@ -2361,7 +2400,10 @@ impl Shell {
                 "{game} {}{}{}",
                 installed.version.as_deref().unwrap_or("?"),
                 if remastered { " remastered" } else { "" },
-                server.map_or(String::new(), |address| format!(" at {address}"))
+                server.map_or(String::new(), |address| format!(
+                    " at {}",
+                    self.told(game, address)
+                ))
             ),
         );
         // How the game was told to open, for whoever looks for a fault: a
@@ -2767,7 +2809,10 @@ impl Shell {
                 },
             )
         })?;
-        let message = format!("{game}: {address}, {failed} did not come");
+        let message = format!(
+            "{game}: {}, {failed} did not come",
+            self.told(game, address)
+        );
         self.write(Level::Info, "server-files-fetched", &message);
         Ok(failed)
     }

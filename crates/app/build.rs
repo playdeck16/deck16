@@ -21,6 +21,8 @@ const COMMANDS: &[&str] = &[
     "quick_server",
     "saved_servers",
     "set_favourite",
+    "enter_server",
+    "forget_server",
     "installed_games",
     "install_plan",
     "choose_disc",

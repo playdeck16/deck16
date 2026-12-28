@@ -337,6 +337,23 @@ enum ServersCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Take the address of a server that is on no list, such as
+    /// `192.168.0.5` or `ut.example.org:7800`
+    Enter {
+        game: String,
+        address: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Forget such an address
+    Forget {
+        game: String,
+        address: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Add a server to the favourites or take it out
     Favourite {
         game: String,
@@ -1870,7 +1887,11 @@ fn play_command(
                 let server = book
                     .check(game, address)
                     .map_err(|error| ErrorInfo::from(&error))?;
-                Some(Visitor { server, watch })
+                Some(Visitor {
+                    server,
+                    watch,
+                    password: None,
+                })
             }
         };
         let Opening { style, size, .. } = opening;
@@ -1975,6 +1996,8 @@ fn servers_command(app: &App, command: ServersCommand) -> u8 {
         | ServersCommand::Show { json, .. }
         | ServersCommand::Quick { json, .. }
         | ServersCommand::Saved { json, .. }
+        | ServersCommand::Enter { json, .. }
+        | ServersCommand::Forget { json, .. }
         | ServersCommand::Favourite { json, .. } => *json,
     };
     let book = match app.data_dir() {
@@ -2029,6 +2052,14 @@ fn servers_command(app: &App, command: ServersCommand) -> u8 {
         }
         ServersCommand::Quick { game, .. } => report(told(book.quick(&game)), json, print_visit),
         ServersCommand::Saved { game, .. } => report(told(book.saved(&game)), json, print_saved),
+        ServersCommand::Enter { game, address, .. } => {
+            report(told(book.enter(&game, &address)), json, |entered| {
+                print_saved(&entered.saved);
+            })
+        }
+        ServersCommand::Forget { game, address, .. } => {
+            report(told(book.forget(&game, &address)), json, print_saved)
+        }
         ServersCommand::Favourite {
             game,
             address,
@@ -2063,6 +2094,7 @@ fn print_saved(saved: &SavedServers) {
     for (title, servers) in [
         ("favourites", &saved.favourites),
         ("joined last", &saved.recent),
+        ("typed in", &saved.typed),
     ] {
         println!("{title}:");
         for server in servers {

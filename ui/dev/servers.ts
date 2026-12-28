@@ -4,7 +4,7 @@
 // the real list: its terms do not allow passing it on. The addresses are
 // from the ranges reserved for examples.
 
-import type { Answer, Facts, SavedServers, Server, ServerList, Visit } from "../src/core/types.ts";
+import type { Answer, Entered, Facts, SavedServers, Server, ServerList, Visit } from "../src/core/types.ts";
 
 const MODES: Record<string, [mode: string, maps: string[]][]> = {
   ut99: [
@@ -65,6 +65,13 @@ function facts(server: Server, i: number): Facts {
 const find = (game: string, address: string) => {
   const { servers } = serverList(game);
   const i = servers.findIndex((server) => server.address === address);
+  // One that was typed in: it has a password, or says nothing at all.
+  if (i < 0) {
+    const server: Server = {
+      address, name: address, map: "DM-Deck16][", mode: "DeathMatchPlus", country: "", players: 3, max_players: 8,
+    };
+    return [server, address.startsWith("192.168.") ? 4 : 5] as const;
+  }
   return [servers[i]!, i] as const;
 };
 
@@ -95,19 +102,37 @@ export function visit(game: string, address: string): Visit {
 const saved: Record<string, SavedServers> = {};
 
 export function savedServers(game: string): SavedServers {
-  return (saved[game] ??= { favourites: [], recent: [] });
+  return (saved[game] ??= { favourites: [], recent: [], typed: [] });
 }
 
 export function setFavourite(game: string, address: string, favourite: boolean): SavedServers {
-  const { favourites, recent } = savedServers(game);
+  const { favourites, recent, typed } = savedServers(game);
   const others = favourites.filter((server) => server.address !== address);
   const added = favourite ? [{ address, name: find(game, address)[0].name }] : [];
-  return (saved[game] = { favourites: [...others, ...added], recent });
+  return (saved[game] = { favourites: [...others, ...added], recent, typed });
 }
 
 export function joined(game: string, address: string): void {
-  const { favourites, recent } = savedServers(game);
+  const { favourites, recent, typed } = savedServers(game);
   const { name } = find(game, address)[0];
   const others = recent.filter((server) => server.address !== address);
-  saved[game] = { favourites, recent: [{ address, name }, ...others].slice(0, 8) };
+  saved[game] = { favourites, recent: [{ address, name }, ...others].slice(0, 8), typed };
+}
+
+export function enter(game: string, typed: string): Entered {
+  const read = /^(?:\w+:\/\/)?([a-z0-9.-]+)(?::(\d+))?\/?$/i.exec(typed.trim());
+  if (!read) throw { code: "server-address-wrong", message: "recorded address" };
+  if (read[1]!.endsWith(".invalid")) throw { code: "server-not-found", message: "recorded name" };
+  const address = `${read[1]!.toLowerCase()}:${read[2] ?? 7777}`;
+  const now = savedServers(game);
+  const others = now.typed.filter((server) => server.address !== address);
+  const name = address.startsWith("192.168.") ? "At home" : address;
+  saved[game] = { ...now, typed: [{ address, name, by_hand: true }, ...others].slice(0, 8) };
+  return { address, saved: saved[game] };
+}
+
+export function forget(game: string, address: string): SavedServers {
+  const now = savedServers(game);
+  const others = (all: SavedServers["typed"]) => all.filter((server) => server.address !== address);
+  return (saved[game] = { ...now, typed: others(now.typed), recent: others(now.recent) });
 }

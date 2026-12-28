@@ -230,6 +230,11 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return servers.savedServers(game) as T;
     case "set_favourite":
       return servers.setFavourite(game, address, args["favourite"] as boolean) as T;
+    case "enter_server":
+      await wait(300);
+      return servers.enter(game, args["typed"] as string) as T;
+    case "forget_server":
+      return servers.forget(game, address) as T;
     case "installed_games":
       return [...(wishes.get("installed")?.split(",") ?? []), ...added].map((id) => ({
         game: id, version: "469e", complete: true, running: false,

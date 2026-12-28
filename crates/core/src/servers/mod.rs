@@ -20,14 +20,16 @@
 //! servers that are left by itself.
 //!
 //! Everything else is asked from the game servers directly (see [`query`]),
-//! and only from servers on the list or saved by the user. A front end
-//! cannot make Deck16 send anything to an address of its own choice.
+//! and only from servers on the list or saved by the user. An address of
+//! the user's own choice comes in through one door, [`ServerBook::enter`],
+//! which reads it strictly (see [`typed`]) before anything is asked there.
 
 pub mod ahead;
 pub mod join;
 pub mod masters;
 pub mod query;
 pub mod text;
+pub mod typed;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -57,6 +59,12 @@ const PAGE_SIZE: usize = 1000;
 const MAX_PAGES: usize = 4;
 const MAX_FAVOURITES: usize = 200;
 const MAX_RECENT: usize = 8;
+/// How many addresses typed in are kept.
+const MAX_TYPED: usize = 8;
+/// How long it holds where the name of a machine leads.
+const LOOKED_UP_HOLDS: Duration = Duration::from_secs(5 * 60);
+/// How long it holds that a name leads nowhere.
+const NOWHERE_HOLDS: Duration = Duration::from_secs(60);
 const SAVED_FILE_NAME: &str = "saved.json";
 
 /// A game whose servers can be listed.
@@ -206,7 +214,7 @@ pub fn listed_games() -> Vec<&'static str> {
 pub enum ServerError {
     #[error("there is no server list for \"{0}\"")]
     UnknownGame(String),
-    #[error("{0} is not a server from the list")]
+    #[error("this server is neither on the list nor saved")]
     UnknownServer(String),
     #[error("{0} does not answer")]
     Silent(String),
@@ -220,6 +228,10 @@ pub enum ServerError {
     Write { path: PathBuf, source: io::Error },
     #[error("more than {MAX_FAVOURITES} favourites")]
     TooManyFavourites,
+    #[error("this is not the address of a server")]
+    BadAddress,
+    #[error("no machine is known by the name {0}")]
+    NoSuchHost(String),
     #[error(transparent)]
     Web(#[from] WebError),
 }
@@ -236,6 +248,8 @@ impl ServerError {
         "network-unusable",
         "servers-not-saved",
         "too-many-favourites",
+        "server-address-wrong",
+        "server-not-found",
     ];
 
     /// Stable identifier of the failure.
@@ -249,6 +263,8 @@ impl ServerError {
             ServerError::Network(_) => "network-unusable",
             ServerError::Write { .. } => "servers-not-saved",
             ServerError::TooManyFavourites => "too-many-favourites",
+            ServerError::BadAddress => "server-address-wrong",
+            ServerError::NoSuchHost(_) => "server-not-found",
             ServerError::Web(error) => error.code(),
         }
     }
@@ -352,10 +368,32 @@ pub struct Visit {
 /// A server the user wants to find again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedServer {
+    /// `ip:port`, or `name:port` if the user typed the name of a machine.
     pub address: String,
     pub query_port: u16,
     /// Its name when it was saved.
     pub name: String,
+    /// The user typed the address in. Only such a server may be in the same
+    /// house, or have a name that is looked up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
+}
+
+/// What came of an address the user typed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entered {
+    /// How the server is called from now on.
+    pub address: String,
+    pub saved: SavedServers,
+}
+
+/// A server Deck16 may ask and send a game to.
+struct Known {
+    name: String,
+    host: String,
+    port: u16,
+    query_port: u16,
+    by_hand: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -365,6 +403,9 @@ pub struct SavedServers {
     /// The last servers joined, newest first.
     #[serde(default)]
     pub recent: Vec<SavedServer>,
+    /// The last addresses typed in, newest first.
+    #[serde(default)]
+    pub typed: Vec<SavedServer>,
 }
 
 /// The stored list, with the time of the last attempt.
@@ -415,13 +456,18 @@ pub struct ServerBook {
     fetch: Box<Fetch>,
     /// Addresses on this machine are only for tests.
     allow_local: bool,
-    /// The stored lists, read once. Also keeps two fetches from overlapping.
+    /// The stored lists, read once.
     lists: Mutex<HashMap<&'static str, Stored>>,
+    /// Keeps two fetches from overlapping. Whoever only wants to know a
+    /// server does not wait for them.
+    fetching: Mutex<()>,
     /// Only one round of questions at a time.
     asking: Mutex<()>,
     saving: Mutex<()>,
     /// What servers said they need, by address. `None`: they said nothing.
     needs: Mutex<HashMap<String, Said>>,
+    /// Where the names of machines lead, and since when that is known.
+    looked_up: Mutex<HashMap<String, (Instant, Option<Ipv4Addr>)>>,
 }
 
 impl ServerBook {
@@ -441,9 +487,11 @@ impl ServerBook {
             fetch: Box::new(fetch),
             allow_local,
             lists: Mutex::default(),
+            fetching: Mutex::default(),
             asking: Mutex::default(),
             saving: Mutex::default(),
             needs: Mutex::default(),
+            looked_up: Mutex::default(),
         }
     }
 
@@ -465,6 +513,7 @@ impl ServerBook {
 
     fn list_at(&self, game: &str, now: u64) -> Result<ServerList, ServerError> {
         let listed = listed(game)?;
+        let _one_at_a_time = lock(&self.fetching);
         let mut lists = lock(&self.lists);
         let stored = self.stored(&mut lists, listed.game);
         // An attempt in the future means the clock was changed.
@@ -478,7 +527,13 @@ impl ServerBook {
         stored
             .silent
             .retain(|_, asked| now.abs_diff(*asked) < SILENCE);
-        let problem = match self.fetch_all(listed, &mut stored.silent, now) {
+        let mut silent = stored.silent.clone();
+        drop(lists);
+        let fetched = self.fetch_all(listed, &mut silent, now);
+        let mut lists = lock(&self.lists);
+        let stored = self.stored(&mut lists, listed.game);
+        stored.silent = silent;
+        let problem = match fetched {
             Ok(found) => {
                 stored.fetched = Some(now);
                 stored.servers = found.servers;
@@ -744,8 +799,7 @@ impl ServerBook {
         let listed = listed(game)
             .ok()
             .filter(|listed| join::can_ask(listed.game))?;
-        self.known(listed.game, address)?;
-        let door = address.parse().ok()?;
+        let door = self.door(&self.known(listed.game, address)?)?;
         {
             let mut needs = lock(&self.needs);
             needs.retain(|_, (when, _, said)| {
@@ -768,49 +822,145 @@ impl ServerBook {
         said
     }
 
-    /// Where to send questions about a server, if it is a known one.
-    fn known(&self, game: &'static str, address: &str) -> Option<(String, SocketAddrV4)> {
-        if let Some(server) = self.on_the_list(game, address) {
-            return Some((server.name.clone(), server.query_address()?));
+    /// A server from the list or saved by the user.
+    fn known(&self, game: &'static str, address: &str) -> Option<Known> {
+        let known = |name: String, query_port, by_hand| {
+            let (host, port) = address.rsplit_once(':')?;
+            Some(Known {
+                name,
+                host: host.to_owned(),
+                port: port.parse().ok()?,
+                query_port,
+                by_hand,
+            })
+        };
+        // Those on the list have a number, never a name.
+        let on_the_list = self.on_the_list(game, address);
+        if let Some(server) = on_the_list.filter(|server| server.query_address().is_some()) {
+            return known(server.name, server.query_port, false);
         }
         let saved = self.saved(game).ok()?;
-        let server = saved
-            .favourites
-            .iter()
-            .chain(&saved.recent)
-            .find(|server| server.address == address)?;
-        let address: SocketAddrV4 = server.address.parse().ok()?;
-        acceptable(*address.ip(), self.allow_local).then(|| {
-            (
-                server.name.clone(),
-                SocketAddrV4::new(*address.ip(), server.query_port),
-            )
-        })
+        // Typed in once, it stays that wherever it is saved.
+        let mut all: Vec<SavedServer> = saved
+            .typed
+            .into_iter()
+            .chain(saved.favourites)
+            .chain(saved.recent)
+            .filter(|server| server.address == address)
+            .collect();
+        let by_hand = all.iter().any(|server| server.by_hand);
+        // One without a name of its own was silent, and its port is a guess.
+        let told = all.iter().position(|server| server.name != address);
+        if all.is_empty() {
+            return None;
+        }
+        let server = all.swap_remove(told.unwrap_or(0));
+        let found = known(server.name, server.query_port, by_hand)?;
+        let ours = if found.by_hand {
+            // The file may have been changed since.
+            typed::read(address).is_some_and(|typed| typed.address() == address)
+        } else {
+            let ip = found.host.parse();
+            ip.is_ok_and(|ip| acceptable(ip, self.allow_local))
+        };
+        ours.then_some(found)
+    }
+
+    /// Where the machine of a server is, if its name leads anywhere.
+    fn machine(&self, known: &Known) -> Option<Ipv4Addr> {
+        if let Ok(ip) = known.host.parse() {
+            return Some(ip);
+        }
+        if !known.by_hand {
+            return None;
+        }
+        if let Some((when, ip)) = lock(&self.looked_up).get(&known.host) {
+            // Without a line no name leads anywhere; that is soon over.
+            let holds = if ip.is_some() {
+                LOOKED_UP_HOLDS
+            } else {
+                NOWHERE_HOLDS
+            };
+            if when.elapsed() < holds {
+                return *ip;
+            }
+        }
+        self.look_up(&known.host)
+    }
+
+    fn look_up(&self, host: &str) -> Option<Ipv4Addr> {
+        let ip = typed::look_up(host);
+        lock(&self.looked_up).insert(host.to_owned(), (Instant::now(), ip));
+        ip
+    }
+
+    /// Whoever asks for one server does not hear of an old failure, which
+    /// may only have been a line that was down.
+    fn look_again(&self, known: &Known) {
+        let mut looked_up = lock(&self.looked_up);
+        if looked_up
+            .get(&known.host)
+            .is_some_and(|(_, ip)| ip.is_none())
+        {
+            looked_up.remove(&known.host);
+        }
+    }
+
+    /// Where a server is joined.
+    fn door(&self, known: &Known) -> Option<SocketAddrV4> {
+        Some(SocketAddrV4::new(self.machine(known)?, known.port))
+    }
+
+    /// Where to send questions about a server.
+    fn target(&self, known: &Known) -> Option<SocketAddrV4> {
+        Some(SocketAddrV4::new(self.machine(known)?, known.query_port))
     }
 
     /// Asks servers how they are. Only the first [`query::MAX_AT_ONCE`] are
     /// asked, one call after the other, however many calls come in.
     pub fn ping(&self, game: &str, addresses: &[String]) -> Result<Vec<Answer>, ServerError> {
         let listed = listed(game)?;
-        let mut targets: Vec<(&String, SocketAddrV4)> = Vec::new();
+        let mut wanted = Vec::new();
         for address in addresses.iter().take(query::MAX_AT_ONCE) {
-            let (_, target) = self
+            let known = self
                 .known(listed.game, address)
                 .ok_or_else(|| ServerError::UnknownServer(address.clone()))?;
-            targets.push((address, target));
+            wanted.push((address, known));
         }
-        let asked: Vec<SocketAddrV4> = targets.iter().map(|(_, target)| *target).collect();
-        let mut answers = {
+        // Side by side: a name that is slow to look up holds up no other.
+        let targets: Vec<(&String, Option<SocketAddrV4>)> = std::thread::scope(|scope| {
+            let looks: Vec<_> = wanted
+                .iter()
+                .map(|(address, known)| {
+                    let is_name = known.host.parse::<Ipv4Addr>().is_err();
+                    let look = is_name.then(|| scope.spawn(move || self.target(known)));
+                    (*address, known, look)
+                })
+                .collect();
+            looks
+                .into_iter()
+                .map(|(address, known, look)| match look {
+                    Some(look) => (address, look.join().ok().flatten()),
+                    None => (address, self.target(known)),
+                })
+                .collect()
+        });
+        let mut asked: Vec<SocketAddrV4> =
+            targets.iter().filter_map(|(_, target)| *target).collect();
+        // A name and a number can lead to the same server.
+        asked.sort_unstable();
+        asked.dedup();
+        let answers = {
             let _one_at_a_time = lock(&self.asking);
             query::ask(listed.protocol, &asked).map_err(ServerError::Network)?
         };
         Ok(targets
             .into_iter()
             .map(|(address, target)| {
-                let (ping, facts) = match answers.remove(&target) {
+                let (ping, facts) = match target.and_then(|target| answers.get(&target)) {
                     Some((took, facts)) => (
-                        Some(milliseconds(took)),
-                        self.with_the_list(listed, address, facts),
+                        Some(milliseconds(*took)),
+                        self.with_the_list(listed, address, facts.clone()),
                     ),
                     None => (None, None),
                 };
@@ -826,9 +976,13 @@ impl ServerBook {
     /// Everything about one server, players included.
     pub fn visit(&self, game: &str, address: &str) -> Result<Visit, ServerError> {
         let listed = listed(game)?;
-        let (_, target) = self
+        let known = self
             .known(listed.game, address)
             .ok_or_else(|| ServerError::UnknownServer(address.to_owned()))?;
+        self.look_again(&known);
+        let target = self
+            .target(&known)
+            .ok_or_else(|| ServerError::NoSuchHost(known.host.clone()))?;
         let answer = query::ask_details(listed.protocol, target).map_err(ServerError::Network)?;
         let (took, mut details) = answer.ok_or_else(|| ServerError::Silent(address.to_owned()))?;
         if let Some(facts) = self.with_the_list(listed, address, details.facts.clone()) {
@@ -917,13 +1071,98 @@ impl ServerBook {
     }
 
     fn to_save(&self, game: &'static str, address: &str) -> Result<SavedServer, ServerError> {
-        let (name, target) = self
+        let known = self
             .known(game, address)
             .ok_or_else(|| ServerError::UnknownServer(address.to_owned()))?;
         Ok(SavedServer {
             address: address.to_owned(),
-            query_port: target.port(),
-            name,
+            query_port: known.query_port,
+            name: known.name,
+            by_hand: known.by_hand,
+        })
+    }
+
+    /// Takes an address the user typed in, such as `192.168.0.5` or
+    /// `ut.example.org:7800`, asks the server there once for its name, and
+    /// writes it down. A server that says nothing is taken all the same:
+    /// the game can still get in where questions are not answered.
+    pub fn enter(&self, game: &str, typed: &str) -> Result<Entered, ServerError> {
+        let listed = listed(game)?;
+        let typed = typed::read(typed).ok_or(ServerError::BadAddress)?;
+        let address = typed.address();
+        let server = if let Some(server) = self.on_the_list(listed.game, &address) {
+            SavedServer {
+                address: address.clone(),
+                query_port: server.query_port,
+                name: server.name,
+                by_hand: true,
+            }
+        } else {
+            let ip = self
+                .look_up(&typed.host)
+                .ok_or(ServerError::NoSuchHost(typed.host))?;
+            let ports = typed::query_ports(listed.protocol, typed.port);
+            let at = |port: &u16| SocketAddrV4::new(ip, *port);
+            let targets: Vec<_> = ports.iter().map(at).collect();
+            let answers = {
+                let _one_at_a_time = lock(&self.asking);
+                // Without a line nothing is said either; it is kept anyway.
+                query::ask(listed.protocol, &targets).unwrap_or_default()
+            };
+            let answer = ports.iter().find_map(|port| {
+                let (_, facts) = answers.get(&at(port))?;
+                // The next server on the same machine is another one.
+                let same = facts.port.is_none_or(|its| its == typed.port);
+                same.then(|| (*port, facts.name.clone()))
+            });
+            // What is known of one that is silent now is not forgotten.
+            let before = || {
+                let known = self.known(listed.game, &address)?;
+                Some((known.query_port, known.name))
+            };
+            let (query_port, name) = answer.or_else(before).unwrap_or((ports[0], String::new()));
+            SavedServer {
+                name: if name.is_empty() {
+                    address.clone()
+                } else {
+                    name
+                },
+                address: address.clone(),
+                query_port,
+                by_hand: true,
+            }
+        };
+        let saved = self.change_saved(listed.game, |saved| {
+            // What is known of it now holds wherever it is saved.
+            let others = saved.favourites.iter_mut().chain(&mut saved.recent);
+            for known in others.filter(|known| known.address == address) {
+                *known = server.clone();
+            }
+            saved.typed.retain(|known| known.address != address);
+            saved.typed.insert(0, server);
+            saved.typed.truncate(MAX_TYPED);
+            Ok(())
+        })?;
+        Ok(Entered { address, saved })
+    }
+
+    /// Whether the user typed the address in: it may be somebody's home, and
+    /// is no matter for a log.
+    pub fn is_private(&self, game: &str, address: &str) -> bool {
+        let listed = listed(game).ok();
+        listed
+            .and_then(|listed| self.known(listed.game, address))
+            .is_none_or(|known| known.by_hand)
+    }
+
+    /// Forgets an address the user typed in. A favourite stays one.
+    pub fn forget(&self, game: &str, address: &str) -> Result<SavedServers, ServerError> {
+        let listed = listed(game)?;
+        self.change_saved(listed.game, |saved| {
+            saved.typed.retain(|known| known.address != address);
+            let typed = |known: &SavedServer| known.by_hand && known.address == address;
+            saved.recent.retain(|known| !typed(known));
+            Ok(())
         })
     }
 
@@ -965,9 +1204,11 @@ impl ServerBook {
     /// Checks that a server is one of ours before a game is sent there.
     pub fn check(&self, game: &str, address: &str) -> Result<SocketAddrV4, ServerError> {
         let listed = listed(game)?;
-        self.known(listed.game, address)
-            .and_then(|_| address.parse().ok())
-            .ok_or_else(|| ServerError::UnknownServer(address.to_owned()))
+        let known = self
+            .known(listed.game, address)
+            .ok_or_else(|| ServerError::UnknownServer(address.to_owned()))?;
+        self.look_again(&known);
+        self.door(&known).ok_or(ServerError::NoSuchHost(known.host))
     }
 }
 
@@ -1571,6 +1812,155 @@ mod tests {
         assert!(book.saved("ut2004").unwrap().favourites.is_empty());
         let saved = book.set_favourite("ut99", address, false).unwrap();
         assert!(saved.favourites.is_empty());
+    }
+
+    #[test]
+    fn an_address_typed_in_is_kept_and_may_be_in_the_house() {
+        let dir = tempfile::tempdir().unwrap();
+        // As in the app: addresses in the house are not taken from a list.
+        let book = || ServerBook::with(dir.path(), false, |_| Ok(LIST.into()));
+        let code = |result: Result<Entered, ServerError>| result.unwrap_err().code();
+        let first = book();
+        assert_eq!(
+            code(first.enter("ut99", "1.2.3.4?listen")),
+            "server-address-wrong"
+        );
+        assert_eq!(code(first.enter("doom", "1.2.3.4")), "no-server-list");
+        assert!(first.check("ut99", "127.0.0.1:9").is_err());
+        // Nobody answers there; it is taken all the same.
+        let entered = first.enter("ut99", "127.0.0.1:9").unwrap();
+        assert_eq!(entered.address, "127.0.0.1:9");
+        assert_eq!(entered.saved.typed[0].name, "127.0.0.1:9");
+        assert_eq!(entered.saved.typed[0].query_port, 10);
+        first.set_favourite("ut99", "127.0.0.1:9", true).unwrap();
+        first.joined("ut99", "127.0.0.1:9").unwrap();
+        let saved = first.forget("ut99", "127.0.0.1:9").unwrap();
+        assert!(saved.typed.is_empty() && saved.recent.is_empty());
+        assert!(first.is_private("ut99", "127.0.0.1:9"));
+
+        // Also after a restart, and only for this game.
+        let second = book();
+        let at = "127.0.0.1:9".parse().unwrap();
+        assert_eq!(second.check("ut99", "127.0.0.1:9").unwrap(), at);
+        assert!(second.check("ut2004", "127.0.0.1:9").is_err());
+        assert_eq!(
+            second.ping("ut99", &["127.0.0.1:9".into()]).unwrap()[0].ping,
+            None
+        );
+
+        // Only the last ones are kept.
+        for port in 1..=MAX_TYPED + 1 {
+            second.enter("ut4", &format!("127.0.0.1:{port}")).unwrap();
+        }
+        let saved = second.saved("ut4").unwrap();
+        assert_eq!(saved.typed.len(), MAX_TYPED);
+        assert_eq!(saved.typed[0].address, "127.0.0.1:9");
+    }
+
+    #[test]
+    fn a_name_typed_in_is_looked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = ServerBook::with(dir.path(), false, |_| Ok(LIST.into()));
+        let entered = book.enter("ut2004", "LocalHost:9").unwrap();
+        assert_eq!(entered.address, "localhost:9");
+        let at = "127.0.0.1:9".parse().unwrap();
+        assert_eq!(book.check("ut2004", "localhost:9").unwrap(), at);
+        // That a name leads nowhere holds for a while, but not for whoever
+        // asks for this one.
+        let gone = Known {
+            name: String::new(),
+            host: "gone.invalid".into(),
+            port: 1,
+            query_port: 2,
+            by_hand: true,
+        };
+        lock(&book.looked_up).insert(gone.host.clone(), (Instant::now(), None));
+        assert_eq!(book.target(&gone), None);
+        assert!(lock(&book.looked_up).contains_key(&gone.host));
+        book.look_again(&gone);
+        assert!(!lock(&book.looked_up).contains_key(&gone.host));
+    }
+
+    #[test]
+    fn a_file_changed_by_hand_leads_nowhere_else() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("servers")).unwrap();
+        let file = r#"{"ut99":{"favourites":[
+            {"address":"192.168.0.1:80","query_port":81,"name":"x"},
+            {"address":"1.2.3.4 -log:80","query_port":81,"name":"x","by_hand":true},
+            {"address":"unreal://localhost:80","query_port":81,"name":"x","by_hand":true},
+            {"address":"224.0.0.1:80","query_port":81,"name":"x","by_hand":true}]}}"#;
+        fs::write(dir.path().join("servers/saved.json"), file).unwrap();
+        // A list has numbers, never names.
+        let list = r#"{"attempted":1,"fetched":1,"servers":[{"address":"localhost:80","query_port":81,
+            "name":"x","map":"","mode":"","country":"","players":0,"max_players":0}]}"#;
+        fs::write(dir.path().join("servers/ut99.json"), list).unwrap();
+        let book = ServerBook::with(dir.path(), false, |_| Ok(LIST.into()));
+        assert_eq!(book.saved("ut99").unwrap().favourites.len(), 4);
+        assert_eq!(book.stored_list("ut99").unwrap().servers.len(), 1);
+        for address in [
+            "192.168.0.1:80",
+            "1.2.3.4 -log:80",
+            "224.0.0.1:80",
+            "unreal://localhost:80",
+            "localhost:80",
+        ] {
+            assert_eq!(
+                book.check("ut99", address).unwrap_err().code(),
+                "unknown-server"
+            );
+        }
+    }
+
+    #[test]
+    fn a_favourite_that_is_silent_keeps_its_name_when_typed_in() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("servers")).unwrap();
+        let file = r#"{"ut99":{"favourites":[
+            {"address":"127.0.0.1:9","query_port":19,"name":"Our clan","by_hand":true}]}}"#;
+        fs::write(dir.path().join("servers/saved.json"), file).unwrap();
+        let book = ServerBook::with(dir.path(), false, |_| Ok(LIST.into()));
+        let saved = book.enter("ut99", "127.0.0.1:9").unwrap().saved;
+        for server in [&saved.typed[0], &saved.favourites[0]] {
+            assert_eq!((server.name.as_str(), server.query_port), ("Our clan", 19));
+        }
+
+        // Also one that got its name only after it was typed in.
+        let file = r#"{"ut99":{"favourites":[
+            {"address":"127.0.0.1:9","query_port":19,"name":"Our clan"}],"typed":[
+            {"address":"127.0.0.1:9","query_port":10,"name":"127.0.0.1:9","by_hand":true}]}}"#;
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("servers")).unwrap();
+        fs::write(dir.path().join("servers/saved.json"), file).unwrap();
+        let book = ServerBook::with(dir.path(), false, |_| Ok(LIST.into()));
+        let known = book.known("ut99", "127.0.0.1:9").unwrap();
+        assert_eq!((known.query_port, known.by_hand), (19, true));
+    }
+
+    #[test]
+    fn a_server_that_answers_tells_its_name() {
+        let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port() - 1;
+        std::thread::spawn(move || {
+            let mut buffer = [0; 100];
+            while let Ok((_, from)) = server.recv_from(&mut buffer) {
+                let said = format!(
+                    "\\hostname\\In the house\\mapname\\DM-Deck16][\\hostport\\{port}\\numplayers\\1\\maxplayers\\8\\password\\True\\final\\"
+                );
+                let _ = server.send_to(said.as_bytes(), from);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let book = ServerBook::with(dir.path(), false, |_| Ok(LIST.into()));
+        let entered = book.enter("ut99", &format!("localhost:{port}")).unwrap();
+        assert_eq!(entered.saved.typed[0].name, "In the house");
+        let visit = book.visit("ut99", &entered.address).unwrap();
+        assert_eq!(visit.details.facts.password, Some(true));
+        // By its name and by its number, both at once.
+        let number = book.enter("ut99", &format!("127.0.0.1:{port}")).unwrap();
+        let both = [entered.address, number.address];
+        let answers = book.ping("ut99", &both).unwrap();
+        assert!(answers.iter().all(|answer| answer.ping.is_some()));
     }
 
     #[test]

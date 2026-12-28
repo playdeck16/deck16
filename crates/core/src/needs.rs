@@ -433,7 +433,7 @@ fn kept(package: &Package, data_dir: &Path, cancel: &Cancel) -> Result<PathBuf, 
             .ok_or_else(|| InstallError::WrongFile("microsoft.com".to_owned()))?;
         let target = folder.join(name);
         let _ = fs::remove_file(&target);
-        crate::patient::rename(&from, &target).map_err(write_error(&target))?;
+        crate::patient::rename_unpacked(&from, &target).map_err(write_error(&target))?;
     }
     let _ = fs::remove_file(file);
     let _ = fs::remove_dir(&downloads);

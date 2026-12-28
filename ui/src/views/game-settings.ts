@@ -96,7 +96,9 @@ export function gameSettingsView(app: App): View {
     if (installed && title?.levels) {
       start.push(row(app.text("gameSettings.level"), consoleLevelText(app, title), consoleSwitch(app, title)));
     }
-    const tried = installed && title?.port ? title.tried : undefined;
+    // Also while the other one of the two is not set up: else nothing would
+    // lead back to the one that is.
+    const tried = title?.port ? title.tried : undefined;
     const patch = !title && installed?.tried;
     if (patch) {
       const known = game.availability.kind === "available" ? game.availability.build.version_name.replace(/^v/, "") : "";

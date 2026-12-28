@@ -1851,38 +1851,53 @@ fn forget_opened(context: &Context) {
 
 /// Moves what a look unpacked and the user chose into Deck16's own folder
 /// for console games, where it stays: a disc with its tracks, the folder of
-/// a game of the PlayStation 3. Other files stay where they are.
-fn keep_opened(files: &[PathBuf], context: &Context) -> Vec<PathBuf> {
+/// a game of the PlayStation 3. Other files stay where they are. If it is
+/// cancelled meanwhile, nothing of them is left there.
+fn keep_opened(
+    files: &[PathBuf],
+    context: &Context,
+    cancel: &Cancel,
+) -> Result<Vec<PathBuf>, InstallError> {
     let room = context.opened_dir();
-    files
+    let mut made = Vec::new();
+    let kept = files
         .iter()
         .map(|file| {
             if !file.starts_with(&room) {
                 return file.clone();
             }
-            let kept = || -> Option<PathBuf> {
+            let mut kept = || -> Option<PathBuf> {
                 let into = context.brought_dir();
                 fs::create_dir_all(&into).ok()?;
                 if file_name(file).eq_ignore_ascii_case(recognise::PS3_DESCRIPTION) {
                     let folder = recognise::playstation3_folder(file)?;
                     let moved = fresh_folder(&into, folder);
-                    crate::patient::rename(folder, &moved).ok()?;
+                    crate::patient::rename_unpacked(folder, &moved).ok()?;
+                    made.push(moved.clone());
                     return Some(moved.join(file.strip_prefix(folder).ok()?));
                 }
                 let folder = fresh_folder(&into, file);
                 fs::create_dir_all(&folder).ok()?;
+                made.push(folder.clone());
                 let mut beside = recognise::tracks(file).unwrap_or_default();
                 beside.retain(|track| track != file && track.starts_with(&room));
                 for track in beside {
-                    let _ = crate::patient::rename(&track, folder.join(track.file_name()?));
+                    let _ =
+                        crate::patient::rename_unpacked(&track, folder.join(track.file_name()?));
                 }
                 let moved = folder.join(file.file_name()?);
-                crate::patient::rename(file, &moved).ok()?;
+                crate::patient::rename_unpacked(file, &moved).ok()?;
                 Some(moved)
             };
             kept().unwrap_or_else(|| file.clone())
         })
-        .collect()
+        .collect();
+    cancel.check().inspect_err(|_| {
+        for folder in &made {
+            let _ = crate::patient::remove_dir_all(folder);
+        }
+    })?;
+    Ok(kept)
 }
 
 /// Whether a file is a map or another part of a game, by its ending.
@@ -2361,7 +2376,7 @@ pub fn bring(
                 }
             }
             (What::Download { sha256, .. }, source) => {
-                let own: Vec<(String, PathBuf)> = keep_opened(&source.files(), context)
+                let own: Vec<(String, PathBuf)> = keep_opened(&source.files(), context, cancel)?
                     .into_iter()
                     .map(|file| (sha256.clone(), file))
                     .collect();
@@ -2428,11 +2443,13 @@ pub fn bring(
                     None => brought.nothing.push(find.name.clone()),
                 }
             }
-            (_, Source::Files(files)) => match consoles.take(&keep_opened(files, context), in_view)
-            {
-                Some(Taken::For(title)) => brought.titles.push(title),
-                _ => brought.nothing.push(find.name.clone()),
-            },
+            (_, Source::Files(files)) => {
+                let kept = keep_opened(files, context, cancel)?;
+                match consoles.take(&kept, in_view) {
+                    Some(Taken::For(title)) => brought.titles.push(title),
+                    _ => brought.nothing.push(find.name.clone()),
+                }
+            }
             (_, Source::Packed { archive, entries }) => {
                 let folder = fresh_folder(&context.brought_dir(), archive);
                 // Killed in the middle, half a game would lie there for good.
@@ -2698,7 +2715,13 @@ fn add_parts(
                 continue;
             }
             let target = folder.join(&name);
-            if !(moved && crate::patient::rename(&file, &target).is_ok()) {
+            let laid = moved.then(|| crate::patient::rename_unpacked(&file, &target));
+            if let Some(Err(error)) = &laid {
+                if error.kind() == std::io::ErrorKind::Interrupted {
+                    return Err(InstallError::Cancelled);
+                }
+            }
+            if !matches!(laid, Some(Ok(()))) {
                 fs::copy(&file, &target).map_err(write_error(&target))?;
                 if !moved {
                     done += fs::metadata(&target).map_or(0, |file| file.len());

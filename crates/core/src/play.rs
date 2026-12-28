@@ -777,10 +777,11 @@ pub fn start(
     launch(command)
 }
 
-/// The older games lay an empty file beside their settings while they run. If
-/// one ended badly, or was closed from outside, the file is still there, and
-/// the next start opens a window "Recovery Mode" instead of the game. Only
-/// for a game that does not run.
+/// The older games lay a file beside their settings while they run, empty or,
+/// since patch 469f, with the number of their process in it. If one ended
+/// badly, or was closed from outside, the file is still there, and the next
+/// start opens a window "Recovery Mode" instead of the game. Only for a game
+/// that does not run.
 fn forget_a_bad_end(place: &Place) {
     const FILE: &str = "Running.ini";
     if let Some(file) = place
@@ -788,7 +789,14 @@ fn forget_a_bad_end(place: &Place) {
         .as_ref()
         .map(|file| file.with_file_name(FILE))
     {
-        if fs::metadata(&file).is_ok_and(|file| file.is_file() && file.len() == 0) {
+        // Two bytes for a letter, or one, with a mark before them or without.
+        let of_the_game = |text: Vec<u8>| {
+            let mark = [0xFF, 0xFE, 0];
+            let mut text = text.iter().filter(|byte| !mark.contains(byte));
+            text.all(|byte| byte.is_ascii_digit() || byte.is_ascii_whitespace())
+        };
+        let short = fs::metadata(&file).is_ok_and(|file| file.is_file() && file.len() <= 32);
+        if short && fs::read(&file).is_ok_and(of_the_game) {
             let _ = fs::remove_file(file);
         }
     }
@@ -903,6 +911,11 @@ mod tests {
         fs::write(&left, "").unwrap();
         forget_a_bad_end(&place);
         assert!(!left.exists());
+        for number in [&b"23185"[..], b"\xFF\xFE2\x003\x00\r\x00\n\x00"] {
+            fs::write(&left, number).unwrap();
+            forget_a_bad_end(&place);
+            assert!(!left.exists());
+        }
         // Not what the game left there.
         fs::write(&left, "[Mine]").unwrap();
         forget_a_bad_end(&place);

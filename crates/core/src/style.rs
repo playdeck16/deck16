@@ -273,11 +273,15 @@ fn with_another_renderer(text: &str, game: &str, os: Os) -> Option<(String, Rend
     };
     let said = value_of(text, "Engine.Engine", key)?;
     let mut all = choices(game, os)?.renderers.iter().copied();
+    let first = all.clone().next();
     let now = all.find(|one| class(game, *one).eq_ignore_ascii_case(said.trim()));
     let next = match now {
-        Some(now) => after(game, os, Some(now))?,
+        // The patch of Unreal sets the last of the two itself.
+        Some(now) => after(game, os, Some(now)).or_else(|| {
+            first.filter(|first| os == Os::Windows && game == "unreal" && *first != now)
+        })?,
         // One from the days of the game.
-        None => choices(game, os)?.renderers.first().copied()?,
+        None => first?,
     };
     Some((
         with_added(text, "Engine.Engine", key, class(game, next)),
@@ -1311,6 +1315,11 @@ mod tests {
             seen,
             [Renderer::Vulkan, Renderer::Direct3d9, Renderer::Opengl]
         );
+        // The one that the patch of Unreal takes is the last of its two.
+        let text = "[Engine.Engine]\nGameRenderDevice=XOpenGLDrv.XOpenGLRenderDevice\n";
+        let (_, next) = with_another_renderer(text, "unreal", Os::Windows).unwrap();
+        assert_eq!(next, Renderer::Direct3d9);
+        assert!(with_another_renderer(text, "unreal", Os::Linux).is_none());
         // "Automatic" is the first of them.
         assert_eq!(
             after("ut2004", Os::Windows, None),

@@ -2385,7 +2385,7 @@ fn fetch_emulator(
         let scratch = Scratch::beside(&target, &file.name)?;
         unpack(&archive, &scratch.0.join("content"), cancel)?;
         let from = scratch.0.join("content").join(&file.name);
-        crate::patient::rename(&from, &target).map_err(write_error(&target))?;
+        crate::patient::rename_unpacked(&from, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(archive);
     }
     let target = program_dir(emulator, data_dir);
@@ -2418,7 +2418,7 @@ fn fetch_emulator(
         if target.symlink_metadata().is_ok() {
             fs::remove_dir_all(&target).map_err(write_error(&target))?;
         }
-        crate::patient::rename(&content, &target).map_err(write_error(&target))?;
+        crate::patient::rename_unpacked(&content, &target).map_err(write_error(&target))?;
         let _ = fs::remove_file(file);
     }
     if let Some(folder) = target.join(&build.program).parent() {

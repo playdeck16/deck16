@@ -804,6 +804,10 @@ impl Shell {
         let mut installed = play::find_all(self.catalog()?);
         for one in &mut installed {
             one.tried = patch_trial::state(&one.place);
+            // What a brought patch says of itself is not always up to date.
+            if let Some(patch) = one.tried.as_ref().filter(|patch| patch.used) {
+                one.version = Some(patch.version.clone());
+            }
         }
         Ok(installed)
     }
@@ -1035,13 +1039,24 @@ impl Shell {
         copy: bool,
         tell: &mut dyn FnMut(Progress),
     ) -> Result<BroughtView, ErrorInfo> {
+        self.bring_until(&Cancel::default(), chosen, games, copy, tell)
+    }
+
+    fn bring_until(
+        &self,
+        cancel: &Cancel,
+        chosen: &[u32],
+        games: Vec<(u32, String)>,
+        copy: bool,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Result<BroughtView, ErrorInfo> {
         let (context, mut finds) =
             std::mem::take(&mut *self.found.lock().unwrap_or_else(|e| e.into_inner()));
         dropped::choose(&mut finds, &games.into_iter().collect());
-        let cancel = Cancel::default();
         *self.looking.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
+        let _time = deck16_core::patient::has_time(cancel);
         let brought =
-            dropped::bring(&finds, chosen, copy, &context, &cancel, tell).map_err(|error| {
+            dropped::bring(&finds, chosen, copy, &context, cancel, tell).map_err(|error| {
                 match error {
                     InstallError::Cancelled => ErrorInfo::from(&error),
                     error => self.logged("drop-not-taken", ErrorInfo::from(&error)),
@@ -1050,7 +1065,7 @@ impl Shell {
         let mut nothing = brought.nothing;
         let mut mods = Vec::new();
         for own in &brought.mods {
-            match self.bring_mod(own, &cancel, tell) {
+            match self.bring_mod(own, cancel, tell) {
                 Ok(brought) => mods.push(brought),
                 Err(mods::ModError::Cancelled) => {
                     return Err(ErrorInfo::from(&mods::ModError::Cancelled))
@@ -1324,6 +1339,7 @@ impl Shell {
             }
             *reading = Some(cancel.clone());
         }
+        let _time = deck16_core::patient::has_time(&cancel);
         let read = match found.way {
             Way::Files => self.read_disc_files(&found, &cancel, tell),
             Way::Image => self.read_disc_image(&found, &cancel, tell),
@@ -1405,7 +1421,7 @@ impl Shell {
         let finds = self.look_dropped(None, false, &mut |_| ());
         let all: Vec<u32> = finds.iter().map(|find| find.id).collect();
         Ok(ReadView {
-            brought: Some(self.bring_dropped(&all, Vec::new(), false, &mut |_| ())?),
+            brought: Some(self.bring_until(cancel, &all, Vec::new(), false, &mut |_| ())?),
             next: None,
         })
     }
@@ -1530,6 +1546,7 @@ impl Shell {
             style::choices(game, Os::current()).is_some_and(|choices| choices.hd_textures)
         });
         let started = std::time::SystemTime::now();
+        let _time = deck16_core::patient::has_time(&cancel);
         let result = match own_files {
             _ if Emulator::for_title(game).is_some() => {
                 emulator::set_up(game, &self.data_dir, &cancel, tell).map(|()| None)
@@ -1573,6 +1590,11 @@ impl Shell {
             )
             .map(Some),
         };
+        // It may have been waiting for a file then.
+        let result = result.map_err(|error| match cancel.is_set() {
+            true => InstallError::Cancelled,
+            false => error,
+        });
         self.installing
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -2393,12 +2415,14 @@ impl Shell {
         if !apart && !follows && styles.last.insert(game.to_owned(), style) != Some(style) {
             self.keep_styles(&styles);
         }
+        let patch = patch_trial::state(&installed.place).filter(|patch| patch.used);
+        let version = patch.map(|patch| patch.version).or(installed.version);
         self.write(
             Level::Info,
             "game-started",
             &format!(
                 "{game} {}{}{}",
-                installed.version.as_deref().unwrap_or("?"),
+                version.as_deref().unwrap_or("?"),
                 if remastered { " remastered" } else { "" },
                 server.map_or(String::new(), |address| format!(
                     " at {}",
@@ -2842,6 +2866,7 @@ impl Shell {
             }
             fetching.insert(page.clone(), cancel.clone());
         }
+        let _time = deck16_core::patient::has_time(&cancel);
         let fetched = self.mods.fetch(game, order, &cancel, tell);
         self.fetching
             .lock()
@@ -2969,7 +2994,9 @@ impl Shell {
         if self.session.process().is_some() {
             return;
         }
-        for (name, result) in versions::update(&self.data_dir, &Cancel::default()) {
+        let cancel = Cancel::default();
+        let _time = deck16_core::patient::has_time(&cancel);
+        for (name, result) in versions::update(&self.data_dir, &cancel) {
             match result {
                 Ok(()) => self.write(Level::Info, "component-updated", &name),
                 Err(error) => {

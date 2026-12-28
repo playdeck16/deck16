@@ -444,12 +444,12 @@ impl Port {
     /// Puts an unpacked release where this port has its own.
     pub(super) fn lay_tried(&self, content: &Path, data_dir: &Path) -> io::Result<()> {
         if self.is_finished() {
-            return crate::patient::rename(content, self.root(data_dir));
+            return crate::patient::rename_unpacked(content, self.root(data_dir));
         }
         for entry in fs::read_dir(content)? {
             let entry = entry?;
             let to = self.folder(data_dir).join(entry.file_name());
-            crate::patient::rename(entry.path(), to)?;
+            crate::patient::rename_unpacked(entry.path(), to)?;
         }
         fs::write(self.root(data_dir).join(CODE_OF), self.made())
     }
@@ -723,8 +723,12 @@ impl Port {
 
     /// What the ready mark says: the version, and how many changes Deck16
     /// made to it. A build with fewer is built again.
+    ///
+    /// One the user brought is what it was when it was built: its code cannot
+    /// be fetched again, so another number of changes is no reason to.
     fn made(&self) -> String {
         match self.patches.len() {
+            _ if self.tried => self.version.to_owned(),
             0 => self.version.to_owned(),
             changes => format!("{} with {changes} changes", self.version),
         }
@@ -880,8 +884,12 @@ impl Port {
         // release, or under other changes of Deck16's, left code that the
         // setup would go on with.
         let of_this = fs::read_to_string(root.join(CODE_OF)).is_ok_and(|made| made == self.made());
-        let anew = matches!(self.build, Build::OwnSetup { .. }) && !of_this;
+        let anew = matches!(self.build, Build::OwnSetup { .. }) && !of_this && !self.tried;
         if anew || !in_folder(&root, self.release_mark()).is_file() {
+            // Only the user has the file of a release that was brought.
+            if self.tried {
+                return Err(InstallError::NoSource);
+            }
             let mark = format!("{}/{}", self.root, self.release_mark());
             let from = [(self.top, folder.as_path())];
             let stays = self.stays_over_releases();
@@ -1283,7 +1291,7 @@ pub(super) fn unpack(
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(write_error(parent))?;
         }
-        crate::patient::rename(&content, to).map_err(write_error(to))?;
+        crate::patient::rename_unpacked(&content, to).map_err(write_error(to))?;
     }
     let _ = fs::remove_file(archive);
     Ok(())
@@ -1322,7 +1330,7 @@ fn lay_over(release: &Path, to: &Path, stays: &[&Path]) -> io::Result<()> {
         let target = to.join(entry.file_name());
         // What is still there stays, or was laid over further in.
         if target.symlink_metadata().is_err() {
-            crate::patient::rename(entry.path(), target)?;
+            crate::patient::rename_unpacked(entry.path(), target)?;
         }
     }
     Ok(())
@@ -1668,7 +1676,7 @@ pub(crate) fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
     let Some(port) = Port::known(title) else {
         return Vec::new();
     };
-    if port.is_ready(data_dir) && port.is_finished() && !port.plays_older(data_dir) {
+    if port.is_playable(data_dir) && port.is_finished() && !port.plays_older(data_dir) {
         let own = super::finished::settings(title);
         return own.into_iter().filter(|path| path.is_file()).collect();
     }

@@ -60,6 +60,11 @@ pub(super) fn set_up(
             },
         )?;
     }
+    // The compiler for shaders that comes with Wine takes none of its own.
+    if let Some(beside) = program.parent().filter(|_| cfg!(target_os = "macos")) {
+        tell(at(Step::LoadPort, 500, 0, 0));
+        crate::wine::add_shader_compiler(beside, cancel)?;
+    }
     tell(at(Step::Unpack, 550, 0, 0));
     let mut check = command(port.title, &program, disc)
         .ok_or_else(|| InstallError::NotSetUp(program.clone()))?;

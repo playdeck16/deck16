@@ -835,6 +835,10 @@ impl Consoles {
                 ];
                 if let Some(fps) = fps {
                     values.push(("EmuCore/GS", "OsdShowFPS", fps.to_string()));
+                    // Hardly to be read on the sharp screen of a Mac.
+                    if cfg!(target_os = "macos") {
+                        values.push(("EmuCore/GS", "OsdScale", "200".to_owned()));
+                    }
                 }
                 // The controller as its profile lays it out.
                 values.extend(
@@ -915,14 +919,13 @@ impl Consoles {
                 let settings = rpcs3_settings(Os::current(), &home);
                 // What the controllers do lies beside the settings.
                 rpcs3_controller(settings.parent().unwrap_or(&home), pad)?;
-                if cfg!(windows) {
-                    // By itself it first makes thousands of general shaders
-                    // for this. Measured with the graphics of an Intel
-                    // processor, that takes hours before the first picture.
-                    // Without them something may be seen a moment later.
-                    let mode = "Async Recompiler (multi-threaded)";
-                    Self::rpcs3_config(&settings, &[("Video", "Shader Mode", mode)])?;
-                }
+                // By itself it first makes thousands of general shaders for
+                // this. Measured with the graphics of an Intel processor,
+                // that takes hours before the first picture, and ten minutes
+                // on an M1 Pro. Without them something may be seen a moment
+                // later.
+                let mode = "Async Recompiler (multi-threaded)";
+                Self::rpcs3_config(&settings, &[("Video", "Shader Mode", mode)])?;
                 Self::rpcs3_config(
                     &settings,
                     &[

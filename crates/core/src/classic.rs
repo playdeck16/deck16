@@ -132,6 +132,8 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         lay_fonts_99(&mut user);
         if wish.os == Os::Windows {
             lay_steps_99(&mut user);
+        }
+        if matches!(wish.os, Os::Windows | Os::Macos) {
             let height = wish.display.map_or(0, |display| match wish.screen {
                 Some(Screen::Window) => display.size.1 / 4 * 3,
                 _ => display.size.1,

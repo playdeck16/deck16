@@ -738,11 +738,30 @@ pub fn record(
     Ok(None)
 }
 
+/// Whether a Mac shows the pictures a second of a game by itself, see
+/// [`crate::wine::count_pictures`]. It does so over what Metal draws only,
+/// and these two draw with OpenGL unless somebody chose otherwise.
+fn counted_by_the_mac(game: &str, place: &Place) -> bool {
+    let key = match game {
+        "ut99" => "GameRenderDevice",
+        "ut2004" => "RenderDevice",
+        _ => return true,
+    };
+    let settings = place.settings.as_deref();
+    let Some((text, _)) = settings.and_then(|file| screen::read(file).ok()) else {
+        return false;
+    };
+    screen::value_of(&text, "Engine.Engine", key).is_some_and(|class| {
+        let class = class.to_ascii_lowercase();
+        class.contains("metal") || class.contains("frucore")
+    })
+}
+
 /// Has a game show how many pictures a second it draws, by the command each
-/// of these has for it. On Windows only: a Mac shows that by itself, see
-/// [`crate::wine::count_pictures`].
+/// of these has for it, where the system does not.
 pub fn count_pictures(game: &str, place: &Place, arguments: &mut Vec<String>) -> io::Result<()> {
-    if !cfg!(windows) {
+    let asked = cfg!(windows) || cfg!(target_os = "macos") && !counted_by_the_mac(game, place);
+    if !asked {
         return Ok(());
     }
     if game == "ut4" {
@@ -1239,6 +1258,30 @@ mod tests {
         }
         bytes.extend([0; 16]);
         bytes
+    }
+
+    #[test]
+    fn the_mac_counts_only_what_metal_draws() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("Game.ini");
+        let place = Place {
+            install_dir: dir.path().to_owned(),
+            data_dir: dir.path().to_owned(),
+            executable: dir.path().join("Game"),
+            settings: Some(settings.clone()),
+        };
+        // Before its first start a game has no settings yet.
+        assert!(!counted_by_the_mac("ut99", &place));
+        assert!(counted_by_the_mac("ut4", &place));
+        let drawn = |key: &str, class: &str| {
+            fs::write(&settings, format!("[Engine.Engine]\n{key}={class}\n")).unwrap();
+        };
+        drawn("GameRenderDevice", "OpenGLDrv.OpenGLRenderDevice");
+        assert!(!counted_by_the_mac("ut99", &place));
+        drawn("GameRenderDevice", "FruCoRe.FruCoReRenderDevice");
+        assert!(counted_by_the_mac("ut99", &place));
+        drawn("RenderDevice", "MetalDrv.MetalRenderDevice");
+        assert!(counted_by_the_mac("ut2004", &place));
     }
 
     #[test]

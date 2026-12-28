@@ -100,10 +100,6 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const PATIENCE_UT4: Duration = Duration::from_secs(40);
 /// The same for an emulator, which may have to write the saves of a console.
 const PATIENCE_EMULATOR: Duration = Duration::from_secs(20);
-/// For an emulator that does not end when asked: RPCS3 plays on behind
-/// Deck16 as if nothing had been said. Long enough for a save it is in the
-/// middle of; its games write theirs while they run, not at the end.
-const PATIENCE_DEAF: Duration = Duration::from_secs(2);
 
 /// The screen a window is to open on, as the helper of Wine counts: left,
 /// top, width and height. `None` where the game cannot be sent anywhere.
@@ -1887,7 +1883,7 @@ impl Shell {
             let patience = match emulator.id.as_str() {
                 // A port is a game like those of the PC.
                 _ if port.is_some() => PATIENCE,
-                "rpcs3" => PATIENCE_DEAF,
+                "rpcs3" => crate::session::DEAF,
                 _ => PATIENCE_EMULATOR,
             };
             self.follow(game, child, patience, None, None);

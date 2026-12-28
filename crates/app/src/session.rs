@@ -11,6 +11,12 @@ use std::time::Instant;
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// How long a game may be away that ends and starts itself again.
 const AWAY: Duration = Duration::from_secs(5);
+/// The patience for an emulator that does not end when asked: RPCS3 plays on
+/// behind Deck16 as if nothing had been said, or falls over if it is busy
+/// with its first start, and macOS then shows a report of a crash. Long
+/// enough for a save it is in the middle of; its games write theirs while
+/// they run, not at the end.
+pub const DEAF: Duration = Duration::from_secs(2);
 /// How long a game that Deck16 has ended may still be there. Windows keeps a
 /// program until its drivers let go of it, and that can take minutes.
 const LINGERS: Duration = Duration::from_secs(3);
@@ -289,7 +295,8 @@ impl Session {
     }
 
     /// Ends the game: first with `ask`, which gives it time to save its
-    /// settings, then, if it does not react, without asking.
+    /// settings, then, if it does not react, without asking. What was given
+    /// [`DEAF`] is not asked at all.
     pub fn end(&self, ask: impl FnOnce(u32) -> bool) {
         let Some(process) = self.process() else {
             return;
@@ -301,7 +308,7 @@ impl Session {
             inner.told_to_end = true;
             inner.patience
         };
-        let asked = ask(process);
+        let asked = patience == DEAF || ask(process);
         let until = Instant::now() + if asked { patience } else { Duration::ZERO };
         loop {
             let mut inner = self.lock();

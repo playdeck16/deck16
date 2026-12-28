@@ -4,24 +4,41 @@
 //!
 //! The virus scanner of Windows opens every file that was just written, and
 //! while it reads one nobody can give the file another name. It lets go
-//! after a moment. An installation moves thousands of files it has just
+//! after a moment, or after most of a minute when several games are unpacked
+//! at the same time. An installation moves thousands of files it has just
 //! unpacked, and one of them is always being looked at: Unreal Tournament
 //! 2004 stopped at one of its textures that way.
 
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// How often it is tried, and how long is waited after the first time. Each
-/// wait is longer than the one before; all of them are about twelve seconds.
-const TRIES: u32 = 24;
+/// How long is waited after the first time. Each wait is longer than the one
+/// before.
 const WAIT: Duration = Duration::from_millis(40);
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+/// How long it is tried. Whoever is only being looked at gets more time than
+/// what Windows denies, which can also mean that it is not allowed at all.
+const IN_USE: Duration = Duration::from_secs(120);
+const DENIED: Duration = Duration::from_secs(12);
 
 /// Another program has the file open: "access denied", "in use" and "partly
 /// locked", as Windows numbers them.
 fn is_looked_at(error: &io::Error) -> bool {
     cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// How long a move that failed this way is worth another try. A folder with a
+/// file in it that is looked at counts as denied, not as in use.
+fn worth_trying(error: &io::Error, from: &Path) -> Duration {
+    if !is_looked_at(error) {
+        Duration::ZERO
+    } else if error.raw_os_error() == Some(5) && !from.is_dir() {
+        DENIED
+    } else {
+        IN_USE
+    }
 }
 
 /// Windows also denies it when the file to be replaced is write-protected, as
@@ -41,14 +58,15 @@ fn let_replace(there: &Path) {
 /// Gives a file or a folder another name, like [`fs::rename`].
 pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     let (from, to) = (from.as_ref(), to.as_ref());
+    let start = Instant::now();
     let mut tried = 0;
     loop {
         match fs::rename(from, to) {
-            Err(error) if tried < TRIES && is_looked_at(&error) => {
+            Err(error) if start.elapsed() < worth_trying(&error, from) => {
                 tried += 1;
                 #[cfg(windows)]
                 let_replace(to);
-                std::thread::sleep(WAIT * tried);
+                std::thread::sleep((WAIT * tried).min(LONGEST_WAIT));
             }
             done => return done,
         }
@@ -103,6 +121,22 @@ mod tests {
         looks.join().unwrap();
         assert_eq!(fs::read_to_string(&to).unwrap(), "text");
         assert!(rename(&from, &to).is_err());
+    }
+
+    #[test]
+    fn what_is_in_use_gets_more_time_than_what_is_denied() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a");
+        fs::write(&file, "text").unwrap();
+        let time = |code, from: &Path| worth_trying(&io::Error::from_raw_os_error(code), from);
+        assert_eq!(time(2, &file), Duration::ZERO);
+        if cfg!(windows) {
+            assert_eq!(time(32, &file), IN_USE);
+            assert_eq!(time(5, &file), DENIED);
+            assert_eq!(time(5, folder.path()), IN_USE);
+        } else {
+            assert_eq!(time(5, folder.path()), Duration::ZERO);
+        }
     }
 
     #[test]

@@ -686,7 +686,8 @@ fn look_files(
             finds.push(find(name, size, trial_of(&release), source));
             continue;
         }
-        let patch = (patch_trial::POSSIBLE && is_archive(&file))
+        let packed = is_archive(&file) || cfg!(target_os = "macos");
+        let patch = (packed && patch_trial::can_be(&file))
             .then(|| patch_trial::in_archive(&file, &mut || watch(&now)))
             .flatten()
             .filter(|patch| {

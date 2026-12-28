@@ -477,7 +477,7 @@ export function gameView(app: App): View {
           ),
         );
       }
-      const other = !running && onWindows && app.state.playing;
+      const other = !running && app.state.playing;
       if (other) notes.push(app.text("game.otherRuns", { game: app.nameOf(other) }));
       if (installed.complete && !running && onWindows) notes.push(app.wayOut);
       if (title?.menu_key && !running) {

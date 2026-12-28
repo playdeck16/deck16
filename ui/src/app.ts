@@ -388,7 +388,7 @@ export class App {
    *  one runs, Deck16 looks now and then, or nothing could be played. */
   #watchOther(): void {
     clearTimeout(this.#looksAgain);
-    if (this.start.build.os !== "windows" || this.state.playing === null || this.#waiting) return;
+    if (this.state.playing === null || this.#waiting) return;
     this.#looksAgain = setTimeout(() => {
       if (this.state.playing === null || this.#waiting) return;
       void this.refreshInstalled().catch(() => this.#watchOther());

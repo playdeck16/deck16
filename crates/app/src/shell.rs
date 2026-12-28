@@ -100,10 +100,6 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const PATIENCE_UT4: Duration = Duration::from_secs(40);
 /// The same for an emulator, which may have to write the saves of a console.
 const PATIENCE_EMULATOR: Duration = Duration::from_secs(20);
-/// For an emulator that does not end when asked: RPCS3 plays on behind
-/// Deck16 as if nothing had been said. Long enough for a save it is in the
-/// middle of; its games write theirs while they run, not at the end.
-const PATIENCE_DEAF: Duration = Duration::from_secs(2);
 
 /// The screen a window is to open on, as the helper of Wine counts: left,
 /// top, width and height. `None` where the game cannot be sent anywhere.
@@ -851,7 +847,7 @@ impl Shell {
             patch_trial::choose(&installed.place, false).map_err(|error| self.swap_error(error))?;
             let removed = remove::remove(&installed, &self.data_dir, keep_settings);
             if removed.is_ok() {
-                patch_trial::forget(&installed.place.install_dir);
+                patch_trial::forget_at(&installed.place);
             } else if newer {
                 let _ = patch_trial::choose(&installed.place, true);
             }
@@ -1887,6 +1883,15 @@ impl Shell {
             });
             let port = consoles.port_of(game);
             let display = screens.map(|screens| screen::display_for(game, Some(screen), &screens));
+            // The finished port does all its light and shadow for each pixel:
+            // with both of every point 34 to 43 pictures a second on an M1 Pro
+            // in a match, and 120 with one.
+            let coarse = cfg!(target_os = "macos")
+                && port.is_some_and(|port| port.plays_finished(&self.data_dir));
+            let display = display.map(|display| match coarse {
+                true => display.coarse(),
+                false => display,
+            });
             if let Some(display) = display.filter(|_| port.is_some()) {
                 wine::screen_is_sharp(display.sharp);
                 // A port of a console game shows as many as the screen.
@@ -1942,12 +1947,17 @@ impl Shell {
             };
             self.write(Level::Info, "game-started", &message);
             let patience = match emulator.id.as_str() {
-                "rpcs3" if port.is_none() => PATIENCE_DEAF,
+                // A port is a game like those of the PC.
+                _ if port.is_some() => PATIENCE,
+                "rpcs3" => crate::session::DEAF,
                 _ => PATIENCE_EMULATOR,
             };
             self.follow(game, child, patience, None, None);
             self.session.may_pause();
-            if let Some(port) = consoles.port_of(game).filter(|_| cfg!(target_os = "macos")) {
+            let anew = |port: &&emulator::port::Port| {
+                cfg!(target_os = "macos") && port.starts_itself_again(&self.data_dir)
+            };
+            if let Some(port) = consoles.port_of(game).filter(anew) {
                 self.session.goes_on_anew(|| port.process());
             }
             let again = |port: &&emulator::port::Port| {
@@ -2716,7 +2726,7 @@ impl Shell {
             // These two have no other renderer. What a level sets is the
             // likeliest reason left, and one start without it shows that.
             let fell = end.back.is_none() && !end.clean && end.seconds < AT_ITS_START;
-            if cfg!(windows) && fell && matches!(&*end.game, "ut3" | "ut4") {
+            if fell && matches!(&*end.game, "ut3" | "ut4") {
                 let level = Fine::load(&data_dir)
                     .games
                     .get(&end.game)

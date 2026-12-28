@@ -956,6 +956,115 @@ fn programs(game: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What runs out of a folder of the Mac, and gets only what the slower cores
+/// have to spare while a game is played.
+#[cfg(target_os = "macos")]
+pub(crate) struct Slow {
+    /// The folder, as it is somewhere in the words each of them runs with.
+    folder: String,
+    /// They were held back once: from then on they are looked after, for what
+    /// one of them started meanwhile was held back from its first moment.
+    ever: bool,
+    held: bool,
+    /// When they were looked for the last time: such a build starts another
+    /// program every few seconds.
+    looked: std::time::Instant,
+}
+
+#[cfg(target_os = "macos")]
+impl Slow {
+    const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+    pub(crate) fn new(folder: &Path) -> Self {
+        Slow {
+            folder: folder.to_string_lossy().into_owned(),
+            ever: false,
+            held: false,
+            looked: std::time::Instant::now(),
+        }
+    }
+
+    /// To be called again and again while they run.
+    pub(crate) fn hold_back(&mut self, on: bool) {
+        self.ever |= on;
+        if !self.ever || on == self.held && self.looked.elapsed() < Self::LOOK_AGAIN {
+            return;
+        }
+        self.held = on;
+        self.looked = std::time::Instant::now();
+        self.set(on);
+    }
+
+    fn set(&self, on: bool) {
+        let all = Command::new("/bin/ps")
+            .args(["-axww", "-o", "pid=,ppid=,pri=,command="])
+            .output();
+        let all = all.map(|all| String::from_utf8_lossy(&all.stdout).into_owned());
+        for number in to_change(&all.unwrap_or_default(), &self.folder, on) {
+            let _ = Command::new("/usr/sbin/taskpolicy")
+                .args([if on { "-b" } else { "-B" }, "-p", &number.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Slow {
+    fn drop(&mut self) {
+        // Nothing stays behind that nobody would let go again.
+        if self.ever {
+            self.set(false);
+        }
+    }
+}
+
+/// Which programs still are to be held back, or to be let go, out of the
+/// lines of ps: number, parent, priority, words. Those that have the folder
+/// in their words, and all they started.
+#[cfg(target_os = "macos")]
+fn to_change(all: &str, folder: &str, on: bool) -> Vec<u32> {
+    /// The priority of everything that is held back.
+    const HELD: u32 = 4;
+    let plain = |words: &str| words.to_lowercase().replace('\\', "/");
+    let folder = plain(folder);
+    let rows: Vec<(u32, u32, u32, &str)> = all
+        .lines()
+        .filter_map(|line| {
+            let mut rest = line;
+            let mut number = || {
+                let (number, after) = rest.trim_start().split_once(' ')?;
+                rest = after;
+                number.parse::<u32>().ok()
+            };
+            Some((number()?, number()?, number()?, rest))
+        })
+        .collect();
+    let mut ours: std::collections::BTreeSet<u32> = rows
+        .iter()
+        .filter(|(.., words)| plain(words).contains(&folder))
+        .map(|(number, ..)| *number)
+        .collect();
+    loop {
+        let before = ours.len();
+        for (number, parent, ..) in &rows {
+            if ours.contains(parent) {
+                ours.insert(*number);
+            }
+        }
+        if ours.len() == before {
+            break;
+        }
+    }
+    ours.remove(&std::process::id());
+    rows.iter()
+        .filter(|(number, _, priority, _)| ours.contains(number) && (*priority > HELD) == on)
+        .map(|(number, ..)| *number)
+        .collect()
+}
+
 /// Whether this line of pgrep, its number first, is the program itself:
 /// Wine names it by its path in Windows or on the Mac, or by a file of that
 /// name of its own. Whatever starts it, looks for it or looks after it has
@@ -2501,6 +2610,20 @@ fn run(mut command: Command, cancel: &Cancel) -> Result<bool, InstallError> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_build_is_held_back_with_all_it_starts() {
+        let all = "    1     0  37 /sbin/launchd\n\
+                   \x20 20     1  31 C:\\python.exe Z:\\Users\\a b\\Ports\\uc\\setup.py\n\
+                   \x20 21    20  31 C:\\ninja.exe\n\
+                   \x20 22    21   4 C:\\clang.exe x.c\n\
+                   \x20 30     1  47 C:\\game.exe\n";
+        let folder = "/Users/a b/ports/uc";
+        assert_eq!(to_change(all, folder, true), [20, 21]);
+        assert_eq!(to_change(all, folder, false), [22]);
+        assert!(to_change(all, "/Users/other", true).is_empty());
+    }
 
     #[test]
     fn our_library_is_laid_over_an_older_one_and_never_over_another() {

@@ -155,7 +155,8 @@ static FINISHED_UC2: Port = Port {
 };
 
 /// A game is being played, and gets the whole computer: a build that runs
-/// meanwhile makes hardly any headway. Windows can do that to programs.
+/// meanwhile makes hardly any headway. Windows can do that to programs, and
+/// a Mac leaves them what its slower cores have to spare.
 static AT_PLAY: AtomicBool = AtomicBool::new(false);
 
 /// Says whether a game is being played now.
@@ -402,12 +403,18 @@ impl Port {
         newest.chain(PORTS).find(|port| port.title == title)
     }
 
-    /// The release of a title that Deck16 knows and has tried on Windows.
+    /// The release of a title that Deck16 knows and has tried here.
     pub(super) fn tested(title: &str) -> &'static Port {
-        let mut built = PORTS
-            .iter()
-            .filter(|port| title != "uc2" && port.title == title);
-        built.next().unwrap_or(&FINISHED_UC2)
+        Self::known(title).unwrap_or(&FINISHED_UC2)
+    }
+
+    /// What the makers release of a title now, by which a newer one is known:
+    /// the second port comes finished since 0.5.
+    pub(super) fn released(title: &str) -> &'static Port {
+        match title {
+            "uc2" => &FINISHED_UC2,
+            _ => Self::tested(title),
+        }
     }
 
     /// The files by which a release of it is known, from its top folder.
@@ -423,10 +430,12 @@ impl Port {
 
     /// What a brought release of it takes on the disk.
     pub(crate) fn tried_space(title: &str) -> u64 {
-        Self::tested(title).space
+        Self::released(title).space
     }
 
-    /// Another release of the same port, as its makers made it.
+    /// Another release of the same port, as its makers made it. On a Mac with
+    /// those of Deck16's changes that still find their place: what makes a
+    /// port run well in Wine its makers do not see.
     pub(super) fn as_tried(&self, version: &'static str) -> Port {
         Port {
             version,
@@ -435,7 +444,11 @@ impl Port {
             } else {
                 self.root
             },
-            patches: &[],
+            patches: if cfg!(target_os = "macos") {
+                self.patches
+            } else {
+                &[]
+            },
             tried: true,
             ..*self
         }
@@ -465,6 +478,16 @@ impl Port {
     /// Whether it was brought by the user.
     pub(super) fn is_tried(&self) -> bool {
         self.tried
+    }
+
+    /// As if it had been set up.
+    #[cfg(test)]
+    pub(super) fn say_ready(&self, data_dir: &Path) {
+        let (folder, says) = match self.is_finished() {
+            true => (self.root(data_dir), self.version.to_owned()),
+            false => (self.folder(data_dir), self.made()),
+        };
+        fs::write(folder.join(READY), says).unwrap();
     }
 
     /// The one that is built on this computer.
@@ -540,6 +563,23 @@ impl Port {
     /// keys and the settings of that one.
     pub fn plays_older(&self, data_dir: &Path) -> bool {
         self.brought(data_dir).is_none() && self.older(data_dir).is_some()
+    }
+
+    /// The release the user wants comes ready to run, whether it is set up
+    /// yet or not.
+    pub fn comes_finished(&self, data_dir: &Path) -> bool {
+        super::trial::wanted(self.title, data_dir)
+            .unwrap_or(self)
+            .is_finished()
+    }
+
+    /// What is played came ready to run, with the menu, the keys and the
+    /// settings of such a release.
+    pub fn plays_finished(&self, data_dir: &Path) -> bool {
+        match self.brought(data_dir) {
+            Some(brought) => brought.is_finished(),
+            None => self.is_finished() && self.older(data_dir).is_none(),
+        }
     }
 
     /// Where what came off the disc lies.
@@ -662,13 +702,18 @@ impl Port {
         Turn::taken(&self.turn())
     }
 
+    /// That, or another release of the same game.
+    fn is_any_building(&self) -> bool {
+        self.is_building() || Turn::taken(&super::trial::dir_name(self.title))
+    }
+
     /// Ends every build under way, before Deck16 itself ends: what builds is
     /// no part of it and would go on alone, for half an hour with all the
     /// processor has. The parts that are done stay done, and to whoever waits
     /// for the build it was cancelled: it did not fail.
     pub fn end_builds() {
         ENDING.store(true, Ordering::Relaxed);
-        for port in PORTS.iter().filter(|port| port.is_building()) {
+        for port in PORTS.iter().filter(|port| port.is_any_building()) {
             crate::wine::end_all(port.title);
         }
     }
@@ -772,6 +817,10 @@ impl Port {
             return Ok(());
         }
         let _turn = Turn::wait(&self.turn(), cancel)?;
+        // The other release may be played, in the same Windows.
+        if cfg!(target_os = "macos") && self.process().is_some() {
+            return Err(InstallError::Running);
+        }
         if self.is_finished() {
             return super::finished::set_up(self, disc, data_dir, cancel, tell);
         }
@@ -1023,11 +1072,16 @@ impl Port {
             tell(at(Step::LoadPort, 230, 0, 0));
             crate::wine::add_shader_compiler(beside, cancel)?;
         }
+        let mut plain = self.patches.is_empty();
         for (file, diff) in self.patches {
             let path = in_folder(&root, file);
-            patch(&path, diff).map_err(write_error(&path))?;
+            match patch(&path, diff) {
+                // A release nobody has seen here may do that work itself.
+                Err(_) if self.tried => plain |= file.ends_with(SOUND_PART),
+                laid => laid.map_err(write_error(&path))?,
+            }
         }
-        self.build(disc, &root, &python, cancel, tell)?;
+        self.build(disc, &root, &python, plain, cancel, tell)?;
         if !program.is_file() {
             return Err(InstallError::NotSetUp(program));
         }
@@ -1048,6 +1102,7 @@ impl Port {
         disc: &Path,
         root: &Path,
         python: &Path,
+        plain: bool,
         cancel: &Cancel,
         tell: &mut dyn FnMut(Progress),
     ) -> Result<(), InstallError> {
@@ -1056,7 +1111,7 @@ impl Port {
         crate::wine::end_all(self.title);
         let driver = root.join(DRIVER);
         let text = match self.build {
-            Build::OwnSetup { setup } => driver_text(setup, self.tried),
+            Build::OwnSetup { setup } => driver_text(setup, plain),
             Build::FromCode { builder, .. } => builder.to_owned(),
             Build::Finished => String::new(),
         };
@@ -1074,6 +1129,8 @@ impl Port {
         // On Windows what it starts would go on without it.
         #[cfg(windows)]
         let (together, mut held) = (crate::windows::Together::with(&child), false);
+        #[cfg(target_os = "macos")]
+        let mut slow = crate::wine::Slow::new(root);
         let Some(out) = child.stdout.take() else {
             return Err(InstallError::NotSetUp(python.to_owned()));
         };
@@ -1105,6 +1162,8 @@ impl Port {
                 held = !held;
                 together.hold_back(held);
             }
+            #[cfg(target_os = "macos")]
+            slow.hold_back(AT_PLAY.load(Ordering::Relaxed));
             match lines.recv_timeout(std::time::Duration::from_millis(200)) {
                 Ok(line) => {
                     if let Some(now) = progress(&line) {
@@ -1136,7 +1195,7 @@ impl Port {
     /// Its settings with the picture, and whether they are those of the port
     /// that comes finished.
     fn picture_file(&self, data_dir: &Path) -> Option<(PathBuf, bool)> {
-        if self.is_finished() && !self.plays_older(data_dir) {
+        if self.plays_finished(data_dir) {
             return Some((super::finished::settings(self.title)?, true));
         }
         Some((settings_folder(self.title)?.join(video(self.title)), false))
@@ -1157,7 +1216,7 @@ impl Port {
 
     /// Whether what is played ends and starts itself again for every map.
     pub fn starts_itself_again(&self, data_dir: &Path) -> bool {
-        !self.is_finished() || self.plays_older(data_dir)
+        !self.plays_finished(data_dir)
     }
 
     /// The process the game runs in now. It starts itself again for every
@@ -1175,6 +1234,11 @@ impl Port {
     /// Starts the game. It starts itself again for every map; what Deck16
     /// follows lasts until the last of them is over.
     pub fn play(&self, data_dir: &Path, disc: &Path, screen: Screen) -> Result<Child, PlayError> {
+        // On a Mac both releases of a game run in one Windows, and what ends
+        // a build there would end the game with it.
+        if cfg!(target_os = "macos") && !self.tried && self.is_any_building() {
+            return Err(PlayError::BeingBuilt(self.title.to_owned()));
+        }
         if let Some(other) = self.brought(data_dir).or_else(|| self.older(data_dir)) {
             return other.play(data_dir, disc, screen);
         }
@@ -1210,10 +1274,8 @@ impl Port {
         if let Some(settings) = settings_folder(self.title) {
             // Where that cannot be written, the game draws as on the Xbox.
             let _ = lay_picture(self.title, &settings, modest);
-            if cfg!(windows) {
-                let shown = crate::fine::shows_fps(data_dir, self.title);
-                let _ = lay_counter(&settings.join(video(self.title)), shown);
-            }
+            let shown = crate::fine::shows_fps(data_dir, self.title);
+            let _ = lay_counter(&settings.join(video(self.title)), shown);
         }
         let fullscreen = if screen == Screen::Window { "0" } else { "1" };
         command
@@ -1229,16 +1291,24 @@ impl Port {
         launch(command)
     }
 
+    /// The program of the release that is played.
+    fn played(&self, data_dir: &Path) -> PathBuf {
+        match self.brought(data_dir).or_else(|| self.older(data_dir)) {
+            Some(other) => other.played(data_dir),
+            None => self.program(data_dir),
+        }
+    }
+
     /// Lays its full screen over another screen than the main one, where it
     /// always goes by itself: left, top, width and height.
     pub fn lay_over(&self, data_dir: &Path, frame: (i32, i32, u32, u32)) {
-        crate::wine::look_after_port(self.title, &self.program(data_dir), frame, false);
+        crate::wine::look_after_port(self.title, &self.played(data_dir), frame, false);
     }
 
     /// Puts its window into the middle of another screen than the main one:
     /// that screen's left, top, width and height.
     pub fn move_to(&self, data_dir: &Path, screen: (i32, i32, u32, u32)) {
-        crate::wine::look_after_port(self.title, &self.program(data_dir), screen, true);
+        crate::wine::look_after_port(self.title, &self.played(data_dir), screen, true);
     }
 }
 
@@ -1369,8 +1439,14 @@ fn find_toolkit_here(runtime: &Path, toolkit: &str) -> Result<(), InstallError> 
 pub fn end(process: u32) {
     #[cfg(windows)]
     crate::windows::end(process);
+    // On a Mac what Deck16 started can be a shell that waits for the game.
     #[cfg(not(windows))]
-    let _ = process;
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", &process.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Where the port of a title is kept.
@@ -1399,7 +1475,7 @@ pub(super) fn at(step: Step, overall: u32, done: u64, total: u64) -> Progress {
 }
 
 /// A Windows program, on Windows as it is, on a Mac in Wine.
-fn host(title: &str, program: &Path) -> Option<Command> {
+pub(super) fn host(title: &str, program: &Path) -> Option<Command> {
     if cfg!(target_os = "macos") {
         crate::wine::port_command(title, program)
     } else {
@@ -1560,7 +1636,7 @@ fn lay_counter(file: &Path, shown: bool) -> io::Result<()> {
 }
 
 /// How a Windows program in Wine sees a path of the Mac: on its drive Z:.
-fn windows_path(path: &Path) -> String {
+pub(super) fn windows_path(path: &Path) -> String {
     if cfg!(windows) {
         path.to_string_lossy().into_owned()
     } else {
@@ -1605,6 +1681,8 @@ fn sound_part() -> &'static str {
     }
 }
 
+/// The file with the functions that take them.
+const SOUND_PART: &str = "apu_mmio_hook.c";
 /// For a release without Deck16's changes, which has nothing to hand the
 /// registers to.
 const WITHOUT_SOUND_PART: &str = "def sound_without_faults():\n    pass\n";
@@ -1676,7 +1754,7 @@ pub(crate) fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
     let Some(port) = Port::known(title) else {
         return Vec::new();
     };
-    if port.is_playable(data_dir) && port.is_finished() && !port.plays_older(data_dir) {
+    if port.is_playable(data_dir) && port.plays_finished(data_dir) {
         let own = super::finished::settings(title);
         return own.into_iter().filter(|path| path.is_file()).collect();
     }
@@ -2092,6 +2170,23 @@ mod tests {
     }
 
     #[test]
+    fn a_brought_release_is_not_built_again_for_a_change_of_ours() {
+        let brought = Port::built_here("uc").as_tried("9.9.9");
+        assert_eq!(brought.made(), "9.9.9");
+        let dir = tempfile::tempdir().unwrap();
+        let root = brought.root(dir.path());
+        fs::create_dir_all(brought.program(dir.path()).parent().unwrap()).unwrap();
+        fs::write(brought.program(dir.path()), b"").unwrap();
+        fs::write(brought.folder(dir.path()).join(READY), "9.9.9").unwrap();
+        let more = Port {
+            patches: &[],
+            ..brought
+        };
+        assert!(brought.is_ready(dir.path()) && more.is_ready(dir.path()));
+        assert!(root.starts_with(brought.folder(dir.path())));
+    }
+
+    #[test]
     fn a_port_is_not_started_while_it_is_built() {
         let port = Port::built_here("uc2");
         let dir = tempfile::tempdir().unwrap();
@@ -2100,7 +2195,11 @@ mod tests {
         let turn = Turn::wait(&port.turn(), &Cancel::default()).unwrap();
         assert!(port.is_building());
         let refused = port.play(dir.path(), dir.path(), Screen::Window);
-        assert!(matches!(refused, Err(PlayError::NotInstalled(_))));
+        assert!(if cfg!(target_os = "macos") {
+            matches!(refused, Err(PlayError::BeingBuilt(_)))
+        } else {
+            matches!(refused, Err(PlayError::NotInstalled(_)))
+        });
         drop(turn);
         assert!(!port.is_building());
     }

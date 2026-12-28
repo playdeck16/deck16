@@ -48,7 +48,8 @@ export function broughtIn(app: App, games: readonly string[]): Brought[] {
       const { id, game, kind, name, on, size } = mod;
       return { key: id, game, kind, name, on, size, mod };
     })
-    .sort((a, b) => a.name.localeCompare(b.name));
+    // They are kept in the order they came: the newest is on top.
+    .reverse();
   return [...mods, ...games.flatMap((game) => textures(app, game) ?? [])];
 }
 

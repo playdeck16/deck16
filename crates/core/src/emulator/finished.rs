@@ -35,6 +35,15 @@ pub(super) fn set_up(
     let root = port.root(data_dir);
     let program = port.program(data_dir);
     let name = program.file_name().ok_or(InstallError::NoPlace)?;
+    // On a Mac its Windows first, for which the most is to be fetched.
+    if cfg!(target_os = "macos") {
+        crate::wine::set_up(port.title, cancel, &mut |now| {
+            tell(Progress {
+                overall: now.overall * 2 / 5,
+                ..now
+            });
+        })?;
+    }
     if !port.is_tried() {
         unpack(
             port.file,
@@ -45,14 +54,20 @@ pub(super) fn set_up(
             cancel,
             &mut |now| {
                 tell(Progress {
-                    overall: now.overall / 2,
+                    overall: 400 + now.overall / 10,
                     ..now
                 });
             },
         )?;
     }
+    // The compiler for shaders that comes with Wine takes none of its own.
+    if let Some(beside) = program.parent().filter(|_| cfg!(target_os = "macos")) {
+        tell(at(Step::LoadPort, 500, 0, 0));
+        crate::wine::add_shader_compiler(beside, cancel)?;
+    }
     tell(at(Step::Unpack, 550, 0, 0));
-    let mut check = command(&program, disc);
+    let mut check = command(port.title, &program, disc)
+        .ok_or_else(|| InstallError::NotSetUp(program.clone()))?;
     check.arg("--check-game");
     let mut check = check.spawn().map_err(write_error(&program))?;
     let until = Instant::now() + LONGEST_CHECK;
@@ -87,13 +102,16 @@ pub(super) fn set_up(
     Ok(())
 }
 
-fn command(program: &Path, disc: &Path) -> Command {
-    let mut command = crate::wine::quiet(program);
+fn command(title: &str, program: &Path, disc: &Path) -> Option<Command> {
+    let mut command = super::port::host(title, program)?;
     if let Some(folder) = program.parent() {
         command.current_dir(folder);
     }
-    command.arg("--game").arg(disc).stdin(Stdio::null());
     command
+        .arg("--game")
+        .arg(super::port::windows_path(disc))
+        .stdin(Stdio::null());
+    Some(command)
 }
 
 pub(super) fn play(
@@ -121,7 +139,9 @@ pub(super) fn play(
             let _ = fs::create_dir_all(folder).and_then(|()| fs::write(&file, text));
         }
     }
-    launch(command(&port.program(data_dir), disc))
+    let program = port.program(data_dir);
+    let missing = || PlayError::NotInstalled(port.title.to_owned());
+    launch(command(port.title, &program, disc).ok_or_else(missing)?)
 }
 
 /// Its pictures a second in a corner.
@@ -129,7 +149,10 @@ const COUNTER: &str = "fps_counter";
 
 /// Where it keeps what was chosen in its own menu.
 pub(super) fn settings(title: &str) -> Option<PathBuf> {
-    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    let local = match cfg!(target_os = "macos") {
+        true => crate::wine::port_settings(title)?,
+        false => PathBuf::from(std::env::var_os("LOCALAPPDATA")?),
+    };
     (title == "uc2").then(|| in_folder(&local, "uc2-recomp/settings.toml"))
 }
 

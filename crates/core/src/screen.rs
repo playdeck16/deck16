@@ -387,7 +387,7 @@ impl Display {
     }
 
     /// The same screen for a game that gets one pixel for every point.
-    fn coarse(self) -> Self {
+    pub fn coarse(self) -> Self {
         if !self.sharp {
             return self;
         }

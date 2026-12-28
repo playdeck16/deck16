@@ -556,11 +556,10 @@ impl Consoles {
                             ready: port.is_playable(data_dir),
                             again: port.is_older(data_dir),
                             kept: port.is_kept(data_dir),
-                            finished: port.is_finished(),
+                            finished: port.comes_finished(data_dir),
                             system_software: false,
                             // Its own settings, in the game.
-                            menu_key: (!port.is_finished() || port.plays_older(data_dir))
-                                .then_some("F1"),
+                            menu_key: (!port.plays_finished(data_dir)).then_some("F1"),
                             port: true,
                             also: Some(&emulator.name),
                             levels: true,
@@ -642,7 +641,7 @@ impl Consoles {
                 player: &player,
                 pad,
                 picture: self.picture(title),
-                fps: cfg!(windows).then(|| crate::fine::shows_fps(data_dir, title)),
+                fps: Some(crate::fine::shows_fps(data_dir, title)),
             },
         )
         .and_then(|()| place_window(emulator, &data, &program, on))
@@ -665,6 +664,11 @@ impl Consoles {
         }
         command.envs(crate::early_pads::catching(&emulator.id));
         command.envs(surroundings);
+        // This one has no counter of its own; the Mac brings one.
+        crate::wine::show_pictures(
+            emulator.id == "xenia" && crate::fine::shows_fps(data_dir, title),
+        );
+        crate::wine::count_pictures(&mut command);
         let child = launch(command)?;
         if later {
             hand_over(child.id(), program, game.path.clone());
@@ -831,6 +835,10 @@ impl Consoles {
                 ];
                 if let Some(fps) = fps {
                     values.push(("EmuCore/GS", "OsdShowFPS", fps.to_string()));
+                    // Hardly to be read on the sharp screen of a Mac.
+                    if cfg!(target_os = "macos") {
+                        values.push(("EmuCore/GS", "OsdScale", "200".to_owned()));
+                    }
                 }
                 // The controller as its profile lays it out.
                 values.extend(
@@ -911,17 +919,13 @@ impl Consoles {
                 let settings = rpcs3_settings(Os::current(), &home);
                 // What the controllers do lies beside the settings.
                 rpcs3_controller(settings.parent().unwrap_or(&home), pad)?;
-                if cfg!(windows) {
-                    // By itself it first makes thousands of general shaders
-                    // for this. Measured with the graphics of an Intel
-                    // processor, that takes hours before the first picture.
-                    // Without them something may be seen a moment later.
-                    let mode = "Async Recompiler (multi-threaded)";
-                    Self::rpcs3_config(&settings, &[("Video", "Shader Mode", mode)])?;
-                }
-                if let Some(fps) = fps {
-                    rpcs3_counter(&settings, fps)?;
-                }
+                // By itself it first makes thousands of general shaders for
+                // this. Measured with the graphics of an Intel processor,
+                // that takes hours before the first picture, and ten minutes
+                // on an M1 Pro. Without them something may be seen a moment
+                // later.
+                let mode = "Async Recompiler (multi-threaded)";
+                Self::rpcs3_config(&settings, &[("Video", "Shader Mode", mode)])?;
                 Self::rpcs3_config(
                     &settings,
                     &[
@@ -942,7 +946,12 @@ impl Consoles {
                             of("100", &(twice * 100).to_string(), "300"),
                         ),
                     ],
-                )
+                )?;
+                // Last: the first time there is no file before that.
+                if let Some(fps) = fps {
+                    rpcs3_counter(&settings, fps)?;
+                }
+                Ok(())
             }
             "xenia" => {
                 let home = xenia_home(Os::current(), data);
@@ -3172,6 +3181,23 @@ mod tests {
         assert!(resolution(Picture::Original).contains("rend.Resolution=480"));
         assert!(resolution(Picture::Maximum).contains("rend.Resolution=2400"));
         assert!(resolution(Picture::Balanced).contains("rend.Resolution=1440"));
+    }
+
+    #[test]
+    fn every_emulator_is_set_up_with_its_counter_the_first_time() {
+        for emulator in emulators() {
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join("program");
+            let wishes = Wishes {
+                profile: &Profile::default(),
+                player: "",
+                pad: None,
+                picture: Picture::Balanced,
+                fps: Some(true),
+            };
+            let laid = Consoles::default().write_settings(emulator, dir.path(), &program, wishes);
+            assert!(laid.is_ok(), "{}: {laid:?}", emulator.id);
+        }
     }
 
     #[test]

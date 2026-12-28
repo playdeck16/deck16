@@ -26,11 +26,14 @@ export const PLAIN: FineChoice = {
 export const FINE_GAMES: readonly string[] = ["unreal", "ut99", "ut2003", "unreal2", "ut2004", "ut3", "ut4"];
 
 /** The games of consoles that can show their pictures a second, if nothing
- *  else. The two Championships do as programs of their own. */
+ *  else. The two Championships do as programs of their own, and that of the
+ *  Xbox 360 on a Mac, which counts by itself. */
 export const countsPictures = (app: App, game: string): boolean => {
   const title = app.state.consoles[game];
-  return app.start.build.os === "windows"
-    && (["ps2", "dc", "ut3ps3"].includes(game) || (["uc", "uc2"].includes(game) && title?.port === true));
+  const { os } = app.start.build;
+  return (os === "windows" || os === "macos")
+    && (["ps2", "dc", "ut3ps3"].includes(game) || (["uc", "uc2"].includes(game) && title?.port === true)
+      || (os === "macos" && game === "ut3x360"));
 };
 
 const LOUD = { music: "fine.music", effects: "fine.effects", voice: "fine.voice" } as const;

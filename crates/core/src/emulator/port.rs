@@ -473,7 +473,7 @@ impl Port {
         PORTS.iter().find(|port| port.title == title).unwrap()
     }
 
-    pub(super) fn newest_of_uc2() -> &'static Port {
+    pub(crate) fn newest_of_uc2() -> &'static Port {
         &FINISHED_UC2
     }
 

@@ -21,6 +21,8 @@ mod graphics;
 mod mouse_stick;
 mod pad;
 mod pick;
+#[cfg(target_os = "linux")]
+mod power;
 mod session;
 mod shell;
 #[cfg(target_os = "macos")]
@@ -1037,6 +1039,16 @@ fn play(
                 mouse_stick::play(&session, &script, corner, |work| {
                     let _ = app.run_on_main_thread(work);
                 });
+            });
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let (session, game) = (session.clone(), game.clone());
+            std::thread::spawn(move || {
+                let _full = power::Full::hold(&game);
+                while session.process().is_some() {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
             });
         }
         #[cfg(any(windows, target_os = "macos"))]

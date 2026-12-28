@@ -47,7 +47,7 @@ pub(super) fn lines(picture: Picture, modest: bool) -> &'static str {
 fn finished(picture: Picture, modest: bool) -> [(&'static str, &'static str); 3] {
     let (percent, edges, filter) = match picture {
         Picture::Original => ("50", "0", "0"),
-        Picture::Balanced if modest => ("100", "0", "4"),
+        Picture::Balanced if modest => ("67", "0", "4"),
         Picture::Balanced => ("100", "4", "16"),
         Picture::Maximum => ("150", "8", "16"),
     };
@@ -184,7 +184,7 @@ mod tests {
             "anti_aliasing = 8\nfps_cap = 1\n\n[keys]\nanti_aliasing = \"x\"\n"
         );
         let new = first("display_mode = 'windowed'\n", true).unwrap();
-        assert_eq!(top_value(&new, "render_percent"), Some("100"));
+        assert_eq!(top_value(&new, "render_percent"), Some("67"));
         assert_eq!(top_value(&new, "anisotropic_filtering"), Some("4"));
         assert_eq!(top_value(&new, "display_mode"), Some("'windowed'"));
     }

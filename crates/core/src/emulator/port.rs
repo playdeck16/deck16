@@ -167,6 +167,17 @@ pub fn at_play(on: bool) {
 /// Deck16 is being closed, see [`Port::end_builds`].
 static ENDING: AtomicBool = AtomicBool::new(false);
 
+/// Lets a port show a picture without waiting for the screen. The port keeps
+/// its own pace, 60 pictures a second; waiting for the screen on top of that,
+/// DXVK let every second picture go: the port counted 60 and 30 were shown.
+/// The newest finished picture is shown whole, so nothing is torn.
+#[cfg(target_os = "linux")]
+pub(super) fn unheld(command: &mut Command) {
+    command
+        .env("RECOMP_PRESENT_VSYNC", "0")
+        .env("DXVK_CONFIG", "dxgi.tearFree = True");
+}
+
 /// Every port Deck16 knows.
 pub static PORTS: &[Port] = &[Port {
     title: "uc",
@@ -1263,6 +1274,8 @@ impl Port {
                 command.env(name, value);
             }
         }
+        #[cfg(target_os = "linux")]
+        unheld(&mut command);
         let modest = crate::card::is_modest();
         let most = limit(crate::wine::at_most(), modest);
         command.env("RECOMP_FPS_LIMIT", most.to_string());

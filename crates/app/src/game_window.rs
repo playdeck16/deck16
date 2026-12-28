@@ -748,6 +748,12 @@ mod system {
         // It stays in the group of what Deck16 started.
         let group = all.iter().filter(|(_, _, group)| *group == process);
         family.extend(group.map(|(number, ..)| *number));
+        // A game that Windows takes for a program of the command line gets a
+        // group of its own from Wine, but it runs in the same Windows.
+        if let Some(windows) = windows_of(process) {
+            let same = all.iter().map(|(number, ..)| *number);
+            family.extend(same.filter(|number| windows_of(*number).as_ref() == Some(&windows)));
+        }
         loop {
             let before = family.len();
             for (number, parent, _) in &all {
@@ -759,6 +765,14 @@ mod system {
                 return family;
             }
         }
+    }
+
+    /// The Windows folder a program was started with, if it is one of Wine.
+    fn windows_of(process: u32) -> Option<Vec<u8>> {
+        let told = std::fs::read(format!("/proc/{process}/environ")).ok()?;
+        let mut all = told.split(|byte| *byte == 0);
+        all.find(|line| line.starts_with(b"WINEPREFIX="))
+            .map(<[u8]>::to_vec)
     }
 
     fn with_windows(of: &BTreeSet<u32>, mut each: impl FnMut(&Desk, Window) -> Answer<()>) -> bool {
@@ -881,6 +895,26 @@ mod system {
             assert!(family.contains(&std::process::id()) && family.contains(&child.id()));
             let _ = child.kill();
             let _ = child.wait();
+        }
+
+        #[test]
+        fn a_family_has_what_runs_in_the_same_windows() {
+            use std::os::unix::process::CommandExt;
+            let start = |folder: &str| {
+                std::process::Command::new("sleep")
+                    .arg("5")
+                    .env("WINEPREFIX", folder)
+                    .process_group(0)
+                    .spawn()
+                    .unwrap()
+            };
+            let mut all = [start("/a"), start("/a"), start("/b")];
+            let family = family(all[0].id());
+            assert!(family.contains(&all[1].id()) && !family.contains(&all[2].id()));
+            for child in &mut all {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
 
         #[test]

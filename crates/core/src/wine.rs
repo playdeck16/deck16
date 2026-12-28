@@ -320,6 +320,9 @@ const PADS: &str = "deck16-pads";
 const FILMS: &str = "deck16-films";
 /// There once a game cannot set the screens to anything.
 const MODES: &str = "deck16-modes";
+/// There once a Windows folder has fonts of the names programs ask for.
+#[cfg(target_os = "linux")]
+const FONTS: &str = "deck16-fonts";
 /// Written when a Windows folder is complete.
 const READY: &str = "deck16-ready";
 /// What is written into it if Mach9 made the folder.
@@ -617,6 +620,8 @@ pub(crate) fn command(program: &Path) -> Option<Command> {
     steady(&folder.join(name));
     set_pads(prefix);
     set_modes(prefix);
+    #[cfg(target_os = "linux")]
+    set_fonts(prefix);
     set_films(prefix);
     set_sharp(prefix, !COARSE.load(Ordering::Relaxed));
     let _ = mend_driver(&folder);
@@ -1364,6 +1369,8 @@ pub(crate) fn port_command(game: &str, program: &Path) -> Option<Command> {
     steady(&folder.join(name));
     set_pads(&prefix);
     set_modes(&prefix);
+    #[cfg(target_os = "linux")]
+    set_fonts(&prefix);
     set_sharp(&prefix, !COARSE.load(Ordering::Relaxed));
     let _ = mend_driver(&folder);
     let mut command = wine(&prefix);
@@ -2001,6 +2008,63 @@ fn set_modes(prefix: &Path) {
         // that has just happened.
         end_in(prefix);
     }
+}
+
+/// The names of Windows' fonts, each with one of the same widths that most
+/// systems have.
+#[cfg(target_os = "linux")]
+const STAND_INS: [(&str, &str); 3] = [
+    ("Arial", "Liberation Sans"),
+    ("Courier New", "Liberation Mono"),
+    ("Times New Roman", "Liberation Serif"),
+];
+
+/// Gives a Windows folder something under the names of Windows' own fonts. A
+/// Mac has these; without a single one of them the browser inside the
+/// Unreal Tournament of 2014, which shows the statistics of a player, ends
+/// itself. Wine leaves a name alone that the system does have a font for.
+///
+/// And a program inside a game that ends itself does so quietly: Wine's
+/// window about it came up in front of the game.
+#[cfg(target_os = "linux")]
+fn set_fonts(prefix: &Path) {
+    let mark = prefix.join(FONTS);
+    if mark.exists() || !prefix.join(READY).is_file() {
+        return;
+    }
+    let there = ["/usr/share/fonts", "/usr/local/share/fonts"]
+        .into_iter()
+        .any(|folder| has_file(Path::new(folder), "LiberationSans-Regular.ttf", 4));
+    let mut text = String::from(
+        "REGEDIT4\r\n\r\n[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\r\n\
+         \"ShowCrashDialog\"=dword:00000000\r\n\r\n\
+         [HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements]\r\n",
+    );
+    for (name, stand_in) in STAND_INS {
+        // Wine has this one of its own.
+        let stand_in = if there { stand_in } else { "Tahoma" };
+        text.push_str(&format!("\"{name}\"=\"{stand_in}\"\r\n"));
+    }
+    let told = prefix.join(DRIVE).join("windows/temp/deck16-fonts.reg");
+    if fs::write(&told, text).is_err() {
+        return;
+    }
+    let mut change = wine(prefix);
+    change.args(["reg", "import", r"C:\windows\temp\deck16-fonts.reg"]);
+    if run(change, &Cancel::default()).unwrap_or(false) {
+        let _ = fs::write(mark, "");
+    }
+    let _ = fs::remove_file(told);
+}
+
+/// Whether a file of this name is in a folder or in one of those within.
+#[cfg(target_os = "linux")]
+fn has_file(folder: &Path, name: &str, within: u32) -> bool {
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    all.map(|entry| entry.path()).any(|path| {
+        path.file_name().is_some_and(|own| own == name)
+            || within > 0 && path.is_dir() && has_file(&path, name, within - 1)
+    })
 }
 
 /// The films of the game of 2014 under Mach9. The part that turns their

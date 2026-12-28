@@ -64,6 +64,7 @@ pub fn set_up(
         "ut3" => Ok(crate::patch::apply_ut3(place, data_directory, cancel)?
             | set_up_ut3(place, data_directory, cancel)?
             | unsmoothed(place)
+            | begun(place, is_strong(), crate::card::is_modest())
             | fully_drawn(place, is_strong())
             | mixed_by_wine(place)
             | seen_when_hit(place)),
@@ -160,9 +161,41 @@ fn fully_drawn(place: &Place, strong: bool) -> bool {
         let Ok((text, encoding)) = screen::read(file) else {
             continue;
         };
-        if let Some(after) = lifted(text, &levels) {
+        if let Some(after) = lifted(text, &levels, UT3_BEST) {
             changed |= screen::write(file, &after, encoding).is_ok();
         }
+    }
+    changed
+}
+
+/// Gives a game that has not been started yet the settings it would make at
+/// its first start, sorted into the level the game itself puts a small Intel
+/// of today in, and any other into its best.
+fn begun(place: &Place, strong: bool, modest: bool) -> bool {
+    let files = ut3_settings(place);
+    let Some((defaults, settings)) = files.split_first().filter(|_| strong) else {
+        return false;
+    };
+    let game = defaults.parent().and_then(Path::parent);
+    let Some(game) = game.and_then(Path::parent) else {
+        return false;
+    };
+    let mut changed = false;
+    for file in settings {
+        if file.exists() {
+            continue;
+        }
+        let levels = screen::read(&defaults.with_file_name("DefaultCompat.ini"));
+        let (Some(made), Ok((levels, _))) = (crate::ut3_first::settings(game, "Engine"), levels)
+        else {
+            return changed;
+        };
+        let level = if modest { "4" } else { UT3_BEST };
+        let made = with_added(&made, "AppCompat", UT3_SAID[0], "0");
+        let Some(made) = lifted(made, &levels, level) else {
+            return changed;
+        };
+        changed |= screen::write(file, &made, screen::Encoding::Bytes).is_ok();
     }
     changed
 }
@@ -196,20 +229,22 @@ pub(crate) fn ut3_steps(place: &Place) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-fn lifted(mut settings: String, levels: &str) -> Option<String> {
-    const SAID: [&str; 3] = ["CompatLevelComposite", "CompatLevelCPU", "CompatLevelGPU"];
-    if value_of(&settings, "AppCompat", SAID[0]) != Some("0") {
+/// How the game calls the level it has sorted a machine into.
+const UT3_SAID: [&str; 3] = ["CompatLevelComposite", "CompatLevelCPU", "CompatLevelGPU"];
+
+fn lifted(mut settings: String, levels: &str, to: &str) -> Option<String> {
+    if value_of(&settings, "AppCompat", UT3_SAID[0]) != Some("0") {
         return None;
     }
-    let best = ut3_level(levels, UT3_BEST);
+    let best = ut3_level(levels, to);
     if best.is_empty() {
         return None;
     }
     for (key, value) in best {
         settings = with_added(&settings, "SystemSettings", &key, &value);
     }
-    for level in SAID {
-        settings = with_added(&settings, "AppCompat", level, UT3_BEST);
+    for level in UT3_SAID {
+        settings = with_added(&settings, "AppCompat", level, to);
     }
     Some(settings)
 }
@@ -899,12 +934,12 @@ mod tests {
                       ResX=1280\r\nDetailMode=2\r\n\r\n[Other]\r\nBloom=No\r\n";
         let mine = "[SystemSettings]\r\nBloom=False\r\nResX=3456\r\nDetailMode=0\r\n\r\n\
                     [AppCompat]\r\nCompatLevelComposite=0\r\nCompatLevelGPU=0\r\n";
-        let after = lifted(mine.to_owned(), levels).unwrap();
+        let after = lifted(mine.to_owned(), levels, UT3_BEST).unwrap();
         for (key, value) in [("Bloom", "True"), ("ResX", "3456"), ("DetailMode", "2")] {
             assert_eq!(value_of(&after, "SystemSettings", key), Some(value));
         }
-        assert_eq!(lifted(after, levels), None);
-        assert_eq!(lifted(mine.to_owned(), "[Other]\r\n"), None);
+        assert_eq!(lifted(after, levels, UT3_BEST), None);
+        assert_eq!(lifted(mine.to_owned(), "[Other]\r\n", UT3_BEST), None);
     }
 
     /// `DECK16_WRAP_OAL=<wrap_oal.dll of UT3>` checks the real file.

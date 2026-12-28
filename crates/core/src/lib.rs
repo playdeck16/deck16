@@ -92,6 +92,7 @@ pub mod servers;
 pub mod settings;
 pub mod style;
 pub mod tidy;
+mod ut3_first;
 pub mod ut4_menu;
 mod ut4_sign_in;
 pub mod vault;

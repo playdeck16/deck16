@@ -749,14 +749,7 @@ pub fn start(
         command.current_dir(directory);
     }
     #[cfg(target_os = "linux")]
-    if environment("DISPLAY").is_some_and(|display| !display.is_empty()) {
-        // By way of X11 also on a Wayland desktop: there a game counts in the
-        // pixels of the screen, and Deck16 hears the keys that leave it. Both
-        // names, for the second and the third version of the library.
-        for name in ["SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER"] {
-            command.env(name, "x11");
-        }
-    }
+    by_way_of_x11(&mut command);
     command.envs(crate::classic::environment(game));
     command.envs(crate::early_pads::environment(&place.executable));
     #[cfg(target_os = "linux")]
@@ -883,6 +876,21 @@ pub(crate) fn is_map_name(name: &str) -> bool {
         && !name
             .chars()
             .any(|c| c.is_control() || "?#=/\\\":,".contains(c))
+}
+
+/// Lets a program open by way of X11 also on a Wayland desktop: there a game
+/// counts in the pixels of the screen, and Deck16 hears the keys that leave it
+/// and finds its window for the way back into it.
+#[cfg(target_os = "linux")]
+pub(crate) fn by_way_of_x11(command: &mut Command) {
+    if environment("DISPLAY").is_none_or(|display| display.is_empty()) {
+        return;
+    }
+    // Both names, for the second and the third version of the library.
+    for name in ["SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER"] {
+        command.env(name, "x11");
+    }
+    command.env("QT_QPA_PLATFORM", "xcb");
 }
 
 /// Starts a program that goes on when Deck16 is closed.

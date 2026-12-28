@@ -662,6 +662,11 @@ impl Consoles {
         for (name, value) in environment(Os::current(), &data) {
             command.env(name, value);
         }
+        if cfg!(target_os = "linux") && emulator.id == "flycast" {
+            // Its files say the buttons as the system numbers them, see
+            // `linux_pads`; SDL reading a controller itself has other numbers.
+            command.env("SDL_JOYSTICK_HIDAPI", "0");
+        }
         command.envs(crate::early_pads::catching(&emulator.id));
         command.envs(surroundings);
         // This one has no counter of its own; the Mac brings one.
@@ -669,6 +674,8 @@ impl Consoles {
             emulator.id == "xenia" && crate::fine::shows_fps(data_dir, title),
         );
         crate::wine::count_pictures(&mut command);
+        #[cfg(target_os = "linux")]
+        crate::play::by_way_of_x11(&mut command);
         let child = launch(command)?;
         if later {
             hand_over(child.id(), program, game.path.clone());
@@ -1353,6 +1360,17 @@ triggers = 4,5
 version = 4
 ";
 
+/// A file for Flycast with the numbers the buttons have on this system.
+fn numbered(pad: &str, text: String) -> String {
+    #[cfg(target_os = "linux")]
+    return super::linux_pads::Numbers::for_pad(pad).laid_into(&text);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pad;
+        text
+    }
+}
+
 /// Lays down the controls of the game about to start, as its profile has
 /// them, but never over what the user set up in Flycast: a file is only
 /// written again while it is still the way Deck16 left it.
@@ -1482,7 +1500,7 @@ fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
     for pad in FLYCAST_PADS {
         for game in FLYCAST_UT_GAMES {
             let plain = FLYCAST_UT.replace("{name}", pad);
-            let text = flycast_mapping(&plain, profile);
+            let text = numbered(pad, flycast_mapping(&plain, profile));
             lay(
                 folder.join(format!("SDL_{pad}_{game}.cfg")),
                 Some(text),
@@ -1491,8 +1509,12 @@ fn flycast_controls(folder: &Path, profile: &Profile) -> io::Result<()> {
         }
         // Flycast's own controls suit every other game, unless the profile
         // lays them elsewhere.
-        let text = (!profile.is_plain())
-            .then(|| flycast_mapping(&FLYCAST_PLAIN.replace("{name}", pad), profile));
+        let text = (!profile.is_plain()).then(|| {
+            numbered(
+                pad,
+                flycast_mapping(&FLYCAST_PLAIN.replace("{name}", pad), profile),
+            )
+        });
         lay(folder.join(format!("SDL_{pad}.cfg")), text, None)?;
     }
     written.save()

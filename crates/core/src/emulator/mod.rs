@@ -11,6 +11,9 @@
 //! them.
 
 mod finished;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod linux_pads;
 pub mod picture;
 pub mod port;
 pub mod ps2_card;

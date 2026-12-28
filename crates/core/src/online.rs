@@ -192,6 +192,9 @@ fn begun(place: &Place, strong: bool, modest: bool) -> bool {
         };
         let level = if modest { "4" } else { UT3_BEST };
         let made = with_added(&made, "AppCompat", UT3_SAID[0], "0");
+        // As all of its levels say; without it even one told to fill the
+        // screen opens with a frame.
+        let made = with_added(&made, "SystemSettings", "Fullscreen", "True");
         let Some(made) = lifted(made, &levels, level) else {
             return changed;
         };

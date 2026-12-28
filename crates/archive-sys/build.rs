@@ -280,6 +280,13 @@ fn build_unshield(src: &Path, out_dir: &Path, zlib: &DepLibrary, is_windows: boo
         // not WIN32; without it a path like C:\Users\name1\... would be cut
         // at its first digit when unshield derives the cabinet file names.
         build.define("WIN32", None);
+        // No file it has open goes to a program that is started meanwhile.
+        let header = shim_dir().join("closed_to_children.h");
+        let source = shim_dir().join("closed_to_children.c");
+        println!("cargo:rerun-if-changed={}", header.display());
+        println!("cargo:rerun-if-changed={}", source.display());
+        build.flag(if is_msvc { "/FI" } else { "-include" });
+        build.flag(&header);
     }
     if is_msvc {
         build.define("_CRT_SECURE_NO_WARNINGS", None);
@@ -302,6 +309,11 @@ fn build_unshield(src: &Path, out_dir: &Path, zlib: &DepLibrary, is_windows: boo
         build.file(path);
     }
     build.compile("unshield");
+    if is_windows {
+        cc::Build::new()
+            .file(shim_dir().join("closed_to_children.c"))
+            .compile("closed_to_children");
+    }
 }
 
 /// The directory with `openssl/evp.h`, our stand-in for the one OpenSSL

@@ -1,0 +1,29 @@
+--- a/libarchive/archive_windows.c
++++ b/libarchive/archive_windows.c
+@@ -362,7 +362,7 @@
+ 		   TODO: Fix mode of new file.  */
+ 		r = _open(path, flags);
+ #else
+-		_sopen_s(&r, path, flags, _SH_DENYNO, pmode);
++		_sopen_s(&r, path, flags | _O_NOINHERIT, _SH_DENYNO, pmode);
+ #endif
+ 		if (r < 0 && errno == EACCES && (flags & O_CREAT) != 0) {
+ 			/* Simulate other POSIX system action to pass our test suite. */
+@@ -383,7 +383,7 @@
+ 			return (-1);
+ 		}
+ 	}
+-	_wsopen_s(&r, ws, flags, _SH_DENYNO, pmode);
++	_wsopen_s(&r, ws, flags | _O_NOINHERIT, _SH_DENYNO, pmode);
+ 	if (r < 0 && errno == EACCES && (flags & O_CREAT) != 0) {
+ 		/* Simulate other POSIX system action to pass our test suite. */
+ 		attr = GetFileAttributesW(ws);
+@@ -470,7 +470,7 @@
+ 			return (r);
+ 		}
+ 	}
+-	_wsopen_s(&r, path, flags, _SH_DENYNO, pmode);
++	_wsopen_s(&r, path, flags | _O_NOINHERIT, _SH_DENYNO, pmode);
+ 	if (r < 0 && errno == EACCES && (flags & O_CREAT) != 0) {
+ 		/* Simulate other POSIX system action to pass our test suite. */
+ 		attr = GetFileAttributesW(path);

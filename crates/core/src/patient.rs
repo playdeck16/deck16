@@ -3,11 +3,12 @@
 //! Moving files on Windows, where others look at them.
 //!
 //! The virus scanner of Windows opens every file that was just written, and
-//! while it reads one nobody can give the file another name. It lets go
-//! after a moment, or after most of a minute when several games are unpacked
-//! at the same time. An installation moves thousands of files it has just
-//! unpacked, and one of them is always being looked at: Unreal Tournament
-//! 2004 stopped at one of its textures that way.
+//! while it reads one nobody can give the file another name. It lets go after
+//! a moment. An installation moves thousands of files it has just unpacked,
+//! and one of them is always being looked at.
+//!
+//! What a program started by Deck16 was given open is another matter: that
+//! can take half an hour. See `closed_to_children.h` in `deck16-archive-sys`.
 
 use crate::install::Cancel;
 use std::cell::RefCell;

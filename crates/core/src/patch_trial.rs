@@ -11,6 +11,11 @@
 //! which either happens or does not. Where a swap is going is written down
 //! before it begins: one that was cut off is brought to its end by
 //! [`settle`], and no file of the game is ever in one place only halfway.
+//!
+//! On a Mac the patch is the whole application, on a disk image, and has to
+//! carry the seal of its makers. One application is swapped for the other
+//! then, and the folder is beside the one with the data of the game: that of
+//! the applications belongs to everybody.
 
 use std::fs;
 use std::io::{self, Write};
@@ -20,13 +25,14 @@ use std::sync::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Catalog;
+#[cfg(not(target_os = "macos"))]
 use crate::extract::{extract_archive_watched, list_archive, ExtractLimits};
 use crate::install::common::{write_error, Scratch};
 use crate::install::{free_space, Cancel, InstallError};
 use crate::play::{self, Place};
 
-/// Where a game is one folder with the patch on top of it.
-pub(crate) const POSSIBLE: bool = cfg!(windows);
+/// Where a game is one folder with the patch on top of it, or one application.
+pub(crate) const POSSIBLE: bool = cfg!(any(windows, target_os = "macos"));
 /// Added to the name of the folder of the game.
 const BESIDE: &str = " - Deck16 patch";
 const FILE_NAME: &str = "patch.json";
@@ -43,6 +49,24 @@ const PROGRAMS: [(&str, &str); 3] = [
     ("ut2004", "System/UT2004.exe"),
     ("unreal", "System64/Unreal.exe"),
 ];
+/// The same on a Mac: the application, and the name it is sealed under.
+#[cfg(target_os = "macos")]
+const APPLICATIONS: [(&str, &str, &str); 3] = [
+    (
+        "ut99",
+        "UnrealTournament.app",
+        "com.oldunreal.unrealtournament",
+    ),
+    ("ut2004", "UT2004.app", "com.oldunreal.UT2004"),
+    ("unreal", "Unreal.app", "com.oldunreal.unreal"),
+];
+/// Who seals them, as Apple knows them.
+#[cfg(target_os = "macos")]
+const MAKERS: &str = "PXDZ44MGX8";
+/// Where the applications of everybody are. A game can be there and in the
+/// folder of one user, with the same data.
+#[cfg(target_os = "macos")]
+const FOR_ALL: &str = "/Applications";
 /// A patch brings none or a few. More of them, and it is a whole game.
 const MAPS: usize = 20;
 /// Two swaps at once would lose files.
@@ -76,6 +100,37 @@ pub struct Patch {
     pub version: String,
 }
 
+/// Whether a file can be such a patch by what it is.
+pub(crate) fn can_be(file: &Path) -> bool {
+    let ending = file.extension().unwrap_or_default();
+    match cfg!(target_os = "macos") {
+        true => ending.eq_ignore_ascii_case("dmg"),
+        false => POSSIBLE && !ending.eq_ignore_ascii_case("dmg"),
+    }
+}
+
+/// Opens the image for a moment to see which application is on it.
+#[cfg(target_os = "macos")]
+pub(crate) fn in_archive(image: &Path, go_on: &mut dyn FnMut() -> bool) -> Option<Patch> {
+    let called = image.file_name()?.to_string_lossy().into_owned();
+    if !can_be(image) || !called.to_ascii_lowercase().contains(NAMED) || !go_on() {
+        return None;
+    }
+    // Not beside the image: that folder is the user's.
+    let name = format!("patch-{}", std::process::id());
+    let at = Scratch::beside(&std::env::temp_dir().join("image"), &name).ok()?;
+    let found = crate::install::macos::within(image, &at.0, |top| {
+        let there = |(_, bundle, _): &&(&str, &str, &str)| top.join(bundle).is_dir();
+        APPLICATIONS.iter().find(there)
+    });
+    let (game, ..) = found.ok()??;
+    Some(Patch {
+        game,
+        version: version_in(&called),
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn in_archive(archive: &Path, go_on: &mut dyn FnMut() -> bool) -> Option<Patch> {
     let called = archive.file_name()?.to_string_lossy().into_owned();
     if !called.to_ascii_lowercase().contains(NAMED) {
@@ -85,6 +140,7 @@ pub(crate) fn in_archive(archive: &Path, go_on: &mut dyn FnMut() -> bool) -> Opt
     recognise(listed.iter().map(|file| file.path.as_str()), &called)
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn recognise<'a>(names: impl Iterator<Item = &'a str> + Clone, called: &str) -> Option<Patch> {
     let names = names.map(|name| name.replace('\\', "/").to_ascii_lowercase());
     let maps = names.clone().filter(|name| {
@@ -109,7 +165,7 @@ pub(crate) fn version_in(called: &str) -> String {
     let stem = stem.to_string_lossy();
     let at = stem.to_ascii_lowercase().rfind(NAMED);
     let rest = at.map_or(&*stem, |at| &stem[at + NAMED.len()..]);
-    let system = ["windows", "x86", "amd64", "x64", "win64", "win32"];
+    let system = ["windows", "x86", "amd64", "x64", "win64", "win32", "macos"];
     let words: Vec<&str> = rest
         .split(['-', '_', ' '])
         .filter(|word| !word.is_empty() && !system.contains(&word.to_ascii_lowercase().as_str()))
@@ -140,8 +196,28 @@ fn swapping() -> MutexGuard<'static, ()> {
 }
 
 /// The folder beside the game.
+#[cfg(not(target_os = "macos"))]
 fn folder(place: &Place) -> io::Result<PathBuf> {
     folder_of(&place.install_dir)
+}
+
+/// The folder beside the data of the game, one for each place it can be in.
+#[cfg(target_os = "macos")]
+fn folder(place: &Place) -> io::Result<PathBuf> {
+    let mut folder = folder_of(&place.data_dir)?.into_os_string();
+    if place.install_dir != Path::new(FOR_ALL) {
+        folder.push(" (own)");
+    }
+    Ok(folder.into())
+}
+
+/// Whether a part of the patch or of the game is here: a file, or on a Mac
+/// the application.
+fn is_there(part: &Path) -> bool {
+    part.is_file()
+        || cfg!(target_os = "macos")
+            && part.extension().is_some_and(|ending| ending == "app")
+            && part.is_dir()
 }
 
 fn folder_of(game: &Path) -> io::Result<PathBuf> {
@@ -216,20 +292,20 @@ fn swap(note: &Note, root: &Path, beside: &Path, lay: bool) -> io::Result<()> {
         );
         let had = note.had.contains(file);
         if lay {
-            if !new.is_file() {
+            if !is_there(&new) {
                 continue;
             }
-            if had && !old.is_file() && there.is_file() {
+            if had && !is_there(&old) && is_there(&there) {
                 shift(&there, &old)?;
             }
             shift(&new, &there)?;
         } else {
             // One that is not kept beside is the game's own again.
-            let ours = !had || old.is_file();
-            if ours && !new.is_file() && there.is_file() {
+            let ours = !had || is_there(&old);
+            if ours && !is_there(&new) && is_there(&there) {
                 shift(&there, &new)?;
             }
-            if old.is_file() {
+            if is_there(&old) {
                 shift(&old, &there)?;
             }
             if !had {
@@ -364,7 +440,74 @@ pub fn forget(install_dir: &Path) {
     }
 }
 
+/// The same for a game in one of its places.
+pub fn forget_at(place: &Place) {
+    if POSSIBLE || cfg!(test) {
+        let _alone = swapping();
+        let _ = folder(place).and_then(|beside| drop_folder(&beside));
+    }
+}
+
+/// Lays a newer patch in place of the one of the game. One that was brought
+/// before goes first.
+#[cfg(target_os = "macos")]
+pub(crate) fn take(
+    patch: &Patch,
+    image: &Path,
+    place: &Place,
+    cancel: &Cancel,
+    watch: &mut dyn FnMut(u64) -> bool,
+) -> Result<(), InstallError> {
+    let root = &place.install_dir;
+    let open = |_| InstallError::Running;
+    closed(place).map_err(open)?;
+    let beside = folder(place).map_err(write_error(root))?;
+    let known = APPLICATIONS.iter().find(|(game, ..)| *game == patch.game);
+    let (_, bundle, sealed_as) = known.ok_or(InstallError::NoPlace)?;
+    let scratch = Scratch::beside(&beside, &format!("patch-{}", patch.game))?;
+    let (at, new) = (scratch.0.join("image"), scratch.0.join(NEW));
+    // An image is packed, about to half of what is on it.
+    let packed = fs::metadata(image).map_err(write_error(image))?.len();
+    let needed = packed.saturating_mul(3);
+    if let Some(free) = free_space(root).filter(|free| *free < needed) {
+        return Err(InstallError::NoSpace { needed, free });
+    }
+    crate::install::macos::within(image, &at, |top| {
+        crate::install::macos::copy_sealed(&top.join(bundle), &new.join(bundle), MAKERS, sealed_as)
+    })??;
+    cancel.check()?;
+    watch(packed);
+    let _alone = swapping();
+    closed(place).map_err(open)?;
+    take_away(place).map_err(write_error(&beside))?;
+    let files = vec![(*bundle).to_owned()];
+    let had = files.iter().filter(|file| is_there(&below(root, file)));
+    let note = Note {
+        version: patch.version.clone(),
+        used: false,
+        settled: true,
+        had: had.cloned().collect(),
+        files,
+    };
+    lay(&note, &new, &beside, place).map_err(write_error(root))
+}
+
+/// Puts the unpacked patch beside the game, and then into it.
+fn lay(note: &Note, new: &Path, beside: &Path, place: &Place) -> io::Result<()> {
+    let laid = fs::create_dir_all(beside)
+        .and_then(|()| crate::patient::rename(new, beside.join(NEW)))
+        .and_then(|()| save_as(beside, FIRST, note))
+        .and_then(|()| save(beside, note))
+        .and_then(|()| go(place, true));
+    if laid.is_err() {
+        // Goes only once every file of the game is back.
+        let _ = take_away(place);
+    }
+    laid
+}
+
 /// Lays a newer patch over the game. One that was brought before goes first.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn take(
     patch: &Patch,
     archive: &Path,
@@ -405,16 +548,7 @@ pub(crate) fn take(
         had: had.cloned().collect(),
         files,
     };
-    let laid = fs::create_dir_all(&beside)
-        .and_then(|()| crate::patient::rename(&scratch.0, beside.join(NEW)))
-        .and_then(|()| save_as(&beside, FIRST, &note))
-        .and_then(|()| save(&beside, &note))
-        .and_then(|()| go(place, true));
-    if laid.is_err() {
-        // Goes only once every file of the game is back.
-        let _ = take_away(place);
-    }
-    laid.map_err(write_error(root))
+    lay(&note, &scratch.0, &beside, place).map_err(write_error(root))
 }
 
 fn list(folder: &Path, before: &str, files: &mut Vec<String>) -> io::Result<()> {
@@ -445,6 +579,7 @@ mod tests {
         let name = "OldUnreal-UT2004Patch3374-Windows-d906d39a.zip";
         assert_eq!(version_in(name), "3374 d906d39a");
         assert_eq!(version_in("OldUnreal-UnrealPatch227k-Windows.zip"), "227k");
+        assert_eq!(version_in("OldUnreal-UTPatch469f-macOS.dmg"), "469f");
 
         // The one for 64 bits has another program than the game Deck16 lays.
         let other = ["System64/UnrealTournament.exe"];

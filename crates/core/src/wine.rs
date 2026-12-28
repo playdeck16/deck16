@@ -956,6 +956,49 @@ fn programs(game: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What runs out of a folder of the Mac, and gets only what the slower cores
+/// have to spare while a game is played.
+#[cfg(target_os = "macos")]
+pub(crate) struct Slow {
+    /// The folder, as it is somewhere in the words each of them runs with.
+    folder: String,
+    held: bool,
+    /// When they were looked for the last time: such a build starts another
+    /// program every few seconds.
+    looked: std::time::Instant,
+}
+
+#[cfg(target_os = "macos")]
+impl Slow {
+    const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+    pub(crate) fn new(folder: &Path) -> Self {
+        Slow {
+            folder: folder.to_string_lossy().into_owned(),
+            held: false,
+            looked: std::time::Instant::now(),
+        }
+    }
+
+    /// To be called again and again while they run.
+    pub(crate) fn hold_back(&mut self, on: bool) {
+        if on == self.held && (!on || self.looked.elapsed() < Self::LOOK_AGAIN) {
+            return;
+        }
+        self.held = on;
+        self.looked = std::time::Instant::now();
+        let found = programs(&self.folder);
+        for number in found.lines().filter_map(|line| line.split(' ').next()) {
+            let _ = Command::new("/usr/sbin/taskpolicy")
+                .args([if on { "-b" } else { "-B" }, "-p", number])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+}
+
 /// Whether this line of pgrep, its number first, is the program itself:
 /// Wine names it by its path in Windows or on the Mac, or by a file of that
 /// name of its own. Whatever starts it, looks for it or looks after it has

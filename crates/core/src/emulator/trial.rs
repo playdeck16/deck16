@@ -3,8 +3,9 @@
 //! A release of a port that Deck16 has not tried, brought by the user: the
 //! makers of the ports are quicker than Deck16. It lies beside the release
 //! Deck16 knows and never touches it, so that one click leads back, and it is
-//! played as its makers made it, without Deck16's changes. There is one for
-//! each title; another one takes its place.
+//! played as its makers made it, without Deck16's changes; on a Mac those of
+//! them that still fit are made to it as well. There is one for each title;
+//! another one takes its place.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,9 +20,8 @@ use crate::extract::{extract_archive_watched, list_archive, ExtractLimits};
 use crate::install::common::{write_error, Scratch, Turn};
 use crate::install::{Cancel, InstallError};
 
-/// Only where the ports run as they are. On a Mac each of them needs changes
-/// of Deck16's to run well.
-pub(crate) const POSSIBLE: bool = cfg!(windows);
+/// Wherever the ports run.
+pub(crate) const POSSIBLE: bool = cfg!(any(windows, target_os = "macos"));
 /// Beside what was brought: which release it is.
 const FILE_NAME: &str = "deck16-tried.json";
 const TITLES: [&str; 2] = ["uc", "uc2"];
@@ -74,7 +74,7 @@ pub(crate) fn recognise_all<'a>(
 ) -> Vec<Release> {
     let names = names.map(|name| name.replace('\\', "/"));
     let release = |title| {
-        let marks = Port::tested(title).marks();
+        let marks = Port::released(title).marks();
         let top = names.clone().find_map(|name| under(&name, &marks[0]))?;
         let there = |mark: &String| {
             let wanted = format!("{top}{mark}");
@@ -179,7 +179,7 @@ fn port(title: &str, version: &str) -> &'static Port {
         .entry((title.to_owned(), version.to_owned()))
         .or_insert_with(|| {
             let version = Box::leak(version.to_owned().into_boxed_str());
-            Box::leak(Box::new(Port::tested(title).as_tried(version)))
+            Box::leak(Box::new(Port::released(title).as_tried(version)))
         })
 }
 
@@ -335,11 +335,9 @@ mod tests {
             fs::write(file, text).unwrap();
         };
         put(&known.program(data), "known");
-        put(
-            &known.root(data).join(super::super::port::READY),
-            known.version,
-        );
+        known.say_ready(data);
         assert!(known.is_playable(data) && state("uc2", data).is_none());
+        let before = known.built(data);
 
         let brought = data.join("UC2Recomp-v0.7.0");
         put(&brought.join("ucc2_recomp.exe"), "brought");
@@ -351,21 +349,22 @@ mod tests {
         take(&release, &brought, data, &Cancel::default(), &mut |_| true).unwrap();
         let now = state("uc2", data).unwrap();
         assert!(now.used && !now.ready, "it was not looked at yet");
-        assert_eq!(known.built(data).as_deref(), Some(known.version));
+        assert_eq!(known.built(data), before);
 
         let tried = wanted("uc2", data).unwrap();
         assert_eq!(fs::read_to_string(tried.program(data)).unwrap(), "brought");
-        put(&tried.root(data).join(super::super::port::READY), "0.7.0");
+        tried.say_ready(data);
+        assert!(known.plays_finished(data) && !known.starts_itself_again(data));
         assert_eq!(known.built(data).as_deref(), Some("0.7.0"));
         assert_eq!(known.place(data), None, "no music came off a disc");
 
         choose("uc2", data, false).unwrap();
-        assert_eq!(known.built(data).as_deref(), Some(known.version));
+        assert_eq!(known.built(data), before);
         assert_eq!(fs::read_to_string(known.program(data)).unwrap(), "known");
         choose("uc2", data, true).unwrap();
         remove("uc2", data).unwrap();
         assert_eq!(state("uc2", data), None);
         assert!(known.is_ready(data) && brought.is_dir());
-        assert_eq!(known.built(data).as_deref(), Some(known.version));
+        assert_eq!(known.built(data), before);
     }
 }

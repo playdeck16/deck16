@@ -183,7 +183,7 @@ export function installProgress(app: App): { element: HTMLElement; update: () =>
     const percent = Math.floor(overall / 10);
     const loading = now?.startsWith("load-") === true;
     // The game in front gets the whole computer; see `at_play` in the core.
-    const held = now === "build-port" && app.holdsGame && app.start.build.os === "windows";
+    const held = now === "build-port" && app.holdsGame;
     step.textContent = app.text(
       stopping ? "install.stopping" : held ? "install.held" : now ? STEPS[now] : "install.running",
     );

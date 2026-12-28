@@ -556,11 +556,10 @@ impl Consoles {
                             ready: port.is_playable(data_dir),
                             again: port.is_older(data_dir),
                             kept: port.is_kept(data_dir),
-                            finished: port.is_finished(),
+                            finished: port.comes_finished(data_dir),
                             system_software: false,
                             // Its own settings, in the game.
-                            menu_key: (!port.is_finished() || port.plays_older(data_dir))
-                                .then_some("F1"),
+                            menu_key: (!port.plays_finished(data_dir)).then_some("F1"),
                             port: true,
                             also: Some(&emulator.name),
                             levels: true,
@@ -642,7 +641,7 @@ impl Consoles {
                 player: &player,
                 pad,
                 picture: self.picture(title),
-                fps: cfg!(windows).then(|| crate::fine::shows_fps(data_dir, title)),
+                fps: Some(crate::fine::shows_fps(data_dir, title)),
             },
         )
         .and_then(|()| place_window(emulator, &data, &program, on))
@@ -665,6 +664,11 @@ impl Consoles {
         }
         command.envs(crate::early_pads::catching(&emulator.id));
         command.envs(surroundings);
+        // This one has no counter of its own; the Mac brings one.
+        crate::wine::show_pictures(
+            emulator.id == "xenia" && crate::fine::shows_fps(data_dir, title),
+        );
+        crate::wine::count_pictures(&mut command);
         let child = launch(command)?;
         if later {
             hand_over(child.id(), program, game.path.clone());

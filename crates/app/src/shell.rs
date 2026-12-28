@@ -817,7 +817,7 @@ impl Shell {
             patch_trial::choose(&installed.place, false).map_err(|error| self.swap_error(error))?;
             let removed = remove::remove(&installed, &self.data_dir, keep_settings);
             if removed.is_ok() {
-                patch_trial::forget(&installed.place.install_dir);
+                patch_trial::forget_at(&installed.place);
             } else if newer {
                 let _ = patch_trial::choose(&installed.place, true);
             }
@@ -1890,7 +1890,10 @@ impl Shell {
             };
             self.follow(game, child, patience, None, None);
             self.session.may_pause();
-            if let Some(port) = consoles.port_of(game).filter(|_| cfg!(target_os = "macos")) {
+            let anew = |port: &&emulator::port::Port| {
+                cfg!(target_os = "macos") && port.starts_itself_again(&self.data_dir)
+            };
+            if let Some(port) = consoles.port_of(game).filter(anew) {
                 self.session.goes_on_anew(|| port.process());
             }
             let again = |port: &&emulator::port::Port| {
@@ -2650,7 +2653,7 @@ impl Shell {
             // These two have no other renderer. What a level sets is the
             // likeliest reason left, and one start without it shows that.
             let fell = end.back.is_none() && !end.clean && end.seconds < AT_ITS_START;
-            if cfg!(windows) && fell && matches!(&*end.game, "ut3" | "ut4") {
+            if fell && matches!(&*end.game, "ut3" | "ut4") {
                 let level = Fine::load(&data_dir)
                     .games
                     .get(&end.game)

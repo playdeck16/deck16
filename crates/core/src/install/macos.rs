@@ -60,6 +60,39 @@ impl Drop for Image {
     }
 }
 
+/// Looks at what is on a disk image, which is attached at `at` meanwhile.
+pub(crate) fn within<T>(
+    file: &Path,
+    at: &Path,
+    look: impl FnOnce(&Path) -> T,
+) -> Result<T, InstallError> {
+    let image = Image::attach(file, at)?;
+    Ok(look(&image.at))
+}
+
+/// Copies an application that nobody has told Deck16 the sum of. It has to be
+/// whole and carry the seal of `team`.
+pub(crate) fn copy_sealed(
+    from: &Path,
+    to: &Path,
+    team: &str,
+    bundle_id: &str,
+) -> Result<(), InstallError> {
+    let above = to.parent().unwrap_or(to);
+    fs::create_dir_all(above).map_err(write_error(above))?;
+    run("/usr/bin/ditto", &[from.as_os_str(), to.as_os_str()]).map_err(|message| {
+        InstallError::Write {
+            path: to.to_owned(),
+            source: std::io::Error::other(message),
+        }
+    })?;
+    let sealed = CodeSignature {
+        team_id: team.to_owned(),
+        bundle_id: bundle_id.to_owned(),
+    };
+    check_signature(to, &sealed)
+}
+
 /// Copies a program out of a disk image that is known to be the right one,
 /// with everything the system keeps about its files.
 pub(crate) fn copy_from_image(file: &Path, bundle: &str, into: &Path) -> Result<(), InstallError> {
@@ -218,6 +251,8 @@ pub(super) fn put_in_place(
             moved.push(pair);
         }
     }
+    // Another patch that lay beside a game of before belongs to nothing.
+    crate::patch_trial::forget_at(place);
     // What was kept is part of a whole game again.
     let _ = fs::remove_file(place.data_dir.join(super::common::KEPT));
     reporter.at(Step::Finish, 1, 1);

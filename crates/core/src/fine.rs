@@ -111,7 +111,7 @@ pub struct Choice {
 
 /// Whether the games show their pictures a second until somebody says
 /// otherwise.
-pub const SHOWN_AT_FIRST: bool = cfg!(windows);
+pub const SHOWN_AT_FIRST: bool = cfg!(any(windows, target_os = "macos"));
 
 impl Choice {
     fn fps(&self) -> Option<bool> {
@@ -184,8 +184,9 @@ pub const GAMES: [&str; 7] = [
 ];
 
 /// The games of consoles that can show their pictures a second. The two
-/// Championships only do as programs of their own, not in an emulator.
-pub const CONSOLES: [&str; 5] = ["ps2", "dc", "ut3ps3", "uc", "uc2"];
+/// Championships only do as programs of their own, not in an emulator, and
+/// the one of the Xbox 360 only on a Mac, which counts by itself.
+pub const CONSOLES: [&str; 6] = ["ps2", "dc", "ut3ps3", "uc", "uc2", "ut3x360"];
 
 /// Whether a game shows its pictures a second.
 pub fn shows_fps(data_dir: &Path, game: &str) -> bool {
@@ -225,9 +226,12 @@ pub fn can(game: &str) -> Can {
         // The Mac shows them by itself over everything drawn with Metal.
         // On Windows the game does it when it is told to at its start.
         fps_at_first: SHOWN_AT_FIRST,
-        show_fps: cfg!(windows) && (GAMES.contains(&game) || CONSOLES.contains(&game))
+        show_fps: cfg!(windows)
+            && game != "ut3x360"
+            && (GAMES.contains(&game) || CONSOLES.contains(&game))
             || cfg!(target_os = "macos")
-                && (matches!(game, "ut4" | "ut99" | "unreal")
+                && (matches!(game, "ut4" | "ut99" | "unreal" | "ut2004")
+                    || CONSOLES.contains(&game)
                     || (matches!(game, "ut3" | "ut2003" | "unreal2")
                         && crate::wine::is_quick_mac())),
         size: sized(game),

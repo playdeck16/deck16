@@ -2022,7 +2022,26 @@ fn packed_folder(description: &str, listed: &[Listed]) -> Option<String> {
 
 /// Numbers the finds, puts those for one game together and says where each
 /// one goes.
-fn finish(finds: Vec<Find>, context: &Context) -> Vec<Find> {
+/// The makers release a patch once for 32 bits and once for 64. The game that
+/// Deck16 lays has 32, and what goes into it as well: where both were brought,
+/// only the first is offered. Unreal's comes in one.
+fn of_two_builds(finds: &mut Vec<Find>) {
+    let wide = |find: &Find| {
+        let name = find.name.to_ascii_lowercase();
+        ["amd64", "x64", "win64", "arm64"]
+            .iter()
+            .any(|word| name.contains(word))
+    };
+    let plain: Vec<What> = finds
+        .iter()
+        .filter(|find| matches!(find.what, What::NewerPatch { .. }) && !wide(find))
+        .map(|find| find.what.clone())
+        .collect();
+    finds.retain(|find| !(wide(find) && plain.contains(&find.what)));
+}
+
+fn finish(mut finds: Vec<Find>, context: &Context) -> Vec<Find> {
+    of_two_builds(&mut finds);
     let mut all: Vec<Find> = Vec::new();
     let consoles = Consoles::load(&context.data_dir);
     for mut find in finds {
@@ -4153,6 +4172,34 @@ mod tests {
 
     fn look_at(file: &Path, context: &Context) -> Vec<Find> {
         look(&[file.to_owned()], context, &mut || true)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn of_a_patch_in_two_builds_the_one_for_the_game_is_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context(dir.path(), None, &["ut99"]);
+        let left = |names: &[&str]| {
+            let (inside, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            put(
+                &inside.path().join("System/UnrealTournament.exe"),
+                b"program",
+            );
+            for name in names {
+                pack(inside.path(), &folder.path().join(name), "zip");
+            }
+            let finds = look_at(folder.path(), &context).into_iter();
+            let mut names: Vec<String> = finds.map(|find| find.name).collect();
+            names.sort();
+            names
+        };
+        let wide = "OldUnreal-UTPatch470f-Windows-amd64.zip";
+        let ours = "OldUnreal-UTPatch470f-Windows-x86.zip";
+        assert_eq!(left(&[wide, ours]), [ours]);
+        // Better than nothing, and another version is another patch.
+        assert_eq!(left(&[wide]), [wide]);
+        let next = "OldUnreal-UTPatch470g-Windows-x86.zip";
+        assert_eq!(left(&[wide, next]), [wide, next]);
     }
 
     #[test]

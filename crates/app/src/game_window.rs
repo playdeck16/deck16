@@ -9,9 +9,15 @@ use std::cell::RefCell;
 /// What ends every program of the system: on a Mac Command and Q. Wine and
 /// the emulators would end a game at once with it; Deck16 asks before.
 /// Elsewhere Shift and Escape, as Escape alone belongs to the games' menus.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn keys() -> HotKey {
     HotKey::new(Some(Modifiers::SHIFT), Code::Escape)
+}
+
+/// On Linux held keys are told again and again, see [`on_keys`].
+#[cfg(not(any(windows, target_os = "macos")))]
+fn keys() -> HotKey {
+    HotKey::new_with_repeat(Some(Modifiers::SHIFT), Code::Escape, true)
 }
 
 #[cfg(target_os = "macos")]
@@ -140,13 +146,34 @@ pub fn watch_keys(running: impl Fn() -> bool, in_front: impl Fn() -> bool, press
 }
 
 /// Calls `pressed` whenever the keys are pressed, in whatever program.
+///
+/// On a Wayland desktop nobody hears that keys are let go if another window
+/// comes to the front while they are down, as Deck16 does then. They would
+/// count as held, and the next time would do nothing. So there every report
+/// counts, except those of keys that stay down.
 pub fn on_keys(pressed: impl Fn() + Send + Sync + 'static) {
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let last = std::sync::Mutex::new(None::<std::time::Instant>);
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-        if event.state == HotKeyState::Pressed {
-            pressed();
+        if event.state != HotKeyState::Pressed {
+            return;
         }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        if last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(std::time::Instant::now())
+            .is_some_and(|before| before.elapsed() < STAYS_DOWN)
+        {
+            return;
+        }
+        pressed();
     }));
 }
+
+/// Longer than a desktop waits before it repeats a key that stays down.
+#[cfg(not(any(windows, target_os = "macos")))]
+const STAYS_DOWN: std::time::Duration = std::time::Duration::from_millis(800);
 
 /// Listens for the keys, or stops listening. Only on the main thread.
 /// Returns whether the keys work; without them the game has its own way out.
@@ -728,10 +755,13 @@ mod system {
         }
     }
 
-    fn with_windows(process: u32, mut each: impl FnMut(&Desk, Window) -> Answer<()>) -> bool {
+    fn with_windows(
+        of: &BTreeSet<u32>,
+        mut each: impl FnMut(&Desk, Window) -> Answer<()>,
+    ) -> bool {
         let mut all = || -> Answer<bool> {
             let desk = Desk::open()?;
-            let windows = desk.windows(&family(process))?;
+            let windows = desk.windows(of)?;
             for window in &windows {
                 each(&desk, *window)?;
             }
@@ -740,16 +770,20 @@ mod system {
         all().unwrap_or(false)
     }
 
-    pub fn bring_forward(process: u32) -> bool {
-        with_windows(process, |desk, window| {
+    fn activate(of: &BTreeSet<u32>) -> bool {
+        with_windows(of, |desk, window| {
             desk.ask(window, "_NET_ACTIVE_WINDOW", [FOR_THE_USER, 0, 0, 0, 0])
         })
+    }
+
+    pub fn bring_forward(process: u32) -> bool {
+        activate(&family(process))
     }
 
     /// Closes its windows as their own button would, so that a game writes
     /// its settings first. One without a window is asked as a program.
     pub fn ask_to_close(process: u32) -> bool {
-        with_windows(process, |desk, window| {
+        with_windows(&family(process), |desk, window| {
             desk.ask(window, "_NET_CLOSE_WINDOW", [0, FOR_THE_USER, 0, 0, 0])
         }) || std::process::Command::new("/bin/kill")
             .args(["-TERM", &process.to_string()])
@@ -758,9 +792,10 @@ mod system {
     }
 
     /// Brings a window of Deck16's own to the front, over a game that covers
-    /// the screen.
+    /// the screen. Its own only: the game is a child of Deck16, and would
+    /// come to the front again after it.
     pub fn come_forward() -> bool {
-        bring_forward(std::process::id())
+        activate(&BTreeSet::from([std::process::id()]))
     }
 
     /// How often the screen at this place shows a picture in a second.

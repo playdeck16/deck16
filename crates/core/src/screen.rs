@@ -242,7 +242,7 @@ fn set(
     size: Option<(u32, u32)>,
 ) -> io::Result<()> {
     let (text, encoding) = read(source)?;
-    let mut after = text.clone();
+    let mut after = with_driver_of_today(&text);
     if goes_by_first_run(program) {
         after = already_set_up(program, &after);
     }
@@ -281,6 +281,17 @@ const SET_UP: [(&str, u32); 5] = [
     ("Unreal2", 2001),
     ("U2XMP", 2226),
 ];
+
+/// Unreal Gold for Linux comes with settings for the SDL driver it had
+/// before. It opens with the one of today all the same and starts that from
+/// scratch, in a small window, so what is there for the old one is for it.
+fn with_driver_of_today(text: &str) -> String {
+    let [today, _] = SECTIONS;
+    match text.contains(&format!("[{today}]")) {
+        true => text.to_owned(),
+        false => text.replace("SDL2Drv.SDL2Client", today),
+    }
+}
 
 /// Whether that is so here: on Windows, and with the drivers for Wine on
 /// Linux. On a Mac it is settled game by game.
@@ -1117,6 +1128,32 @@ pub(crate) fn with_value(text: &str, section: &str, key: &str, value: &str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreal_gold_for_linux_opens_as_wished_from_its_first_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place {
+            executable: dir.path().join("unreal-bin-amd64"),
+            settings: Some(dir.path().join("UnrealLinux.ini")),
+            data_dir: dir.path().to_owned(),
+            install_dir: dir.path().to_owned(),
+        };
+        put(
+            &dir.path().join("DefaultLinux.ini"),
+            b"[Engine.Engine]\r\nViewportManager=SDL2Drv.SDL2Client\r\n[SDL2Drv.SDL2Client]\r\nStartupFullscreen=False\r\nCaptureMouse=True\r\n",
+        );
+        prepare(&place, Screen::Fullscreen, Some((1920, 1080))).unwrap();
+        let text = fs::read_to_string(place.settings.unwrap()).unwrap();
+        let value = |section, key| value_of(&text, section, key);
+        assert_eq!(
+            value("Engine.Engine", "ViewportManager"),
+            Some("SDLDrv.SDLClient")
+        );
+        assert_eq!(value("SDLDrv.SDLClient", "StartupFullscreen"), Some("True"));
+        assert_eq!(value("SDLDrv.SDLClient", "CaptureMouse"), Some("True"));
+        // What the game has written itself stays as it is.
+        assert_eq!(with_driver_of_today(&text), text);
+    }
 
     #[test]
     fn a_character_without_a_byte_never_breaks_a_file() {

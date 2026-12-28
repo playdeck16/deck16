@@ -103,6 +103,7 @@ depend = gtk3
 depend = glibc
 depend = procps-ng
 depend = vulkan-icd-loader
+depend = gst-plugins-good
 optdepend = fuse2: emulators for the console games
 END
 arch="$out/deck16-$version-1-x86_64$suffix.pkg.tar.zst"
@@ -118,7 +119,7 @@ Version: $version
 Architecture: amd64
 Maintainer: The Deck16 Authors <noreply@example.invalid>
 Installed-Size: $((size / 1024))
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, procps, libvulkan1
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, procps, libvulkan1, gstreamer1.0-plugins-good
 Section: games
 Priority: optional
 Description: An unofficial launcher for the classic Unreal games

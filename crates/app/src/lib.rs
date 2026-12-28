@@ -469,6 +469,11 @@ fn choose_tried(shell: State<'_, Shell>, title: String, tried: bool) -> Result<(
 }
 
 #[tauri::command(async)]
+fn choose_former(shell: State<'_, Shell>, title: String, former: bool) -> Result<(), ErrorInfo> {
+    shell.choose_former(&title, former)
+}
+
+#[tauri::command(async)]
 fn remove_tried(shell: State<'_, Shell>, title: String) -> Result<(), ErrorInfo> {
     shell.remove_tried(&title)
 }
@@ -1900,6 +1905,7 @@ pub fn run() {
             choose_console,
             choose_console_way,
             choose_tried,
+            choose_former,
             remove_tried,
             choose_console_picture,
             show_game,

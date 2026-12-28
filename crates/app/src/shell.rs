@@ -1166,6 +1166,25 @@ impl Shell {
         patch_trial::choose(&installed.place, tried).map_err(|error| self.swap_error(error))
     }
 
+    /// Plays a title with the older build of its port that stayed beside a
+    /// newer release, or with that release again.
+    pub fn choose_former(&self, title: &str, former: bool) -> Result<(), ErrorInfo> {
+        let port = Consoles::load(&self.data_dir).port_of(title);
+        let port =
+            port.ok_or_else(|| ErrorInfo::from(&PlayError::NotInstalled(title.to_owned())))?;
+        if port.process().is_some() {
+            return Err(ErrorInfo::from(&PlayError::AlreadyRunning(
+                title.to_owned(),
+            )));
+        }
+        self.write(
+            Level::Info,
+            "port-chosen",
+            &format!("{title}: older {former}"),
+        );
+        port.choose_former(&self.data_dir, former).map_err(not_kept)
+    }
+
     /// Takes the release away that the user brought.
     pub fn remove_tried(&self, title: &str) -> Result<(), ErrorInfo> {
         let removed = if Emulator::for_title(title).is_some() {

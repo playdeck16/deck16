@@ -55,6 +55,8 @@ const ported = new Set(wishes.get("ported")?.split(",") ?? []);
 const emulated = new Set<string>();
 /** How finely the console titles are drawn. */
 const drawn: Record<string, ConsoleTitle["level"]> = {};
+/** ?former: an older build stayed beside a newer release. */
+let former: ConsoleTitle["former"] = wishes.has("former") ? { version: "0.4.0", newer: "0.6.0", used: false } : undefined;
 /** ?tried: a release of the port that was brought. */
 let tried: ConsoleTitle["tried"] = wishes.has("tried")
   ? { tested: "0.6.0", version: "0.7.0", ready: true, used: true }
@@ -67,7 +69,7 @@ const consoles = (): ConsoleTitle[] => {
     levels: true, level: drawn[title] ?? "balanced",
     ...(ported.has(title) && (emulated.has(title)
       ? { also: "Port" }
-      : { also: emulator, emulator: "Port", port: true, files: [], menu_key: "F1", ...(tried && { tried }) })),
+      : { also: emulator, emulator: "Port", port: true, files: [], menu_key: "F1", ...(tried && { tried }), ...(former && { former }) })),
   });
   const xbox = ["xbox-boot-rom", "xbox-bios"] as const;
   return [
@@ -321,6 +323,9 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       return undefined as T;
     case "choose_tried":
       if (tried) tried = { ...tried, used: Boolean(args["tried"]) };
+      return undefined as T;
+    case "choose_former":
+      if (former) former = { ...former, used: Boolean(args["former"]) };
       return undefined as T;
     case "remove_tried":
       tried = undefined;

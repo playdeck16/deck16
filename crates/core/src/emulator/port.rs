@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde::Serialize;
+
 use super::picture::Picture;
 use crate::extract::{extract_archive_watched, ExtractLimits};
 use crate::install::common::{fetch, write_error, Scratch, Turn};
@@ -32,6 +34,10 @@ pub(super) const READY: &str = "deck16-ready";
 const KEPT: &str = "deck16-kept";
 /// Beside the program while it is built again: the program as it was.
 const BEFORE: &str = "before";
+/// Beside the mark of a finished release: the user went back from it to the
+/// older build. Says from which release, so that the next one is played by
+/// itself again.
+const WENT_BACK: &str = "deck16-went-back";
 /// In the port's folder: for which state of the port the code lying there
 /// was unpacked.
 const CODE_OF: &str = "deck16-code";
@@ -40,6 +46,17 @@ const OWN_PATCHES_LAID: &str = "deck16-patches-laid";
 /// The little program of ours that has the setup of the port do its work
 /// and tells Deck16 how far it is.
 const DRIVER: &str = "deck16_setup.py";
+
+/// The older build that stayed when a newer release came.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Former {
+    /// Its version, without the changes Deck16 made to it.
+    pub version: String,
+    /// The newer release beside it.
+    pub newer: &'static str,
+    /// The older one is played.
+    pub used: bool,
+}
 
 /// A port, as one of its releases has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +127,10 @@ enum Build {
 /// Unreal Championship 2 since its port was made anew: the program comes
 /// ready to run and reads the disc image itself. For Windows; under Wine on a
 /// Mac the release before was measured and stays.
+///
+/// When a release after this one takes its place, this one has to become part
+/// of [`Port::beside`] first: whoever has only this one would otherwise have
+/// nothing to play until the new one is fetched, and no way back.
 static FINISHED_UC2: Port = Port {
     title: "uc2",
     name: "uc2-recomp",
@@ -463,11 +484,62 @@ impl Port {
 
     /// The build of an older release, where that is what there is to play.
     fn older(&self, data_dir: &Path) -> Option<&'static Port> {
-        if self.tried || !self.is_finished() || self.is_ready(data_dir) {
+        if self.is_ready(data_dir) && !self.went_back(data_dir) {
+            return None;
+        }
+        self.beside(data_dir)
+    }
+
+    /// The build of an older release that is there, played or not.
+    fn beside(&self, data_dir: &Path) -> Option<&'static Port> {
+        if self.tried || !self.is_finished() {
             return None;
         }
         let mut built = PORTS.iter().filter(|port| port.title == self.title);
         built.find(|port| port.is_playable(data_dir))
+    }
+
+    fn went_back(&self, data_dir: &Path) -> bool {
+        let mark = self.root(data_dir).join(WENT_BACK);
+        fs::read_to_string(mark).is_ok_and(|from| from == self.version)
+    }
+
+    /// The older build beside this release, for whoever wants it back.
+    /// `None` as well while another release is played that the user brought:
+    /// from that one the way back leads here first.
+    pub fn former(&self, data_dir: &Path) -> Option<Former> {
+        if !self.is_ready(data_dir) || self.brought(data_dir).is_some() {
+            return None;
+        }
+        let built = self.beside(data_dir)?.built(data_dir)?;
+        let version = built.split_whitespace().next()?.to_owned();
+        Some(Former {
+            version,
+            newer: self.version,
+            used: self.went_back(data_dir),
+        })
+    }
+
+    /// Plays the older build from now on, or the newer release again. Nothing
+    /// is taken away.
+    pub fn choose_former(&self, data_dir: &Path, former: bool) -> io::Result<()> {
+        let mark = self.root(data_dir).join(WENT_BACK);
+        if former {
+            if self.former(data_dir).is_none() {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            return fs::write(mark, self.version);
+        }
+        match fs::remove_file(mark) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// What is played is a build of an older release, with the panel, the
+    /// keys and the settings of that one.
+    pub fn plays_older(&self, data_dir: &Path) -> bool {
+        self.brought(data_dir).is_none() && self.older(data_dir).is_some()
     }
 
     /// Where what came off the disc lies.
@@ -538,7 +610,7 @@ impl Port {
             return false;
         }
         if self.is_finished() {
-            return self.older(data_dir).is_some();
+            return !self.is_ready(data_dir) && self.older(data_dir).is_some();
         }
         self.folder(data_dir).join(READY).is_file()
             && self.program(data_dir).is_file()
@@ -1056,7 +1128,7 @@ impl Port {
     /// Its settings with the picture, and whether they are those of the port
     /// that comes finished.
     fn picture_file(&self, data_dir: &Path) -> Option<(PathBuf, bool)> {
-        if self.is_finished() && !self.is_older(data_dir) {
+        if self.is_finished() && !self.plays_older(data_dir) {
             return Some((super::finished::settings(self.title)?, true));
         }
         Some((settings_folder(self.title)?.join(video(self.title)), false))
@@ -1077,7 +1149,7 @@ impl Port {
 
     /// Whether what is played ends and starts itself again for every map.
     pub fn starts_itself_again(&self, data_dir: &Path) -> bool {
-        !self.is_finished() || self.is_older(data_dir)
+        !self.is_finished() || self.plays_older(data_dir)
     }
 
     /// The process the game runs in now. It starts itself again for every
@@ -1596,7 +1668,7 @@ pub(crate) fn settings_files(title: &str, data_dir: &Path) -> Vec<PathBuf> {
     let Some(port) = Port::known(title) else {
         return Vec::new();
     };
-    if port.is_ready(data_dir) && port.is_finished() {
+    if port.is_ready(data_dir) && port.is_finished() && !port.plays_older(data_dir) {
         let own = super::finished::settings(title);
         return own.into_iter().filter(|path| path.is_file()).collect();
     }

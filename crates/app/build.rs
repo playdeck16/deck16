@@ -42,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "choose_console",
     "choose_console_way",
     "choose_tried",
+    "choose_former",
     "remove_tried",
     "choose_console_picture",
     "show_game",

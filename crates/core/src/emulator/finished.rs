@@ -192,9 +192,27 @@ mod tests {
         assert!(new.is_ready(data) && new.is_playable(data) && !new.is_older(data));
         assert_eq!(new.built(data).as_deref(), Some("0.6.0"));
 
+        // One click leads back, and another one forward again.
+        let former = new.former(data).unwrap();
+        assert_eq!((former.version.as_str(), former.used), ("0.4.0", false));
+        assert_eq!(former.newer, "0.6.0");
+        assert!(!new.plays_older(data) && !new.starts_itself_again(data));
+        new.choose_former(data, true).unwrap();
+        assert!(new.former(data).unwrap().used && new.plays_older(data));
+        assert!(new.is_playable(data) && new.is_ready(data) && !new.is_older(data));
+        assert!(new.starts_itself_again(data));
+        assert_eq!(new.built(data).as_deref(), Some("0.4.0 with 5 changes"));
+        // Cleaning up takes neither of them.
+        crate::tidy::clear(data);
+        assert!(new.is_ready(data) && new.former(data).is_some());
+        new.choose_former(data, false).unwrap();
+        assert_eq!(new.built(data).as_deref(), Some("0.6.0"));
+        assert!(!new.plays_older(data));
+
         // Taken away, the older one is there as before.
         fs::remove_dir_all(new.root(data)).unwrap();
         assert!(new.is_playable(data) && new.is_older(data));
+        assert!(new.former(data).is_none() && new.choose_former(data, true).is_err());
         assert_eq!(fs::read_to_string(old.program(data)).unwrap(), "old");
     }
 

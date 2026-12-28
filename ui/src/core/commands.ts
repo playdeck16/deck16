@@ -143,6 +143,8 @@ export const chooseConsoleWay = (title: string, port: boolean) =>
   call<void>("choose_console_way", { title, port });
 export const chooseTried = (title: string, tried: boolean) =>
   call<void>("choose_tried", { title, tried });
+export const chooseFormer = (title: string, former: boolean) =>
+  call<void>("choose_former", { title, former });
 export const removeTried = (title: string) => call<void>("remove_tried", { title });
 export const chooseConsolePicture = (title: string, picture: ConsolePicture) =>
   call<void>("choose_console_picture", { title, picture });

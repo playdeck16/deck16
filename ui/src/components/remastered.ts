@@ -97,9 +97,27 @@ export const triedSwitch = (app: App, title: string, tried: { tested: string; ve
     }),
   );
 
+/** The newer release of the port, or the older build that stayed beside it. */
+export const formerSwitch = (app: App, title: string, former: { version: string; newer: string; used: boolean }): HTMLElement =>
+  segment<"newer" | "former">(
+    app.text("trial.title"),
+    [{ value: "newer", label: former.newer }, { value: "former", label: former.version }],
+    former.used ? "former" : "newer",
+    (value) => void app.chooseFormer(title, value === "former"),
+  );
+
+/** These need far more than the other consoles: with the graphics of an Intel
+ *  processor they are drawn no finer than on the console, see
+ *  `costly_balanced` in crates/core/src/emulator/set_up.rs. */
+const COSTLY: readonly string[] = ["ut3ps3", "ut3x360"];
+
 /** The line below: what the chosen one is. */
-export const consoleLevelText = (app: App, { level }: ConsoleTitle): string =>
-  app.text(level ? `console.level.${level}` : "console.levelOwn");
+export const consoleLevelText = (app: App, { level, title }: ConsoleTitle): string => {
+  if (!level) return app.text("console.levelOwn");
+  const slow = app.start.modest_graphics && COSTLY.includes(title);
+  if (slow && level !== "original") return app.text(level === "balanced" ? "console.level.balancedSlow" : "console.level.maximumSlow");
+  return app.text(`console.level.${level}`);
+};
 
 /** What a level sets, with the user's own choice for the sound kept. */
 export const levelTuning = (level: Preset, now: Tuning): Tuning =>

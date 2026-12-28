@@ -453,12 +453,30 @@ export function gameView(app: App): View {
       }
       const onWindows = app.start.build.os === "windows";
       // While a build of before is played, what is said of that one holds.
-      const finished = title?.finished === true && !title.again;
+      const finished = title?.finished === true && !title.again && !title.former?.used;
       notes.push(
         title && !running
           ? app.text(!title.port ? "console.playText" : finished ? "console.finishedPlayText" : "console.portPlayText", program)
           : app.text(running ? "game.runningText" : installed.complete ? "game.foundText" : "game.incomplete"),
       );
+      // Above the keys, where it is seen without scrolling.
+      const former = !running && title?.port ? title.former : undefined;
+      if (former) {
+        notes.push(
+          h(
+            "span",
+            {},
+            `${app.text(former.used ? "former.used" : "former.there", { version: former.version })} `,
+            h(
+              "button",
+              { type: "button", class: "link", on: { click: () => void app.chooseFormer(game.id, !former.used) } },
+              former.used
+                ? app.text("versions.forward", { version: former.newer })
+                : app.text("versions.back", { version: former.version }),
+            ),
+          ),
+        );
+      }
       const other = !running && onWindows && app.state.playing;
       if (other) notes.push(app.text("game.otherRuns", { game: app.nameOf(other) }));
       if (installed.complete && !running && onWindows) notes.push(app.wayOut);
@@ -471,6 +489,7 @@ export function gameView(app: App): View {
         notes.push([app.text("console.mouse"), game.id === "dc" && app.text(held), game.id === "ut3ps3" && app.text("console.mouseMenus")].filter(Boolean).join(" "));
       }
       if (game.id === "ut3ps3" && !running && onWindows) notes.push(app.text("console.firstStart"));
+      if (game.id === "ut3ps3" && !running) notes.push(app.text("console.ps3Keys"));
       if (title?.port && !running) notes.push(app.text(finished ? "console.finishedKeys" : "console.portKeys"));
       if (title?.kept && !running) notes.push(app.text("console.portKept"));
       // Built before Deck16 improved it: it plays as it is, and whoever wants
@@ -892,6 +911,9 @@ export function gameView(app: App): View {
         if (changed.has("game")) shownSide = "play";
         swapBox();
         putInfo();
+        // What was read of the game before says nothing about where this one
+        // begins.
+        if (changed.has("game")) info.scrollTop = 0;
         void putOnline();
       } else if (["installed", "consoles", "playing", "leaving", "styles", "levels", "recording"].some((part) => changed.has(part as "styles"))) putInfo();
       else if (changed.has("installing")) {

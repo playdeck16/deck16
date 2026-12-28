@@ -11,7 +11,7 @@ import { MEASURE_GAMES, measureRows } from "../components/measure.ts";
 import { expertRows } from "../components/expert.ts";
 import { countsPictures, FINE_GAMES, fineGroups } from "../components/fine.ts";
 import { button, segment } from "../components/controls.ts";
-import { consoleLevelText, consoleSwitch, LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset, triedSwitch } from "../components/remastered.ts";
+import { consoleLevelText, consoleSwitch, formerSwitch, LEVEL_GAMES, levelChoices, levelOf, levelSwitch, levelTuning, openRemastered, type Preset, triedSwitch } from "../components/remastered.ts";
 import { askToRemove } from "../components/uninstall.ts";
 import type { Screen } from "../core/types.ts";
 import { systemOf } from "../data/titles.ts";
@@ -102,7 +102,11 @@ export function gameSettingsView(app: App): View {
       const known = game.availability.kind === "available" ? game.availability.build.version_name.replace(/^v/, "") : "";
       start.push(row(app.text("game.patch"), app.text("trial.text"), triedSwitch(app, game.id, { ...patch, tested: known })));
     }
-    if (tried) start.push(row(app.text("trial.title"), app.text("trial.text"), triedSwitch(app, game.id, tried)));
+    const former = installed && title?.port ? title.former : undefined;
+    // The one without the user's release is the one that is really played.
+    if (tried) start.push(row(app.text("trial.title"), app.text("trial.text"), triedSwitch(app, game.id, { ...tried, tested: former?.used ? former.version : tried.tested })));
+    // Not while it runs: its files are in use.
+    if (former && !running) start.push(row(app.text("trial.title"), app.text("former.text"), formerSwitch(app, game.id, former)));
     const screen = app.state.gameScreens[game.id];
     start.push(
       row(
@@ -231,7 +235,8 @@ export function gameSettingsView(app: App): View {
     update: (_, changed) => {
       const watched = ["game", "boxes", "styles", "levels", "consoles", "installed", "playing", "gameScreens", "rawInput", "voiceChat"] as const;
       if (watched.some((key) => changed.has(key))) {
-        const scrolled = element.scrollTop;
+        // Another game begins at the top, the same one stays where it is.
+        const scrolled = changed.has("game") ? 0 : element.scrollTop;
         draw();
         element.scrollTop = scrolled;
       }

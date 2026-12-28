@@ -8,6 +8,11 @@
 //! 16 GB, the game over the whole of it. Over 60 they are the average of its
 //! runs.
 //!
+//! Those of Windows were counted on a laptop with nothing but the graphics of
+//! its processor (Intel UHD 620, 1920 x 1080), in a fight with bots, each the
+//! average of a run: the slowest and the quickest of the levels that suit such
+//! a machine, without Maximum where that is meant for a card of its own.
+//!
 //! * `perfect`: a steady 60 pictures a second, and nothing wrong with it.
 //! * `great`: 30 and more, or small faults that do not matter for playing.
 //! * `playable`: it stutters or shows faults, and can be played all the same.

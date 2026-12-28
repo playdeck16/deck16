@@ -54,13 +54,14 @@ export function appSettings(app: App): HTMLElement {
     h("p", { class: "lead" }, app.text("settings.lead")),
     block(app.text("settings.look"), look(app)),
     block(app.text("pad.title"), controllerRows(app)),
+    // In the open: a way back nobody finds is none.
+    block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
     block(app.text("storage.title"), storageRows(app)),
     h(
       "details",
       { class: "block more-about" },
       h("summary", {}, app.text("about.title"), h("span", {}, versionText(app))),
       about(app),
-      block(app.text("versions.title"), h("p", { class: "note" }, app.text("versions.text")), versionRows(app)),
       block(app.text("connections.title"), connections(app)),
     ),
   );

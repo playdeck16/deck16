@@ -122,6 +122,18 @@ fn costly(title: &str) -> bool {
     Emulator::for_title(title).is_some_and(|emulator| COSTLY.contains(&emulator.id.as_str()))
 }
 
+/// How many times as fine such a one draws in the middle level. With what
+/// Intel builds into its processors only as fine as the console: Unreal
+/// Tournament 3 of the PS3 showed 31 pictures a second that way on a UHD
+/// 620, and 17 drawn twice as fine.
+fn costly_balanced(modest: bool) -> u32 {
+    if modest {
+        1
+    } else {
+        2
+    }
+}
+
 /// Whether the graphics chip here has enough to spare for them. Measured
 /// with an M1 Pro of 16 cores: Unreal Tournament 3 of both consoles, drawn
 /// twice as fine, keeps its 60 in a fight and takes 6 to 11 of the 16
@@ -212,6 +224,9 @@ pub struct TitleState {
     /// Another release of its port that the user brought.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tried: Option<super::trial::TriedState>,
+    /// The older build of its port that stayed beside a newer release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub former: Option<super::port::Former>,
     /// How finely it is drawn can be chosen.
     pub levels: bool,
     /// What is chosen, unless the player set it in the game itself.
@@ -527,6 +542,7 @@ impl Consoles {
                         finished: false,
                         also: port.map(|port| port.name),
                         tried: None,
+                        former: None,
                         levels: SHARPER.iter().chain(&COSTLY).any(|id| *id == emulator.id),
                         level: Some(self.picture(title)),
                         needs_pad: ONLY_PADS.contains(&emulator.id.as_str())
@@ -543,13 +559,14 @@ impl Consoles {
                             finished: port.is_finished(),
                             system_software: false,
                             // Its own settings, in the game.
-                            menu_key: (!port.is_finished() || port.is_older(data_dir))
+                            menu_key: (!port.is_finished() || port.plays_older(data_dir))
                                 .then_some("F1"),
                             port: true,
                             also: Some(&emulator.name),
                             levels: true,
                             level: port.picture(data_dir),
                             tried: super::trial::state(title, data_dir),
+                            former: port.former(data_dir),
                             // The ports take mouse and keyboard as well.
                             needs_pad: false,
                             ..state
@@ -745,6 +762,7 @@ impl Consoles {
             Picture::Balanced => balanced,
             Picture::Maximum => maximum,
         };
+        let twice = costly_balanced(crate::card::is_modest());
         // Of the console's 480 lines, or a few less.
         let times = of("1", "3", "5");
         match emulator.id.as_str() {
@@ -918,7 +936,11 @@ impl Consoles {
                         // the clock, so it plays no faster.
                         ("Video", "Vblank Rate", "120"),
                         // In percent of the 720 lines of the console.
-                        ("Video", "Resolution Scale", of("100", "200", "300")),
+                        (
+                            "Video",
+                            "Resolution Scale",
+                            of("100", &(twice * 100).to_string(), "300"),
+                        ),
                     ],
                 )
             }
@@ -940,7 +962,8 @@ impl Consoles {
                         format!("\"{profile}\""),
                     ),
                 ];
-                let scale = of("1", "2", "3");
+                let twice = twice.to_string();
+                let scale = of("1", &twice, "3");
                 for key in ["draw_resolution_scale_x", "draw_resolution_scale_y"] {
                     values.push(("GPU", key, scale.to_owned()));
                 }
@@ -1362,8 +1385,13 @@ fn rpcs3_controller(beside: &Path, pad: Option<&str>) -> io::Result<()> {
             format!("{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: {handler}\n  Device: \"{device}\"\n")
         }
         None => {
-            // What the game does with the same keys on its own keyboard.
-            const PRESSED: [(&str, &str); 18] = [
+            // What the game does with the same keys on its own keyboard, by
+            // the list of its buttons on the disc (COALESCED.INI): L2 holds
+            // the weapons open, R2 takes the next one, R3 the best, L3 jumps
+            // like Cross, down on the cross plays dead. No button crouches.
+            // R1 fires and L1 does so the other way, as the mouse does by
+            // itself; in the menus they turn the pages.
+            const PRESSED: [(&str, &str); 19] = [
                 ("Start", "Tab"),
                 ("Cross", "Return,Space"),
                 ("Circle", "Esc"),
@@ -1371,26 +1399,26 @@ fn rpcs3_controller(beside: &Path, pad: Option<&str>) -> io::Result<()> {
                 ("Triangle", "M"),
                 ("Select", "F1"),
                 ("Left", "Left"),
-                ("Down", "Down"),
+                ("Down", "Down,F"),
                 ("Right", "Right"),
                 ("Up", "Up"),
                 ("Left Stick Left", "A"),
                 ("Left Stick Down", "S"),
                 ("Left Stick Right", "D"),
                 ("Left Stick Up", "W"),
+                ("L1", "PgUp"),
                 ("L2", "Q"),
-                ("L3", "C"),
+                ("R1", "PgDown"),
                 ("R2", "R"),
-                ("R3", "F"),
+                ("R3", "G"),
             ];
-            const LEFT_ALONE: [&str; 7] = [
+            const LEFT_ALONE: [&str; 6] = [
                 "Right Stick Left",
                 "Right Stick Down",
                 "Right Stick Right",
                 "Right Stick Up",
                 "PS Button",
-                "R1",
-                "L1",
+                "L3",
             ];
             let mut text = format!(
                 "{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n"
@@ -2666,6 +2694,7 @@ mod tests {
         assert!(text().contains("    Left Stick Up: W\n"));
         assert!(text().contains("    Right Stick Up: \"\"\n"));
         assert!(!text().contains(": X\n"));
+        assert!(text().contains("    L3: \"\"\n") && text().contains("    R1: PgDown\n"));
         rpcs3_controller(dir.path(), Some("DualSense Wireless Controller")).unwrap();
         assert!(text().ends_with("Handler: DualSense\n  Device: \"DualSense Pad #1\"\n"));
         rpcs3_controller(dir.path(), Some("Xbox Wireless Controller")).unwrap();
@@ -3175,6 +3204,11 @@ mod tests {
         assert!(fs::read_to_string(&file)
             .unwrap()
             .contains("Enabled: false"));
+    }
+
+    #[test]
+    fn a_weak_chip_draws_the_middle_level_as_the_console_did() {
+        assert_eq!((costly_balanced(true), costly_balanced(false)), (1, 2));
     }
 
     #[test]

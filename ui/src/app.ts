@@ -767,6 +767,24 @@ export class App {
     if (waitsForTrial(this.state.consoles[title])) this.install(title);
   }
 
+  /** Plays the older build of a port that stayed beside a newer release, or
+   *  that release again. */
+  async chooseFormer(title: string, former: boolean): Promise<void> {
+    if (this.#swapping) return;
+    this.#swapping = true;
+    try {
+      await commands.chooseFormer(title, former);
+      const now = this.state.consoles[title]?.former;
+      if (now) toast(this.text("former.done", { game: this.nameOf(title), version: former ? now.version : now.newer }));
+    } catch (thrown) {
+      toast(this.errorText(thrown));
+      // The switch shows the click already: back to what is so.
+      this.store.set({ consoles: { ...this.state.consoles } });
+    }
+    this.#swapping = false;
+    await this.refreshInstalled();
+  }
+
   async removeTried(title: string): Promise<void> {
     if (this.#swapping) return;
     this.#swapping = true;

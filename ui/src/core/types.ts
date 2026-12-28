@@ -426,6 +426,8 @@ export interface ConsoleTitle {
   also?: string;
   /** Another release of its port that the user brought. */
   tried?: { tested: string; version: string; ready: boolean; used: boolean };
+  /** The older build of its port that stayed beside a newer release. */
+  former?: { version: string; newer: string; used: boolean };
   /** How finely it is drawn can be chosen. */
   levels: boolean;
   /** What is chosen; nothing where the player set it in the game itself. */

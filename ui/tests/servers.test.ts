@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import type { Answer, Facts, Server } from "../src/core/types.ts";
 import {
-  choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, modeOf, modesOf, readable, underHubs,
+  choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, modeOf, modesOf, passwordFits, readable, underHubs,
 } from "../src/data/servers.ts";
 
 const server = (address: string, changes: Partial<Server> = {}): Server => ({
@@ -102,4 +102,11 @@ test("a search finds players, and friends are found without one", () => {
   // Two letters are in too many names.
   assert.equal(names(choose(list, { ...DEFAULT_WISHES, search: "xa" }, none)), "");
   assert.deepEqual(friendsOnline(list, ["Xan", "Malcolm"]).map(({ name }) => name), ["Xan"]);
+});
+
+test("only passwords the games can be told are taken", () => {
+  for (const word of ["", "geheim", "100%", "A1!$&'()*+,.;<>@[]^_`{|}~"]) assert.ok(passwordFits(word), word);
+  for (const word of ["a b", "a?b", "a#b", "a/b", "a:b", "a\\b", 'a"b', "a\tb", "a\n", "ä", "x,LOG=Engine.u", "x-log", "a".repeat(61)]) {
+    assert.ok(!passwordFits(word), word);
+  }
 });

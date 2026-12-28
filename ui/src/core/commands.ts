@@ -5,7 +5,7 @@
 import { call, callAndFollow } from "./bridge.ts";
 import type {
   RemovalPlan,
-  Answer, Brought, ComponentState, ConsolePicture, ConsoleTitle, DiscRead, ErrorInfo, GameEnd, InsertedDisc, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerFiles, ServerFilesProgress, ServerList, Storage,
+  Answer, Brought, ComponentState, ConsolePicture, ConsoleTitle, DiscRead, Entered, ErrorInfo, GameEnd, InsertedDisc, InstallPlan, InstallProgress, Installed, News, PackSearch, Profile, SavedServers, Screen, ServerFiles, ServerFilesProgress, ServerList, Storage,
   Extra, Find, Looking, ForServer, ModBringer, ModDetails, ModEntry, ModLibrary, ModOutcome, ModProgress, ModsFound, ModWish,
   Settings, Soundtrack, Start, Style, Styles, Tuning, Visit,
 } from "./types.ts";
@@ -80,6 +80,12 @@ export const savedServers = (game: string) => call<SavedServers>("saved_servers"
 
 export const setFavourite = (game: string, address: string, favourite: boolean) =>
   call<SavedServers>("set_favourite", { game, address, favourite });
+
+/** Takes an address the user typed in, and asks the server there for its name. */
+export const enterServer = (game: string, typed: string) => call<Entered>("enter_server", { game, typed });
+
+export const forgetServer = (game: string, address: string) =>
+  call<SavedServers>("forget_server", { game, address });
 
 export const installedGames = () => call<Installed[]>("installed_games");
 
@@ -231,6 +237,8 @@ export interface QuickStart {
 
 /** What a game begins with: a map, or a mod that is a game of its own. */
 export interface First {
+  /** For a server that asks for one. */
+  password?: string;
   map?: Beginning;
   own?: string;
   /** A recorded match to watch. */

@@ -6,6 +6,7 @@
 import type { App } from "../app.ts";
 import { copyText } from "../components/clipboard.ts";
 import { button, segment } from "../components/controls.ts";
+import { enterServer } from "../components/enter-server.ts";
 import { fetchMissing, fetchMod, ownedFrom } from "../components/mod-work.ts";
 import { watchPlace } from "../components/place.ts";
 import { toast } from "../components/toast.ts";
@@ -13,7 +14,7 @@ import * as commands from "../core/commands.ts";
 import type { ErrorInfo, ForServer, Hosted, Piece, SavedServers, ServerFiles, ServerFilesProgress, ServerList, Visit } from "../core/types.ts";
 import {
   byKind, choose, DEFAULT_WISHES, type Entry, flag, friendsOnline, HUB, isHub, isSilent, mapOf, modeOf, modesOf, nameOf,
-  NAME_LENGTH, type Order, peopleFound, pingOf, placesOf, playersOf, readable, type Show, underHubs, type Wishes,
+  NAME_LENGTH, type Order, passwordFits, peopleFound, pingOf, placesOf, playersOf, readable, type Show, underHubs, type Wishes,
 } from "../data/servers.ts";
 import { EXTRAS, type Game } from "../data/games.ts";
 import { MEETINGS } from "../data/community.ts";
@@ -37,6 +38,8 @@ const MANY = 10;
 
 // Kept while the app runs, so that coming back finds everything as it was.
 const wishes = new Map<string, Wishes>();
+/** The passwords typed in, by game and address. Written down nowhere. */
+const passwords = new Map<string, string>();
 
 /** Changes that matter for the details of a server. */
 const REACT = ["installed", "playing", "wanted", "friends"] as const;
@@ -154,7 +157,7 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
   const entries = new Map<string, Entry>();
   const rows = new Map<string, Row>();
   let list: ServerList | null = null;
-  let saved: SavedServers = { favourites: [], recent: [] };
+  let saved: SavedServers = { favourites: [], recent: [], typed: [] };
   let favourites: ReadonlySet<string> = new Set();
   // Of XMP a handful of servers is left, mostly empty: all of them are shown.
   let wish: Wishes = wishes.get(game) ?? { ...DEFAULT_WISHES, ...(game === "unreal2" && { show: "all" }) };
@@ -319,7 +322,8 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
       const matches = matchesIn(address).length;
       map.textContent = matches > 0 ? app.text("servers.matches", { count: matches }) : mapOf(now);
       const [here, places] = [playersOf(now), placesOf(now)];
-      players.textContent = `${here}/${places}`;
+      // Nothing is known of a server typed in that says nothing.
+      players.textContent = here + places > 0 ? `${here}/${places}` : "";
       players.classList.toggle("some", here > 0);
       players.classList.toggle("full", here > 0 && here >= places);
       const took = pingOf(now);
@@ -500,6 +504,8 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
       }
     };
     add(shown.slice(first, first + count));
+    // Nobody else says whether there are people on these.
+    add([...saved.typed, ...saved.favourites].flatMap(({ address }) => entries.get(address) ?? []));
     add([...entries.values()].filter((entry) => playersOf(entry) > 0));
     return [...wanted];
   }
@@ -595,16 +601,37 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
     for (const server of fresh.servers) {
       entries.set(server.address, { ...known.get(server.address), server });
     }
-    // A favourite can be away from the list and still be there.
-    for (const { address, name } of saved.favourites) {
+    addSaved(known);
+    drawModes();
+    draw();
+    wake();
+  }
+
+  /** A favourite can be away from the list and still be there, and an address
+   *  typed in was never on it. */
+  function addSaved(known: ReadonlyMap<string, Entry>): void {
+    for (const { address, name } of [...saved.typed, ...saved.favourites]) {
       if (!entries.has(address)) {
         const server = { address, name, map: "", mode: "", country: "", players: 0, max_players: 0 };
         entries.set(address, known.get(address) ?? { server });
       }
     }
-    drawModes();
-    draw();
-    wake();
+  }
+
+  /** Only those the core knows may be asked; one that is not spoils the round
+   *  for the others. */
+  function dropUnknown(): void {
+    const known = new Set([...(list?.servers ?? []), ...saved.typed, ...saved.favourites].map(({ address }) => address));
+    for (const address of entries.keys()) {
+      if (known.has(address)) continue;
+      entries.delete(address);
+      rows.delete(address);
+    }
+    if (!chosen || known.has(chosen) || saved.recent.some(({ address }) => address === chosen)) return;
+    chosen = null;
+    visit = null;
+    visitProblem = null;
+    drawDetails();
   }
 
   function takeSaved(now: SavedServers): void {
@@ -723,11 +750,13 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
       return;
     }
     const facts = visit?.facts ?? entry?.answer?.facts;
-    const name = entry ? nameOf(entry) : (saved.recent.find((s) => s.address === address)?.name ?? address);
+    const name = entry
+      ? nameOf(entry)
+      : ([...saved.recent, ...saved.typed].find((s) => s.address === address)?.name ?? address);
     const map = facts?.map || entry?.server.map || "";
     const title = facts?.map_title || entry?.server.map_title || "";
     const country = entry?.server.country ?? "";
-    const line = (label: TextKey, value: string | number | null | undefined) =>
+    const line = (label: TextKey, value: string | number | null | undefined | false) =>
       value ? h("div", {}, h("dt", {}, app.text(label)), h("dd", {}, String(value))) : null;
     const { playing } = app.state;
     const ready = app.canVisit(game);
@@ -753,7 +782,7 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
         line("servers.state", hosted && app.text(STATES[hosted.state])),
         line("servers.points", hosted?.score),
         line("servers.mode", modeOf(hosted ? entry!.server.mode : facts?.mode || entry?.server.mode || "")),
-        entry && line("servers.players", `${playersOf(entry)}/${placesOf(entry)}`),
+        entry && line("servers.players", playersOf(entry) + placesOf(entry) > 0 && `${playersOf(entry)}/${placesOf(entry)}`),
         line("servers.ping", visit ? `${visit.ping} ms` : entry && pingOf(entry) ? `${pingOf(entry)} ms` : null),
         line("servers.country", country && `${flag(country)} ${countryName(country)}`),
         line("servers.version", facts?.version),
@@ -797,13 +826,14 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
                 ? app.text(app.hasServerPart(game) ? "game.incomplete" : "xmp.text")
                 : app.text("servers.notInstalled", { game: gameName }),
           ),
+      asksForPassword(address, facts?.password) ? passwordLine(address, facts?.password === true) : null,
       entry && isHub(entry) ? h("p", { class: "note" }, app.text("servers.hubsLead")) : null,
       needsList(address),
       hosted?.netcode_plus ? netcodeNote() : null,
       openMatches(address),
-      facts?.password ? h("p", { class: "note" }, icon("lock", 13), app.text("servers.password")) : null,
       visitProblem &&
-        h("p", { class: "note" }, i18n.code("error", visitProblem.code) ?? app.text("error.unknown")),
+        h("p", { class: "note" }, i18n.code("error", visitProblem.code) ?? app.text("error.unknown"),
+          visitProblem.code === "server-silent" ? ` ${app.text("servers.silentTry")}` : ""),
       people(),
       visit && visit.mutators.length > 0
         ? h("p", { class: "note mutators" }, h("b", {}, app.text("servers.mutators")), visit.mutators.join(", "))
@@ -822,9 +852,58 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
         address,
       ),
     ];
+    // Moving the field takes the focus away from somebody who types there.
+    const typing = document.activeElement === password;
+    const [from, to] = [password.selectionStart, password.selectionEnd];
     details.replaceChildren(...parts.filter((part) => part !== null));
+    if (typing && details.contains(password)) {
+      password.focus({ preventScroll: true });
+      password.setSelectionRange(from, to);
+    }
     const now = details.querySelector(".people");
     if (now) now.scrollTop = scrollTop;
+  }
+
+  const keyOf = (address: string) => `${game} ${address}`;
+
+  /** One field for all servers, drawn anew with each answer of the server. */
+  const password = h("input", {
+    type: "password",
+    class: "line-field",
+    autocomplete: "off",
+    maxlength: "60",
+    placeholder: app.text("servers.enterPassword"),
+    "aria-label": app.text("servers.enterPassword"),
+    on: {
+      input: () => {
+        if (chosen) keepPassword(chosen, password.value);
+      },
+      keydown: ({ key }) => {
+        if (key === "Enter" && chosen) void join(chosen);
+      },
+    },
+  });
+
+  function keepPassword(address: string, word: string): void {
+    if (word) passwords.set(keyOf(address), word);
+    else passwords.delete(keyOf(address));
+  }
+
+  /** Also where the server does not say so, but the user typed it in or is
+   *  about to type a password. */
+  const asksForPassword = (address: string, says: boolean | null | undefined): boolean =>
+    says === true || passwords.has(keyOf(address)) || document.activeElement === password ||
+    (typeof says !== "boolean" && [...saved.typed, ...saved.favourites, ...saved.recent].some((known) => known.by_hand && known.address === address));
+
+  function passwordLine(address: string, says: boolean): HTMLElement {
+    const word = passwords.get(keyOf(address)) ?? "";
+    if (password.value !== word) password.value = word;
+    return h(
+      "div",
+      { class: "server-password" },
+      says && h("p", { class: "note" }, icon("lock", 13), app.text("servers.password")),
+      password,
+    );
   }
 
   const toServer = (address: string, name: string) =>
@@ -858,7 +937,8 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
   function people(): HTMLElement | null {
     if (!visit) return visitProblem ? null : h("p", { class: "note" }, app.text("servers.asking"));
     if (visit.players.length === 0) {
-      const some = (visit.facts.players ?? 0) > 0;
+      // One that does not say how many there are does not say "nobody".
+      const some = visit.facts.players !== 0;
       return h("p", { class: "note" }, app.text(some ? "servers.noNames" : "servers.empty"));
     }
     const sorted = [...visit.players].sort((a, b) => b.score - a.score);
@@ -1117,7 +1197,9 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
   async function toggleFavourite(address: string): Promise<void> {
     try {
       takeSaved(await commands.setFavourite(game, address, !favourites.has(address)));
-      if (alive()) draw();
+      if (!alive()) return;
+      dropUnknown();
+      draw();
     } catch (thrown) {
       toast(app.errorText(thrown));
     }
@@ -1125,6 +1207,11 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
 
   async function join(address: string, watch = false): Promise<void> {
     if (!app.canVisit(game) || preparing) return;
+    const word = passwords.get(keyOf(address)) ?? "";
+    if (!passwordFits(word)) {
+      toast(app.text("error.server-password-wrong"));
+      return;
+    }
     // Loading first is quicker than what the server sends, and shows how far
     // it is. Without it the game fetches everything itself, as ever.
     if (chosen === address && (filesFor(address) || missingFor(address).length > 0)) {
@@ -1132,9 +1219,36 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
       if (stopped) return;
     }
     if (!alive() || !app.canVisit(game)) return;
-    await app.play(game, address, watch);
+    await app.play(game, address, watch, null, word ? { password: word } : {});
     if (!alive()) return;
     takeSaved(await commands.savedServers(game));
+  }
+
+  /** The way to a server that is on no list. */
+  function enter(): void {
+    const cannot = app.canVisit(game)
+      ? null
+      : app.state.playing !== null
+        ? app.text("servers.playing")
+        : app.state.installed[game]
+          ? app.text(app.hasServerPart(game) ? "game.incomplete" : "xmp.text")
+          : app.text("servers.notInstalled", { game: gameName });
+    const changed = (now: SavedServers) => {
+      if (!alive()) return;
+      takeSaved(now);
+      addSaved(entries);
+      dropUnknown();
+      draw();
+      wake();
+    };
+    enterServer(app, game, saved, cannot, life.signal, ({ address, saved: now, password: word, join: straight }) => {
+      changed(now);
+      keepPassword(address, word);
+      if (chosen === address) void look();
+      else pick(address);
+      drawDetails();
+      if (straight) void join(address);
+    }, changed);
   }
 
   async function goQuick(): Promise<void> {
@@ -1203,6 +1317,12 @@ function serverPage(app: App, { id: game, name: itsName }: Game, ofPc: boolean) 
         h(
           "div",
           { class: "servers-ways" },
+          button({
+            label: app.text("servers.enter"),
+            icon: "globe",
+            tip: app.text("servers.enterTip"),
+            onClick: enter,
+          }),
           button({
             label: app.text("servers.refresh"),
             icon: "again",

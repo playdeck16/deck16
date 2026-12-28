@@ -93,7 +93,7 @@ const PRE_ALPHA: (u64, &str, &str) = (
 /// textures on it, and allowed the disc to be given away like the first.
 /// They fit every server. The packs players made lie where a program may not
 /// fetch them; those the user brings.
-const SHARP_DISC: (u64, &str, &str) = (
+pub(crate) const SHARP_DISC: (u64, &str, &str) = (
     584_417_280,
     "d95d8ee1cf95562ee023fd54035ec8813d4275f63d1847423220986edc8d00d8",
     "https://archive.org/download/ut-goty/UT_GOTY_CD2.iso",

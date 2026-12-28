@@ -156,6 +156,20 @@ pub fn all(catalog: &Catalog) -> Vec<Known> {
             add(name_in(url), size, sha256, Part::Emulator, port.name, None);
         }
     }
+    // The newer release of one of them, which is only fetched on Windows.
+    let port = crate::emulator::port::Port::newest_of_uc2();
+    for (size, sha256, url) in port.files() {
+        add(
+            name_in(url),
+            size,
+            sha256,
+            Part::Emulator,
+            port.name,
+            Some(Os::Windows),
+        );
+    }
+    let (size, sha256, url) = crate::install::own::SHARP_DISC;
+    add(name_in(url), size, sha256, Part::Disc, "ut99", None);
     for (name, (size, sha256, url)) in crate::wine::files() {
         add(
             name_in(url),
@@ -304,6 +318,27 @@ mod tests {
             of: "x".to_owned(),
             systems: systems.to_vec(),
             preview: false,
+        }
+    }
+
+    #[test]
+    fn what_a_game_fetches_later_is_known_when_it_is_brought() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = crate::catalog::CatalogStore::new(dir.path())
+            .look(crate::catalog::bundled_catalog())
+            .unwrap()
+            .verified
+            .catalog;
+        let all = all(&catalog);
+        let named = |name: &str| all.iter().find(|known| known.name == name).unwrap();
+        let port = named("UC2Recomp-v0.6.0-Windows-x64.zip");
+        assert!(port.is_for(Os::Windows) && !port.is_for(Os::Macos));
+        assert_eq!(named("UT_GOTY_CD2.iso").of, "ut99");
+        // Whatever system this runs on, its ports are among them.
+        for title in ["uc", "uc2"] {
+            for (_, sha256, _) in crate::emulator::port::Port::known(title).unwrap().files() {
+                assert!(all.iter().any(|known| known.sha256 == sha256), "{title}");
+            }
         }
     }
 

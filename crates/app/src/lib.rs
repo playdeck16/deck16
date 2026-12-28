@@ -47,7 +47,7 @@ use deck16_core::paths::data_dir;
 use deck16_core::play::Installed;
 use deck16_core::quick::Beginning;
 use deck16_core::screen::{Display, Screens};
-use deck16_core::servers::{ahead, Answer, SavedServers, ServerList, Visit};
+use deck16_core::servers::{ahead, Answer, Entered, SavedServers, ServerList, Visit};
 use deck16_core::settings::Settings;
 use deck16_core::style::{Profile, Style, Tuning};
 use deck16_core::vault::VaultError;
@@ -230,6 +230,25 @@ fn set_favourite(
     favourite: bool,
 ) -> Result<SavedServers, ErrorInfo> {
     shell.set_favourite(&game, &address, favourite)
+}
+
+/// Takes an address the user typed in.
+#[tauri::command(async)]
+fn enter_server(
+    shell: State<'_, Shell>,
+    game: String,
+    typed: String,
+) -> Result<Entered, ErrorInfo> {
+    shell.enter_server(&game, &typed)
+}
+
+#[tauri::command(async)]
+fn forget_server(
+    shell: State<'_, Shell>,
+    game: String,
+    address: String,
+) -> Result<SavedServers, ErrorInfo> {
+    shell.forget_server(&game, &address)
 }
 
 #[tauri::command(async)]
@@ -1884,6 +1903,8 @@ pub fn run() {
             quick_server,
             saved_servers,
             set_favourite,
+            enter_server,
+            forget_server,
             installed_games,
             install_plan,
             choose_disc,

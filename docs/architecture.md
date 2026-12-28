@@ -115,6 +115,7 @@ codes. `ui/` is the interface. The set of commands is the contract:
 | `server_list`, `stored_servers` | The servers of a game; the first asks the master servers if the list is old enough |
 | `ping_servers`, `visit_server`, `quick_server` | Ask servers from the list how they are, or find a good one |
 | `saved_servers`, `set_favourite` | Favourites and the servers joined last |
+| `enter_server`, `forget_server` | Takes the address of a server the user typed in, or forgets it |
 | `installed_games`, `play` | Finds games, starts one, if wanted on a server from the list |
 | `consoles`, `choose_console` | The console titles that can be played here with what is missing, and choosing files for one, which then count as dropped |
 | `free_space` | The room that is free on the disk where Deck16 keeps its things, for the list of dropped files: each find says what it needs |
@@ -174,6 +175,10 @@ them wishes of 333networks, live in the core, so no interface can break them:
   interface asks. Without a connection the last list is shown with its time.
 * Only servers from the list are asked, never private or local addresses, at
   most 20 at once, each with one second to answer.
+* An address the user types in is the one way to a server that is on no list
+  (`typed.rs`). It is read strictly before anything is asked there, may be in
+  the same house, and stays out of the log. A password goes to the game and is
+  kept nowhere.
 * Names and everything else a server sends is foreign text. It is cut to a
   sensible length, freed of control characters and never treated as HTML.
 * Bots are recognised by a ping of zero, because the answers do not name them.

@@ -616,3 +616,120 @@
   width: 100%;
   font-variant-numeric: tabular-nums;
 }
+
+/* ------------------------------------------------- an address typed in */
+
+.line-field {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 13px;
+  font: 16px/1.2 var(--text);
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.05);
+  border: 1px solid var(--line);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.line-field:focus {
+  background: rgb(255 255 255 / 0.12);
+  outline: none;
+}
+
+.line-field::placeholder {
+  color: var(--mute);
+}
+
+.enter-server {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.enter-server > label:not(.check) {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.enter-server > * {
+  margin: 0;
+}
+
+.typed-known {
+  margin-top: 22px;
+}
+
+.typed-known b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mute);
+}
+
+.typed-servers {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.typed-servers li {
+  display: flex;
+  gap: 6px;
+}
+
+.typed-server {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 12px;
+  text-align: left;
+  background: rgb(255 255 255 / 0.05);
+}
+
+.typed-server span,
+.typed-server small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.typed-server small {
+  flex: none;
+  max-width: 60%;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.typed-forget {
+  flex: none;
+  width: 38px;
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+  background: rgb(255 255 255 / 0.05);
+}
+
+.typed-server:hover,
+.typed-forget:hover {
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.12);
+}
+
+.server-password {
+  display: grid;
+  gap: 8px;
+}
+
+.server-password .note {
+  margin: 0;
+}
+
+.server-password .line-field {
+  padding: 9px 11px;
+  font-size: 14px;
+}

@@ -168,7 +168,7 @@ export interface Rated {
 // Defined in crates/core/src/servers and play.rs.
 
 export interface Server {
-  /** `ip:port`, identifies the server. */
+  /** `ip:port`, or `name:port` for one typed in. Identifies the server. */
   address: string;
   name: string;
   map: string;
@@ -247,11 +247,22 @@ export interface Visit {
 export interface SavedServer {
   address: string;
   name: string;
+  /** Its address was typed in. */
+  by_hand?: boolean;
 }
 
 export interface SavedServers {
   favourites: SavedServer[];
   recent: SavedServer[];
+  /** The last addresses typed in, newest first. */
+  typed: SavedServer[];
+}
+
+/** What came of an address the user typed in. */
+export interface Entered {
+  /** How the server is called from now on. */
+  address: string;
+  saved: SavedServers;
 }
 
 export interface Installed {

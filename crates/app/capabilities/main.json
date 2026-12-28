@@ -18,6 +18,8 @@
     "allow-quick-server",
     "allow-saved-servers",
     "allow-set-favourite",
+    "allow-enter-server",
+    "allow-forget-server",
     "allow-installed-games",
     "allow-install-plan",
     "allow-choose-disc",

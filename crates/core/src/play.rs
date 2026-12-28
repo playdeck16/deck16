@@ -26,6 +26,8 @@ pub enum PlayError {
     NoData(String),
     #[error("the key of {0} is missing")]
     NoKey(String),
+    #[error("the games cannot be told a password with these signs")]
+    BadPassword,
     #[error("{0} is already running")]
     AlreadyRunning(String),
     #[error("{path} cannot be started: {source}")]
@@ -41,6 +43,7 @@ stable_codes! {
         PlayError::NotInstalled(_) => "game-not-installed",
         PlayError::NoData(_) => "game-data-missing",
         PlayError::NoKey(_) => "key-missing",
+        PlayError::BadPassword => "server-password-wrong",
         PlayError::AlreadyRunning(_) => "game-already-running",
         PlayError::CannotStart { .. } => "game-not-started",
     }
@@ -588,24 +591,64 @@ fn app_version(executable: &Path) -> Option<String> {
 }
 
 /// How to go to a server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Visitor {
     pub server: SocketAddrV4,
     /// Only watch. Takes no place from the players.
     pub watch: bool,
+    /// For a server that asks for one.
+    pub password: Option<Password>,
+}
+
+/// The password of a server, as the user typed it. It is written down
+/// nowhere, also not in the log.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Password(String);
+
+impl Password {
+    pub fn new(password: impl Into<String>) -> Self {
+        Password(password.into())
+    }
+
+    /// Whether the games can be told it. They end an option at some signs,
+    /// and take the whole address for wrong if one of others is in it. They
+    /// also look for switches of their own, `-word` and `word=`, anywhere in
+    /// what they are started with, so neither may be in here.
+    pub fn fits(&self) -> bool {
+        self.0.len() <= 60
+            && self
+                .0
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !br#"?#/:\"=-"#.contains(&b))
+    }
+}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        to.write_str("Password")
+    }
 }
 
 /// The address as the games read it from the command line.
-fn address(game: &str, visitor: Visitor) -> String {
-    let Visitor { server, watch } = visitor;
-    match (watch, game) {
+fn address(game: &str, visitor: &Visitor) -> String {
+    let Visitor {
+        server,
+        watch,
+        password,
+    } = visitor;
+    let mut address = match (watch, game) {
         (false, _) => server.to_string(),
         (true, "ut99") => format!("{server}?OverrideClass=Botpack.CHSpectator"),
         (true, "unreal") => format!("{server}?OverrideClass=UnrealShare.UnrealSpectator"),
         // This one compares with the word and takes a "1" for a player.
         (true, "ut2003") => format!("{server}?SpectatorOnly=true"),
         (true, _) => format!("{server}?SpectatorOnly=1"),
+    };
+    if let Some(Password(word)) = password.as_ref().filter(|password| !password.0.is_empty()) {
+        address += &format!("?Password={word}");
     }
+    address
 }
 
 /// Whether a program with this name is running. Where that cannot be found
@@ -655,6 +698,12 @@ pub fn start(
     if installed.needs_key {
         return Err(PlayError::NoKey(game.clone()));
     }
+    let password = visitor
+        .as_ref()
+        .and_then(|visitor| visitor.password.as_ref());
+    if password.is_some_and(|password| !password.fits()) {
+        return Err(PlayError::BadPassword);
+    }
     if cfg!(windows) || wine::needed(&place.executable) {
         forget_a_bad_end(place);
     }
@@ -675,7 +724,7 @@ pub fn start(
     command.args(first_arguments(game));
     let to_server = visitor.is_some();
     if let Some(visitor) = visitor {
-        let mut address = address(game, visitor);
+        let mut address = address(game, &visitor);
         let folders = crate::online::settings_folders(game, place);
         if let Some(name) = crate::profile::last_player(&folders).filter(|_| game == "ut3") {
             address += &format!("?Name={name}");
@@ -1093,21 +1142,57 @@ mod tests {
         let play = Visitor {
             server,
             watch: false,
+            password: None,
         };
         let watch = Visitor {
             server,
             watch: true,
+            password: None,
         };
-        assert_eq!(address("ut99", play), "82.39.133.159:7777");
+        assert_eq!(address("ut99", &play), "82.39.133.159:7777");
         assert_eq!(
-            address("ut2004", watch),
+            address("ut2004", &watch),
             "82.39.133.159:7777?SpectatorOnly=1"
         );
         assert_eq!(
-            address("ut2003", watch),
+            address("ut2003", &watch),
             "82.39.133.159:7777?SpectatorOnly=true"
         );
-        assert!(address("ut99", watch).contains("CHSpectator"));
+        assert!(address("ut99", &watch).contains("CHSpectator"));
+        let with = |word: &str| Visitor {
+            password: Some(Password::new(word)),
+            ..watch.clone()
+        };
+        assert_eq!(
+            address("ut2004", &with("fun.4_U!")),
+            "82.39.133.159:7777?SpectatorOnly=1?Password=fun.4_U!"
+        );
+        assert_eq!(address("ut2004", &with("")), address("ut2004", &watch));
+    }
+
+    #[test]
+    fn a_password_brings_nothing_else_along() {
+        for word in ["", "geheim", "100%", "A1!$&'()*+,.;<>@[]^_`{|}~"] {
+            assert!(Password::new(word).fits(), "{word}");
+        }
+        for word in [
+            "a b",
+            "a?listen",
+            "a#b",
+            "a/b",
+            "a:b",
+            "a\\b",
+            "a\"b",
+            "a\tb",
+            "a\nb",
+            "ä",
+            "x,LOG=Engine.u",
+            "x-nohomedir",
+        ] {
+            assert!(!Password::new(word).fits(), "{word}");
+        }
+        assert!(!Password::new("a".repeat(61)).fits());
+        assert_eq!(format!("{:?}", Password::new("geheim")), "Password");
     }
 
     #[cfg(unix)]
@@ -1145,6 +1230,7 @@ mod tests {
         let visitor = Visitor {
             server: "1.2.3.4:5".parse().unwrap(),
             watch: false,
+            password: None,
         };
         start(&installed, Some(visitor), &[])
             .unwrap()

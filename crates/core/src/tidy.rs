@@ -212,13 +212,14 @@ fn aside(path: &Path) -> Option<PathBuf> {
     }
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let to = path.with_file_name(format!("{SWEPT}{}-{number}", std::process::id()));
-    let renamed = crate::patient::rename(path, &to).or_else(|error| {
+    // No window opens before that is done.
+    let renamed = crate::patient::rename_briefly(path, &to).or_else(|error| {
         // A run that was killed may have left an image inserted in it.
         if !old(path) {
             return Err(error);
         }
         eject_in(path);
-        crate::patient::rename(path, &to)
+        crate::patient::rename_briefly(path, &to)
     });
     renamed.ok()?;
     // The note that it was being filled has done its work.

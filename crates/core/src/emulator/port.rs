@@ -457,12 +457,12 @@ impl Port {
     /// Puts an unpacked release where this port has its own.
     pub(super) fn lay_tried(&self, content: &Path, data_dir: &Path) -> io::Result<()> {
         if self.is_finished() {
-            return crate::patient::rename(content, self.root(data_dir));
+            return crate::patient::rename_unpacked(content, self.root(data_dir));
         }
         for entry in fs::read_dir(content)? {
             let entry = entry?;
             let to = self.folder(data_dir).join(entry.file_name());
-            crate::patient::rename(entry.path(), to)?;
+            crate::patient::rename_unpacked(entry.path(), to)?;
         }
         fs::write(self.root(data_dir).join(CODE_OF), self.made())
     }
@@ -1361,7 +1361,7 @@ pub(super) fn unpack(
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(write_error(parent))?;
         }
-        crate::patient::rename(&content, to).map_err(write_error(to))?;
+        crate::patient::rename_unpacked(&content, to).map_err(write_error(to))?;
     }
     let _ = fs::remove_file(archive);
     Ok(())
@@ -1400,7 +1400,7 @@ fn lay_over(release: &Path, to: &Path, stays: &[&Path]) -> io::Result<()> {
         let target = to.join(entry.file_name());
         // What is still there stays, or was laid over further in.
         if target.symlink_metadata().is_err() {
-            crate::patient::rename(entry.path(), target)?;
+            crate::patient::rename_unpacked(entry.path(), target)?;
         }
     }
     Ok(())

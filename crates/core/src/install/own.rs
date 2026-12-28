@@ -166,7 +166,7 @@ fn lay_textures(from: &Path, folder: &Path) -> Result<Vec<String>, InstallError>
     for texture in textures {
         let name = texture.file_name().unwrap_or_default();
         let target = folder.join(name);
-        crate::patient::rename(&texture, &target).map_err(write_error(&target))?;
+        crate::patient::rename_unpacked(&texture, &target).map_err(write_error(&target))?;
         laid.push(name.to_string_lossy().into_owned());
     }
     Ok(laid)
@@ -668,7 +668,7 @@ fn unpack_into(
         if image.starts_with(work) {
             let name = image.file_name().unwrap_or_default().to_owned();
             let kept = workshop(target).join(name);
-            crate::patient::rename(&*image, &kept).map_err(write_error(&kept))?;
+            crate::patient::rename_unpacked(&*image, &kept).map_err(write_error(&kept))?;
             *image = kept;
         }
     }
@@ -796,7 +796,11 @@ fn merge(from: &Path, to: &Path, replace: bool) -> Result<(), InstallError> {
         if path.is_dir() {
             merge(&path, &target, replace)?;
         } else if replace || !target.exists() {
-            if let Err(error) = crate::patient::rename(&path, &target) {
+            let laid = match target.exists() {
+                true => crate::patient::rename(&path, &target),
+                false => crate::patient::rename_unpacked(&path, &target),
+            };
+            if let Err(error) = laid {
                 // A running setup holds its files. They are the same ones.
                 if !target.exists() {
                     return Err(write_error(&target)(error));

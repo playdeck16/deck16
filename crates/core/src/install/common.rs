@@ -58,7 +58,7 @@ fn let_write(folder: &Path) {
 
 fn move_beside(from: &Path, to: &Path) -> std::io::Result<()> {
     if to.symlink_metadata().is_err() {
-        return crate::patient::rename(from, to);
+        return crate::patient::rename_unpacked(from, to);
     }
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -66,7 +66,7 @@ fn move_beside(from: &Path, to: &Path) -> std::io::Result<()> {
         if entry.file_type()?.is_dir() && !target.is_symlink() {
             move_beside(&entry.path(), &target)?;
         } else if target.symlink_metadata().is_err() {
-            crate::patient::rename(entry.path(), target)?;
+            crate::patient::rename_unpacked(entry.path(), target)?;
         }
     }
     let _ = fs::remove_file(to.join(KEPT));
@@ -74,9 +74,13 @@ fn move_beside(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub fn write_error(path: &Path) -> impl Fn(std::io::Error) -> InstallError + '_ {
-    move |source| InstallError::Write {
-        path: path.to_owned(),
-        source,
+    move |source| match source.kind() {
+        // It was cancelled while it waited, see `patient`.
+        std::io::ErrorKind::Interrupted => InstallError::Cancelled,
+        _ => InstallError::Write {
+            path: path.to_owned(),
+            source,
+        },
     }
 }
 

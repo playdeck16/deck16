@@ -795,9 +795,14 @@ fn forget_a_bad_end(place: &Place) {
         .as_ref()
         .map(|file| file.with_file_name(FILE))
     {
-        let of_the_game = |text: String| text.trim().bytes().all(|b| b.is_ascii_digit());
-        let short = fs::metadata(&file).is_ok_and(|file| file.is_file() && file.len() <= 16);
-        if short && fs::read_to_string(&file).is_ok_and(of_the_game) {
+        // Two bytes for a letter, or one, with a mark before them or without.
+        let of_the_game = |text: Vec<u8>| {
+            let mark = [0xFF, 0xFE, 0];
+            let mut text = text.iter().filter(|byte| !mark.contains(byte));
+            text.all(|byte| byte.is_ascii_digit() || byte.is_ascii_whitespace())
+        };
+        let short = fs::metadata(&file).is_ok_and(|file| file.is_file() && file.len() <= 32);
+        if short && fs::read(&file).is_ok_and(of_the_game) {
             let _ = fs::remove_file(file);
         }
     }
@@ -898,9 +903,11 @@ mod tests {
         fs::write(&left, "").unwrap();
         forget_a_bad_end(&place);
         assert!(!left.exists());
-        fs::write(&left, "23185").unwrap();
-        forget_a_bad_end(&place);
-        assert!(!left.exists());
+        for number in [&b"23185"[..], b"\xFF\xFE2\x003\x00\r\x00\n\x00"] {
+            fs::write(&left, number).unwrap();
+            forget_a_bad_end(&place);
+            assert!(!left.exists());
+        }
         // Not what the game left there.
         fs::write(&left, "[Mine]").unwrap();
         forget_a_bad_end(&place);

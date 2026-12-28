@@ -19,3 +19,8 @@ the pinned original with our fixes; `*.patch` beside them shows the change.
   archives over 4 GB whose pointer to the 64-bit table counts 0 volumes
   instead of 1, such as the large HD texture pack for Unreal Gold. They were
   taken for damaged. Worth offering upstream.
+
+- `libarchive/archive_windows.c`, `inherit-fix.patch`: on Windows a file that
+  libarchive has open no longer goes to programs that are started meanwhile.
+  One of those kept an archive open until it ended itself, and the archive
+  could be neither moved nor deleted.

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use super::common::write_error;
 use super::{Cancel, InstallError};
 use crate::web;
 
@@ -42,13 +43,6 @@ pub enum Stage {
 /// starts there (and not at the beginning).
 pub type Open<'a> = &'a dyn Fn(&str, u64) -> Result<(Box<dyn Read + Send>, bool), web::WebError>;
 
-fn write_error(path: &Path) -> impl Fn(io::Error) -> InstallError + '_ {
-    move |source| InstallError::Write {
-        path: path.to_owned(),
-        source,
-    }
-}
-
 /// Returns the path of the finished, checked file in `directory`.
 pub fn download(
     wanted: &Wanted,
@@ -71,7 +65,7 @@ pub fn download(
     // that was fetched, and theirs stays as it is.
     if let Some(own) = crate::known::own_copy(directory, wanted.sha256, wanted.size) {
         if fs::copy(&own, &part).is_ok() && is_right(&part, wanted, cancel, progress)? {
-            crate::patient::rename(&part, &done).map_err(write_error(&done))?;
+            crate::patient::rename_unpacked(&part, &done).map_err(write_error(&done))?;
             return Ok(done);
         }
         let _ = fs::remove_file(&part);
@@ -81,7 +75,7 @@ pub fn download(
         match load(url, &part, wanted.size, cancel, open, progress) {
             Ok(()) => {
                 if is_right(&part, wanted, cancel, progress)? {
-                    crate::patient::rename(&part, &done).map_err(write_error(&done))?;
+                    crate::patient::rename_unpacked(&part, &done).map_err(write_error(&done))?;
                     return Ok(done);
                 }
                 // Something else than announced. Start afresh elsewhere.

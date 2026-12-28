@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::common::write_error;
 use super::InstallError;
 use crate::catalog::{DataFolder, DataPackage};
 use crate::extract::{ExpectedFile, ExtractReport, VerifiedCabinetSet};
@@ -16,13 +17,6 @@ use crate::extract::{ExpectedFile, ExtractReport, VerifiedCabinetSet};
 const USUAL_FOLDERS: [&str; 4] = ["Maps", "Music", "Sounds", "Textures"];
 /// Left out of packages that name no folders: the patch brings newer ones.
 const USUALLY_REPLACED: [&str; 2] = ["Textures/LadderFonts.utx", "Textures/UWindowFonts.utx"];
-
-fn write_error(path: &Path) -> impl Fn(std::io::Error) -> InstallError + '_ {
-    move |source| InstallError::Write {
-        path: path.to_owned(),
-        source,
-    }
-}
 
 /// Whether a name matches a pattern in which `*` stands for any part of it
 /// and `?` for one character. Upper and lower case are the same.
@@ -88,7 +82,8 @@ pub fn take_missing(content: &Path, ready: &Path) -> Result<(), InstallError> {
             let wanted = entry.path().is_file() && name.to_lowercase().ends_with(ending);
             if wanted && find_entry(&to, &name).is_none() {
                 let target = to.join(&*name);
-                crate::patient::rename(entry.path(), &target).map_err(write_error(&target))?;
+                crate::patient::rename_unpacked(entry.path(), &target)
+                    .map_err(write_error(&target))?;
             }
         }
     }
@@ -140,7 +135,7 @@ fn take(source: &Path, target: &Path, path: &str, exclude: &[&str]) -> Result<()
             fs::create_dir_all(&to).map_err(write_error(&to))?;
             take(&from, &to, &path, exclude)?;
         } else if to.symlink_metadata().is_err() {
-            crate::patient::rename(&from, &to).map_err(write_error(&to))?;
+            crate::patient::rename_unpacked(&from, &to).map_err(write_error(&to))?;
         }
     }
     Ok(())
@@ -192,7 +187,8 @@ pub fn gather_cabinets(
             let message = format!("{name} is on the disc twice");
             return Err(InstallError::BadImage(message));
         }
-        crate::patient::rename(disc.join(&file.path), &target).map_err(write_error(&target))?;
+        crate::patient::rename_unpacked(disc.join(&file.path), &target)
+            .map_err(write_error(&target))?;
         expected.push(ExpectedFile {
             name,
             sha256: file.sha256.clone(),

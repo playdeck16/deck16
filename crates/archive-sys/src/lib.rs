@@ -381,4 +381,49 @@ mod tests {
         }
         assert!(!UNSHIELD_VERSION.is_empty());
     }
+
+    /// Unreal Tournament 2004 stopped at a file that the maker of a port had
+    /// been given, which was started while it was being unpacked.
+    #[cfg(windows)]
+    #[test]
+    fn no_open_file_goes_to_a_program_started_meanwhile() {
+        use std::os::windows::ffi::OsStrExt;
+        extern "C" {
+            fn deck16_fopen(name: *const c_char, modes: *const c_char) -> *mut std::ffi::c_void;
+            fn fclose(file: *mut std::ffi::c_void) -> c_int;
+        }
+        let folder = std::env::temp_dir().join(format!("deck16-open-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let written = folder.join("Jörg Łódź 地図.ut2");
+        let read = folder.join("read.tar");
+        std::fs::write(&read, [0; 10240]).unwrap();
+        let name = std::ffi::CString::new(written.to_str().unwrap()).unwrap();
+        let wide: Vec<_> = read.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: names that end with a zero, and every handle is closed once.
+        let mut program = unsafe {
+            let file = deck16_fopen(name.as_ptr(), c"wb".as_ptr());
+            assert!(!file.is_null());
+            let archive = archive_read_new();
+            archive_read_support_format_tar(archive);
+            assert_eq!(
+                archive_read_open_filename_w(archive, wide.as_ptr().cast(), 10240),
+                ARCHIVE_OK
+            );
+            let program = std::process::Command::new("ping")
+                .args(["-n", "20", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            fclose(file);
+            archive_read_free(archive);
+            program
+        };
+        let moved = std::fs::rename(&written, folder.join("moved.ut2"));
+        let gone = std::fs::rename(&read, folder.join("moved.tar"));
+        let _ = program.kill();
+        let _ = program.wait();
+        let _ = std::fs::remove_dir_all(&folder);
+        moved.unwrap();
+        gone.unwrap();
+    }
 }

@@ -141,9 +141,13 @@ impl ModError {
 }
 
 fn write_error(path: &Path) -> impl Fn(io::Error) -> ModError + '_ {
-    move |source| ModError::Write {
-        path: path.to_owned(),
-        source,
+    move |source| match source.kind() {
+        // It was cancelled while it waited, see `patient`.
+        io::ErrorKind::Interrupted => ModError::Cancelled,
+        _ => ModError::Write {
+            path: path.to_owned(),
+            source,
+        },
     }
 }
 
@@ -1234,7 +1238,7 @@ impl Mods {
             fs::create_dir_all(ready.join(&folder)).map_err(&failed)?;
             let sha256 = sum(&from).map_err(&failed)?;
             let size = fs::metadata(&from).map_err(&failed)?.len();
-            crate::patient::rename(&from, &target).map_err(&failed)?;
+            crate::patient::rename_unpacked(&from, &target).map_err(&failed)?;
             pieces.push(Piece {
                 folder,
                 name,
@@ -1257,7 +1261,7 @@ impl Mods {
             // Not in the list, so a killed run left it.
             fs::remove_dir_all(&place).map_err(&failed)?;
         }
-        crate::patient::rename(&ready, &place).map_err(&failed)?;
+        crate::patient::rename_unpacked(&ready, &place).map_err(&failed)?;
         let mut library = self.load();
         library.mods.push(Owned {
             id: download.sha1.clone(),

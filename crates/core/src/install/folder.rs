@@ -80,7 +80,7 @@ fn lay_over(from: &Path, to: &Path) -> Result<(), InstallError> {
             if target.is_file() {
                 fs::remove_file(&target).map_err(write_error(&target))?;
             }
-            crate::patient::rename(&source, &target).map_err(write_error(&target))?;
+            crate::patient::rename_unpacked(&source, &target).map_err(write_error(&target))?;
         }
     }
     Ok(())

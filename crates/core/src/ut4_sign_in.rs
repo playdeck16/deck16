@@ -19,6 +19,11 @@ const NOTE: &str = "deck16-sign-in.json";
 /// the engine's number for that.
 const SIGNED_IN: &str = "[LoginStatusChanged]*** - User 0 - 2";
 
+/// What it writes when its menu stands.
+const IN_MENU: &str = "seconds to LoadMap(/Game/RestrictedAssets/Maps/UT-Entry";
+/// Seconds in the menu after which it would be signed in.
+const LONG_ENOUGH: i64 = 15;
+
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Note {
@@ -65,11 +70,13 @@ fn in_folder(settings: &Path, offline: bool) -> bool {
         .as_deref()
         .and_then(|text| serde_json::from_slice(text).ok())
         .unwrap_or_default();
-    if was_signed_in(&saved.join("Logs/UnrealTournament.log")) {
-        note.refused = false;
-        note.open = false;
-    } else if std::mem::take(&mut note.open) {
-        note.refused = true;
+    match outcome(&saved.join("Logs/UnrealTournament.log")) {
+        Outcome::SignedIn => {
+            note.refused = false;
+            note.open = false;
+        }
+        Outcome::Refused if std::mem::take(&mut note.open) => note.refused = true,
+        _ => {}
     }
     let now = noted(settings).map(|noted| crate::online::hash(noted.as_bytes()));
     let tries = match now {
@@ -99,8 +106,40 @@ fn write(file: &PathBuf, text: &[u8]) -> bool {
     }
 }
 
-fn was_signed_in(log: &Path) -> bool {
-    fs::read(log).is_ok_and(|text| String::from_utf8_lossy(&text).contains(SIGNED_IN))
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    SignedIn,
+    /// It stood in its menu, long enough to be let in, and was not.
+    Refused,
+    /// It ended before that: closed at once, or it fell over.
+    Unknown,
+}
+
+fn outcome(log: &Path) -> Outcome {
+    let Ok(text) = fs::read(log) else {
+        return Outcome::Unknown;
+    };
+    let text = String::from_utf8_lossy(&text);
+    if text.contains(SIGNED_IN) {
+        return Outcome::SignedIn;
+    }
+    let menu = text.lines().find(|line| line.contains(IN_MENU));
+    let last = text.lines().rev().find_map(second);
+    match (menu.and_then(second), last) {
+        (Some(menu), Some(last)) if (last - menu).rem_euclid(DAY) >= LONG_ENOUGH => {
+            Outcome::Refused
+        }
+        _ => Outcome::Unknown,
+    }
+}
+
+const DAY: i64 = 24 * 60 * 60;
+
+/// The second of the day of a line: "[2026.12.28-11.31.37:395][  0]...".
+fn second(line: &str) -> Option<i64> {
+    let time = line.strip_prefix('[')?.split_once('-')?.1.get(..8)?;
+    let mut parts = time.split('.').map(|part| part.parse::<i64>().ok());
+    Some((parts.next()?? * 60 + parts.next()??) * 60 + parts.next()??)
 }
 
 #[cfg(test)]
@@ -122,6 +161,13 @@ mod tests {
         };
         let log = |text: &str| fs::write(saved.join("Logs/UnrealTournament.log"), text).unwrap();
         let well = format!("[1]UT: ***{SIGNED_IN}\r\n");
+        let menu = |left: &str| {
+            format!(
+                "[2026.12.28-23.59.50:395][  0]LogLoad: Took 0.714758 {IN_MENU})\r\n\
+                 [2026.12.{left}:001][  9]LogExit: Exiting.\r\n"
+            )
+        };
+        let nobody = menu("29-00.00.20");
 
         // Nobody asked for it.
         assert!(!in_folder(&settings, false));
@@ -136,15 +182,21 @@ mod tests {
         log("nobody");
         assert!(in_folder(&settings, false));
 
-        // Refused: the window came once, and not again.
+        // Closed before it could be let in, or it fell over: tried again.
+        log(&menu("28-23.59.53"));
+        assert!(in_folder(&settings, false));
         log("nobody");
+        assert!(in_folder(&settings, false));
+
+        // Refused: the window came once, and not again.
+        log(&nobody);
         assert!(!in_folder(&settings, false));
         assert!(!in_folder(&settings, false));
 
         // Signed in by hand since, the same or another.
         log(&well);
         assert!(in_folder(&settings, false));
-        log("nobody");
+        log(&nobody);
         assert!(!in_folder(&settings, false));
         remember("second");
         assert!(in_folder(&settings, false));

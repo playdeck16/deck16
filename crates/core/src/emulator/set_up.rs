@@ -3195,8 +3195,7 @@ mod tests {
                 picture: Picture::Balanced,
                 fps: Some(true),
             };
-            let laid =
-                Consoles::default().write_settings(emulator, dir.path(), &program, wishes);
+            let laid = Consoles::default().write_settings(emulator, dir.path(), &program, wishes);
             assert!(laid.is_ok(), "{}: {laid:?}", emulator.id);
         }
     }

@@ -30,6 +30,8 @@ pub enum PlayError {
     BadPassword,
     #[error("{0} is already running")]
     AlreadyRunning(String),
+    #[error("{0} is being built")]
+    BeingBuilt(String),
     #[error("{path} cannot be started: {source}")]
     CannotStart {
         path: PathBuf,
@@ -45,6 +47,7 @@ stable_codes! {
         PlayError::NoKey(_) => "key-missing",
         PlayError::BadPassword => "server-password-wrong",
         PlayError::AlreadyRunning(_) => "game-already-running",
+        PlayError::BeingBuilt(_) => "game-being-built",
         PlayError::CannotStart { .. } => "game-not-started",
     }
 }

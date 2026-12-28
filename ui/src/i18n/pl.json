@@ -732,6 +732,7 @@
   "error.key-missing": "Grze brakuje jeszcze klucza.",
   "error.own-files-missing": "Deck16 nie znajduje już twoich plików tej gry. Po prostu przeciągnij je jeszcze raz do okna.",
   "error.game-already-running": "Gra jest już uruchomiona.",
+  "error.game-being-built": "Gra jest właśnie budowana. Potem możesz ją uruchomić.",
   "error.game-data-missing": "Brakuje danych gry z mapami.",
   "error.game-not-installed": "Deck16 nie znalazł tej gry na tym komputerze.",
   "error.game-not-started": "Nie udało się uruchomić gry.",

@@ -732,6 +732,7 @@
   "error.key-missing": "The game still needs its key.",
   "error.own-files-missing": "Deck16 no longer finds your files for this game. Just drop them onto the window once more.",
   "error.game-already-running": "The game is already running.",
+  "error.game-being-built": "The game is being built. You can start it afterwards.",
   "error.game-data-missing": "The game data with the maps is missing.",
   "error.game-not-installed": "Deck16 did not find this game on this computer.",
   "error.game-not-started": "The game could not be started.",

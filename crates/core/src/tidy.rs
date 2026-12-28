@@ -212,7 +212,15 @@ fn aside(path: &Path) -> Option<PathBuf> {
     }
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let to = path.with_file_name(format!("{SWEPT}{}-{number}", std::process::id()));
-    crate::patient::rename(path, &to).ok()?;
+    let renamed = crate::patient::rename(path, &to).or_else(|error| {
+        // A run that was killed may have left an image inserted in it.
+        if !old(path) {
+            return Err(error);
+        }
+        eject_in(path);
+        crate::patient::rename(path, &to)
+    });
+    renamed.ok()?;
     // The note that it was being filled has done its work.
     let _ = fs::remove_file(path.with_file_name(format!("{UNFINISHED}{name}")));
     Some(to)
@@ -314,6 +322,22 @@ fn remove(path: &Path) -> bool {
         whole &= remove(&entry.path());
     }
     whole && fs::remove_dir(path).is_ok()
+}
+
+/// Takes out the disk images left inserted at a folder of ours or right in it.
+pub(crate) fn eject_in(folder: &Path) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    if is_other_volume(folder) {
+        eject(folder);
+    }
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) && is_other_volume(&path) {
+            eject(&path);
+        }
+    }
 }
 
 /// Whether a folder is the start of another volume than the one it lies on.

@@ -464,6 +464,7 @@ pub(crate) fn take(
     let beside = folder(place).map_err(write_error(root))?;
     let known = APPLICATIONS.iter().find(|(game, ..)| *game == patch.game);
     let (_, bundle, sealed_as) = known.ok_or(InstallError::NoPlace)?;
+    can_swap(root, &beside).map_err(write_error(root))?;
     let scratch = Scratch::beside(&beside, &format!("patch-{}", patch.game))?;
     let (at, new) = (scratch.0.join("image"), scratch.0.join(NEW));
     // An image is packed, about to half of what is on it.
@@ -490,6 +491,19 @@ pub(crate) fn take(
         files,
     };
     lay(&note, &new, &beside, place).map_err(write_error(root))
+}
+
+/// Whether an application can go from one folder to the other and back: by
+/// its name alone, which only works on one drive, and only for who may write
+/// there. Better known before everything is copied.
+#[cfg(target_os = "macos")]
+fn can_swap(root: &Path, beside: &Path) -> io::Result<()> {
+    if !crate::install::same_drive(root, beside) {
+        return Err(io::ErrorKind::CrossesDevices.into());
+    }
+    let probe = root.join(format!(".deck16-{}", std::process::id()));
+    fs::File::create(&probe)?;
+    fs::remove_file(probe)
 }
 
 /// Puts the unpacked patch beside the game, and then into it.

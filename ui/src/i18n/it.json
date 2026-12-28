@@ -732,6 +732,7 @@
   "error.key-missing": "Al gioco manca ancora la chiave.",
   "error.own-files-missing": "Deck16 non trova più i tuoi file per questo gioco. Trascinali di nuovo nella finestra.",
   "error.game-already-running": "Il gioco è già in esecuzione.",
+  "error.game-being-built": "Il gioco è in fase di compilazione. Dopo potrai avviarlo.",
   "error.game-data-missing": "Mancano i dati del gioco con le mappe.",
   "error.game-not-installed": "Deck16 non ha trovato questo gioco su questo computer.",
   "error.game-not-started": "Impossibile avviare il gioco.",

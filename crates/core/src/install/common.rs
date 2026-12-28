@@ -182,6 +182,7 @@ impl Scratch {
             .join(format!(".deck16-{name}"));
         // Left over from a run that was killed.
         if path.symlink_metadata().is_ok() {
+            crate::tidy::eject_in(&path);
             crate::patient::remove_dir_all(&path).map_err(write_error(&path))?;
         }
         fs::create_dir_all(&path).map_err(write_error(&path))?;

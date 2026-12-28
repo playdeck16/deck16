@@ -89,8 +89,8 @@ impl Numbers {
             .collect();
         let button = |code: u32| place(&ordered, code);
         let axis = |code: u32| place(&sticks, code);
-        // Up, right, down and left of its first cross.
-        let cross = |bit: u32| axes.contains(&HAT_X).then_some(0x100 | bit);
+        // Flycast counts the ways of its first cross: up, down, left, right.
+        let cross = |way: u32| axes.contains(&HAT_X).then_some(0x100 + way);
         // One over Bluetooth has its second stick where others have the
         // triggers, and those under the names of pedals.
         let pedals = axes.contains(&0x09) && axes.contains(&0x0a);
@@ -115,10 +115,10 @@ impl Numbers {
                 button(0x13e),
                 button(0x136),
                 button(0x137),
-                cross(1).or(button(0x220)),
-                cross(4).or(button(0x221)),
-                cross(8).or(button(0x222)),
-                cross(2).or(button(0x223)),
+                cross(0).or(button(0x220)),
+                cross(1).or(button(0x221)),
+                cross(2).or(button(0x222)),
+                cross(3).or(button(0x223)),
             ],
             axes: [axis(0), axis(1), axis(x), axis(y), axis(left), axis(right)],
             triggers: [button(0x138), button(0x139)],
@@ -252,7 +252,7 @@ mod tests {
             laid,
             "[analog]\nbind0 = 3-:btn_analog_left\nbind1 = 5+:btn_trigger_right\n\n\
              [digital]\nbind0 = 2:btn_x\nbind1 = 8:btn_menu\nbind2 = 7:btn_start\n\
-             bind3 = 257:btn_dpad1_up\n\n\
+             bind3 = 256:btn_dpad1_up\n\n\
              [emulator]\ndead_zone = 15\ntriggers = 2,5\nversion = 4\n"
         );
     }

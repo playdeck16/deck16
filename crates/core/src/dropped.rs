@@ -664,6 +664,11 @@ fn look_files(
                 !(patch_trial::POSSIBLE && known.preview)
                     || patch_trial::in_archive(&file, &mut || watch(&now)).is_none()
             });
+            // So can one that it only installs on another system.
+            let known = known.filter(|known| {
+                !can_be_tried(known, Os::current())
+                    || trial::in_archive(&file, &mut || watch(&now)).is_none()
+            });
             if let Some(known) = known {
                 let what = What::Download {
                     part: known.part,
@@ -955,6 +960,12 @@ fn look_files(
         finds.push(found);
     }
     finds
+}
+
+/// Whether a file that Deck16 knows can still be a release of a port to try:
+/// the second port comes finished for Windows, and runs on a Mac all the same.
+fn can_be_tried(known: &Known, os: Os) -> bool {
+    trial::POSSIBLE && known.part == Part::Emulator && !known.is_for(os)
 }
 
 fn trial_of(release: &Release) -> What {
@@ -2809,6 +2820,38 @@ mod tests {
             discs: Vec::new(),
             library: false,
         }
+    }
+
+    #[test]
+    fn a_port_made_for_another_system_can_be_tried_where_ports_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        put(&from.join("ucc2_recomp.exe"), b"port");
+        let archive = dir.path().join("UC2Recomp-v0.6.0-Windows-x64.tar");
+        pack(&from, &archive, "ustar");
+        let seen = |systems: &[Os]| {
+            let mut context = context(dir.path(), None, &[]);
+            context.known = vec![Known {
+                name: file_name(&archive),
+                size: fs::metadata(&archive).unwrap().len(),
+                sha256: known::sha256_of(&archive, &mut || true).unwrap().unwrap(),
+                part: Part::Emulator,
+                of: "uc2-recomp".to_owned(),
+                systems: systems.to_vec(),
+                preview: false,
+            }];
+            let finds = look_files(std::slice::from_ref(&archive), &context, 0, &mut |_| true);
+            let finds = finish(finds, &context);
+            matches!(&finds[0].what, What::Trial { title, .. } if title == "uc2")
+        };
+        let other = if cfg!(windows) {
+            Os::Macos
+        } else {
+            Os::Windows
+        };
+        assert_eq!(seen(&[other]), trial::POSSIBLE);
+        // The one Deck16 installs here is no other release.
+        assert!(!seen(&[Os::current()]));
     }
 
     #[test]

@@ -707,9 +707,7 @@ pub fn start(
     if password.is_some_and(|password| !password.fits()) {
         return Err(PlayError::BadPassword);
     }
-    if cfg!(windows) || wine::needed(&place.executable) {
-        forget_a_bad_end(place);
-    }
+    forget_a_bad_end(place);
     wine::lay_beside(&place.executable);
     let mut command = wine::needed(&place.executable)
         .then(|| wine::command(&place.executable))
@@ -786,9 +784,10 @@ pub fn start(
 }
 
 /// The older games lay a file beside their settings while they run, empty or,
-/// since patch 469f, with the number of their process in it. If one ended badly, or was closed from outside, the file is still there, and
-/// the next start opens a window "Recovery Mode" instead of the game. Only
-/// for a game that does not run.
+/// since patch 469f, with the number of their process in it. If one ended
+/// badly, or was closed from outside, the file is still there, and the next
+/// start opens a window "Recovery Mode" instead of the game. Only for a game
+/// that does not run.
 fn forget_a_bad_end(place: &Place) {
     const FILE: &str = "Running.ini";
     if let Some(file) = place

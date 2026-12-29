@@ -27,6 +27,7 @@
   { "title": "dc", "os": "windows", "rating": "great", "in_match": true },
   { "title": "uc", "os": "windows", "rating": "perfect", "in_match": true, "port": true, "recommended": true },
   { "title": "ut2003", "os": "windows", "rating": "perfect", "in_match": true, "recommended": true },
+  { "title": "unreal2", "os": "windows", "rating": "perfect", "in_match": true, "recommended": true },
   { "title": "xmp", "os": "windows", "rating": "perfect", "in_match": true },
   { "title": "ut2004", "os": "windows", "rating": "perfect", "in_match": true, "recommended": true },
   { "title": "uc2", "os": "windows", "rating": "perfect", "in_match": true, "port": true, "recommended": true },

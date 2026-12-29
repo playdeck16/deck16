@@ -815,6 +815,10 @@ mod tests {
             .path()
             .join("windows/ut4/drive_c/users/somebody/Documents");
         let file = documents.join(UT4_PICTURE);
+        if cfg!(windows) {
+            // The documents are those of whoever runs this.
+            return;
+        }
         if !cfg!(target_os = "macos") {
             // Only Wine on a Mac keeps the documents there.
             assert!(!ut4_in_a_window(&place, (1920, 1080)).unwrap());

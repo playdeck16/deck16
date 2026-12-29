@@ -417,7 +417,10 @@ mod tests {
     #[test]
     fn a_folder_written_in_two_ways_is_one() {
         let mut spelling = Spelling::default();
-        let mut of = |path: &str| spelling.of(Path::new(path)).to_string_lossy().into_owned();
+        let mut of = |path: &str| {
+            let one = spelling.of(Path::new(path));
+            one.to_string_lossy().replace('\\', "/")
+        };
         assert_eq!(
             of("multiplayer/system/User.ini"),
             "multiplayer/System/User.ini"

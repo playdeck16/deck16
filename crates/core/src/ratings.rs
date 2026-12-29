@@ -4,10 +4,10 @@
 //! Deck16. Only what somebody has seen running is in `ratings.json`: a
 //! version without an entry has not been tried on that system.
 //!
-//! Seen on a Mac with an M1 Pro, on a laptop with nothing but the graphics of
-//! its processor (Intel UHD 620, Windows and Linux) and on a computer with a
-//! Radeon RX 6700 XT (Windows). How many pictures a second it was is not said:
-//! every computer shows others.
+//! Seen on one computer for each system: a Mac with an M1 Pro, one with a
+//! Radeon RX 6700 XT for Windows, and for Linux a laptop with nothing but the
+//! graphics of its processor (Intel UHD 620). How many pictures a second it
+//! was is not said: every computer shows others.
 //!
 //! * `perfect`: a steady 60 pictures a second, and nothing wrong with it.
 //! * `great`: 30 and more, or small faults that do not matter for playing.

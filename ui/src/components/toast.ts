@@ -13,6 +13,9 @@ export function toast(text: string, action?: { label: string; run: () => void })
     );
   }
   // An open dialog covers the rest of the page, also for screen readers.
-  (document.querySelector("dialog[open]") ?? document.body).append(element);
+  const dialog = document.querySelector("dialog[open]");
+  (dialog ?? document.body).append(element);
+  // "Saved" is said as the dialog leaves, and must not leave with it.
+  dialog?.addEventListener("close", () => element.isConnected && document.body.append(element), { once: true });
   setTimeout(() => element.remove(), Math.max(action ? 12_000 : 5000, text.length * 70));
 }

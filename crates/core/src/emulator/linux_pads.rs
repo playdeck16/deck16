@@ -196,6 +196,24 @@ impl Numbers {
     }
 }
 
+/// Whether the driver of the controller with this name calls the buttons at
+/// the left and at the top by where they lie, not by what is written on them.
+pub(super) fn named_by_place(name: &str) -> bool {
+    placed(Path::new("/sys/class/input"), name)
+}
+
+fn placed(inputs: &Path, name: &str) -> bool {
+    let entries = fs::read_dir(inputs).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.path().join("device"))
+        .any(|device| {
+            let is = |file: &str, all: &[&str]| {
+                fs::read_to_string(device.join(file)).is_ok_and(|text| all.contains(&text.trim()))
+            };
+            is("name", &[name]) && is("id/vendor", &["054c", "057e"])
+        })
+}
+
 /// The codes of a controller of this maker that is plugged in.
 fn connected(inputs: &Path, maker: Maker) -> Option<(BTreeSet<u32>, BTreeSet<u32>)> {
     fs::read_dir(inputs).ok()?.flatten().find_map(|entry| {
@@ -280,6 +298,9 @@ mod tests {
         )
         .unwrap();
         fs::write(device.join("capabilities/abs"), "3003f\n").unwrap();
+        fs::write(device.join("name"), "DualSense Wireless Controller\n").unwrap();
+        assert!(placed(inputs.path(), "DualSense Wireless Controller"));
+        assert!(!placed(inputs.path(), "Microsoft X-Box 360 pad"));
         assert!(connected(inputs.path(), Maker::Microsoft).is_none());
         assert_eq!(
             connected(inputs.path(), Maker::Sony),

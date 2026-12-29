@@ -954,6 +954,14 @@ impl Consoles {
                         ),
                     ],
                 )?;
+                // The game asks for every thing whether it can be seen, and
+                // RPCS3 waits for each answer. With a UHD 620 that costs more
+                // than drawing them all: 32 pictures a second in a match
+                // without the questions, and 22 with them.
+                if crate::card::is_modest() {
+                    let key = "Disable ZCull Occlusion Queries";
+                    Self::rpcs3_config(&settings, &[("Video", key, "true")])?;
+                }
                 // Last: the first time there is no file before that.
                 if let Some(fps) = fps {
                     rpcs3_counter(&settings, fps)?;
@@ -1401,15 +1409,30 @@ fn rpcs3_controller(beside: &Path, pad: Option<&str>) -> io::Result<()> {
     let text = match pad {
         Some(name) => {
             let lower = name.to_ascii_lowercase();
-            let (handler, device) = if lower.contains("dualsense") {
+            let plain = name.replace(['"', '\\'], "");
+            // On Linux the name is the kernel's, and only RPCS3's own way
+            // to the kernel knows a controller by it: SDL has other names,
+            // and the ways for Sony's may not open them there.
+            let (handler, device) = if cfg!(target_os = "linux") {
+                ("Evdev", plain)
+            } else if lower.contains("dualsense") {
                 ("DualSense", "DualSense Pad #1".to_owned())
             } else if lower.contains("dualshock 4") {
                 ("DualShock 4", "DS4 Pad #1".to_owned())
             } else {
-                ("SDL", format!("{} 1", name.replace(['"', '\\'], "")))
+                ("SDL", format!("{plain} 1"))
             };
             // The buttons are those RPCS3 gives such a controller.
-            format!("{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: {handler}\n  Device: \"{device}\"\n")
+            let mut text = format!(
+                "{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: {handler}\n  Device: \"{device}\"\n"
+            );
+            // It takes the upper button for the left one where a driver
+            // names them by where they lie, as those of Sony and Nintendo.
+            #[cfg(target_os = "linux")]
+            if super::linux_pads::named_by_place(name) {
+                text.push_str("  Config:\n    Square: Y\n    Triangle: X\n");
+            }
+            text
         }
         None => {
             // What the game does with the same keys on its own keyboard, by
@@ -2726,10 +2749,19 @@ mod tests {
         assert!(text().contains("    Right Stick Up: \"\"\n"));
         assert!(!text().contains(": X\n"));
         assert!(text().contains("    L3: \"\"\n") && text().contains("    R1: PgDown\n"));
-        rpcs3_controller(dir.path(), Some("DualSense Wireless Controller")).unwrap();
-        assert!(text().ends_with("Handler: DualSense\n  Device: \"DualSense Pad #1\"\n"));
-        rpcs3_controller(dir.path(), Some("Xbox Wireless Controller")).unwrap();
-        assert!(text().ends_with("Handler: SDL\n  Device: \"Xbox Wireless Controller 1\"\n"));
+        let with = |name: &str| {
+            rpcs3_controller(dir.path(), Some(name)).unwrap();
+            text()
+        };
+        let sony = with("DualSense Wireless Controller");
+        let xbox = with("Xbox Wireless Controller");
+        if cfg!(target_os = "linux") {
+            assert!(sony.contains("Handler: Evdev\n  Device: \"DualSense Wireless Controller\"\n"));
+            assert!(xbox.ends_with("Handler: Evdev\n  Device: \"Xbox Wireless Controller\"\n"));
+        } else {
+            assert!(sony.ends_with("Handler: DualSense\n  Device: \"DualSense Pad #1\"\n"));
+            assert!(xbox.ends_with("Handler: SDL\n  Device: \"Xbox Wireless Controller 1\"\n"));
+        }
         // What somebody set up in RPCS3 stays.
         fs::write(&file, "Player 1 Input:\n  Handler: Keyboard\n").unwrap();
         rpcs3_controller(dir.path(), None).unwrap();

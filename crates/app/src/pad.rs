@@ -578,9 +578,9 @@ mod system {
 
     pub fn prepare() {}
 
-    /// The games ask SDL, which knows each controller by itself.
+    /// The games see every one of them alike, see `packaging/linux/pads.c`.
     pub fn buttons() -> Option<Vec<String>> {
-        None
+        (!names().is_empty()).then(deck16_core::classic::linux_buttons)
     }
 
     pub fn names() -> Vec<String> {

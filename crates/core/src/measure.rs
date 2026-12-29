@@ -6,7 +6,8 @@
 //!
 //! On a Mac the pictures are counted by a library that Deck16 loads into its
 //! own copy of the game, see `packaging/mac/meter.m` and
-//! [`crate::early_pads`]. On Windows an actor of ours counts them inside the
+//! [`crate::early_pads`], and on Linux by one that is loaded before the game
+//! itself, see `packaging/linux/meter.c`. On Windows an actor of ours counts them inside the
 //! game, see `packaging/windows/meter`: compiled with the game's own
 //! compiler, laid beside its program for the measurement and taken away with
 //! the result.
@@ -87,7 +88,7 @@ fn actor(game: &str) -> Option<&'static [u8]> {
 pub fn possible(game: &str) -> bool {
     let counts = match cfg!(windows) {
         true => actor(game).is_some(),
-        false => cfg!(target_os = "macos") && LIBRARY.get().is_some(),
+        false => LIBRARY.get().is_some(),
     };
     counts && scene(game).is_some()
 }
@@ -194,10 +195,11 @@ pub(crate) fn environment() -> Option<[(&'static str, OsString); 2]> {
     let library = LIBRARY.get().filter(|file| file.is_file())?;
     let mut wish = OsString::from(format!("{WAIT} {COUNT} "));
     wish.push(result);
-    Some([
-        ("DYLD_INSERT_LIBRARIES", library.into()),
-        ("DECK16_METER", wish),
-    ])
+    let first = match cfg!(target_os = "macos") {
+        true => "DYLD_INSERT_LIBRARIES",
+        false => "LD_PRELOAD",
+    };
+    Some([(first, library.into()), ("DECK16_METER", wish)])
 }
 
 /// The results of a game, the newest first. A game that was ended before

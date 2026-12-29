@@ -31,7 +31,7 @@ export const FINE_GAMES: readonly string[] = ["unreal", "ut99", "ut2003", "unrea
 export const countsPictures = (app: App, game: string): boolean => {
   const title = app.state.consoles[game];
   const { os } = app.start.build;
-  return (os === "windows" || os === "macos")
+  return os !== "unknown"
     && (["ps2", "dc", "ut3ps3"].includes(game) || (["uc", "uc2"].includes(game) && title?.port === true)
       || (os === "macos" && game === "ut3x360"));
 };

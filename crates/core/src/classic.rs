@@ -125,7 +125,7 @@ pub fn prepare(place: &Place, wish: &Wish) -> io::Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let mac = wish.os == Os::Macos;
-    if mac || (wish.os == Os::Windows && wish.game != "unreal2" && wish.game != "ut2003") {
+    if mac || (wish.game != "unreal2" && wish.game != "ut2003") {
         lay_pad(&mut game, &mut user, wish);
     }
     if wish.game == "ut99" {
@@ -959,6 +959,34 @@ fn name_of(control: Control) -> &'static str {
         Control::DpadLeft => "Direction Pad Left",
         Control::DpadRight => "Direction Pad Right",
     }
+}
+
+/// The buttons `packaging/linux/pads.c` makes of every controller, in its
+/// order.
+const LINUX_BUTTONS: [Control; 16] = [
+    Control::South,
+    Control::East,
+    Control::West,
+    Control::North,
+    Control::Back,
+    Control::Start,
+    Control::LeftStick,
+    Control::RightStick,
+    Control::LeftShoulder,
+    Control::RightShoulder,
+    Control::DpadUp,
+    Control::DpadDown,
+    Control::DpadLeft,
+    Control::DpadRight,
+    Control::LeftTrigger,
+    Control::RightTrigger,
+];
+
+/// The names of those buttons.
+pub fn linux_buttons() -> Vec<String> {
+    LINUX_BUTTONS
+        .map(|control| name_of(control).to_owned())
+        .into()
 }
 
 /// The buttons of a controller in the order SDL counts them: by their names,

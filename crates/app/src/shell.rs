@@ -2325,9 +2325,9 @@ impl Shell {
             let ready = measure::prepare(game, program, &self.data_dir, remastered);
             let ready = ready.and_then(|scene| {
                 first.insert(0, scene);
-                match cfg!(windows) {
-                    true => Ok(program.clone()),
-                    false => early_pads::plain_copy(game, &installed.place, &self.data_dir),
+                match cfg!(target_os = "macos") {
+                    true => early_pads::plain_copy(game, &installed.place, &self.data_dir),
+                    false => Ok(program.clone()),
                 }
             });
             started.place.executable = ready.map_err(|error| {

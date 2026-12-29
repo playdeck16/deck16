@@ -65,10 +65,34 @@ static LINE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Tells where that is. Left out, the game starts as it is, without them.
 pub fn set_line(library: PathBuf) {
-    // The list it goes into is parted by spaces and colons.
-    let plain = !library.to_string_lossy().contains([' ', ':']);
-    if plain && library.is_file() {
+    if can_be_preloaded(&library) {
         let _ = LINE.set(library);
+    }
+}
+
+/// What two of the games on Linux need for a controller, see
+/// `packaging/linux/pads.c`.
+static PADS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Tells where that is. Left out, those games are for mouse and keyboard.
+pub fn set_pads(library: PathBuf) {
+    if can_be_preloaded(&library) {
+        let _ = PADS.set(library);
+    }
+}
+
+fn can_be_preloaded(library: &Path) -> bool {
+    // The list it goes into is parted by spaces and colons.
+    !library.to_string_lossy().contains([' ', ':']) && library.is_file()
+}
+
+/// The library a game on Linux is started with, if it needs one.
+#[cfg(target_os = "linux")]
+fn library_for(game: &str) -> Option<&'static PathBuf> {
+    match game {
+        "unreal" => LINE.get(),
+        "ut99" | "ut2004" => PADS.get(),
+        _ => None,
     }
 }
 
@@ -751,13 +775,23 @@ pub fn start(
     #[cfg(target_os = "linux")]
     by_way_of_x11(&mut command);
     command.envs(crate::classic::environment(game));
+    // A measurement brings a library of its own, and is played by nobody.
+    #[cfg(target_os = "linux")]
+    let measured = crate::measure::environment();
     command.envs(crate::early_pads::environment(&place.executable));
     #[cfg(target_os = "linux")]
-    if let Some(line) = LINE.get().filter(|_| game == "unreal") {
-        command.env(
-            "LD_PRELOAD",
-            with_preloaded(line, environment("LD_PRELOAD")),
-        );
+    {
+        let first = match &measured {
+            Some([(_, library), wish]) => {
+                command.env(wish.0, &wish.1);
+                Some(Path::new(library))
+            }
+            None => library_for(game).map(PathBuf::as_path),
+        };
+        if let Some(library) = first {
+            let all = with_preloaded(library, environment("LD_PRELOAD"));
+            command.env("LD_PRELOAD", all);
+        }
     }
     command.args(first_arguments(game));
     let to_server = visitor.is_some();

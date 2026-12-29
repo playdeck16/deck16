@@ -32,6 +32,10 @@ case "${1:-}" in
     *) echo "usage: scripts/build-linux.sh [--with-local-art]" >&2; exit 2 ;;
 esac
 [ -f ui/dist/index.html ] || { echo "ui/dist is missing: run npm run build in ui" >&2; exit 1; }
+if [ -n "$(find ui/src ui/index.html ui/public -newer ui/dist/index.html -type f 2>/dev/null | head -1)" ]; then
+    echo "ui/dist is older than what it is made from: run npm run build in ui" >&2
+    exit 1
+fi
 
 target="x86_64-unknown-linux-gnu"
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' ui/package.json)"
@@ -68,6 +72,12 @@ i686-w64-mingw32-gcc "${strict[@]}" -o "$helpers/key.exe" packaging/wine/key.c -
 # What lets Unreal read the commands it is started with.
 "${CC_x86_64_unknown_linux_gnu:-cc}" -Os -s -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden \
     -o "$helpers/line.so" packaging/linux/line.c -ldl
+# What a controller needs in Unreal Tournament and Unreal Tournament 2004.
+"${CC_x86_64_unknown_linux_gnu:-cc}" -Os -s -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden \
+    -o "$helpers/pads.so" packaging/linux/pads.c -ldl -lm
+# What counts the pictures of those two for a measurement.
+"${CC_x86_64_unknown_linux_gnu:-cc}" -Os -s -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden \
+    -o "$helpers/meter.so" packaging/linux/meter.c -ldl
 if LC_ALL=C grep -a -q -F "$HOME/" "$root/usr/bin/deck16"; then
     echo "the program names the home folder of whoever built it" >&2
     exit 1

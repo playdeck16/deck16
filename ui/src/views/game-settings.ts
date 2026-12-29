@@ -204,7 +204,7 @@ export function gameSettingsView(app: App): View {
       { class: "block more-about", open: exactOpen, on: { toggle: () => (exactOpen = experts.open) } },
       h("summary", {}, app.text("expert.title"), h("span", {}, app.text("expert.about"))),
       fine && FINE_GAMES.includes(game.id) && block(app.text("fine.title"), h("p", { class: "note" }, app.text("fine.lead")), fine.exact),
-      installed && app.start.build.os !== "linux" && MEASURE_GAMES.includes(game.id)
+      installed && MEASURE_GAMES.includes(game.id)
         && block(app.text("measure.title"), h("p", { class: "note" }, app.text("measure.lead")), measureRows(app, game.id)),
     ) as HTMLDetailsElement;
     const files = playable &&

@@ -14,7 +14,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use super::common::{fetch, in_the_way, move_into, write_error};
+use super::common::{fetch, in_the_way, move_into, write_error, KEPT};
 use super::{epic, free_space, gog, Cancel, InstallError, Progress, Step, DOWNLOADS_DIR_NAME};
 use crate::disc::{self, DiscError};
 use crate::extract::{extract_some, is_later_volume, volumes, ExtractLimits};
@@ -295,10 +295,15 @@ fn from_gog(
     };
     let target = if wine::runs(game) {
         let drive = wine::drive(game, &play::environment).ok_or(InstallError::NoPlace)?;
-        drive.join("GOG Games").join(folder)
+        drive.join(gog::GAMES).join(folder)
     } else {
         play::own_place(game, &play::environment).ok_or(InstallError::NoPlace)?
     };
+    // What was kept of an earlier one was once noted in the half with the
+    // program only.
+    if target.join("singleplayer").join(KEPT).is_file() {
+        let _ = fs::write(target.join(KEPT), "");
+    }
     put_together(&target, found.size(), tell, &mut |into, tell| {
         found.unpack(into, cancel, tell)
     })?;

@@ -97,6 +97,9 @@ impl<'a> List<'a> {
     }
 }
 
+/// The folder on the drive the setups of GOG put all their games into.
+pub(crate) const GAMES: &str = "GOG Games";
+
 /// Whether a setup made with Inno Setup ends before it says it does. A
 /// signature behind it may make it longer, never shorter.
 pub(crate) fn is_cut_short(file: &Path) -> bool {

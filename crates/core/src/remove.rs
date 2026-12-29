@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::install::common::KEPT;
+use crate::install::{common::KEPT, gog};
 use crate::play::{self, Env, Installed};
 use crate::wine;
 
@@ -148,7 +148,15 @@ impl Job {
         let place = &installed.place;
         let program = program_of(place);
         let prefix = wine::prefix(&place.executable);
-        let own_folder = play::own_games_folder(env).and_then(|games| whole(&program, &games));
+        // Under Wine the setup of GOG has a folder of its own for its games.
+        let of_gog = || {
+            let games = program.ancestors().find(|at| at.ends_with(gog::GAMES))?;
+            whole(&program, games)
+        };
+        let own_folder = match prefix {
+            Some(_) => of_gog(),
+            None => play::own_games_folder(env).and_then(|games| whole(&program, &games)),
+        };
         let record = record(data_directory, &installed.game)
             .filter(|record| record.program == program && record.done >= record.started);
         if !(prefix.is_some() || own_folder.is_some() || record.is_some()) {
@@ -648,6 +656,14 @@ mod tests {
         let of = |program: &str| whole(&games.join(program), games);
         assert_eq!(of("Unreal2/singleplayer"), Some(games.join("Unreal2")));
         assert_eq!(of("UT2003"), Some(games.join("UT2003")));
+        let games_of_gog = Path::new("/Deck16/windows/unreal2/drive_c").join(gog::GAMES);
+        let half = games_of_gog.join("Unreal 2/singleplayer");
+        let found = half.ancestors().find(|at| at.ends_with(gog::GAMES));
+        assert_eq!(found, Some(games_of_gog.as_path()));
+        assert_eq!(
+            whole(&half, &games_of_gog),
+            Some(games_of_gog.join("Unreal 2"))
+        );
         assert_eq!(whole(games, games), None);
         assert_eq!(whole(Path::new("/Games/UT2003"), games), None);
     }

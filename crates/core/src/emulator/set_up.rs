@@ -783,8 +783,15 @@ impl Consoles {
                 let mut values = vec![
                     ("general", "show_welcome", "false".to_owned()),
                     // The games are held up by its processor, so three times
-                    // the console's picture costs them nothing.
-                    ("display.quality", "surface_scale", times.to_owned()),
+                    // the console's picture costs them nothing. What Intel
+                    // builds into its processors is not up to that: Unreal
+                    // Championship showed 15 pictures a second with it on a
+                    // UHD 620, and 39 in the size of the console.
+                    (
+                        "display.quality",
+                        "surface_scale",
+                        of("1", if crate::card::is_modest() { "1" } else { "3" }, "5").to_owned(),
+                    ),
                     // No bar of menus over the game whenever the mouse
                     // moves. F1 still opens xemu's menu with everything.
                     ("display.ui", "show_menubar", "false".to_owned()),

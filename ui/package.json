@@ -1,7 +1,7 @@
 {
   "name": "deck16-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The interface of the Deck16 app window.",
   "license": "GPL-3.0-only",
   "type": "module",

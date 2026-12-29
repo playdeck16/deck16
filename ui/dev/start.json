@@ -1,7 +1,7 @@
 {
   "build": {
     "app_id": "io.github.playdeck16.Deck16",
-    "app_version": "0.1.0",
+    "app_version": "0.2.0",
     "os": "macos",
     "arch": "arm64",
     "profile": "debug",

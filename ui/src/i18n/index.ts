@@ -4,10 +4,10 @@
 
 import type english from "./en.json";
 
-/** Every text there is. One whose key ends in "@windows" says there what the
- * text of the key before it says elsewhere. */
+/** Every text there is. One whose key ends in "@windows" or "@linux" says
+ * there what the text of the key before it says elsewhere. */
 type AnyKey = keyof typeof english;
-export type TextKey = Exclude<AnyKey, `${string}@windows`>;
+export type TextKey = Exclude<AnyKey, `${string}@${string}`>;
 export type Texts = Record<AnyKey, string>;
 
 const LOADERS = {

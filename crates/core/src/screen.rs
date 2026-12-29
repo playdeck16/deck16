@@ -771,6 +771,41 @@ pub fn arguments(game: &str, screen: Screen, display: Option<Display>) -> Option
     Some(arguments)
 }
 
+/// Writes the same into the settings of Unreal Tournament 3. It takes no
+/// notice of its command line: a window opened in the size of the last one,
+/// and one that was closed while it was still starting left it the size of
+/// its splash, 954 x 508, for good. After a window the full screen was one
+/// too, with its frame and the bar of the desktop. Seen on Linux on
+/// 2026-12-29. On a Mac Deck16 lays the window itself.
+pub fn lay_picture(
+    game: &str,
+    place: &Place,
+    screen: Screen,
+    display: Option<Display>,
+) -> io::Result<()> {
+    let Some(display) = display.filter(|_| cfg!(not(target_os = "macos")) && game == "ut3") else {
+        return Ok(());
+    };
+    let (width, height) = picture(screen, display);
+    let covers = screen == Screen::Fullscreen && frame(screen, Some(display)).is_none();
+    let covers = if covers { "True" } else { "False" };
+    for folder in crate::online::settings_folders(game, place) {
+        let file = folder.join("UTEngine.ini");
+        if !file.exists() {
+            continue;
+        }
+        let source = fs::canonicalize(file)?;
+        let (text, encoding) = read(&source)?;
+        let after = with_value(&text, "SystemSettings", "ResX", &width.to_string());
+        let after = with_value(&after, "SystemSettings", "ResY", &height.to_string());
+        let after = with_value(&after, "SystemSettings", "Fullscreen", covers);
+        if after != text {
+            write(&source, &after, encoding)?;
+        }
+    }
+    Ok(())
+}
+
 /// The games whose own driver can be told which screen to open on, and
 /// whether to read the mouse past the system. OldUnreal's UT2004 and
 /// Unreal Gold for the Mac do (their SDL3 driver).

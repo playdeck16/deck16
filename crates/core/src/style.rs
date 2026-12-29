@@ -265,6 +265,23 @@ pub fn try_another_renderer(
     Some(next)
 }
 
+/// Whether the game wrote down that it fell over while it began, by the log
+/// beside its settings: the last thing in there is then what it was doing.
+pub fn never_opened(place: &Place) -> bool {
+    let log = place
+        .settings
+        .as_ref()
+        .map(|file| file.with_extension("log"));
+    log.and_then(|log| screen::read(&log).ok())
+        .is_some_and(|(text, _)| fell_at_its_start(&text))
+}
+
+fn fell_at_its_start(log: &str) -> bool {
+    let last = log.lines().rev().take(12).map(str::trim);
+    last.into_iter()
+        .any(|line| line == "Critical: InitEngine" || line == "Critical: UGameEngine::Init")
+}
+
 /// The same for the settings of the game itself.
 fn with_another_renderer(text: &str, game: &str, os: Os) -> Option<(String, Renderer)> {
     let key = match game {
@@ -1298,6 +1315,16 @@ mod tests {
         assert!(folder.join("Mine.utx").exists());
         assert!(home.path().join("game/out.utx").exists());
         assert!(!can_remove_hd_textures(&data, "ut99", &place));
+    }
+
+    #[test]
+    fn a_game_that_never_opened_says_so() {
+        let fell = "Critical: wglGetProcAddress() for wglChoosePixelFormatARB failed.\r\nCritical: UXOpenGLRenderDevice::Init\r\nCritical: UGameEngine::Init\r\nCritical: InitEngine\r\nExit: Exiting.\r\n";
+        assert!(fell_at_its_start(fell));
+        assert!(!fell_at_its_start(
+            "Critical: UGameEngine::Tick\r\nCritical: MainLoop\r\nExit: Exiting.\r\n"
+        ));
+        assert!(!fell_at_its_start(""));
     }
 
     #[test]

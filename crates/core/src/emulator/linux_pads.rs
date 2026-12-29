@@ -162,7 +162,10 @@ impl Numbers {
                 }
                 ("[digital]", Some((from, to))) => {
                     let at = from.parse::<usize>().ok().filter(|at| *at < 15);
-                    if let Some(own) = at.and_then(|at| self.buttons[at]) {
+                    // Triggers that are buttons themselves need no second one.
+                    let taken = to.starts_with("btn_trigger")
+                        && digital.iter().any(|laid: &String| laid.ends_with(to));
+                    if let Some(own) = at.and_then(|at| self.buttons[at]).filter(|_| !taken) {
                         digital.push(format!("{own}:{to}"));
                     }
                 }

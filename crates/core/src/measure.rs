@@ -59,7 +59,8 @@ pub struct Measured {
 
 /// Tells where the library is. Left out, nothing can be measured.
 pub fn set_library(library: PathBuf) {
-    if library.is_file() {
+    let fits = !cfg!(target_os = "linux") || crate::play::can_be_preloaded(&library);
+    if fits && library.is_file() {
         let _ = LIBRARY.set(library);
     }
 }

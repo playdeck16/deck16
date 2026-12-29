@@ -81,7 +81,7 @@ pub fn set_pads(library: PathBuf) {
     }
 }
 
-fn can_be_preloaded(library: &Path) -> bool {
+pub(crate) fn can_be_preloaded(library: &Path) -> bool {
     // The list it goes into is parted by spaces and colons.
     !library.to_string_lossy().contains([' ', ':']) && library.is_file()
 }
@@ -543,7 +543,10 @@ fn find_on(catalog: &Catalog, game: &str, os: Os, arch: Arch, env: Env) -> Optio
         there.retain(has_maps);
         there = own_first(there, |place| is_this_accounts(&place.executable, env));
     }
-    let place = there.into_iter().next()?;
+    let mut place = there.into_iter().next()?;
+    if let Some(program) = crate::patch_trial::program(game, &place) {
+        place.executable = program;
+    }
     let mut extras = Vec::new();
     let mut running = is_running(&place.executable);
     if game == "unreal" && has_na_pali(&place) {

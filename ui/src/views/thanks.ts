@@ -15,9 +15,11 @@ const PROJECTS = [
   { link: "wine", mark: "WI", name: "Wine", gives: true },
   { link: "codeweavers", mark: "CW", name: "CodeWeavers · CrossOver", gives: true },
   { link: "gcenx", mark: "GX", name: "Gcenx · Wine for Mac", gives: true },
+  { link: "kron4ek", mark: "K4", name: "Kron4ek · Wine Builds", gives: false },
   { link: "sikarugir", mark: "SK", name: "Sikarugir", gives: true },
   { link: "mach9", mark: "M9", name: "Mach9 · mtld3d", gives: false },
   { link: "dxmt", mark: "DX", name: "DXMT · 3Shain", gives: false },
+  { link: "dxvk", mark: "DV", name: "DXVK", gives: false },
   { link: "xemu", mark: "XE", name: "xemu", gives: true },
   { link: "pcsx2", mark: "P2", name: "PCSX2", gives: false },
   { link: "flycast", mark: "FC", name: "Flycast", gives: false },
@@ -40,11 +42,18 @@ const PROJECTS = [
   { link: "epic", mark: "EP", name: "Epic Games", gives: false },
 ] as const;
 
-/** What only a Mac needs: Windows plays its games by itself. */
-const FOR_THE_MAC: readonly string[] = ["wine", "codeweavers", "gcenx", "sikarugir", "mach9", "dxmt", "xenios"];
+/** What only some systems need: Windows plays its games by itself. */
+const FOR_WINE: readonly string[] = ["wine", "codeweavers"];
+const FOR_THE_MAC: readonly string[] = ["gcenx", "sikarugir", "mach9", "dxmt", "xenios"];
+const FOR_LINUX: readonly string[] = ["kron4ek", "dxvk"];
+const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
+  macos: FOR_LINUX,
+  windows: [...FOR_WINE, ...FOR_THE_MAC, ...FOR_LINUX],
+  linux: FOR_THE_MAC,
+};
 
 export function openThanks(app: App): void {
-  const projects = PROJECTS.filter(({ link }) => app.start.build.os !== "windows" || !FOR_THE_MAC.includes(link));
+  const projects = PROJECTS.filter(({ link }) => !LEFT_OUT[app.start.build.os]?.includes(link));
   openDialog(
     app,
     app.text("thanks.title"),

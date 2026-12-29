@@ -30,6 +30,11 @@ pub mod packs;
 mod take;
 pub mod uz;
 
+#[cfg(target_os = "linux")]
+pub(crate) use folder::finish_unpacked;
+#[cfg(target_os = "linux")]
+pub(crate) use take::find_entry;
+
 use serde::Serialize;
 use std::fs;
 use std::io;

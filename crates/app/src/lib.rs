@@ -171,8 +171,36 @@ fn show_in_folder(place: &std::path::Path) -> std::io::Result<()> {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
+        // What all common file managers answer to. It takes some a moment
+        // to start, and one that never does leaves the plain way.
+        let told = std::process::Command::new("dbus-send")
+            .args(["--session", "--print-reply", "--reply-timeout=5000"])
+            .args(["--dest=org.freedesktop.FileManager1"])
+            .arg("/org/freedesktop/FileManager1")
+            .arg("org.freedesktop.FileManager1.ShowItems")
+            .arg(format!("array:string:{}", address_of(place)))
+            .arg("string:")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if told.is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
         open::that_detached(place.parent().unwrap_or(place))
     }
+}
+
+/// A file as an address, with everything but plain letters written out:
+/// `dbus-send` parts its lists by commas.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn address_of(place: &std::path::Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte);
+    let bytes = place.as_os_str().as_bytes().iter();
+    bytes.fold("file://".to_owned(), |all, &byte| match plain(byte) {
+        true => all + &char::from(byte).to_string(),
+        false => all + &format!("%{byte:02X}"),
+    })
 }
 
 /// Shows the user's own game for a console where it lies.

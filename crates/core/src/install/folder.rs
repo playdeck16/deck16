@@ -126,14 +126,33 @@ fn lay_links(_: &ExtractReport, _: &Path) -> Result<(), InstallError> {
 /// such right from the archive.
 #[cfg(target_os = "linux")]
 fn may_run(place: &crate::play::Place, ready: &Path) -> Result<(), InstallError> {
-    use std::os::unix::fs::PermissionsExt;
     let inside = place.executable.strip_prefix(&place.install_dir);
     let Some(folder) = inside.ok().and_then(Path::parent) else {
         return Ok(());
     };
-    let folder = ready.join(folder);
-    for entry in fs::read_dir(&folder).map_err(write_error(&folder))? {
-        let path = entry.map_err(write_error(&folder))?.path();
+    programs_may_run(&ready.join(folder))
+}
+
+/// What a patch needs that is not among its files, for one that is laid over
+/// a game later.
+#[cfg(target_os = "linux")]
+pub(crate) fn finish_unpacked(unpacked: &ExtractReport, at: &Path) -> Result<(), InstallError> {
+    lay_links(unpacked, at)?;
+    for entry in fs::read_dir(at).map_err(write_error(at))? {
+        let entry = entry.map_err(write_error(at))?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("system") && entry.path().is_dir() {
+            programs_may_run(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn programs_may_run(folder: &Path) -> Result<(), InstallError> {
+    use std::os::unix::fs::PermissionsExt;
+    for entry in fs::read_dir(folder).map_err(write_error(folder))? {
+        let path = entry.map_err(write_error(folder))?.path();
         let is_program = || {
             use std::io::Read;
             let mut start = [0; 4];

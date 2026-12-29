@@ -2076,6 +2076,15 @@ impl Shell {
         } else if let Some(arguments) =
             screen.and_then(|screen| screen::arguments(game, screen, display))
         {
+            if let Some(Err(error)) =
+                screen.map(|screen| screen::lay_picture(game, &installed.place, screen, display))
+            {
+                self.write(
+                    Level::Warning,
+                    "screen-not-set",
+                    &format!("{game}: {error}"),
+                );
+            }
             more = arguments;
         } else if let (Some(own), Some(screen)) = (&own, screen) {
             if let Err(error) = screen::prepare_mod(&installed.place, &own.settings, screen, size) {
@@ -2716,9 +2725,12 @@ impl Shell {
             let message = format!("{} {how} after {} s ({})", end.game, end.seconds, end.left);
             let _ = log.write(Level::Info, "game-ended", &message);
             end.back = versions::after_game(&data_dir, &end.game, end.clean, end.seconds);
-            if let Some((place, remastered)) = rescue.filter(|_| {
+            if let Some((place, remastered)) = rescue.filter(|(place, _)| {
                 // A version that was just exchanged is the likelier reason.
-                end.back.is_none() && !end.clean && end.seconds < AT_ITS_START
+                // Its message can stand there for as long as somebody reads.
+                end.back.is_none()
+                    && !end.clean
+                    && (end.seconds < AT_ITS_START || style::never_opened(place))
             }) {
                 end.drawn_by =
                     style::try_another_renderer(&data_dir, &place, &end.game, remastered);

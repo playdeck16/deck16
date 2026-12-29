@@ -1290,8 +1290,12 @@ const XENIA_WINKEYS: [(&str, &str); 8] = [
 /// left stick moves and strafes, the right one turns and looks, the right
 /// trigger fires and the left one fires the other way. The game itself
 /// keeps its first set of controls; the sticks are laid onto the buttons it
-/// uses for strafing and looking. The face buttons stay what they are, for
-/// the menus. `{name}` is how the controller calls itself.
+/// uses for strafing and looking. The face buttons and the cross stay what
+/// they are, for the menus. Flycast lets only one button press each of the
+/// console's: a second one takes it from the first, and once the cross went
+/// neither down nor could the right shoulder change the weapon. Only the
+/// triggers may have a button beside their way. `{name}` is how the
+/// controller calls itself.
 const FLYCAST_UT: &str = "\
 [analog]
 bind0 = 1-:btn_analog_up
@@ -1312,12 +1316,11 @@ bind2 = 2:btn_x
 bind3 = 3:btn_y
 bind4 = 6:btn_start
 bind5 = 9:btn_trigger_left
-bind6 = 10:btn_dpad1_right
+bind6 = 10:btn_trigger_right
 bind7 = 11:btn_dpad1_up
 bind8 = 12:btn_dpad1_down
 bind9 = 13:btn_dpad1_left
 bind10 = 14:btn_dpad1_right
-bind11 = 7:btn_dpad1_down
 
 [emulator]
 dead_zone = 15
@@ -3018,6 +3021,18 @@ mod tests {
             versions::go_back(data, "nothing").unwrap_err().code(),
             "component-unknown"
         );
+    }
+
+    #[test]
+    fn no_button_of_the_dreamcast_is_laid_twice() {
+        for text in [FLYCAST_UT, FLYCAST_PLAIN] {
+            let (analog, digital) = text.split_once("[digital]").unwrap();
+            for part in [analog, digital] {
+                let targets = part.lines().filter_map(|line| line.split_once(":btn_"));
+                let mut seen = std::collections::BTreeSet::new();
+                assert!(targets.into_iter().all(|(_, to)| seen.insert(to)), "{part}");
+            }
+        }
     }
 
     #[test]

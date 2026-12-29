@@ -193,5 +193,5 @@ fn game_overview(game: &Game, os: Os, arch: Arch) -> GameOverview {
 
 /// Versions run by hand on a system after the catalogue was signed.
 fn tried_since(version: &str, os: Os) -> bool {
-    os == Os::Windows && ["469e", "227k-15", "3374-rc3"].contains(&version)
+    matches!(os, Os::Windows | Os::Linux) && ["469e", "227k-15", "3374-rc3"].contains(&version)
 }

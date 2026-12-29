@@ -32,7 +32,7 @@ use crate::install::{free_space, Cancel, InstallError};
 use crate::play::{self, Place};
 
 /// Where a game is one folder with the patch on top of it, or one application.
-pub(crate) const POSSIBLE: bool = cfg!(any(windows, target_os = "macos"));
+pub(crate) const POSSIBLE: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 /// Added to the name of the folder of the game.
 const BESIDE: &str = " - Deck16 patch";
 const FILE_NAME: &str = "patch.json";
@@ -44,10 +44,27 @@ const NEW: &str = "new";
 const OLD: &str = "old";
 /// What the makers call their files. Only such archives are looked into.
 const NAMED: &str = "patch";
-const PROGRAMS: [(&str, &str); 3] = [
+#[cfg(not(target_os = "linux"))]
+const PROGRAMS: &[(&str, &str)] = &[
     ("ut99", "System/UnrealTournament.exe"),
     ("ut2004", "System/UT2004.exe"),
     ("unreal", "System64/Unreal.exe"),
+];
+/// For Linux they are named after the processor, and Unreal Tournament has
+/// moved: its program lies in another folder since patch 469f.
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+const PROGRAMS: &[(&str, &str)] = &[
+    ("ut99", "System/ut-bin-amd64"),
+    ("ut99", "System64/ut-bin-amd64"),
+    ("ut2004", "System/ut2004-bin-amd64"),
+    ("unreal", "System64/unreal-bin-amd64"),
+];
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const PROGRAMS: &[(&str, &str)] = &[
+    ("ut99", "System/ut-bin-arm64"),
+    ("ut99", "SystemARM64/ut-bin-arm64"),
+    ("ut2004", "SystemARM64/ut2004-bin-arm64"),
+    ("unreal", "SystemARM64/unreal-bin-arm64"),
 ];
 /// The same on a Mac: the application, and the name it is sealed under.
 #[cfg(target_os = "macos")]
@@ -149,7 +166,7 @@ fn recognise<'a>(names: impl Iterator<Item = &'a str> + Clone, called: &str) -> 
     if maps.count() > MAPS {
         return None;
     }
-    let (game, _) = PROGRAMS.into_iter().find(|(_, program)| {
+    let &(game, _) = PROGRAMS.iter().find(|(_, program)| {
         let program = program.to_ascii_lowercase();
         names.clone().any(|name| name == program)
     })?;
@@ -163,10 +180,11 @@ fn recognise<'a>(names: impl Iterator<Item = &'a str> + Clone, called: &str) -> 
 pub(crate) fn version_in(called: &str) -> String {
     let stem = Path::new(called).file_stem().unwrap_or_default();
     let stem = stem.to_string_lossy();
+    let stem = stem.strip_suffix(".tar").unwrap_or(&stem);
     let at = stem.to_ascii_lowercase().rfind(NAMED);
-    let rest = at.map_or(&*stem, |at| &stem[at + NAMED.len()..]);
+    let rest = at.map_or(stem, |at| &stem[at + NAMED.len()..]);
     let system = [
-        "windows", "x86", "amd64", "x64", "win64", "win32", "arm64", "macos",
+        "windows", "x86", "amd64", "x64", "win64", "win32", "arm64", "macos", "linux",
     ];
     let words: Vec<&str> = rest
         .split(['-', '_', ' '])
@@ -216,7 +234,9 @@ fn folder(place: &Place) -> io::Result<PathBuf> {
 /// Whether a part of the patch or of the game is here: a file, or on a Mac
 /// the application.
 fn is_there(part: &Path) -> bool {
+    // A link counts by itself: what it leads to can be on its way.
     part.is_file()
+        || part.is_symlink()
         || cfg!(target_os = "macos")
             && part.extension().is_some_and(|ending| ending == "app")
             && part.is_dir()
@@ -268,6 +288,19 @@ pub fn state(place: &Place) -> Option<TriedPatch> {
     }
     let Note { version, used, .. } = load(&folder(place).ok()?).ok()??;
     Some(TriedPatch { version, used })
+}
+
+/// The program to start. A newer patch can bring it in another folder than
+/// the one the game had it in, and then both of them are there.
+pub(crate) fn program(game: &str, place: &Place) -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let note = load(&folder(place).ok()?).ok()??;
+    let mut own = PROGRAMS.iter().filter(|(of, _)| *of == game);
+    let (_, brought) = own.find(|(_, file)| note.files.iter().any(|one| one == file))?;
+    let program = below(&place.install_dir, brought);
+    (note.used && program.is_file()).then_some(program)
 }
 
 /// The place of a file below a folder.
@@ -550,13 +583,20 @@ pub(crate) fn take(
     let scratch = Scratch::beside(&beside, &format!("patch-{}", patch.game))?;
     let done = extract_archive_watched(archive, &scratch.0, &ExtractLimits::default(), watch);
     cancel.check()?;
-    done?;
+    let unpacked = done?;
+    #[cfg(target_os = "linux")]
+    {
+        crate::install::finish_unpacked(&unpacked, &scratch.0)?;
+        named_like(&scratch.0, root).map_err(write_error(&scratch.0))?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    drop(unpacked);
     let mut files = Vec::new();
     list(&scratch.0, "", &mut files).map_err(write_error(&scratch.0))?;
     let _alone = swapping();
     closed(place).map_err(open)?;
     take_away(place).map_err(write_error(&beside))?;
-    let had = files.iter().filter(|file| below(root, file).is_file());
+    let had = files.iter().filter(|file| is_there(&below(root, file)));
     let note = Note {
         version: patch.version.clone(),
         used: false,
@@ -567,6 +607,37 @@ pub(crate) fn take(
     lay(&note, &scratch.0, &beside, place).map_err(write_error(root))
 }
 
+/// Gives everything the name the game has for it: on a disk that tells upper
+/// from lower case, `SglDrv.int` would lie beside `SGLDrv.int`.
+#[cfg(target_os = "linux")]
+fn named_like(folder: &Path, game: &Path) -> io::Result<()> {
+    let entries: Vec<_> = fs::read_dir(folder)?.collect::<Result<_, _>>()?;
+    for entry in entries {
+        let name = entry.file_name();
+        let mut at = entry.path();
+        let theirs = game.join(&name);
+        let theirs = if theirs.symlink_metadata().is_ok() {
+            theirs
+        } else {
+            let Some(theirs) = crate::install::find_entry(game, &name.to_string_lossy()) else {
+                continue;
+            };
+            let own = theirs.file_name().unwrap_or(&name);
+            let to = folder.join(own);
+            // Two of its own that differ in nothing else stay two.
+            if to.symlink_metadata().is_err() {
+                fs::rename(&at, &to)?;
+                at = to;
+            }
+            theirs
+        };
+        if entry.file_type()?.is_dir() {
+            named_like(&at, &theirs)?;
+        }
+    }
+    Ok(())
+}
+
 fn list(folder: &Path, before: &str, files: &mut Vec<String>) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
@@ -574,7 +645,7 @@ fn list(folder: &Path, before: &str, files: &mut Vec<String>) -> io::Result<()> 
         let kind = entry.file_type()?;
         if kind.is_dir() {
             list(&entry.path(), &format!("{name}/"), files)?;
-        } else if kind.is_file() {
+        } else if kind.is_file() || kind.is_symlink() {
             files.push(name);
         }
     }
@@ -588,7 +659,8 @@ mod tests {
 
     #[test]
     fn a_patch_is_told_from_a_game_and_named_by_its_file() {
-        let patch = ["System\\UnrealTournament.exe", "SystemLocalized/int/a.int"];
+        let (_, program) = PROGRAMS[0];
+        let patch = [program, "SystemLocalized/int/a.int"];
         let told = recognise(patch.into_iter(), "OldUnreal-UTPatch469f-Windows-x86.zip");
         let told = told.unwrap();
         assert_eq!((told.game, told.version.as_str()), ("ut99", "469f"));
@@ -596,6 +668,10 @@ mod tests {
         assert_eq!(version_in(name), "3374 d906d39a");
         assert_eq!(version_in("OldUnreal-UnrealPatch227k-Windows.zip"), "227k");
         assert_eq!(version_in("OldUnreal-UTPatch469f-macOS.dmg"), "469f");
+        let name = "OldUnreal-UTPatch469f-Linux-amd64.tar.bz2";
+        assert_eq!(version_in(name), "469f");
+        let name = "OldUnreal-UT2004Patch3374-Linux-fc0484d6.tar.bz2";
+        assert_eq!(version_in(name), "3374 fc0484d6");
 
         // The one for 64 bits has another program than the game Deck16 lays.
         let other = ["System64/UnrealTournament.exe"];
@@ -690,6 +766,55 @@ mod tests {
         assert_eq!(all(root), before);
         assert_eq!(state(&place), None);
         assert!(!folder(&place).unwrap().exists());
+    }
+
+    /// As patch 469f is for Linux: its program lies in another folder, its
+    /// libraries have links, and a few names are written in another way.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_moved_is_started_where_it_is_now() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Game");
+        let (moved, had) = (PROGRAMS[0].1, PROGRAMS[1].1);
+        put(&root.join(had), "old");
+        put(&root.join("SystemLocalized/SGLDrv.int"), "old");
+        let place = Place {
+            executable: root.join(had),
+            install_dir: root.clone(),
+            data_dir: root.clone(),
+            settings: None,
+        };
+        let new = dir.path().join("unpacked");
+        put(&new.join(moved), "new");
+        put(&new.join("System/libSDL3-3.0.so.0"), "new");
+        symlink("libSDL3-3.0.so.0", new.join("System/libSDL3.so.0")).unwrap();
+        put(&new.join("SystemLocalized/SglDrv.int"), "new");
+        named_like(&new, &root).unwrap();
+        let mut files = Vec::new();
+        list(&new, "", &mut files).unwrap();
+        assert_eq!(files.len(), 4);
+        let there = files.iter().filter(|file| is_there(&below(&root, file)));
+        let note = Note {
+            version: "469f".to_owned(),
+            used: false,
+            settled: true,
+            had: there.cloned().collect(),
+            files,
+        };
+        assert_eq!(note.had, ["SystemLocalized/SGLDrv.int"]);
+        let before = all(&root);
+        lay(&note, &new, &folder(&place).unwrap(), &place).unwrap();
+        assert_eq!(program("ut99", &place), Some(root.join(moved)));
+        let link = root.join("System/libSDL3.so.0");
+        assert!(link.is_symlink() && fs::read_to_string(link).unwrap() == "new");
+        choose(&place, false).unwrap();
+        assert_eq!(program("ut99", &place), None);
+        assert_eq!(all(&root), before);
+        choose(&place, true).unwrap();
+        assert_eq!(all(&root).len(), 5);
+        remove(&place).unwrap();
+        assert_eq!(all(&root), before);
     }
 
     /// Every step of a swap, by hand, up to the one after which it is cut off.

@@ -1193,6 +1193,7 @@
   "gameSettings.levelText": "Original laisse le jeu tel quel. Les autres le règlent pour les écrans d'aujourd'hui.",
   "gameSettings.screen": "Écran",
   "gameSettings.screenText": "Le jeu s'ouvre sur l'écran où se trouve Deck16.",
+  "gameSettings.screenText@windows": "En plein écran, le jeu s'ouvre sur l'écran principal.",
   "gameSettings.screenAll": "Comme tous les jeux",
   "gameSettings.screenAllTip": "Ce qui est réglé dans les réglages de Deck16",
   "gameSettings.rawInput": "Souris directe",

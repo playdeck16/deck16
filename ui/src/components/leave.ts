@@ -15,6 +15,7 @@ export function askToLeave(app: App): void {
   if (!game || open || !app.holdsGame || app.state.leaving) return;
   open = true;
   let leave = false;
+  const asked = performance.now();
   const goOn = button({ label: app.text("leave.goOn"), icon: "play", kind: "primary", onClick: () => close() });
   // What the controller goes on with while no button has the focus, see
   // `padInDialog` in main.ts.
@@ -43,7 +44,10 @@ export function askToLeave(app: App): void {
   // a key having led there. On a button a key did lead to, Enter presses
   // that button, and there the mark is as on every other one.
   dialog.addEventListener("keydown", (event) => {
-    const { key, target } = event as KeyboardEvent;
+    const { key, target, repeat } = event as KeyboardEvent;
+    // Shift and Escape lead here, and still held, the same Escape would
+    // answer the question at once.
+    if (key === "Escape" && (repeat || performance.now() - asked < 500)) return event.preventDefault();
     if (key !== "Enter" || target instanceof HTMLButtonElement) return;
     event.preventDefault();
     close();

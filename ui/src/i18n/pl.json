@@ -1193,6 +1193,7 @@
   "gameSettings.levelText": "Oryginał zostawia grę bez zmian. Pozostałe ustawiają ją pod dzisiejsze ekrany.",
   "gameSettings.screen": "Ekran",
   "gameSettings.screenText": "Gra otwiera się na ekranie, na którym jest Deck16.",
+  "gameSettings.screenText@windows": "Na pełnym ekranie gra otwiera się na ekranie głównym.",
   "gameSettings.screenAll": "Jak wszystkie gry",
   "gameSettings.screenAllTip": "To, co ustawiono w ustawieniach Deck16",
   "gameSettings.rawInput": "Bezpośrednia mysz",

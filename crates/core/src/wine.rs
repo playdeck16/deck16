@@ -712,7 +712,7 @@ pub(crate) fn lay_beside(program: &Path) {
     if is(&UT4_PROGRAM) {
         lay_nearer(folder);
     }
-    if COVERED.iter().any(|one| is(&one)) {
+    if COVERED.iter().any(is) {
         if let Some(ours) = COVER.get().and_then(|library| fs::read(library).ok()) {
             laid(&ours, &folder.join(COVER_NAME), is_cover);
         }

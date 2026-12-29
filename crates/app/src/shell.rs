@@ -1950,6 +1950,9 @@ impl Shell {
                 }
             };
             self.write(Level::Info, "game-started", &message);
+            if let Some(told) = emulator::xbox::told(game, &self.data_dir) {
+                self.write(Level::Info, "saves-kept", &told);
+            }
             let patience = match emulator.id.as_str() {
                 // A port is a game like those of the PC.
                 _ if port.is_some() => PATIENCE,
@@ -2762,6 +2765,9 @@ impl Shell {
                     let message = format!("{} goes without its level next time", end.game);
                     let _ = log.write(Level::Warning, "level-left-out", &message);
                 }
+            }
+            if end.clean {
+                emulator::xbox::ended_well(&end.game, &data_dir);
             }
             end.saves = !end.clean
                 && end.back.is_none()

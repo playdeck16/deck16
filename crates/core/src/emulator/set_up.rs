@@ -651,8 +651,7 @@ impl Consoles {
         })?;
         if emulator.id == "xemu" {
             // It plays without either as well.
-            let _ = super::xbox::mend(&program);
-            let _ = super::xbox::keep(&data);
+            super::xbox::prepare(&program, &data);
         }
         let mut command = Command::new(&program);
         let mut arguments = arguments(emulator, &data, game, screen);

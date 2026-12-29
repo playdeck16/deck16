@@ -298,6 +298,8 @@ mod system {
 #[cfg(windows)]
 mod system {
     use super::{Control, Held};
+    use std::mem;
+    use windows_sys::Win32::Media::Multimedia::{joyGetDevCapsW, joyGetPosEx, JOYCAPSW, JOYINFOEX};
     use windows_sys::Win32::UI::Input::XboxController::{
         XInputGetState, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
         XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
@@ -323,11 +325,111 @@ mod system {
         (!states().is_empty()).then(Vec::new)
     }
 
+    #[link(name = "winmm")]
+    extern "system" {
+        fn joyConfigChanged(flags: u32) -> u32;
+    }
+    /// Everything there is to know of how a joystick stands.
+    const JOY_RETURNALL: u32 = 0xff;
+    const SONY: u16 = 0x054c;
+    const NINTENDO: u16 = 0x057e;
+
+    /// What the way above does not know: the controllers of Sony and
+    /// Nintendo, that Windows shows as joysticks. With who made each, which
+    /// one it is, and how it stands.
+    fn others() -> Vec<(u16, u16, JOYINFOEX)> {
+        (0..16)
+            .filter_map(|number| {
+                // SAFETY: both are filled by Windows, which is told how large
+                // they are.
+                unsafe {
+                    let mut caps: JOYCAPSW = mem::zeroed();
+                    let long = mem::size_of::<JOYCAPSW>() as u32;
+                    if joyGetDevCapsW(number, &mut caps, long) != 0 {
+                        return None;
+                    }
+                    let (maker, kind) = (caps.wMid, caps.wPid);
+                    if maker != SONY && maker != NINTENDO {
+                        return None;
+                    }
+                    let mut now: JOYINFOEX = mem::zeroed();
+                    now.dwSize = mem::size_of::<JOYINFOEX>() as u32;
+                    now.dwFlags = JOY_RETURNALL;
+                    (joyGetPosEx(number as u32, &mut now) == 0).then_some((maker, kind, now))
+                }
+            })
+            .collect()
+    }
+
+    /// How a controller of Sony stands, all of which count their buttons
+    /// alike. The last one is the one with the sign of the maker.
+    fn of_sony(now: &JOYINFOEX) -> (Vec<Control>, bool) {
+        const BUTTONS: [Control; 12] = [
+            Control::West,
+            Control::South,
+            Control::East,
+            Control::North,
+            Control::LeftShoulder,
+            Control::RightShoulder,
+            Control::LeftTrigger,
+            Control::RightTrigger,
+            Control::Back,
+            Control::Start,
+            Control::LeftStick,
+            Control::RightStick,
+        ];
+        let (buttons, cross) = (now.dwButtons, now.dwPOV);
+        let mut down: Vec<Control> = (0..BUTTONS.len())
+            .filter(|at| buttons & (1 << at) != 0)
+            .map(|at| BUTTONS[at])
+            .collect();
+        // In hundredths of a degree from the top, and far beyond for none.
+        for (control, held) in [
+            (
+                Control::DpadUp,
+                cross <= 4500 || (31500..36000).contains(&cross),
+            ),
+            (Control::DpadRight, (4500..=13500).contains(&cross)),
+            (Control::DpadDown, (13500..=22500).contains(&cross)),
+            (Control::DpadLeft, (22500..=31500).contains(&cross)),
+        ] {
+            if held {
+                down.push(control);
+            }
+        }
+        (down, buttons & (1 << BUTTONS.len()) != 0)
+    }
+
+    fn sonys() -> Vec<(Vec<Control>, bool, JOYINFOEX)> {
+        let sonys = others().into_iter().filter(|(maker, ..)| *maker == SONY);
+        sonys
+            .map(|(_, _, now)| {
+                let (down, home) = of_sony(&now);
+                (down, home, now)
+            })
+            .collect()
+    }
+
     pub fn names() -> Vec<String> {
-        states()
+        let known = |all: Vec<(u16, u16, JOYINFOEX)>| {
+            all.into_iter().map(|(maker, kind, _)| match (maker, kind) {
+                (SONY, 0x0ce6 | 0x0df2) => "DualSense".to_owned(),
+                (SONY, _) => "DualShock 4".to_owned(),
+                _ => "Nintendo Switch Pro Controller".to_owned(),
+            })
+        };
+        let mut all: Vec<String> = states()
             .iter()
             .map(|_| "Xbox Controller".to_owned())
-            .collect()
+            .collect();
+        all.extend(known(others()));
+        if all.is_empty() {
+            // One that was switched on since is listed only after this.
+            // SAFETY: takes nothing and only makes Windows look anew.
+            unsafe { joyConfigChanged(0) };
+            all.extend(known(others()));
+        }
+        all
     }
 
     pub fn pressed() -> Vec<Control> {
@@ -358,6 +460,11 @@ mod system {
                 }
             }
         }
+        for control in sonys().into_iter().flat_map(|(down, ..)| down) {
+            if !pressed.contains(&control) {
+                pressed.push(control);
+            }
+        }
         pressed
     }
 
@@ -380,6 +487,20 @@ mod system {
             held.right |= on(XINPUT_GAMEPAD_DPAD_RIGHT) || pad.sThumbLX > FAR;
             held.confirm |= on(XINPUT_GAMEPAD_A);
             held.back |= on(XINPUT_GAMEPAD_B);
+        }
+        for (down, home, now) in sonys() {
+            let on = |control| down.contains(&control);
+            const NEAR: u32 = 13_000;
+            const FAR: u32 = 52_000;
+            held.start |= on(Control::Start);
+            held.select |= on(Control::Back);
+            held.home |= home;
+            held.up |= on(Control::DpadUp) || now.dwYpos < NEAR;
+            held.down |= on(Control::DpadDown) || now.dwYpos > FAR;
+            held.left |= on(Control::DpadLeft) || now.dwXpos < NEAR;
+            held.right |= on(Control::DpadRight) || now.dwXpos > FAR;
+            held.confirm |= on(Control::South);
+            held.back |= on(Control::East);
         }
         held
     }

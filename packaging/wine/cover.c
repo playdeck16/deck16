@@ -11,6 +11,11 @@
 // window without a frame over the whole screen. Its picture is stretched
 // over it, no screen is set to anything, and nothing is ever taken away.
 //
+// With DECK16_SHARP=1 around it the picture is not stretched but drawn as
+// large as the screen is. The game knows nothing of it: it still lays out its
+// words and its world for the size it asked for, and each place it says to
+// draw in is made larger here. It gives nothing in points of the screen.
+//
 // It also holds the games to the beat of the screen. They have no limit of
 // their own that is one, and the drivers do not keep to the wish to wait.
 //
@@ -34,6 +39,11 @@ static struct {
                              const RGNDATA *);
     HRESULT(WINAPI *mode)(IDirect3DDevice8 *, D3DDISPLAYMODE *);
     HRESULT(WINAPI *front)(IDirect3DDevice8 *, IDirect3DSurface8 *);
+    HRESULT(WINAPI *target)(IDirect3DDevice8 *, IDirect3DSurface8 *, IDirect3DSurface8 *);
+    HRESULT(WINAPI *place)(IDirect3DDevice8 *, const D3DVIEWPORT8 *);
+    HRESULT(WINAPI *placed)(IDirect3DDevice8 *, D3DVIEWPORT8 *);
+    HRESULT(WINAPI *clear)(IDirect3DDevice8 *, DWORD, const D3DRECT *, DWORD, D3DCOLOR, float,
+                           DWORD);
     void(WINAPI *ramp)(IDirect3DDevice8 *, DWORD, const D3DGAMMARAMP *);
     WNDPROC window;
 } before;
@@ -43,6 +53,11 @@ static struct {
     BOOL on;
     HWND window;
     int width, height;
+    /* How large the picture really is, and whether it is what is drawn on
+     * now, and not a small one the game makes for itself. */
+    int wide, high;
+    BOOL elsewhere;
+    D3DVIEWPORT8 told;
     RECT screen;
     WCHAR name[CCHDEVICENAME];
     /* How long a picture stands, in ticks of the clock. 0: no limit. */
@@ -178,16 +193,33 @@ static LRESULT CALLBACK over(HWND window, UINT message, WPARAM wide, LPARAM long
                                    : CallWindowProcA(before.window, window, message, wide, longer);
 }
 
-/* Turns the wish for a full screen into one for a window over the screen.
- * `now` is how the screen is set. */
-static void as_window(IDirect3D8 *direct, D3DPRESENT_PARAMETERS *wish, HWND window)
+static BOOL is_larger(void)
 {
+    return full.on && !full.elsewhere && (full.wide != full.width || full.high != full.height);
+}
+
+static int across(int x)
+{
+    return MulDiv(x, full.wide, full.width);
+}
+
+static int down(int y)
+{
+    return MulDiv(y, full.high, full.height);
+}
+
+/* Turns the wish for a full screen into one for a window over the screen,
+ * `sharp` in as many points as that has. */
+static void as_window(IDirect3D8 *direct, D3DPRESENT_PARAMETERS *wish, HWND window, BOOL sharp)
+{
+    WCHAR said[4];
     MONITORINFOEXW monitor;
     D3DDISPLAYMODE now;
     if (wish->hDeviceWindow)
         window = wish->hDeviceWindow;
     monitor.cbSize = sizeof monitor;
     full.on = FALSE;
+    full.elsewhere = FALSE;
     if (wish->Windowed || !window || !wish->BackBufferWidth || !wish->BackBufferHeight ||
         FAILED(IDirect3D8_GetAdapterDisplayMode(direct, D3DADAPTER_DEFAULT, &now)) ||
         !GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY),
@@ -199,6 +231,15 @@ static void as_window(IDirect3D8 *direct, D3DPRESENT_PARAMETERS *wish, HWND wind
     full.width = wish->BackBufferWidth;
     full.height = wish->BackBufferHeight;
     full.screen = monitor.rcMonitor;
+    full.wide = full.width;
+    full.high = full.height;
+    if (sharp && GetEnvironmentVariableW(L"DECK16_SHARP", said, 4) == 1 && said[0] == L'1' &&
+        full.screen.right - full.screen.left > full.width &&
+        full.screen.bottom - full.screen.top > full.height) {
+        full.wide = full.screen.right - full.screen.left;
+        full.high = full.screen.bottom - full.screen.top;
+    }
+    full.told = (D3DVIEWPORT8){ 0, 0, full.width, full.height, 0.0f, 1.0f };
     lstrcpynW(full.name, monitor.szDevice, CCHDEVICENAME);
     full.each = wish->FullScreen_PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE
                     ? 0
@@ -214,6 +255,8 @@ static void as_window(IDirect3D8 *direct, D3DPRESENT_PARAMETERS *wish, HWND wind
     SetWindowLongW(window, GWL_EXSTYLE,
                    GetWindowLongW(window, GWL_EXSTYLE) & ~(WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE));
     SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    wish->BackBufferWidth = full.wide;
+    wish->BackBufferHeight = full.high;
     wish->Windowed = TRUE;
     wish->hDeviceWindow = window;
     wish->BackBufferFormat = now.Format;
@@ -229,11 +272,74 @@ static HRESULT WINAPI reset(IDirect3DDevice8 *device, D3DPRESENT_PARAMETERS *wis
 {
     IDirect3D8 *direct;
     D3DPRESENT_PARAMETERS ours = *wish;
+    HRESULT result;
     if (FAILED(IDirect3DDevice8_GetDirect3D(device, &direct)))
         return before.reset(device, wish);
-    as_window(direct, &ours, full.window);
+    as_window(direct, &ours, full.window, TRUE);
+    result = before.reset(device, &ours);
+    if (result == D3DERR_OUTOFVIDEOMEMORY && is_larger()) {
+        ours = *wish;
+        as_window(direct, &ours, full.window, FALSE);
+        result = before.reset(device, &ours);
+    }
     IDirect3D8_Release(direct);
-    return before.reset(device, &ours);
+    return result;
+}
+
+/* What is drawn on from now on: the picture itself, or another one. */
+static HRESULT WINAPI target(IDirect3DDevice8 *device, IDirect3DSurface8 *on,
+                             IDirect3DSurface8 *depth)
+{
+    HRESULT result = before.target(device, on, depth);
+    IDirect3DSurface8 *picture;
+    if (SUCCEEDED(result) && on && full.on &&
+        SUCCEEDED(IDirect3DDevice8_GetBackBuffer(device, 0, D3DBACKBUFFER_TYPE_MONO, &picture))) {
+        full.elsewhere = on != picture;
+        /* The place goes back to the whole of it then. */
+        full.told = (D3DVIEWPORT8){ 0, 0, full.width, full.height, 0.0f, 1.0f };
+        IDirect3DSurface8_Release(picture);
+    }
+    return result;
+}
+
+static HRESULT WINAPI place(IDirect3DDevice8 *device, const D3DVIEWPORT8 *wish)
+{
+    D3DVIEWPORT8 ours;
+    HRESULT result;
+    if (!wish || !is_larger())
+        return before.place(device, wish);
+    ours = *wish;
+    ours.X = across(wish->X);
+    ours.Y = down(wish->Y);
+    ours.Width = across(wish->X + wish->Width) - ours.X;
+    ours.Height = down(wish->Y + wish->Height) - ours.Y;
+    result = before.place(device, &ours);
+    if (SUCCEEDED(result))
+        full.told = *wish;
+    return result;
+}
+
+static HRESULT WINAPI placed(IDirect3DDevice8 *device, D3DVIEWPORT8 *answer)
+{
+    HRESULT result = before.placed(device, answer);
+    if (SUCCEEDED(result) && is_larger())
+        *answer = full.told;
+    return result;
+}
+
+static HRESULT WINAPI clear(IDirect3DDevice8 *device, DWORD many, const D3DRECT *where, DWORD what,
+                            D3DCOLOR color, float depth, DWORD stencil)
+{
+    HRESULT result = D3D_OK;
+    DWORD each;
+    if (!many || !where || !is_larger())
+        return before.clear(device, many, where, what, color, depth, stencil);
+    for (each = 0; each < many && SUCCEEDED(result); each++) {
+        D3DRECT ours = { across(where[each].x1), down(where[each].y1), across(where[each].x2),
+                         down(where[each].y2) };
+        result = before.clear(device, 1, &ours, what, color, depth, stencil);
+    }
+    return result;
 }
 
 static HRESULT WINAPI present(IDirect3DDevice8 *device, const RECT *from, const RECT *to,
@@ -255,14 +361,14 @@ static HRESULT WINAPI mode(IDirect3DDevice8 *device, D3DDISPLAYMODE *answer)
 }
 
 /* A picture of the screen: that would now be the whole one, in its own size.
- * The game means what it has drawn. */
+ * The game means what it has drawn, in the size it knows. */
 static HRESULT WINAPI front(IDirect3DDevice8 *device, IDirect3DSurface8 *into)
 {
     IDirect3DSurface8 *drawn, *copy = NULL;
     D3DSURFACE_DESC kind, wanted;
     D3DLOCKED_RECT from, to;
     HRESULT result;
-    UINT row;
+    int row, column;
     if (!full.on)
         return before.front(device, into);
     result = IDirect3DDevice8_GetBackBuffer(device, 0, D3DBACKBUFFER_TYPE_MONO, &drawn);
@@ -271,7 +377,7 @@ static HRESULT WINAPI front(IDirect3DDevice8 *device, IDirect3DSurface8 *into)
     IDirect3DSurface8_GetDesc(drawn, &kind);
     IDirect3DSurface8_GetDesc(into, &wanted);
     result = D3DERR_INVALIDCALL;
-    if (wanted.Width >= kind.Width && wanted.Height >= kind.Height &&
+    if ((int)wanted.Width >= full.width && (int)wanted.Height >= full.height &&
         (kind.Format == D3DFMT_X8R8G8B8 || kind.Format == D3DFMT_A8R8G8B8))
         result = IDirect3DDevice8_CreateImageSurface(device, kind.Width, kind.Height, kind.Format,
                                                      &copy);
@@ -280,9 +386,13 @@ static HRESULT WINAPI front(IDirect3DDevice8 *device, IDirect3DSurface8 *into)
     if (SUCCEEDED(result) &&
         SUCCEEDED(result = IDirect3DSurface8_LockRect(copy, &from, NULL, D3DLOCK_READONLY))) {
         if (SUCCEEDED(result = IDirect3DSurface8_LockRect(into, &to, NULL, 0))) {
-            for (row = 0; row < kind.Height; row++)
-                CopyMemory((BYTE *)to.pBits + row * to.Pitch, (BYTE *)from.pBits + row * from.Pitch,
-                           kind.Width * 4);
+            for (row = 0; row < full.height; row++) {
+                DWORD *line = (DWORD *)((BYTE *)to.pBits + row * to.Pitch);
+                const DWORD *drawn_line =
+                    (const DWORD *)((BYTE *)from.pBits + down(row) * from.Pitch);
+                for (column = 0; column < full.width; column++)
+                    line[column] = drawn_line[across(column)];
+            }
             IDirect3DSurface8_UnlockRect(into);
         }
         IDirect3DSurface8_UnlockRect(copy);
@@ -321,8 +431,13 @@ static HRESULT WINAPI create(IDirect3D8 *direct, UINT card, D3DDEVTYPE type, HWN
 {
     D3DPRESENT_PARAMETERS ours = *wish;
     HRESULT result;
-    as_window(direct, &ours, focus);
+    as_window(direct, &ours, focus, TRUE);
     result = before.create(direct, card, type, focus, flags, &ours, device);
+    if (FAILED(result) && is_larger()) {
+        ours = *wish;
+        as_window(direct, &ours, focus, FALSE);
+        result = before.create(direct, card, type, focus, flags, &ours, device);
+    }
     if (SUCCEEDED(result)) {
         IDirect3DDevice8Vtbl *can = (*device)->lpVtbl;
         take(&can->Reset, reset, &before.reset);
@@ -330,6 +445,10 @@ static HRESULT WINAPI create(IDirect3D8 *direct, UINT card, D3DDEVTYPE type, HWN
         take(&can->GetDisplayMode, mode, &before.mode);
         take(&can->GetFrontBuffer, front, &before.front);
         take(&can->SetGammaRamp, ramp, &before.ramp);
+        take(&can->SetRenderTarget, target, &before.target);
+        take(&can->SetViewport, place, &before.place);
+        take(&can->GetViewport, placed, &before.placed);
+        take(&can->Clear, clear, &before.clear);
     } else {
         full.on = FALSE;
     }

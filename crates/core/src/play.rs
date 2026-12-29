@@ -772,6 +772,11 @@ pub fn start(
             wine::count_pictures(&mut command);
             command
         });
+    if cfg!(windows) && !crate::card::is_modest() {
+        // Read by our library beside Unreal II (packaging/wine/cover.c): its
+        // world is drawn in every point of the screen, its words stay large.
+        command.env("DECK16_SHARP", "1");
+    }
     if let Some(directory) = place.executable.parent() {
         command.current_dir(directory);
     }

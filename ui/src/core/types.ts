@@ -157,9 +157,11 @@ export interface Rated {
   title: string;
   rating: "perfect" | "great" | "playable" | "not-recommended";
   in_match: boolean;
+  /** Given by judgement, no match of it was measured here. */
+  judged: boolean;
   /** About the port of a console title, not about its emulator. */
   port: boolean;
-  note?: "console-speed" | "translated" | "falls-over" | "large-maps";
+  note?: "console-speed" | "translated" | "falls-over" | "may-fall-over" | "large-maps";
   recommended: boolean;
 }
 

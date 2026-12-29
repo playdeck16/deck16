@@ -22,16 +22,17 @@ export function ratingOf(app: App, game: Game): Rated | undefined {
 /** Everything about it, for the little note that shows when asked. */
 function details(app: App, rated: Rated): string {
   return [
-    app.text(`rating.${rated.rating}.text`),
+    // What was not measured does not claim how it runs.
+    !rated.judged && app.text(`rating.${rated.rating}.text`),
     rated.note && app.text(`rating.note.${rated.note}`),
-    app.text(rated.in_match ? "rating.match" : "rating.menu"),
+    app.text(rated.judged ? "rating.judged" : rated.in_match ? "rating.match" : "rating.menu"),
   ].filter(Boolean).join("\n");
 }
 
 /** What does not stay open says so: the word alone would look as if it could
  *  be played. */
 const falls = (app: App, rated: Rated): string =>
-  rated.note === "falls-over" ? app.text("rating.crashes") : "";
+  rated.note === "falls-over" ? app.text("rating.crashes") : rated.note === "may-fall-over" ? app.text("rating.may-crash") : "";
 
 /** In a few words, for a list: "Nicht empfohlen · Stürzt ab". */
 export const ratingText = (app: App, rated: Rated): string =>
@@ -46,7 +47,7 @@ export function extraRating(app: App, extra: Extra, name: string): HTMLElement |
   const rated = app.start.ratings.find(({ title }) => title === extra);
   return rated ? h(
     "p",
-    { class: "rating", tip: app.text(`rating.${rated.rating}.text`), tabindex: "0" },
+    { class: "rating", tip: app.text(rated.judged ? "rating.judged" : `rating.${rated.rating}.text`), tabindex: "0" },
     ratingSign(rated),
     h("b", {}, `${name}: ${app.text(`rating.${rated.rating}`)}`),
   ) : null;

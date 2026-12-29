@@ -13,6 +13,9 @@
 //! * `great`: 30 and more, or small faults that do not matter for playing.
 //! * `playable`: it stutters or shows faults, and can be played all the same.
 //! * `not-recommended`: below 30, or it falls over, or no match begins.
+//!
+//! For Windows the last word had the one who played there. What was not
+//! measured in a match is marked as `judged`, and says so.
 
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -40,6 +43,9 @@ pub enum Note {
     Sound,
     /// It ends by itself after a while.
     FallsOver,
+    /// It fell over once, and nobody has proven that it no longer does. The
+    /// port for computers is the better choice.
+    MayFallOver,
     /// Large maps run far slower than small ones.
     LargeMaps,
 }
@@ -54,6 +60,9 @@ pub struct Rated {
     pub rating: Rating,
     /// Whether it was seen in a match. Otherwise it was in the menus only.
     pub in_match: bool,
+    /// Given by judgement: no match of it was measured on this system.
+    #[serde(default)]
+    pub judged: bool,
     /// For a console title: about its port for computers, not its emulator.
     #[serde(default)]
     pub port: bool,
@@ -88,10 +97,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_what_was_seen_in_a_match_is_perfect() {
+    fn what_is_perfect_was_seen_in_a_match_or_says_that_it_was_judged() {
         for rated in RATINGS.iter() {
             assert!(
-                rated.rating != Rating::Perfect || rated.in_match,
+                rated.rating != Rating::Perfect || rated.in_match || rated.judged,
                 "{rated:?}"
             );
         }

@@ -283,6 +283,14 @@ of their own. A value a level set goes back to what the game's own file says
 when the level is left; `User-Remastered.ini` notes the level it was made
 with last, in a section the games do not know and keep.
 
+One value holds in every level: on Windows and Linux Unreal Tournament 2003,
+Unreal II and its multiplayer part start with `ReduceMouseLag=False` where
+they do not wait for the beat of the screen (`waits` in `fine.rs`). The games
+come with it on and then begin a picture only when the last one is drawn. On
+a laptop with an Intel UHD 620 at 1920 x 1080 that took "Original" from 94 to
+228 pictures a second, from 138 to 217, and from 111 to 262. Nothing that is
+seen changes, and who turns it on again in the settings file keeps it.
+
 What cannot be started yet is in `ui/src/data/coming.ts`, with how well each
 title runs today. `docs/emulators.md` has the plan for the console versions.
 

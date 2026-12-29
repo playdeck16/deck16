@@ -614,7 +614,12 @@ pub fn prepare_xmp(data_dir: &Path, place: &Place, effects: Effects) -> io::Resu
     let files = Files::of(place, &wish);
     let (mut wanted, mut moved) = (Vec::new(), Vec::new());
     let noted = noted(data_dir).remove("xmp").unwrap_or_default();
-    for (user, section, key, value) in style::drawn(wish.game, wish.os, effects) {
+    let mut values: Vec<_> = style::drawn(wish.game, wish.os, effects).collect();
+    if effects == Effects::Standard && waits(&wish) && !is_on(files.game.as_ref(), DIRECT3D, &files)
+    {
+        values.push((false, DIRECT3D, WAITS, "False"));
+    }
+    for (user, section, key, value) in values {
         let Some(file) = (if user { &files.user } else { &files.game }) else {
             continue;
         };
@@ -643,6 +648,28 @@ pub fn prepare_xmp(data_dir: &Path, place: &Place, effects: Effects) -> io::Resu
         });
     }
     lay(data_dir, "xmp", &files, wanted, &moved)
+}
+
+/// "Reduce Mouse Lag": the games of 2002 to 2004 begin a picture only when
+/// the last one is drawn. On the machines of then that kept the mouse close.
+/// Today it costs up to half of all pictures, and with them the mouse is
+/// later than without.
+const WAITS: &str = "ReduceMouseLag";
+const DIRECT3D: &str = "D3DDrv.D3DRenderDevice";
+
+/// Whether that is to go in every level. On a Mac the pictures go with the
+/// beat of the screen, and were found even as they are.
+fn waits(wish: &Wish) -> bool {
+    matches!(wish.game, "ut2003" | "unreal2") && wish.os != Os::Macos
+}
+
+/// Whether the game is set to go with the beat of the screen: then no picture
+/// is lost by waiting, and without it a few would queue up.
+fn is_on(file: Option<&PathBuf>, driver: &str, files: &Files) -> bool {
+    file.and_then(|file| files.read(file))
+        .is_some_and(|(text, _)| {
+            value_of(&text, driver, "UseVSync").is_some_and(|value| is_same(value, "True"))
+        })
 }
 
 /// `moved`: what is noted for another file, and holds for one of these now.
@@ -695,9 +722,10 @@ fn lay(
         let mut known = noted.iter().chain(moved);
         let old = known.find(|old| old.is_for(&set));
         let there = value_of(text, &set.section, &set.key);
-        if let Some(old) = old.filter(|old| set.key == "Name" && old.value == set.value) {
+        let own = [WAITS, "Name"].contains(&set.key.as_str());
+        if let Some(old) = old.filter(|old| own && old.value == set.value) {
             if there.is_some_and(|there| !is_same(there, &old.value)) {
-                // Somebody took another name in this one game.
+                // Somebody said otherwise in this one game.
                 sets.push(old.clone());
                 continue;
             }
@@ -1450,6 +1478,14 @@ fn wanted(place: &Place, fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     // Held to a number without the beat of the screen, a picture misses it
     // now and then, and the one before stays twice as long.
     let beat = (is_endless(wish.game) || matches!(hold, Hold::At(_))).then_some(true);
+    if waits(wish) {
+        for (file, section, _) in whole_pictures(wish.game, files) {
+            let sync = choice.sync.or(beat).filter(|_| can.sync);
+            if !sync.unwrap_or_else(|| is_on(file.as_ref(), &section, files)) {
+                add(&file, &section, WAITS, "False".into());
+            }
+        }
+    }
     if let Some(sync) = choice.sync.or(beat).filter(|_| can.sync) {
         for (file, section, key) in whole_pictures(wish.game, files) {
             // One of the drivers says it in its own way.
@@ -1998,6 +2034,56 @@ mod tests {
         assert!((set.parse::<f64>().unwrap() - 12.0).abs() < 0.01, "{set}");
         assert_eq!(of("bMaxMouseSmoothing"), Some("False"));
         assert_eq!(of("MouseSmoothingMode"), None);
+    }
+
+    #[test]
+    fn no_picture_waits_for_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        let file = place.settings.clone().unwrap();
+        let old = "[Engine.Engine]\nRenderDevice=D3DDrv.D3DRenderDevice\n[D3DDrv.D3DRenderDevice]\nUseVSync=False\nReduceMouseLag=True\n";
+        let of = |text: &str| value_of(text, DIRECT3D, WAITS).map(str::to_owned);
+        let said = || of(&fs::read_to_string(&file).unwrap()).unwrap();
+        let on = |os| Wish {
+            game: "ut2003",
+            os,
+            ..WISH
+        };
+        // Said here, for what holds without a choice is up to the machine.
+        let with = |sync| {
+            let mut fine = Fine::default();
+            fine.games.entry("ut2003".into()).or_default().sync = Some(sync);
+            fine
+        };
+        let fine = with(false);
+        for os in [Os::Windows, Os::Linux] {
+            fs::write(&file, old).unwrap();
+            prepare(dir.path(), &place, &fine, &on(os)).unwrap();
+            assert_eq!(said(), "False");
+            // Who turns it on in the game keeps it.
+            let theirs = fs::read_to_string(&file).unwrap();
+            let theirs = with_added(&theirs, DIRECT3D, WAITS, "True");
+            fs::write(&file, theirs).unwrap();
+            prepare(dir.path(), &place, &fine, &on(os)).unwrap();
+            assert_eq!(said(), "True");
+            fs::remove_file(dir.path().join(BEFORE)).unwrap();
+        }
+        // It comes back where it is not ours to set.
+        fs::write(&file, old).unwrap();
+        prepare(dir.path(), &place, &fine, &on(Os::Linux)).unwrap();
+        prepare(dir.path(), &place, &fine, &on(Os::Macos)).unwrap();
+        assert_eq!(said(), "True");
+        // With the beat of the screen a few pictures would queue up.
+        fs::remove_file(dir.path().join(BEFORE)).unwrap();
+        prepare(dir.path(), &place, &with(true), &on(Os::Linux)).unwrap();
+        assert_eq!(said(), "True");
+        // XMP in every level.
+        for effects in [Effects::Standard, Effects::Full] {
+            fs::write(&file, old).unwrap();
+            prepare_xmp(dir.path(), &place, effects).unwrap();
+            let plain = cfg!(target_os = "macos") && effects == Effects::Standard;
+            assert_eq!(said(), if plain { "True" } else { "False" });
+        }
     }
 
     #[test]

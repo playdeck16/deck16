@@ -49,7 +49,9 @@ fn finished(picture: Picture, modest: bool) -> [(&'static str, &'static str); 3]
         Picture::Original => ("50", "0", "0"),
         Picture::Balanced if modest => ("67", "0", "4"),
         Picture::Balanced => ("100", "4", "16"),
-        Picture::Maximum => ("150", "8", "16"),
+        // 150 and 8 brought a Radeon RX 6700 XT from 179 pictures a second down
+        // to 61, in 2560 by 1440.
+        Picture::Maximum => ("125", "4", "16"),
     };
     [
         ("render_percent", percent),

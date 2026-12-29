@@ -313,17 +313,18 @@ mod system {
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        GetDC, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
+    use windows_sys::Win32::UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_MOUSE, VK_RETURN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-        SetForegroundWindow, SetWindowPos, ShowWindow, GWL_STYLE, HWND_TOP, HWND_TOPMOST,
-        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WM_CLOSE,
-        WM_SYSKEYDOWN, WM_SYSKEYUP, WS_CAPTION,
+        EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetSystemMetrics,
+        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
+        IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, GWL_STYLE,
+        HWND_TOP, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WM_CLOSE, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_CAPTION,
     };
 
     /// Where the window of a game is.
@@ -406,6 +407,45 @@ mod system {
                 };
             }
         }
+    }
+
+    /// Games are meant for the main screen, and are told its size. One that
+    /// opens over another one all the same is taken over, once: whoever puts
+    /// it there again means it. `moved` are the windows this was done to.
+    /// Says whether it did something, for the log.
+    pub fn to_main_screen(process: u32, moved: &mut Vec<isize>) -> bool {
+        let mut any = false;
+        for window in windows(process) {
+            // SAFETY: a plain question; for a window that is gone it is 0.
+            let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
+            if style & WS_CAPTION == WS_CAPTION || moved.contains(&(window as isize)) {
+                continue;
+            }
+            // The main screen is the one that begins at the corner of all.
+            let Some([left, top, ..]) = covered(window) else {
+                continue;
+            };
+            if (left, top) == (0, 0) {
+                continue;
+            }
+            // SAFETY: two plain questions about the main screen.
+            let (width, height) =
+                unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+            moved.push(window as isize);
+            // SAFETY: moves that window; one that is gone is refused.
+            any |= unsafe {
+                SetWindowPos(
+                    window,
+                    HWND_TOP,
+                    0,
+                    0,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                )
+            } != 0;
+        }
+        any
     }
 
     /// The screen a window of the game covers: left, top, width and height.
@@ -541,6 +581,35 @@ mod system {
             }
         }
         "it does not cover the screen"
+    }
+
+    /// How bright each step of a colour is on the main screen. Unreal II
+    /// makes the whole screen brighter while it is in front, and one that
+    /// falls over leaves it like that.
+    pub struct Light(Box<[u16; 768]>);
+
+    pub fn light() -> Option<Light> {
+        let mut steps = Box::new([0_u16; 768]);
+        // SAFETY: the list has the three times 256 steps Windows writes, and
+        // the screen is given back.
+        let known = unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            let known = GetDeviceGammaRamp(screen, steps.as_mut_ptr().cast());
+            ReleaseDC(std::ptr::null_mut(), screen);
+            known != 0
+        };
+        known.then_some(Light(steps))
+    }
+
+    impl Light {
+        pub fn put_back(&self) {
+            // SAFETY: as above, only read this time.
+            unsafe {
+                let screen = GetDC(std::ptr::null_mut());
+                SetDeviceGammaRamp(screen, self.0.as_ptr().cast());
+                ReleaseDC(std::ptr::null_mut(), screen);
+            }
+        }
     }
 
     /// Whether it is a message of Windows, as a game shows one before it ends.
@@ -1015,6 +1084,8 @@ pub use system::{ask_to_close, bring_forward};
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use system::{beat_at, centre, come_forward};
 #[cfg(windows)]
-pub use system::{cover_again, covered_screen, in_front, is_open, show_message, straighten};
+pub use system::{
+    cover_again, covered_screen, in_front, is_open, light, show_message, straighten, to_main_screen,
+};
 #[cfg(any(windows, target_os = "macos"))]
 pub use system::{deck16_in_use, number_of, place_of, Place};

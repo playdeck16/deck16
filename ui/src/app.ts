@@ -31,7 +31,7 @@ import { askKey } from "./components/key.ts";
 import { askForPad, lacksPad } from "./components/pad-on.ts";
 import { ratingOf } from "./components/rating.ts";
 import { askScreen } from "./components/screen.ts";
-import { offerWayBack } from "./components/versions.ts";
+import { offerFormerSaves, offerWayBack } from "./components/versions.ts";
 import { toast } from "./components/toast.ts";
 
 /** The pages of the window. The carousel covers everything else. */
@@ -483,6 +483,8 @@ export class App {
       const end = await commands.waitForGame();
       if (end?.back) {
         offerWayBack(this, name, end.back);
+      } else if (end?.saves) {
+        offerFormerSaves(this, game, name);
       } else if (end?.plain) {
         toast(this.text("game.plainNext", { game: name }));
       } else if (end?.drawn_by) {

@@ -2707,7 +2707,15 @@ impl Shell {
             self.write(Level::Info, "card-asked-for", &format!("{game}: {asked}"));
         }
         emulator::port::at_play(true);
+        #[cfg(windows)]
+        let light = matches!(game, "unreal2" | "ut2003")
+            .then(crate::game_window::light)
+            .flatten();
         Session::begin(&self.session, game, child, patience, move |end| {
+            #[cfg(windows)]
+            if let Some(light) = &light {
+                light.put_back();
+            }
             emulator::port::at_play(false);
             wine::end_all(&end.game);
             needs::take_sound_back(&data_dir);
@@ -2755,6 +2763,9 @@ impl Shell {
                     let _ = log.write(Level::Warning, "level-left-out", &message);
                 }
             }
+            end.saves = !end.clean
+                && end.back.is_none()
+                && emulator::xbox::has_former_saves(&end.game, &data_dir);
             // Left that soon, its picture may have stayed black.
             end.again = shown
                 .filter(|(told, _)| demos::worth_again(&end.game, *told, end.seconds, end.clean))
@@ -3011,6 +3022,23 @@ impl Shell {
         let way = if back { "back" } else { "forward" };
         self.write(Level::Info, "version-chosen", &format!("{id}: {way}"));
         Ok(self.components())
+    }
+
+    /// Takes the saves of a console game from before its last start.
+    pub fn take_former_saves(&self, game: &str) -> Result<(), ErrorInfo> {
+        if self.session.process().is_some() {
+            return Err(ErrorInfo::from(&PlayError::AlreadyRunning(game.to_owned())));
+        }
+        emulator::xbox::take_former_saves(game, &self.data_dir).map_err(|error| {
+            let info = ErrorInfo {
+                code: "io-error",
+                message: format!("the former saves cannot be taken: {error}"),
+                details: Vec::new(),
+            };
+            self.logged("saves-not-back", info)
+        })?;
+        self.write(Level::Info, "saves-back", game);
+        Ok(())
     }
 
     /// Fetches newer versions of what is on this machine in an older one.

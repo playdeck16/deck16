@@ -62,12 +62,42 @@ export function versionRows(app: App): HTMLElement {
 /** Asks whether to go back, after a game fell over with a new version. */
 export function offerWayBack(app: App, game: string, offer: VersionOffer): void {
   const { id, name, from, to } = offer;
+  offerBack(app, game, {
+    text: app.text("versions.offerText", { name, from, to }),
+    note: app.text("versions.offerNote"),
+    label: app.text("versions.back", { version: to }),
+    done: app.text("versions.done", { name, version: to }),
+    back: () => commands.chooseVersion(id, true),
+  });
+}
+
+/** Asks whether to take the saves from before, after an emulator fell over
+ *  in the middle of a game. */
+export function offerFormerSaves(app: App, game: string, name: string): void {
+  offerBack(app, name, {
+    text: app.text("saves.offerText"),
+    note: app.text("saves.offerNote"),
+    label: app.text("saves.back"),
+    done: app.text("saves.done"),
+    back: () => commands.takeFormerSaves(game),
+  });
+}
+
+interface WayBack {
+  text: string;
+  note: string;
+  label: string;
+  done: string;
+  back: () => Promise<unknown>;
+}
+
+function offerBack(app: App, game: string, way: WayBack): void {
   const problem = h("p", { class: "note problem", role: "alert", hidden: true });
   const back = async () => {
     try {
-      await commands.chooseVersion(id, true);
+      await way.back();
       close();
-      toast(app.text("versions.done", { name, version: to }));
+      toast(way.done);
     } catch (thrown) {
       problem.textContent = app.errorText(thrown);
       problem.hidden = false;
@@ -76,13 +106,13 @@ export function offerWayBack(app: App, game: string, offer: VersionOffer): void 
   const close = openDialog(
     app,
     app.text("versions.offerTitle", { game }),
-    h("p", { class: "lead" }, app.text("versions.offerText", { name, from, to })),
-    h("p", { class: "note" }, app.text("versions.offerNote")),
+    h("p", { class: "lead" }, way.text),
+    h("p", { class: "note" }, way.note),
     problem,
     h(
       "div",
       { class: "find-buttons" },
-      button({ label: app.text("versions.back", { version: to }), kind: "primary", onClick: () => void back() }),
+      button({ label: way.label, kind: "primary", onClick: () => void back() }),
       button({ label: app.text("versions.offerKeep"), onClick: () => close() }),
     ),
   );

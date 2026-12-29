@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "find_pack",
     "components",
     "choose_version",
+    "take_former_saves",
     "look_dropped",
     "bring_dropped",
     "cancel_dropped",

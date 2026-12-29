@@ -156,10 +156,6 @@ export interface Start {
 export interface Rated {
   title: string;
   rating: "perfect" | "great" | "playable" | "not-recommended";
-  /** Pictures a second: the fewest and the most. */
-  fps?: [number, number];
-  /** The size of the picture, where the numbers are shown as they are. */
-  size?: [number, number];
   in_match: boolean;
   /** About the port of a console title, not about its emulator. */
   port: boolean;
@@ -479,6 +475,8 @@ export interface GameEnd {
   drawn_by?: Renderer;
   /** The next start goes without the graphics level. */
   plain?: boolean;
+  /** It fell over, and its saves from before this start are still there. */
+  saves?: boolean;
   /** The demo it was to show, where it was left so soon that its picture
    *  may have stayed black. */
   again?: string;

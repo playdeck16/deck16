@@ -112,6 +112,8 @@ export const components = () => call<ComponentState[]>("components");
 /** Goes back to the version before the newest one, or forward again. */
 export const chooseVersion = (id: string, back: boolean) =>
   call<ComponentState[]>("choose_version", { id, back });
+/** The saves from before the last start, or those of now again. */
+export const takeFormerSaves = (game: string) => call<void>("take_former_saves", { game });
 
 export const chooseOwn = (prompt: string) => call<boolean>("choose_own", { prompt });
 

@@ -5,7 +5,7 @@
 
 import type { App } from "../app.ts";
 import { artAddress } from "../core/bridge.ts";
-import { h } from "../design/dom.ts";
+import { drawKept, h } from "../design/dom.ts";
 import { button } from "./controls.ts";
 
 let tries = 0;
@@ -27,11 +27,12 @@ export function drawn(picture: HTMLImageElement, width: number, height: number):
   const sharp = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.min(Math.round(width * sharp), picture.naturalWidth);
   canvas.height = Math.min(Math.round(height * sharp), picture.naturalHeight);
-  const context = canvas.getContext("2d");
-  if (context) {
+  drawKept(canvas, () => {
+    const context = canvas.getContext("2d");
+    if (!context) return;
     context.imageSmoothingQuality = "high";
     context.drawImage(picture, 0, 0, canvas.width, canvas.height);
-  }
+  });
   return canvas;
 }
 

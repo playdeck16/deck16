@@ -649,6 +649,11 @@ impl Consoles {
             path: data.clone(),
             source,
         })?;
+        if emulator.id == "xemu" {
+            // It plays without either as well.
+            let _ = super::xbox::mend(&program);
+            let _ = super::xbox::keep(&data);
+        }
         let mut command = Command::new(&program);
         let mut arguments = arguments(emulator, &data, game, screen);
         let later = cfg!(target_os = "macos") && build.game_later;
@@ -844,6 +849,9 @@ impl Consoles {
                     ("AutoUpdater", "CheckAtStartup", "false".to_owned()),
                     ("EmuCore", "WarnAboutUnsafeSettings", "false".to_owned()),
                     ("EmuCore/GS", "upscale_multiplier", times.to_owned()),
+                    // Unreal Tournament draws further up than PCSX2 shows
+                    // otherwise, and lost the upper edge of its picture.
+                    ("EmuCore/GS", "pcrtc_overscan", "true".to_owned()),
                     ("Folders", "Bios", folder.to_string_lossy().into_owned()),
                     ("Filenames", "BIOS", name.to_string_lossy().into_owned()),
                 ];

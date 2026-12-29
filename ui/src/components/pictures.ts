@@ -5,20 +5,27 @@
 // copy of a canvas is there at once.
 
 import type { App } from "../app.ts";
-import { h } from "../design/dom.ts";
+import { drawKept, h } from "../design/dom.ts";
 
 /** Longer than this nobody waits for the window. */
 const PATIENCE = 1500;
 
-const pads = new Map<string, HTMLCanvasElement>();
+/** Each as it was drawn, and what it was drawn from. */
+const pads = new Map<string, { drawn: HTMLCanvasElement; image: HTMLImageElement }>();
 /** Held, so that the browser does not throw away what it has unpacked. */
 const held: HTMLImageElement[] = [];
 
-function copy(source: HTMLImageElement | HTMLCanvasElement, width: number, height: number) {
+/** `first`: the same picture, already drawn. It may be gone when the copy has
+ *  to be drawn again, so from then on it is made from the image. */
+function copy(image: HTMLImageElement, first: HTMLImageElement | HTMLCanvasElement = image) {
   const canvas = h("canvas", { class: "pad-picture" });
-  canvas.width = width;
-  canvas.height = height;
-  canvas.getContext("2d")?.drawImage(source, 0, 0);
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  let source = first;
+  drawKept(canvas, () => {
+    canvas.getContext("2d")?.drawImage(source, 0, 0);
+    source = image;
+  });
   return canvas;
 }
 
@@ -39,7 +46,7 @@ export async function preparePictures(app: App): Promise<void> {
     const address = app.picture(name);
     if (!address) return;
     const image = await load(address, true);
-    pads.set(name, copy(image, image.naturalWidth, image.naturalHeight));
+    pads.set(name, { drawn: copy(image), image });
   });
   const patience = new Promise((done) => setTimeout(done, PATIENCE));
   await Promise.race([Promise.allSettled([...loading, ...fonts(), ...fronts(app)]), patience]);
@@ -74,12 +81,12 @@ async function holdBoxes(app: App): Promise<void> {
 }
 
 /** The drawn platform with this name, to be read but not shown. */
-export const padSource = (name: string): HTMLCanvasElement | undefined => pads.get(name);
+export const padSource = (name: string): HTMLCanvasElement | undefined => pads.get(name)?.drawn;
 
 /** A platform to show, at once if it is ready. */
 export function padPicture(app: App, name: string | undefined): HTMLElement | null {
-  const source = name === undefined ? undefined : pads.get(name);
-  if (source) return copy(source, source.width, source.height);
+  const known = name === undefined ? undefined : pads.get(name);
+  if (known) return copy(known.image, known.drawn);
   const address = app.picture(name);
   return address ? h("img", { class: "pad-picture", src: address, alt: "", draggable: "false" }) : null;
 }

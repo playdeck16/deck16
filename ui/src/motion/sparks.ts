@@ -102,6 +102,8 @@ export function createSparks(light: string, rise: number): Sparks {
   layers[0].canvas.className = "sparks";
   layers[1].canvas.className = "sparks near";
   let stamps: { sharp: HTMLCanvasElement; soft: HTMLCanvasElement } | null = null;
+  // The graphics card has forgotten them, see `drawKept` in design/dom.ts.
+  layers[0].canvas.addEventListener("contextrestored", () => (stamps = null));
   let frame = 0;
   let began = 0;
   let drawn = 0;

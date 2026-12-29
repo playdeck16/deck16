@@ -1,0 +1,7 @@
+; SPDX-License-Identifier: GPL-3.0-only
+; cover.c: what the library of Windows has.
+LIBRARY d3d8
+EXPORTS
+    Direct3DCreate8 = our_create8@4
+    ValidatePixelShader = our_pixel@16
+    ValidateVertexShader = our_vertex@20

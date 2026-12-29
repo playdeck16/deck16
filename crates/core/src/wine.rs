@@ -676,15 +676,53 @@ pub(crate) fn has_nearer() -> bool {
     NEARER.get().is_some()
 }
 
-/// The same on Windows, where the game needs it only for its way to a server
-/// and for its recordings: its walls are right there and its clock is quick.
+/// Another one (packaging/wine/cover.c), for Unreal II and Unreal Tournament
+/// 2003 on Windows: gives them a window over the whole screen where they ask
+/// for the screen itself, and holds them to its beat. Unreal II loses the
+/// screen whenever another window comes to the front, and asks for it again
+/// and again, until the driver of the graphics card falls over. Unreal
+/// Tournament 2003 drew 700 pictures a second for a screen that shows 180.
+static COVER: OnceLock<PathBuf> = OnceLock::new();
+/// The programs that get it.
+const COVERED: [&str; 2] = ["Unreal2.exe", "UT2003.exe"];
+/// The name they load it by.
+const COVER_NAME: &str = "d3d8.dll";
+/// What every build of it has in it.
+const COVER_MARK: &[u8] = b"Deck16 cover";
+
+/// Tells where that library is. Left out, the game takes the screen itself.
+pub fn set_cover(library: PathBuf) {
+    if library.is_file() {
+        let _ = COVER.set(library);
+    }
+}
+
+/// Lays what a game on Windows needs of ours beside it. The library of
+/// [`NEARER`] is there only for the way to a server, for the recordings and
+/// for the counter: the walls are right there and the clock is quick.
 pub(crate) fn lay_beside(program: &Path) {
-    let is_it = program
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(UT4_PROGRAM));
-    if let Some(folder) = program.parent().filter(|_| is_it && cfg!(windows)) {
+    let Some(folder) = program.parent().filter(|_| cfg!(windows)) else {
+        return;
+    };
+    let is = |one: &&str| {
+        program
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(one))
+    };
+    if is(&UT4_PROGRAM) {
         lay_nearer(folder);
     }
+    if COVERED.iter().any(|one| is(&one)) {
+        if let Some(ours) = COVER.get().and_then(|library| fs::read(library).ok()) {
+            laid(&ours, &folder.join(COVER_NAME), is_cover);
+        }
+    }
+}
+
+fn is_cover(library: &[u8]) -> bool {
+    library
+        .windows(COVER_MARK.len())
+        .any(|part| part == COVER_MARK)
 }
 
 /// Lays the library beside the game, a newer one over an older one. A file
@@ -692,15 +730,15 @@ pub(crate) fn lay_beside(program: &Path) {
 /// it. Answers whether ours is there.
 fn lay_nearer(folder: &Path) -> bool {
     let ours = NEARER.get().and_then(|library| fs::read(library).ok());
-    ours.is_some_and(|ours| laid(&ours, folder))
+    ours.is_some_and(|ours| laid(&ours, &folder.join(NEARER_NAME), is_nearer))
 }
 
-fn laid(ours: &[u8], folder: &Path) -> bool {
-    let target = folder.join(NEARER_NAME);
-    match fs::read(&target) {
+/// `is_ours`: whether what is there under that name is a build of ours.
+fn laid(ours: &[u8], target: &Path, is_ours: fn(&[u8]) -> bool) -> bool {
+    match fs::read(target) {
         Ok(there) if there == ours => true,
-        Ok(there) if !is_nearer(&there) => false,
-        _ => fs::write(&target, ours).is_ok(),
+        Ok(there) if !is_ours(&there) => false,
+        _ => fs::write(target, ours).is_ok(),
     }
 }
 
@@ -2870,11 +2908,11 @@ mod tests {
         );
         let folder = tempfile::tempdir().unwrap();
         let target = folder.path().join(NEARER_NAME);
-        assert!(laid(&old, folder.path()));
-        assert!(laid(&new, folder.path()));
+        assert!(laid(&old, &target, is_nearer));
+        assert!(laid(&new, &target, is_nearer));
         assert_eq!(fs::read(&target).unwrap(), new);
         fs::write(&target, "somebody else's").unwrap();
-        assert!(!laid(&new, folder.path()));
+        assert!(!laid(&new, &target, is_nearer));
         assert_eq!(fs::read(&target).unwrap(), b"somebody else's");
     }
 

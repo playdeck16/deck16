@@ -716,38 +716,44 @@ static struct {
     char (*begun)(void *world);
     void *(*view)(void *world);
     struct text *(*told)(void *view, struct text *answer, const struct text *command);
+    char (*shows)(void *view, const struct text *what);
 } counter;
 
 static void CALLBACK count(HWND window, UINT message, UINT_PTR id, DWORD now)
 {
+    static void *seen;
+    static int ready;
     void *engine = *counter.engine, *world = *counter.world, *view;
-    struct text command = text_of(L"stat fps"), answer = { NULL, 0, 0 };
+    struct text command = text_of(L"stat fps"), what = text_of(L"FPS"), answer = { NULL, 0, 0 };
+    (void)window;
     (void)message;
+    (void)id;
     (void)now;
-    if (!engine || !world || !counter.player(engine, world) || !counter.begun(world))
+    if (!engine || !world || !counter.player(engine, world) || !counter.begun(world)) {
+        ready = 0;
+        return;
+    }
+    /* Once in every world, when it stands: somebody who takes them away
+     * again in the middle of a match is left alone. */
+    if (world == seen || ++ready < READY_FOR)
         return;
     /* The player would not know this command, only what it is seen through. */
     view = counter.view(world);
     if (!view)
         return;
-    KillTimer(window, id);
-    counter.told(view, &answer, &command);
+    ready = 0;
+    seen = world;
+    if (!counter.shows(view, &what))
+        counter.told(view, &answer, &command);
 }
 
 static DWORD WINAPI pictures(void *unused)
 {
     HMODULE engine = GetModuleHandleW(L"UE4-Engine-Win64-Shipping.dll");
     const WCHAR *counted = after(L"-Deck16Fps");
-    HWND window = NULL;
-    int i;
+    HWND window;
     (void)unused;
     if (!engine || !counted || (*counted && *counted != ' '))
-        return 0;
-    for (i = 0; i < 600 && !window; i++) {
-        Sleep(500);
-        EnumWindows(largest_of_game, (LPARAM)&window);
-    }
-    if (!window)
         return 0;
     counter.engine = (void *)GetProcAddress(engine, "?GEngine@@3PEAVUEngine@@EA");
     counter.world = (void *)GetProcAddress(engine, "?GWorld@@3VUWorldProxy@@A");
@@ -758,10 +764,21 @@ static DWORD WINAPI pictures(void *unused)
         "?GetGameViewport@UWorld@@QEBAPEAVUGameViewportClient@@XZ");
     counter.told = (void *)GetProcAddress(engine,
         "?ConsoleCommand@UGameViewportClient@@UEAA?AVFString@@AEBV2@@Z");
-    if (counter.engine && counter.world && counter.player && counter.begun && counter.view &&
-        counter.told)
-        SetTimer(window, (UINT_PTR)&counter, ASK_EVERY, count);
-    return 0;
+    counter.shows = (void *)GetProcAddress(engine,
+        "?IsStatEnabled@UGameViewportClient@@UEBA_NAEBVFString@@@Z");
+    if (!counter.engine || !counter.world || !counter.player || !counter.begun ||
+        !counter.view || !counter.told || !counter.shows)
+        return 0;
+    /* A window may be another one's forerunner. What is asked on it goes
+     * with it. */
+    for (;;) {
+        window = NULL;
+        Sleep(500);
+        EnumWindows(largest_of_game, (LPARAM)&window);
+        if (window && SetTimer(window, (UINT_PTR)&counter, ASK_EVERY, count))
+            while (IsWindow(window))
+                Sleep(1000);
+    }
 }
 #endif
 
@@ -786,8 +803,20 @@ static void besides(LPTHREAD_START_ROUTINE what)
 
 static DWORD WINAPI start(void *unused)
 {
+    WCHAR program[MAX_PATH];
+    DWORD length = GetModuleFileNameW(NULL, program, MAX_PATH);
+    const WCHAR *name = program + length;
+    int i;
     (void)unused;
     /* Only in the game itself, not in the helpers it starts from its folder. */
+    while (name > program && name[-1] != '\\')
+        name--;
+    if (!length || length == MAX_PATH || lstrcmpiW(name, L"UE4-Win64-Shipping.exe"))
+        return 0;
+    /* What a driver brings along may load this before the game does. */
+    for (i = 0; i < 240 && !(GetModuleHandleW(RENDERER) &&
+             GetModuleHandleW(L"UE4-Engine-Win64-Shipping.dll")); i++)
+        Sleep(250);
     if (GetModuleHandleW(RENDERER)) {
         besides(to_server);
         besides(recordings);

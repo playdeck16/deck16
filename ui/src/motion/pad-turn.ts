@@ -154,6 +154,14 @@ function setStage(): Stage | null {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
   const solid = program(gl, FRAGMENT, corners);
+  // With its driver started anew the card knows none of this any more. The
+  // next turn sets all of it up again.
+  canvas.addEventListener("webglcontextlost", () => {
+    if (stage?.canvas !== canvas) return;
+    stop();
+    stage = undefined;
+    textures.clear();
+  });
   return solid ? { canvas, gl, solid } : null;
 }
 

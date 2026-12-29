@@ -111,7 +111,7 @@ pub struct Choice {
 
 /// Whether the games show their pictures a second until somebody says
 /// otherwise.
-pub const SHOWN_AT_FIRST: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
+pub const SHOWN_AT_FIRST: bool = false;
 
 impl Choice {
     fn fps(&self) -> Option<bool> {
@@ -1104,7 +1104,15 @@ fn mouse_section(game: &str) -> &'static str {
 fn is_endless(game: &str) -> bool {
     cfg!(any(windows, target_os = "linux"))
         && matches!(game, "ut2003" | "unreal2")
-        && !crate::card::is_modest()
+        && (is_covered(game) || !crate::card::is_modest())
+}
+
+/// Whether the beat of the screen is kept by our own library beside the
+/// game (packaging/wine/cover.c). It holds back the pictures that would come
+/// too early, and costs none on a card that does not get that far. The game
+/// itself has nothing to wait for then.
+fn is_covered(game: &str) -> bool {
+    cfg!(windows) && matches!(game, "unreal2" | "ut2003")
 }
 
 /// Where a game says whether it waits for the beat of the screen, and how
@@ -1481,7 +1489,8 @@ fn wanted(place: &Place, fine: &Fine, wish: &Wish, files: &Files) -> Vec<Set> {
     if waits(wish) {
         for (file, section, _) in whole_pictures(wish.game, files) {
             let sync = choice.sync.or(beat).filter(|_| can.sync);
-            if !sync.unwrap_or_else(|| is_on(file.as_ref(), &section, files)) {
+            let beat = sync.unwrap_or_else(|| is_on(file.as_ref(), &section, files));
+            if is_covered(wish.game) || !beat {
                 add(&file, &section, WAITS, "False".into());
             }
         }

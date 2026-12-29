@@ -4,14 +4,10 @@
 //! Deck16. Only what somebody has seen running is in `ratings.json`: a
 //! version without an entry has not been tried on that system.
 //!
-//! The numbers are those of the built-in screen of a Mac with an M1 Pro and
-//! 16 GB, the game over the whole of it. Over 60 they are the average of its
-//! runs.
-//!
-//! Those of Windows were counted on a laptop with nothing but the graphics of
-//! its processor (Intel UHD 620, 1920 x 1080), in a fight with bots, each the
-//! average of a run: the slowest and the quickest of the levels that suit such
-//! a machine, without Maximum where that is meant for a card of its own.
+//! Seen on a Mac with an M1 Pro, on a laptop with nothing but the graphics of
+//! its processor (Intel UHD 620, Windows and Linux) and on a computer with a
+//! Radeon RX 6700 XT (Windows). How many pictures a second it was is not said:
+//! every computer shows others.
 //!
 //! * `perfect`: a steady 60 pictures a second, and nothing wrong with it.
 //! * `great`: 30 and more, or small faults that do not matter for playing.
@@ -56,17 +52,7 @@ pub struct Rated {
     #[serde(skip_serializing)]
     pub os: Os,
     pub rating: Rating,
-    /// Pictures a second, the fewest and the most that were usual.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fps: Option<[u32; 2]>,
-    /// The size of the picture they were counted in, width and height, where
-    /// that was a match, with bots where the game has them, and the numbers
-    /// are shown as they are:
-    /// twice the same number is what it showed on the whole, two are the
-    /// slowest and the quickest of its maps.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<[u32; 2]>,
-    /// Whether that was in a match. Otherwise it was in the menus only.
+    /// Whether it was seen in a match. Otherwise it was in the menus only.
     pub in_match: bool,
     /// For a console title: about its port for computers, not its emulator.
     #[serde(default)]
@@ -102,22 +88,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_words_fit_the_numbers() {
+    fn only_what_was_seen_in_a_match_is_perfect() {
         for rated in RATINGS.iter() {
-            let Some([fewest, most]) = rated.fps else {
-                assert!(rated.rating >= Rating::Playable, "{rated:?}");
-                continue;
-            };
-            assert!(fewest <= most, "{rated:?}");
-            assert!(rated.size.is_none() || rated.in_match, "{rated:?}");
-            // Over 60 the page says "around", and that is one number.
-            assert!(most <= 60 || fewest == most, "{rated:?}");
-            match rated.rating {
-                // Held to 60, a game shows 59 and a bit on the counter.
-                Rating::Perfect => assert!(fewest >= 59 && rated.in_match, "{rated:?}"),
-                Rating::Great => assert!(fewest >= 30, "{rated:?}"),
-                Rating::Playable | Rating::NotRecommended => {}
-            }
+            assert!(
+                rated.rating != Rating::Perfect || rated.in_match,
+                "{rated:?}"
+            );
         }
     }
 

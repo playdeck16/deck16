@@ -547,7 +547,7 @@
   color: var(--mute);
 }
 
-/* How well it runs here: a small sign, a word, a number. */
+/* How well it runs here: a small sign and a word. */
 
 .rating {
   display: flex;
@@ -574,11 +574,6 @@
   letter-spacing: 0.06em;
   color: var(--accent);
   border: 1px solid currentcolor;
-}
-
-.rating small {
-  font-size: 12px;
-  opacity: 0.75;
 }
 
 .rating.none {

@@ -64,7 +64,8 @@ END
 
 # What the games need of ours beside them, see crates/core/src/wine.rs: the
 # library for the recordings and the servers of UT4, the program that lets a
-# controller into its menus, and the one that locks the key of UT3.
+# controller into its menus, the library that lays Unreal II over the screen,
+# and the program that locks the key of UT3.
 helpers="target/windows/helpers"
 rm -rf "$helpers"
 mkdir -p "$helpers"
@@ -73,6 +74,8 @@ x86_64-w64-mingw32-gcc "${strict[@]}" -shared -DDECK16_ON_WINDOWS -o "$helpers/n
     packaging/wine/near.c packaging/wine/near-windows.def
 x86_64-w64-mingw32-gcc "${strict[@]}" -mwindows -o "$helpers/hand.exe" packaging/wine/hand.c \
     -lxinput1_4 -lwinmm
+i686-w64-mingw32-gcc "${strict[@]}" -static-libgcc -shared -o "$helpers/cover.dll" \
+    packaging/wine/cover.c packaging/wine/cover.def -lgdi32
 i686-w64-mingw32-gcc "${strict[@]}" -o "$helpers/key.exe" packaging/wine/key.c -lcrypt32 -liphlpapi
 
 # How the installer looks, see packaging/windows/look.c. NSIS is a program of

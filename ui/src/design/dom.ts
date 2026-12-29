@@ -64,3 +64,13 @@ export function svg(
   element.append(...children);
   return element;
 }
+
+/**
+ * Draws a picture that stays as it is, and draws it again when the graphics
+ * card has forgotten it: after its driver has been started anew, as Windows
+ * does when a game brings it down, every canvas comes back empty.
+ */
+export function drawKept(canvas: HTMLCanvasElement, draw: () => void): void {
+  draw();
+  canvas.addEventListener("contextrestored", draw);
+}

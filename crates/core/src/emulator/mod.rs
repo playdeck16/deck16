@@ -21,6 +21,7 @@ pub mod recognise;
 pub mod remove;
 pub(crate) mod set_up;
 pub mod trial;
+pub mod xbox;
 pub mod xenia_profile;
 
 pub(crate) use set_up::{components, update};

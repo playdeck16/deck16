@@ -45,6 +45,9 @@ pub struct GameEnd {
     /// It fell over right at its start, and the next one goes without the
     /// graphics level chosen for it.
     pub plain: bool,
+    /// It fell over in the middle, and its saves from before this start are
+    /// still there.
+    pub saves: bool,
     /// The recording it was to show, where it was left so soon that its
     /// picture may have stayed black: worth one more start.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -172,6 +175,7 @@ impl Session {
                 back: None,
                 drawn_by: None,
                 plain: false,
+                saves: false,
                 again: None,
             };
             at_end(&mut end);

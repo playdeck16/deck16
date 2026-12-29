@@ -30,6 +30,7 @@
     "allow-find-pack",
     "allow-components",
     "allow-choose-version",
+    "allow-take-former-saves",
     "allow-look-dropped",
     "allow-bring-dropped",
     "allow-cancel-dropped",

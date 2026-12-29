@@ -35,7 +35,7 @@ export function measureRows(app: App, game: string): HTMLElement {
       h(
         "div",
         {},
-        h("b", {}, app.text("rating.fps", { count: String(Math.round(average)) })),
+        h("b", {}, app.text("measure.fps", { count: String(Math.round(average)) })),
         h("span", {}, app.text("measure.low", { count: String(Math.round(low)) })),
       ),
       h(

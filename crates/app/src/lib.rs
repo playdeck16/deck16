@@ -420,6 +420,13 @@ fn choose_version(
     shell.choose_version(&id, back)
 }
 
+/// Takes the saves of a console game from before its last start, or those of
+/// now again.
+#[tauri::command(async)]
+fn take_former_saves(shell: State<'_, Shell>, game: String) -> Result<(), ErrorInfo> {
+    shell.take_former_saves(&game)
+}
+
 /// Puts the chosen finds where they belong; `progress` hears how far that is.
 #[tauri::command]
 async fn bring_dropped(
@@ -1105,8 +1112,13 @@ fn play(
         {
             let session = session.clone();
             std::thread::spawn(move || {
+                let mut moved = Vec::new();
                 while let Some(process) = session.process() {
                     game_window::straighten(process);
+                    if game_window::to_main_screen(process, &mut moved) {
+                        let how = "taken over to the main screen";
+                        app.state::<Shell>().write(Level::Info, "game-window", how);
+                    }
                     game_window::show_message(process);
                     std::thread::sleep(Duration::from_secs(1));
                 }
@@ -1771,6 +1783,7 @@ fn set_up(app: &mut tauri::App, data_dir: PathBuf) -> Result<(), Box<dyn std::er
         art_folders.push(resources.join(ART_DIR_NAME));
         deck16_core::wine::set_placer(resources.join("place.exe"));
         deck16_core::wine::set_nearer(resources.join("near.dll"));
+        deck16_core::wine::set_cover(resources.join("cover.dll"));
         deck16_core::wine::set_hand(resources.join("hand.exe"));
         deck16_core::wine::set_locker(resources.join("key.exe"));
         deck16_core::wine::set_holder(resources.join("hold.dylib"));
@@ -1982,6 +1995,7 @@ pub fn run() {
             find_pack,
             components,
             choose_version,
+            take_former_saves,
             look_dropped,
             bring_dropped,
             cancel_dropped,

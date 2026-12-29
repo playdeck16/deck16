@@ -2083,6 +2083,7 @@ mod tests {
             prepare_xmp(dir.path(), &place, effects).unwrap();
             let plain = cfg!(target_os = "macos") && effects == Effects::Standard;
             assert_eq!(said(), if plain { "True" } else { "False" });
+            let _ = fs::remove_file(dir.path().join(BEFORE));
         }
     }
 

@@ -156,17 +156,19 @@ pub fn all(catalog: &Catalog) -> Vec<Known> {
             add(name_in(url), size, sha256, Part::Emulator, port.name, None);
         }
     }
-    // The newer release of one of them, which is only fetched on Windows.
+    // The newer release of one of them, which is not fetched on a Mac.
     let port = crate::emulator::port::Port::newest_of_uc2();
     for (size, sha256, url) in port.files() {
-        add(
-            name_in(url),
-            size,
-            sha256,
-            Part::Emulator,
-            port.name,
-            Some(Os::Windows),
-        );
+        for os in [Os::Windows, Os::Linux] {
+            add(
+                name_in(url),
+                size,
+                sha256,
+                Part::Emulator,
+                port.name,
+                Some(os),
+            );
+        }
     }
     let (size, sha256, url) = crate::install::own::SHARP_DISC;
     add(name_in(url), size, sha256, Part::Disc, "ut99", None);
@@ -325,7 +327,7 @@ mod tests {
         let all = all(&catalog);
         let named = |name: &str| all.iter().find(|known| known.name == name).unwrap();
         let port = named("UC2Recomp-v0.6.0-Windows-x64.zip");
-        assert!(port.is_for(Os::Windows) && !port.is_for(Os::Macos));
+        assert!(port.is_for(Os::Windows) && port.is_for(Os::Linux) && !port.is_for(Os::Macos));
         assert_eq!(named("UT_GOTY_CD2.iso").of, "ut99");
         // Whatever system this runs on, its ports are among them.
         for title in ["uc", "uc2"] {

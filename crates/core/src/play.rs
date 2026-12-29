@@ -935,6 +935,13 @@ pub(crate) fn launch(mut command: Command) -> Result<Child, PlayError> {
         .stderr(Stdio::null());
     #[cfg(windows)]
     crate::windows::draw_with_the_stronger_card(Path::new(command.get_program()));
+    #[cfg(target_os = "linux")]
+    for (name, value) in crate::card::the_stronger() {
+        // What the user has chosen for all programs counts.
+        if environment(name).is_none() {
+            command.env(name, value);
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

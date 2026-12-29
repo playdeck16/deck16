@@ -1016,6 +1016,8 @@ fn play(
         .and_then(|window| screens_of(&window));
     #[cfg(target_os = "macos")]
     let full = how.screen == Some(deck16_core::screen::Screen::Fullscreen);
+    #[cfg(target_os = "linux")]
+    let windowed = how.screen == Some(deck16_core::screen::Screen::Window);
     let left_out = shell.play(&game, server.as_deref(), how, screens)?;
     #[cfg(not(target_os = "macos"))]
     listen_for_keys(&app, true);
@@ -1039,6 +1041,21 @@ fn play(
                 mouse_stick::play(&session, &script, corner, |work| {
                     let _ = app.run_on_main_thread(work);
                 });
+            });
+        }
+        #[cfg(target_os = "linux")]
+        if windowed {
+            // The first minute: some change their size on the way.
+            let session = session.clone();
+            std::thread::spawn(move || {
+                let mut last = (0, 0);
+                for _ in 0..120 {
+                    let Some(process) = session.process() else {
+                        return;
+                    };
+                    game_window::centre(process, &mut last);
+                    std::thread::sleep(Duration::from_millis(500));
+                }
             });
         }
         #[cfg(target_os = "linux")]

@@ -30,6 +30,7 @@
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
+#include "splash.h"
 
 // How far a stick has to go to count, and how fast the pointer is then, in
 // heights of the window a second.

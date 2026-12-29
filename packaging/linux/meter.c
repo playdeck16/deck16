@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include "splash.h"
 
 // SDL calls it so in both its versions.
 static const uint32_t QUIT = 0x100;

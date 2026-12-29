@@ -75,6 +75,87 @@ fn on_the_bus() -> Vec<(String, String)> {
         .collect()
 }
 
+/// What has a program draw with the stronger card of a computer with two, as
+/// many laptops have: by itself it takes the one that shows the desktop, the
+/// weaker of them. Empty where nothing has to be said.
+#[cfg(target_os = "linux")]
+pub fn the_stronger() -> Vec<(&'static str, String)> {
+    let all = std::fs::read_dir("/sys/bus/pci/devices")
+        .into_iter()
+        .flatten();
+    let read = |device: &std::path::Path, what: &str| {
+        let text = std::fs::read_to_string(device.join(what)).ok()?;
+        Some(text.trim().to_owned())
+    };
+    let cards: Vec<OnTheBus> = all
+        .flatten()
+        .filter_map(|entry| {
+            let device = entry.path();
+            // Class 3: what shows or draws pictures.
+            read(&device, "class")?.strip_prefix("0x03")?;
+            let driver = std::fs::canonicalize(device.join("driver")).ok()?;
+            Some(OnTheBus {
+                place: entry.file_name().to_string_lossy().into_owned(),
+                driver: driver.file_name()?.to_string_lossy().into_owned(),
+                shows: read(&device, "boot_vga").as_deref() == Some("1"),
+                memory: read(&device, "mem_info_vram_total")
+                    .and_then(|bytes| bytes.parse().ok())
+                    .unwrap_or(0),
+            })
+        })
+        .collect();
+    stronger_of(&cards)
+}
+
+#[cfg(target_os = "linux")]
+struct OnTheBus {
+    place: String,
+    driver: String,
+    /// Shows the desktop.
+    shows: bool,
+    /// Its own, as the driver of AMD tells it.
+    memory: u64,
+}
+
+#[cfg(target_os = "linux")]
+fn stronger_of(cards: &[OnTheBus]) -> Vec<(&'static str, String)> {
+    let Some(shows) = cards.iter().find(|card| card.shows) else {
+        return Vec::new();
+    };
+    // What sits in the processor: Intel's always at the same place, AMD's
+    // with little memory of its own.
+    const LITTLE: u64 = 3 << 30;
+    let weak = match shows.driver.as_str() {
+        "i915" | "xe" => shows.place == "0000:00:02.0",
+        "amdgpu" => shows.memory < LITTLE,
+        _ => false,
+    };
+    if !weak {
+        return Vec::new();
+    }
+    let others = || cards.iter().filter(|card| !card.shows);
+    if others().any(|card| card.driver == "nvidia") {
+        // As NVIDIA's own `prime-run` does.
+        return vec![
+            ("__NV_PRIME_RENDER_OFFLOAD", "1".to_owned()),
+            ("__VK_LAYER_NV_optimus", "NVIDIA_only".to_owned()),
+            ("__GLX_VENDOR_LIBRARY_NAME", "nvidia".to_owned()),
+        ];
+    }
+    others()
+        .filter(|card| match card.driver.as_str() {
+            "amdgpu" => card.memory >= LITTLE,
+            driver => matches!(driver, "i915" | "xe" | "nouveau"),
+        })
+        .max_by_key(|card| card.memory)
+        .map(|card| {
+            let place = card.place.replace([':', '.'], "_");
+            ("DRI_PRIME", format!("pci-{place}"))
+        })
+        .into_iter()
+        .collect()
+}
+
 /// Intel's chips in its processors always sit at the same place, and its
 /// cards never do.
 #[cfg(target_os = "linux")]
@@ -127,6 +208,36 @@ fn card(name: String, driver: String, date: &str, today: i64) -> Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_game_draws_with_the_card_beside_the_one_in_the_processor() {
+        let card = |place: &str, driver: &str, shows, gigabytes: u64| OnTheBus {
+            place: place.to_owned(),
+            driver: driver.to_owned(),
+            shows,
+            memory: gigabytes << 30,
+        };
+        let intel = || card("0000:00:02.0", "i915", true, 0);
+        assert!(stronger_of(&[]).is_empty());
+        assert!(stronger_of(&[intel()]).is_empty());
+        let nvidia = stronger_of(&[intel(), card("0000:01:00.0", "nvidia", false, 0)]);
+        assert_eq!(nvidia[0].0, "__NV_PRIME_RENDER_OFFLOAD");
+        let amd = |shows, own: u64| {
+            [
+                card("0000:03:00.0", "amdgpu", shows, 12),
+                card("0000:10:00.0", "amdgpu", !shows, own),
+            ]
+        };
+        // The desktop is on the strong one already.
+        assert!(stronger_of(&amd(true, 0)).is_empty());
+        let named = [("DRI_PRIME", "pci-0000_03_00_0".to_owned())];
+        assert_eq!(stronger_of(&amd(false, 0)), named);
+        // Two strong ones: the user's own affair.
+        assert!(stronger_of(&amd(false, 8)).is_empty());
+        // Another passes a card through to a guest system.
+        assert!(stronger_of(&[intel(), card("0000:01:00.0", "vfio-pci", false, 0)]).is_empty());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

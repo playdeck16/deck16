@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+#include "splash.h"
 
 // int Parse(const wchar_t *line, const wchar_t *what, FString &value)
 #define PARSE "_Z5ParsePKwS0_R7FString"

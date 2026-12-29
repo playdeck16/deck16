@@ -320,7 +320,7 @@ export function fineGroups(app: App, game: string, more: { sound: HTMLElement[];
     }) as HTMLInputElement;
     range.value = String(start ?? (least + most) / 2);
     const output = h("output", {});
-    const typed = of.said ? null : number(of.label, start, "", "", set);
+    const typed = of.said ? null : number(of.label, start, "", app.text("fine.asGame"), set);
     const field = typed?.querySelector("input");
     const drawn = (value: number | null) => {
       const at = Math.min(Math.max(value ?? (least + most) / 2, least), most);

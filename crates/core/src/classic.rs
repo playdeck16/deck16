@@ -736,17 +736,25 @@ fn team_mod(place: &Place) -> Option<String> {
 fn lay_menus_2004(place: &Place, height: u32) -> io::Result<()> {
     const TRANSLATIONS: &str = "SystemLocalized";
     const MENUS: &str = "GUI2K4";
-    // The folder of the program holds the bundle, and the bundle the program
-    // two folders deep.
-    let Some(from) = place
-        .executable
-        .parent()
-        .and_then(Path::parent)
-        .map(|contents| contents.join("Resources").join(TRANSLATIONS))
-        .filter(|from| from.is_dir())
-    else {
+    let Some(above) = place.executable.parent().and_then(Path::parent) else {
         return Ok(());
     };
+    // On Windows and Linux they lie open in the folder of the game, and are
+    // read there alone.
+    let open = above.join(TRANSLATIONS);
+    if open.is_dir() {
+        for language in fs::read_dir(open)?.flatten() {
+            let file = language.path().join(MENUS);
+            lay_menus_there(&file.with_extension(language.file_name()), height)?;
+        }
+        return Ok(());
+    }
+    // The folder of the program holds the bundle, and the bundle the program
+    // two folders deep.
+    let from = above.join("Resources").join(TRANSLATIONS);
+    if !from.is_dir() {
+        return Ok(());
+    }
     for language in fs::read_dir(from)?.flatten() {
         let name = language.file_name();
         let file = Path::new(&name).join(MENUS).with_extension(&name);
@@ -781,6 +789,43 @@ fn lay_menus_2004(place: &Place, height: u32) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The same in the file of the game itself. The game's own is kept beside it
+/// for as long as ours is there.
+fn lay_menus_there(file: &Path, height: u32) -> io::Result<()> {
+    let kept = file.with_extension("deck16-own");
+    let note = file.with_extension("deck16");
+    let Ok(now) = fs::read(file) else {
+        return Ok(());
+    };
+    // A patch may have laid a new one since. That one counts then.
+    let ours = kept.is_file()
+        && fs::read_to_string(&note).is_ok_and(|noted| noted == crate::online::hash(&now));
+    let (text, encoding) = screen::read(if ours { &kept } else { file })?;
+    let new = menus_2004(&text, height);
+    if new == text {
+        if ours {
+            fs::rename(&kept, file)?;
+        }
+        for left in [&kept, &note] {
+            if left.is_file() {
+                fs::remove_file(left)?;
+            }
+        }
+        return Ok(());
+    }
+    let new = screen::encode(&new, encoding);
+    if new == now {
+        return Ok(());
+    }
+    // In this order nothing is lost whenever it ends: what the note does not
+    // know counts as the game's, and its fonts are named from their sizes.
+    if !ours {
+        screen::replace(&kept, &now)?;
+    }
+    fs::write(&note, crate::online::hash(&new))?;
+    screen::replace(file, &new)
 }
 
 /// The same text with the fonts for a screen this high.
@@ -1509,6 +1554,44 @@ mod tests {
             lay_menus_2004(&place, height).unwrap();
             assert_eq!(fs::read_to_string(&own).unwrap(), "[Mine]\r\n");
         }
+    }
+
+    #[test]
+    fn menus_that_lie_open_come_back_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place {
+            executable: dir.path().join("System/UT2004.exe"),
+            ..place(dir.path(), "UT2004")
+        };
+        let language = dir.path().join("SystemLocalized/int");
+        fs::create_dir_all(&language).unwrap();
+        let file = language.join("GUI2K4.int");
+        let text = |last| {
+            format!("[fntUT2k4Menu]\r\nFontArrayNames=(\"2K4Fonts.Verdana8\",\"2K4Fonts.Verdana{last}\")\r\n")
+        };
+        let now = || fs::read_to_string(&file).unwrap();
+        let alone = || fs::read_dir(&language).unwrap().count() == 1;
+        fs::write(&file, text(16)).unwrap();
+        lay_menus_2004(&place, 1080).unwrap();
+        assert!(now() == text(16) && alone());
+        // Named from the game's own each time, never from ours.
+        for (height, size) in [(1440, 18), (2160, 28), (2160, 28), (1440, 18)] {
+            lay_menus_2004(&place, height).unwrap();
+            assert!(
+                now().contains(&format!("(\"2K4Fonts.Verdana{size}\",")),
+                "{}",
+                now()
+            );
+        }
+        lay_menus_2004(&place, 0).unwrap();
+        assert!(now() == text(16) && alone());
+        // A patch lays a new one over ours.
+        lay_menus_2004(&place, 2160).unwrap();
+        fs::write(&file, text(20)).unwrap();
+        lay_menus_2004(&place, 1440).unwrap();
+        assert!(now().contains("Verdana24"));
+        lay_menus_2004(&place, 1080).unwrap();
+        assert!(now() == text(20) && alone());
     }
 
     #[test]

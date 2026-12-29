@@ -1430,6 +1430,7 @@ fn rpcs3_controller(beside: &Path, pad: Option<&str>) -> io::Result<()> {
                 ("SDL", format!("{plain} 1"))
             };
             // The buttons are those RPCS3 gives such a controller.
+            #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
             let mut text = format!(
                 "{RPCS3_OURS}\nPlayer 1 Input:\n  Handler: {handler}\n  Device: \"{device}\"\n"
             );

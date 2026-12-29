@@ -83,6 +83,16 @@ if LC_ALL=C grep -a -q -F "$HOME/" "$root/usr/bin/deck16"; then
     exit 1
 fi
 install -Dm644 packaging/linux/io.github.playdeck16.Deck16.desktop -t "$root/usr/share/applications"
+# OldUnreal's programs bring no picture of their own for the list of windows.
+while IFS='|' read -r window name; do
+  printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$name" 'Exec=deck16' \
+    'Icon=io.github.playdeck16.Deck16' 'NoDisplay=true' "StartupWMClass=$window" \
+    > "$root/usr/share/applications/$window.desktop"
+done <<'END'
+unreal-bin-amd64|Unreal Gold
+ut-bin-amd64|Unreal Tournament
+UT2004|Unreal Tournament 2004
+END
 for size in 32x32 128x128 128x128@2x; do
     folder="${size/128x128@2x/256x256}"
     install -Dm644 "crates/app/icons/$size.png" "$root/usr/share/icons/hicolor/$folder/apps/io.github.playdeck16.Deck16.png"
@@ -100,7 +110,8 @@ find "$root" -type f ! -path "*/usr/bin/*" -exec chmod 644 {} +
 size="$(du -sb "$root" | cut -f1)"
 date="${SOURCE_DATE_EPOCH:-$(date +%s)}"
 
-# Arch and what is made from it.
+# Arch and what is made from it. The last four are for OldUnreal's programs,
+# which take them from the system.
 cat >"$root/.PKGINFO" <<END
 pkgname = deck16
 pkgbase = deck16
@@ -117,6 +128,10 @@ depend = glibc
 depend = procps-ng
 depend = vulkan-icd-loader
 depend = gst-plugins-good
+depend = sdl2
+depend = openal
+depend = libglvnd
+depend = libx11
 optdepend = fuse2: emulators for the console games
 END
 arch="$out/deck16-$version-1-x86_64$suffix.pkg.tar.zst"
@@ -132,7 +147,7 @@ Version: $version
 Architecture: amd64
 Maintainer: The Deck16 Authors <noreply@example.invalid>
 Installed-Size: $((size / 1024))
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, procps, libvulkan1, gstreamer1.0-plugins-good
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, procps, libvulkan1, gstreamer1.0-plugins-good, libsdl2-2.0-0, libopenal1, libgl1, libx11-6
 Section: games
 Priority: optional
 Description: An unofficial launcher for the classic Unreal games

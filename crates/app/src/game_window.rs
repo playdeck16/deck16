@@ -840,6 +840,74 @@ mod system {
         activate(&BTreeSet::from([std::process::id()]))
     }
 
+    /// Lays the window of a game with Wine in the middle of its screen, each
+    /// time it is seen in a new size. The old games open it in a corner,
+    /// others with an edge at that of the screen. `last` is the size it was
+    /// laid with before; where the user moves it afterwards, it stays.
+    pub fn centre(process: u32, last: &mut (u32, u32)) {
+        const SMALLEST: u32 = 400;
+        if windows_of(process).is_none() {
+            return;
+        }
+        with_windows(&family(process), |desk, window| {
+            let states = desk.numbers(window, "_NET_WM_STATE", AtomEnum::ATOM)?;
+            let whole = desk.atom("_NET_WM_STATE_FULLSCREEN")?;
+            let small = desk.atom("_NET_WM_STATE_HIDDEN")?;
+            let size = desk.connection.get_geometry(window)?.reply()?;
+            let size = (u32::from(size.width), u32::from(size.height));
+            if states.contains(&whole)
+                || states.contains(&small)
+                || size == *last
+                || size.0 < SMALLEST
+            {
+                return Ok(());
+            }
+            let place = desk
+                .connection
+                .translate_coordinates(window, desk.root, 0, 0)?
+                .reply()?;
+            let (x, y) = (i32::from(place.dst_x), i32::from(place.dst_y));
+            let screens = desk
+                .connection
+                .randr_get_monitors(desk.root, true)?
+                .reply()?;
+            let screens = screens.monitors.iter().map(|one| {
+                [
+                    one.x.into(),
+                    one.y.into(),
+                    one.width.into(),
+                    one.height.into(),
+                ]
+            });
+            let middle = (x + half(size.0), y + half(size.1));
+            let Some(screen) = screens.into_iter().find(|&[left, top, width, height]| {
+                (left..left + width).contains(&middle.0) && (top..top + height).contains(&middle.1)
+            }) else {
+                return Ok(());
+            };
+            let bar = desk.numbers(window, "_NET_FRAME_EXTENTS", AtomEnum::CARDINAL)?;
+            let above = bar.get(2).map_or(0, |bar| half(*bar) * 2);
+            let left = screen[0] + (screen[2] / 2 - half(size.0)).max(0);
+            let top = screen[1] + (screen[3] / 2 - half(size.1)).max(above);
+            // Counted from the picture itself, and only the place.
+            const STATIC_PLACE: u32 = 10 | 1 << 8 | 1 << 9 | FOR_THE_USER << 12;
+            let at = [
+                STATIC_PLACE,
+                left.cast_unsigned(),
+                top.cast_unsigned(),
+                0,
+                0,
+            ];
+            desk.ask(window, "_NET_MOVERESIZE_WINDOW", at)?;
+            *last = size;
+            Ok(())
+        });
+    }
+
+    fn half(length: u32) -> i32 {
+        i32::try_from(length / 2).unwrap_or(0)
+    }
+
     /// How often the screen at this place shows a picture in a second.
     pub fn beat_at(x: i32, y: i32) -> Option<u32> {
         let find = || -> Answer<Option<u32>> {
@@ -945,7 +1013,7 @@ mod system {
 pub use system::hide;
 pub use system::{ask_to_close, bring_forward};
 #[cfg(not(any(windows, target_os = "macos")))]
-pub use system::{beat_at, come_forward};
+pub use system::{beat_at, centre, come_forward};
 #[cfg(windows)]
 pub use system::{cover_again, covered_screen, in_front, is_open, show_message, straighten};
 #[cfg(any(windows, target_os = "macos"))]
